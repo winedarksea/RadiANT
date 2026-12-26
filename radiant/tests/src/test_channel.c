@@ -883,11 +883,11 @@ ZTEST(radiant_channel, test_open_offset_phases_on_top_of_the_period)
 	zassert_equal(RADIANT_CH_OK, radiant_channel_open(0u, 4096u, t_open));
 	zassert_equal(t_open + 125000u + RADIANT_ANT_PLUS_PERIOD_US, radiant_channel_next_slot(0u));
 
-	/* Two masters phased half a period apart do not want the radio at the
-	 * same instant, which is the whole purpose of the parameter. */
+	/* An offset is kept to the count, however close it lands to another
+	 * master: the application asked for that phase. */
 	assign_and_id(1u, TYPE_MASTER);
-	zassert_equal(RADIANT_CH_OK, radiant_channel_open(1u, 0u, t_open));
-	zassert_not_equal(radiant_channel_next_slot(0u), radiant_channel_next_slot(1u));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_open(1u, 4097u, t_open));
+	zassert_equal(radiant_channel_next_slot(0u) + 31u, radiant_channel_next_slot(1u));
 
 	/* A slave's offset delays its first window and nothing else. */
 	assign_and_id(2u, TYPE_SLAVE);
@@ -897,6 +897,133 @@ ZTEST(radiant_channel, test_open_offset_phases_on_top_of_the_period)
 	zassert_equal(RADIANT_CH_OK, radiant_channel_close(0u, t_open));
 	zassert_equal(RADIANT_CH_OK, radiant_channel_close(1u, t_open));
 	zassert_equal(RADIANT_CH_OK, radiant_channel_close(2u, t_open));
+	radio_clean();
+}
+
+/* A master of `counts`, opened at t with no offset; its first slot. */
+static radiant_time_t open_master_at(uint8_t ch, uint16_t counts, radiant_time_t t)
+{
+	assign_and_id(ch, TYPE_MASTER);
+	zassert_equal(RADIANT_CH_OK, radiant_channel_period_set(ch, counts));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_open(ch, 0u, t));
+	return radiant_channel_next_slot(ch);
+}
+
+/* How close the slots of a and b ever come, on a grid of g us. */
+static uint32_t slots_apart(uint8_t a, uint8_t b, uint32_t g)
+{
+	const radiant_time_t ta = radiant_channel_next_slot(a);
+	const radiant_time_t tb = radiant_channel_next_slot(b);
+	const uint32_t       d = (uint32_t)((ta > tb ? ta - tb : tb - ta) % g);
+
+	return MIN(d, g - d);
+}
+
+ZTEST(radiant_channel, test_a_master_opened_beside_another_takes_the_middle_of_its_gap)
+{
+	const uint32_t p = (uint32_t)radiant_channel_counts_to_us(8070u);
+	radiant_time_t t0;
+
+	up();
+	t0 = radiant_radio_now();
+	/* Alone: one period, as ANT does. */
+	zassert_equal(t0 + p, open_master_at(0u, 8070u, t0));
+	/* At any moment, before the first one's first slot or later: half a period
+	 * apart, and never before the one period or a second one after it. */
+	for (uint32_t at = 0u; at < 2u * p; at += 1777u) {
+		const radiant_time_t t = open_master_at(1u, 8070u, t0 + at);
+
+		zassert_true(t >= t0 + at + p && t < t0 + at + 2u * p, "at %u", at);
+		zassert_true(slots_apart(0u, 1u, p) >= p / 2u - p / 64u, "at %u: %u us apart",
+			     at, slots_apart(0u, 1u, p));
+		zassert_equal(RADIANT_CH_OK, radiant_channel_close(1u, t0 + at));
+		zassert_equal(RADIANT_CH_OK, radiant_channel_unassign(1u));
+	}
+	zassert_equal(RADIANT_CH_OK, radiant_channel_close(0u, t0));
+	radio_clean();
+}
+
+/* Eight masters opened at one instant: no pair nearer than a sixteenth of a period. */
+ZTEST(radiant_channel, test_eight_masters_opened_together_spread_out)
+{
+	const uint32_t p = (uint32_t)radiant_channel_counts_to_us(8070u);
+	radiant_time_t t0;
+
+	RADIANT_TEST_FULL_TABLE();
+	up();
+	t0 = radiant_radio_now();
+	for (uint8_t i = 0u; i < 8u; i++) {
+		(void)open_master_at(i, 8070u, t0);
+		for (uint8_t k = 0u; k < i; k++) {
+			zassert_true(slots_apart(i, k, p) >= p / 8u - p / 64u,
+				     "%u and %u: %u us apart", i, k, slots_apart(i, k, p));
+		}
+	}
+	for (uint8_t i = 0u; i < 8u; i++) {
+		zassert_equal(RADIANT_CH_OK, radiant_channel_close(i, t0));
+	}
+	radio_clean();
+}
+
+/* Related periods keep their phases too: the grid they share is what counts. */
+ZTEST(radiant_channel, test_masters_of_related_periods_are_placed_on_their_shared_grid)
+{
+	static const uint16_t pair[][2] = {
+		{8192u, 4096u}, {4096u, 8192u}, {8192u, 1024u}, {8190u, 5460u}, {273u, 273u},
+	};
+
+	up();
+	for (size_t i = 0u; i < ARRAY_SIZE(pair); i++) {
+		uint32_t             a = pair[i][0];
+		uint32_t             b = pair[i][1];
+		const radiant_time_t t0 = radiant_radio_now();
+		uint32_t             g;
+
+		while (b != 0u) {
+			const uint32_t t = a % b;
+
+			a = b;
+			b = t;
+		}
+		g = (uint32_t)radiant_channel_counts_to_us(a);
+		(void)open_master_at(0u, pair[i][0], t0);
+		(void)open_master_at(1u, pair[i][1], t0 + 900u);
+		zassert_true(slots_apart(0u, 1u, g) >= g / 2u - g / 16u, "%u beside %u: %u of %u us",
+			     pair[i][1], pair[i][0], slots_apart(0u, 1u, g), g);
+		for (uint8_t ch = 0u; ch < 2u; ch++) {
+			zassert_equal(RADIANT_CH_OK, radiant_channel_close(ch, t0));
+			zassert_equal(RADIANT_CH_OK, radiant_channel_unassign(ch));
+		}
+	}
+	radio_clean();
+}
+
+/* What has no lasting phase to choose leaves the first slot where ANT has it: a master
+ * whose period drifts through ours, a slave, and a master that is closed. */
+ZTEST(radiant_channel, test_unrelated_channels_do_not_move_a_masters_first_slot)
+{
+	const uint32_t p = (uint32_t)radiant_channel_counts_to_us(8070u);
+	radiant_time_t t0;
+
+	up();
+	t0 = radiant_radio_now();
+	(void)open_master_at(0u, 8182u, t0);
+	assign_and_id(1u, TYPE_SLAVE);
+	zassert_equal(RADIANT_CH_OK, radiant_channel_period_set(1u, 8070u));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_open(1u, 0u, t0));
+	(void)open_master_at(2u, 8070u, t0);
+	zassert_equal(RADIANT_CH_OK, radiant_channel_close(2u, t0));
+	zassert_equal(t0 + 500u + p, open_master_at(3u, 8070u, t0 + 500u));
+
+	/* And a slave opens at once, whatever masters there are. */
+	zassert_equal(RADIANT_CH_OK, radiant_channel_close(1u, t0));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_open(1u, 0u, t0 + 700u));
+	zassert_equal(t0 + 700u, radiant_channel_next_slot(1u));
+	for (uint8_t ch = 0u; ch < 4u; ch++) {
+		if (ch != 2u) {
+			zassert_equal(RADIANT_CH_OK, radiant_channel_close(ch, t0));
+		}
+	}
 	radio_clean();
 }
 

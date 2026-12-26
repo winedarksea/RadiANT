@@ -265,7 +265,8 @@ static inline radiant_ant_err_t radiant_ant_channel_open(uint8_t channel)
 A backend implements exactly one function. `static inline` rather than a macro so the argument is
 type-checked and cannot be double-evaluated. The serial protocol's `MESG_OPEN_CHANNEL` carries no
 offset, so the bridge only ever calls the convenience form; the offset form exists for a master
-phasing its slot away from another channel's, and for `radiant`'s own scheduler.
+phasing its slot away from another channel's. On `radiant` an offset of 0 lets the core choose the
+phase beside other open masters ([ADR 0024](decisions.md#adr-0024) decision 6).
 
 ---
 

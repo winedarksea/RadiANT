@@ -566,14 +566,16 @@ config HRM_RD_BENCH_OPEN_DELAY
 	default n
 	help
 	  The RD master opens as soon as page 0x4A arrives in the reply window
-	  of a heart-rate slot, and its first slot is one period later. Both
-	  masters have the same period and the same clock, so its slots always
-	  follow the heart-rate slots by the same few milliseconds.
+	  of a heart-rate slot. Both masters have the same period and the same
+	  clock, so their phase holds for the session. The core puts the RD
+	  slots in the middle between the heart-rate slots, whenever the channel
+	  opens (radiant_ant_channel_open_with_offset() with 0).
 
 	  With this on, the open waits as many milliseconds as the low byte of
 	  the leader id in page 0x4A says (0 to 255; one period is 246). A
-	  bench script can then put the two masters at any phase, and at the
-	  same phases with two images. 0 is the normal behaviour.
+	  bench script can then open the RD channel at any moment of the
+	  heart-rate period, and at the same moments with two images. 0 is the
+	  normal behaviour.
 
 	  The wait blocks the system workqueue. Never in a product. Used by
 	  tools/ant_two_master.py through rd_bench.conf.

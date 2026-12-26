@@ -383,10 +383,10 @@ static void ant_load_start(void)
 		 * 7.3a's arithmetic assumes loss spread over the period, so
 		 * spreading offsets is what actually measures that prediction;
 		 * the bunched case is a separate run (set every offset to
-		 * zero).
+		 * 1, 31 us: with 0 the core spreads the masters itself).
 		 */
 #if defined(CONFIG_COEX154_ANT_BUNCHED)
-		(void)radiant_ant_channel_open_with_offset(ch, 0u);
+		(void)radiant_ant_channel_open_with_offset(ch, 1u);
 #else
 		(void)radiant_ant_channel_open_with_offset(
 			ch, (uint16_t)((ANT_PERIOD / ANT_N_DIV) * ch));
@@ -396,7 +396,7 @@ static void ant_load_start(void)
 	LOG_INF("ANT load: %u masters at %u ms, freq 24%02u MHz, offsets %s",
 		ANT_N, (unsigned int)((ANT_PERIOD * 1000u) / 32768u),
 		(unsigned int)ANT_FREQ,
-		IS_ENABLED(CONFIG_COEX154_ANT_BUNCHED) ? "BUNCHED (all zero)"
+		IS_ENABLED(CONFIG_COEX154_ANT_BUNCHED) ? "BUNCHED (all one)"
 						       : "spread");
 }
 

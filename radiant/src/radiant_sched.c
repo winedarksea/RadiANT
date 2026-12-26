@@ -2799,6 +2799,17 @@ static void note_turn(uint8_t yield)
 	s.stats.turn_yields++;
 }
 
+/* Where receive r has to end so that transmit x can still be armed. rx_tail() as in
+ * the scan branch: without it the master's own frame is what gets lost. */
+static radiant_time_t tx_cut(uint8_t r, uint8_t x, radiant_time_t lead)
+{
+	(void)lead; /* unused with CONFIG_RADIANT_SCHED_TX_SHORT_LEAD */
+	return t_back(s.ch[x].t_start, tx_gap(x, TX_LEAD(lead)) +
+					       RADIANT_SCHED_DISPATCH_SLACK_US +
+					       phy_gap(s.ch[r].fmt, s.ch[x].fmt) +
+					       rx_tail(s.ch[r].fmt));
+}
+
 /*
  * Pick and arm: run whatever starts first. A transmit breaks a tie and truncates
  * an open receive window if it must be armed first. A background scan fills the
@@ -3123,14 +3134,23 @@ static enum step arm_next(radiant_time_t earliest)
 				}
 			}
 #endif
-			/* Truncated so the transmit can still be armed. rx_tail() as in the
-			 * scan branch: without it the master's own frame is what gets lost. */
-			limit = t_back(tx_at,
-				       tx_gap((uint8_t)tx_ch, TX_LEAD(lead)) +
-					       RADIANT_SCHED_DISPATCH_SLACK_US +
-					       phy_gap(s.ch[rx_ch].fmt,
-						       s.ch[tx_ch].fmt) +
-					       rx_tail(s.ch[rx_ch].fmt));
+			limit = tx_cut((uint8_t)rx_ch, (uint8_t)tx_ch, lead);
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+			/*
+			 * A window in the air its own channel's transmit still holds
+			 * (a master's reply window), cut for another channel's
+			 * transmit one lead behind it, which book_can_wait() left to
+			 * this pass. Booked, that one needs no lead, and the window
+			 * stays whole. Two masters of one period would otherwise lose
+			 * it in every slot (ADR 0021 decision 19).
+			 */
+			if (booking() && limit < s.ch[rx_ch].t_end &&
+			    in_reserve(&s.ch[rx_ch]) && tx_at >= earliest &&
+			    !is_booked(&s.ch[tx_ch]) &&
+			    book_slot((uint8_t)tx_ch) == RADIANT_RADIO_OK_RC) {
+				limit = tx_cut((uint8_t)rx_ch, (uint8_t)tx_ch, lead);
+			}
+#endif
 		}
 		if (limit == RADIANT_TIME_NEVER || limit >= rx_at) {
 			st = arm_rx_leader((uint8_t)rx_ch, earliest, limit);

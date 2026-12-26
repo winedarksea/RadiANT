@@ -944,7 +944,9 @@ raised immediately after each transmission.
 
 **A master does not transmit when you open it. It transmits one channel period later.**
 `radiant_channel.c` should reproduce that, and a Zwift-style host that expects data immediately after
-opening a master channel is going to wait a slot.
+opening a master channel is going to wait a slot. Beside another open master of the same or a related
+period RadiANT waits up to one period more, to start clear of it
+([ADR 0024](decisions.md#adr-0024) decision 6). That is our choice, not a measurement of the stick.
 
 **Whether that period is a collision probe or simple slot alignment is not observable from the air**,
 and the reason is structural rather than a gap in the experiment: **a sniffer cannot see a receive

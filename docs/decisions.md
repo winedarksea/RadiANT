@@ -42,10 +42,10 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | [0018](#adr-0018) | Under MPSL a search must listen through the arm lead | Resolved by ADR 0021 | The problem record: ~30 % of phases deaf under MPSL because the scan returned its grant at every tracked slot |
 | [0019](#adr-0019) | Slip guard: short hardware match and CRC-checked repair | Accepted, amended by ADR 0022 | A tracking address with a long alternating run matches `[A6 C5]` in hardware and repairs a single deleted bit if the CRC verifies |
 | [0020](#adr-0020) | `K_dev` is generated on the device at first boot | Accepted | First boot draws `K_dev` from the device RNG, only beside an empty store; any other failure writes nothing |
-| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted, amended 2026-12-22 | A second timeslot session books each committed operation with full notice while the scan runs in the other |
+| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted, amended 2026-12-26 | A second timeslot session books each committed operation with full notice while the scan runs in the other |
 | [0022](#adr-0022) | The search matches every device number in one window | Accepted | Search windows match `[A6 C5]` and take `devnum_lo` from the payload; one set instead of 32 |
 | [0023](#adr-0023) | `0xF7 MESG_RADIANT_DIAG` | Accepted | A request-only, paged, fixed-length diagnostic message, pinned at structure version 1 |
-| [0024](#adr-0024) | Contended slots alternate the loser; a scheduler drop is a collision | Accepted, amended 2026-12-22 | Neither channel loses two contended slots in a row, and a scheduler-dropped slot raises `EVENT_CHANNEL_COLLISION`, never toward search |
+| [0024](#adr-0024) | Contended slots alternate the loser; a scheduler drop is a collision | Accepted, amended 2026-12-26 | Neither channel loses two contended slots in a row, and a scheduler-dropped slot raises `EVENT_CHANNEL_COLLISION`, never toward search |
 | [0025](#adr-0025) | A power proxy and an LF-anchored timebase | Accepted | A pinned SWD-read power struct replaces a meter; the HFXO is released in idle gaps with time kept on the LF counter |
 | [0026](#adr-0026) | Device provenance: the decision gate | Accepted | Where provenance pages ride (`0x0B`, FE-C slot 3) and the rule that provisional values never touch a wire field or frozen vector |
 | [0027](#adr-0027) | Hobby Matter release uses the test DAC, default passcode and default MCUboot key | Accepted | Deliberate, visible, refused by the release check unless the row opts in |
@@ -1006,7 +1006,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 ## ADR 0021 — On MPSL, tracked slots are booked a period ahead in a second session
 
 - **Status:** Accepted, amended 2026-12-22 (decision 7, and decisions 8 to 15
-  added) and 2026-12-23 (options 17 and 18).
+  added), 2026-12-23 (options 17 and 18) and 2026-12-26 (decision 19).
 - **Decision:** This resolves [ADR 0018](#adr-0018). It is built and on by
   default on every MPSL gate build (`CONFIG_RADIANT_GATE_MPSL_D2`).
   1. The MPSL gate opens two timeslot sessions. The core **books** each
@@ -1273,6 +1273,18 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      lost while awake from 18.1 % to 1.9 %, and option 18 those from standby from
      23 % to 5 %. With the app's own ways on, neither changes the result.
 
+  19. **2026-12-26:** a master's reply window is not given up for another
+     channel's transmit one arm lead behind it. That transmit is first booked,
+     from the same pass, and then needs no lead (`arm_next()`, `tx_cut()`). The
+     booking had been left to this pass (`book_can_wait()`), which armed the
+     transmit at once instead. With the second of two masters of one period 26.6
+     to 27.05 ms behind the first, the first heard none of its slave's frames.
+     If the booking is refused, all is as before. In the scheduler, not the gate,
+     and only with `caps.booking`. Simulated
+     (`test_two_masters_by_phase`). **Not tested** on air. ADR 0024 decision 6
+     keeps masters away from that phase by itself in most cases; this is for a
+     phase the application chose, and for periods that drift past it.
+
   A 45-minute soak of decisions 1 to 11, three tracked components and the sweep,
   heard 581 to 600 of about 600 packets per 30 s and lost one packet to our own
   scheduler. **Not tested:** next to heavy Bluetooth or Matter traffic, where
@@ -1400,7 +1412,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0024"></a>
 ## ADR 0024 — Contended tracked slots alternate the loser, and a scheduler drop is a collision
 
-- **Status:** Accepted, amended 2026-12-22 (decision 5).
+- **Status:** Accepted, amended 2026-12-22 (decision 5) and 2026-12-26
+  (decision 6, simulated; its bench run is still to do).
 - **Decision:**
   1. **Alternate the loser.** `radiant_sched.c` keeps `s.lost_mask`: a
      channel's bit is set when its bounded receive expires behind, or is cut
@@ -1442,6 +1455,26 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      sync comes before the radio can be re-armed after its close
      (`rx_tail()` + `book_lead()` + the dispatch slack), not within a whole arm
      lead.
+  6. **A master opens clear of our other masters** (amendment 2026-12-26). A
+     master opened with no start offset, beside open masters whose period has a
+     common divisor of 8 ms or more with its own, sends its first slot in the
+     middle of the widest gap they leave, up to one period later than it would
+     alone (`place_master()`, radiant_channel.c). All our masters run from one
+     clock, so a pair of one period keeps for good the phase it starts with (periods
+     that are only related can drift, by the rounding of a slot to whole microseconds:
+     8190 beside 273 counts, 9 us every quarter of a second). A few
+     milliseconds apart, one of the two lost its reply window or its slot in
+     every period. An offset the application gives is kept to the count.
+     Alternating the loser, as in 1, would still cost each of them half its
+     slots, where a clear phase costs neither anything. Rev 5.1 sec 5.2 lets the
+     master choose the moment: it first looks for a place where it does not
+     interfere, then transmits every period. The cost: 296 to 424 B of flash with
+     decision 19 of ADR 0021, no RAM, 128 B of stack during the open.
+     Not covered: periods with no such divisor drift through each other and
+     share the loss while they cross (8182 beside 8192 on MPSL: about 40 slots in
+     every 820 cost one of the two its slot or its reply window); periods one
+     count apart cross for a minute and a half, about every half hour; slaves,
+     whose phase is their master's.
 - **Why:** When two windows can neither merge nor both be armed, the earliest
   always won, so the later channel lost every period until drift parted them,
   and eight such losses sent it to search: FE-C, which carries Zwift's
@@ -1465,7 +1498,10 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   `test_a_missed_master_slot_reposts_with_no_pump_at_all`,
   `test_a_filtered_master_collision_never_reaches_the_host`,
   `test_a_listening_masters_next_slot_is_posted_from_the_turnaround_close`,
-  `test_two_masters_the_faster_one_sends_every_slot`.
+  `test_two_masters_the_faster_one_sends_every_slot`,
+  `test_two_masters_are_both_served_whenever_the_second_opens`,
+  `test_four_masters_are_all_served`,
+  `test_a_master_opened_beside_another_takes_the_middle_of_its_gap`.
 - **Evidence:** [evidence/adr/0024.md](evidence/adr/0024.md) (the `DENIED`
   amendment, ztest and bench verification);
   `archive/benchmarks/2026-11-17-fec-crossing/`,

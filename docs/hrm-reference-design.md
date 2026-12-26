@@ -616,12 +616,12 @@ fresh assign, for the stale-buffer reason `ant_reopen()` gives.
 **Cost** on the nRF52840: 3.8 KB of flash and 384 B of RAM, and one more ANT
 channel for the MPSL gate to arbitrate (no extra timeslot session).
 
-**Open defect: not with `ble.conf` yet.** Under the MPSL gate, the
-heart-rate master hears no back-channel frames while the RD master is open,
-so a display can never confirm it leads (0 of 10 acknowledged page 70s on
-the nRF54L15, against 7 of 10 without BLE;
-`docs/evidence/device-profiles/rd-bench-2026-12-11.md`). Build `rd.conf`
-without `ble.conf` until that is fixed.
+**Not with `ble.conf` until the bench has passed it.** The RD slots followed
+the heart-rate slots by a few milliseconds, and under the MPSL gate the
+heart-rate master then heard nothing a display sent: 0 of 200 requests on the
+nRF54L15 (`docs/evidence/bench/2026-12-26-two-masters-ble.md`). The core now
+opens the RD channel in the middle between the heart-rate slots (ADR 0024
+decision 6). That is simulated only.
 
 **Bench.** `tools/rd_display.py --hrrd --device <n>` is an active HR-RD
 display on a transparent dongle; `--passive` only listens. A Garmin watch
