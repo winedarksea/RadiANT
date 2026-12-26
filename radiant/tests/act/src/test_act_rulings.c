@@ -561,6 +561,51 @@ ZTEST(act_rulings, test_refusal_naming_a_press_is_ignored)
 	}
 }
 
+/* 14.4: a page 35 frame's 2 bits. With no matching press open, P's own bits
+ * mean P on *released* and *held* and 4 ahead of it on *pressed*. */
+ZTEST(act_rulings, test_ri_press_id_reading)
+{
+	static const uint8_t actions[] = { RADIANT_ACT_ACTION_RELEASED,
+					   RADIANT_ACT_ACTION_PRESSED,
+					   RADIANT_ACT_ACTION_HELD };
+
+	for (int p = 0; p < 256; p++) {
+		for (int a = 0; a < 3; a++) {
+			bool pressed = actions[a] == RADIANT_ACT_ACTION_PRESSED;
+
+			for (int d = 1; d <= 4; d++) {
+				uint8_t q = (uint8_t)(p + d);
+				uint8_t want = d == 4 && !pressed ? (uint8_t)p : q;
+
+				zassert_equal(radiant_act_ri_press_id(
+						      q & 3u, actions[a], true,
+						      (uint8_t)p, false, 0),
+					      want, "P %d + %d action %u", p, d,
+					      actions[a]);
+			}
+		}
+		/* the open press first, then P although another is open */
+		zassert_equal(radiant_act_ri_press_id((uint8_t)(p - 1) & 3u,
+						      RADIANT_ACT_ACTION_RELEASED,
+						      true, (uint8_t)p, true,
+						      (uint8_t)(p - 1)),
+			      (uint8_t)(p - 1));
+		zassert_equal(radiant_act_ri_press_id((uint8_t)p & 3u,
+						      RADIANT_ACT_ACTION_RELEASED,
+						      true, (uint8_t)p, true,
+						      (uint8_t)(p - 1)),
+			      (uint8_t)p);
+	}
+	/* a new session, no P: the id is the 2 bits themselves */
+	for (uint8_t low2 = 0; low2 < 4u; low2++) {
+		for (int a = 0; a < 3; a++) {
+			zassert_equal(radiant_act_ri_press_id(low2, actions[a],
+							      false, 0, false, 0),
+				      low2);
+		}
+	}
+}
+
 /* A *held* is not a press: it is never sent again (its state is the
  * lever's now, sent fresh by the remote). */
 ZTEST(act_rulings, test_held_is_not_resent)

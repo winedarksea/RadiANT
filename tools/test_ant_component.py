@@ -155,6 +155,25 @@ class CarriageTests(unittest.TestCase):
         self.assertEqual(A.ri_press_id(0, A.ACT_RELEASED, 5, 4), 4)
         self.assertEqual(A.ri_press_id(2, A.ACT_RELEASED, 5, None), 6)
 
+    def test_ri_press_ids_with_no_open_press(self):
+        """14.4: P's own 2 bits mean P on *released* and *held*, and 4 ahead
+        of it on *pressed*. The other values mean 1-3 ahead on all three."""
+        for p in (0, 1, 5, 6, 7, 128, 253, 255):
+            for ahead in range(1, 4):
+                q = (p + ahead) & 0xFF
+                for action in (A.ACT_PRESSED, A.ACT_RELEASED, A.ACT_HELD):
+                    self.assertEqual(A.ri_press_id(q & 3, action, p, None), q)
+            self.assertEqual(A.ri_press_id(p & 3, A.ACT_PRESSED, p, None),
+                             (p + 4) & 0xFF)
+            self.assertEqual(A.ri_press_id(p & 3, A.ACT_RELEASED, p, None), p)
+            self.assertEqual(A.ri_press_id(p & 3, A.ACT_HELD, p, None), p)
+            # another press open (its bits differ): the same reading
+            self.assertEqual(A.ri_press_id(p & 3, A.ACT_RELEASED, p,
+                                           (p - 1) & 0xFF), p)
+        for low2 in range(4):                     # a new session: no P
+            for action in (A.ACT_PRESSED, A.ACT_RELEASED, A.ACT_HELD):
+                self.assertEqual(A.ri_press_id(low2, action, None, None), low2)
+
     def test_age_codes(self):
         self.assertEqual(A.max_age_ms(7, 1000), 640)
         self.assertEqual(A.max_age_ms(0, 1000), 1000)
@@ -818,6 +837,128 @@ class InputTests(unittest.TestCase):
         failed = c.failed_total
         c.radiant_receive(bytes(bad))
         self.assertEqual(c.failed_total, failed + 1)
+
+    def ri(self, c, ctl, control, action, press_id, age_ms=0.0):
+        """One page 35 frame, heard: the procedure it made."""
+        return c.radiant_receive(ctl.ri(control, action, press_id, age_ms))
+
+    def test_ri_late_release_is_no_second_tap(self):
+        """14.4: the keep-alives stopped, so the gesture ended; its
+        *released* then comes late. One press, one shift (shifting 3.4)."""
+        c, ctl = self.gc()
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 5)
+        c.advance(400)                                # past 3 intervals
+        self.assertEqual(c.gear, 5)
+        self.assertFalse(c.gestures)
+        p = self.ri(c, ctl, 0, A.ACT_RELEASED, 5, age_ms=400)
+        self.assertEqual((p.state, p.reason), (A.COMPLETED, A.BASIS_ALREADY))
+        c.advance(300)
+        self.assertEqual(c.gear, 5)
+        # a second *released* of the press under a new counter: the same
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 5, age_ms=700)
+        c.advance(300)
+        self.assertEqual(c.gear, 5)
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 6)          # the next press shifts
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 6, age_ms=80)
+        c.advance(300)
+        self.assertEqual(c.gear, 6)
+
+    def test_ri_late_held_moves_nothing(self):
+        c, ctl = self.gc()
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 5)
+        c.advance(400)
+        p = self.ri(c, ctl, 0, A.ACT_HELD, 5)
+        self.assertEqual((p.state, p.reason), (A.COMPLETED, A.BASIS_ALREADY))
+        self.assertEqual(p.fields["press_id"], 5)
+        self.assertFalse(c.gestures)
+        c.advance(1000)
+        self.assertEqual(c.gear, 5)
+
+    def test_ri_double_press_release_is_no_tap(self):
+        """The second press of a double ends the gesture at once, so its own
+        *released*, not late at all, finds no press open."""
+        c, ctl = self.gc()
+        c.input_map[0] = bytes([ctl.slot, 0, 0xFF, A.A_STEP, 1])
+        c.input_map[1] = bytes([ctl.slot | A.PAT_DOUBLE << 6, 0, 0xFF,
+                                A.A_GOTO, 8])
+        for action, q in ((A.ACT_PRESSED, 1), (A.ACT_RELEASED, 1),
+                          (A.ACT_PRESSED, 2), (A.ACT_RELEASED, 2)):
+            self.ri(c, ctl, 0, action, q)
+            c.advance(60)
+        c.advance(2000)
+        self.assertEqual(c.gear, 8)
+
+    def test_ri_chord_late_releases_are_no_taps(self):
+        c, ctl = self.gc()
+        c.input_map[0] = bytes([ctl.slot | A.PAT_CHORD << 6, 0, 0xF1,
+                                A.A_GOTO, 8])
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 1)
+        c.advance(20)
+        self.ri(c, ctl, 1, A.ACT_PRESSED, 1)
+        c.advance(500)
+        self.assertFalse(c.gestures)
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 1, age_ms=520)
+        c.advance(300)
+        self.assertEqual(c.gear, 8)
+        self.ri(c, ctl, 1, A.ACT_RELEASED, 1, age_ms=500)
+        c.advance(2000)
+        self.assertEqual(c.gear, 8)
+
+    def test_ri_long_press_late_release_is_no_tap(self):
+        c, ctl = self.gc()
+        c.input_map[0] = bytes([ctl.slot, 0, 0xFF, A.A_STEP, 1])
+        c.input_map[1] = bytes([ctl.slot | A.PAT_LONG << 6, 0, 0xFF,
+                                A.A_GOTO, 0])
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 1)
+        for _ in range(5):
+            c.advance(100)
+            self.ri(c, ctl, 0, A.ACT_HELD, 1)
+        c.advance(400)                                # keep-alives lost
+        self.assertFalse(c.gestures)
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 1, age_ms=900)
+        c.advance(2000)
+        self.assertEqual(c.gear, 0)
+
+    def test_ri_lost_press_is_still_one_tap(self):
+        """A *released* whose *pressed* was lost is one tap when 0, 1 or 2
+        whole presses before it were unheard too. After exactly 3 its bits
+        are P's: that tap is lost (the price of the rule)."""
+        for unheard, gear in ((0, 6), (1, 6), (2, 6), (3, 5)):
+            with self.subTest(unheard=unheard):
+                c, ctl = self.gc()
+                self.ri(c, ctl, 0, A.ACT_PRESSED, 5)
+                self.ri(c, ctl, 0, A.ACT_RELEASED, 5, age_ms=80)
+                c.advance(300)
+                self.assertEqual(c.gear, 5)
+                q = 6 + unheard
+                self.ri(c, ctl, 0, A.ACT_RELEASED, q, age_ms=80)
+                c.advance(300)
+                self.assertEqual(c.gear, gear)
+                self.ri(c, ctl, 0, A.ACT_RELEASED, q, age_ms=400)
+                c.advance(300)
+                self.assertEqual(c.gear, gear)
+                self.ri(c, ctl, 0, A.ACT_PRESSED, q + 1)   # and the next one
+                self.ri(c, ctl, 0, A.ACT_RELEASED, q + 1, age_ms=80)
+                c.advance(300)
+                self.assertEqual(c.gear, gear + 1)
+
+    def test_ri_press_after_three_unheard_is_heard(self):
+        c, ctl = self.gc()
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 5)
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 5, age_ms=80)
+        c.advance(300)
+        self.ri(c, ctl, 0, A.ACT_PRESSED, 9)
+        self.ri(c, ctl, 0, A.ACT_RELEASED, 9, age_ms=80)
+        c.advance(300)
+        self.assertEqual(c.gear, 6)
+
+    def test_ri_first_release_of_a_session_is_a_tap(self):
+        for q in range(4):
+            with self.subTest(q=q):
+                c, ctl = self.gc()
+                self.ri(c, ctl, 0, A.ACT_RELEASED, q, age_ms=80)
+                c.advance(300)
+                self.assertEqual(c.gear, 5)
 
     def test_teach(self):
         c, ctl = self.gc()
