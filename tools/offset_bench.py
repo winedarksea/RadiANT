@@ -69,7 +69,7 @@ RADIOS = {"d": "direct", "m": "mpsl"}
 CODES = ("off", "on")
 ORDER = [(r, c) for r in RADIOS for c in ("off", "on", "on", "off", "off", "on", "on", "off")]
 TRIAL = (0, 1, 9)      # `run --trial`: old and new without Bluetooth, new beside it
-LEAST_SLIDE = 8.0      # us a second. Slower than this, the two hardly ever meet with the old code
+LEAST_SLIDE = 5.0      # us a second. Slower than this, the two hardly ever meet with the old code
 SEGMENTS = {"near": 4, "alone": 6}      # of each block
 PRESSES = {"rear": 8, "front": 6}      # of each segment
 GAP_S = (1.30, 1.50)                    # from press to press
@@ -78,7 +78,8 @@ SETTLE_S = 3.0                          # from the end of a scan to the first pr
 AIR_S = 12.0                            # the proof of the pattern, before each block
 SCAN_S = 1.0                            # where the two grids lie: good to about 5 us
 LEAST = 40                              # beacons of each in that second, or it is not known
-TRIES = 60                              # starts of the neighbour for one segment
+TRIES = 250                             # starts of the neighbour for one segment: at 7 us a
+#                                         second it takes 80 on average
 LEFT_S = 0.25                           # a press that meets the neighbour has so long to go
 #                                         in it, at least: far over what counts as late here
 AWAY_US = 100.0                         # the two may lie so far from where they should

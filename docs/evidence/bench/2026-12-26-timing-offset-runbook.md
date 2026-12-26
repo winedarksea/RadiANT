@@ -72,7 +72,7 @@ same reason `missed` and `track` are also judged without the rear's display besi
   `tools/gen_fast_offset_vectors.py` computes from its own number: within 45 µs rms, over 120 at
   the next best place in the pattern and over 120 from an even beat. With the old code each has to
   be even within 45 µs. If not, the script stops, and a file without the proof is NOT MEASURED.
-- **The meeting is sought, not awaited.** The script starts the neighbour again, up to 60 times,
+- **The meeting is sought, not awaited.** The script starts the neighbour again, up to 250 times,
   until the stick says that the two grids will lie on one another while a press is due. The
   same rule holds for both codes. After the segment the stick looks again whether the grids moved
   as expected; if they are 100 µs off, the segment is invalid.
@@ -217,7 +217,7 @@ second, so a long meeting loses shifts and one of 1.1 s mostly delays them. Two 
 - **`helps` counts one press a meeting,** one that has at least 0.25 s of the meeting still
   before it. With even beacons such a press is lost or late at any rate. With a pattern on
   either side at most 29 % of the beacons are covered, seldom several in a row.
-- **The rates are measured,** before each block, and stand in the report. Below about 8 µs a
+- **The rates are measured,** before each block, and stand in the report. Below about 5 µs a
   second the old code finds too few meetings, since the stick hears only one of two even beacons
   that lie on one another, and the run is NOT MEASURED.
 
@@ -411,7 +411,7 @@ other one on this PC.
    those marked `near` a press that met it: lost or over 200 ms with the old code. If it is not,
    the neighbour is too weak: move it now. The trial never counts.
 
-   It stops when the two slide past each other by under 8 us a second with the old code: they
+   It stops when the two slide past each other by under 5 us a second with the old code: they
    would hardly ever meet, and the run would end as NOT MEASURED after two hours. Then the two
    boards' crystals are too alike. Do not start the run: another nRF52840 as the rear, or a
    warmer or colder neighbour, is needed first. Otherwise:
@@ -455,6 +455,14 @@ A `look:` line says that the script stopped before a block began, and why, or th
 of the lever or the neighbour went away. The debug
 probe can do that alone, so it does not count as a restart. Look whether the board still runs
 before you unplug it: `kernel uptime` in its shell, if the console comes back.
+
+**Changed on the evening of 2026-12-26, before any run or whole trial.** The Feather and the nRF5340 slide by 7.2 to
+8.6 µs a second only (the old code on the nRF52840 runs 156 ppm fast, so it loses 1 µs a beacon as the
+nRF5340 does). When the two lie on one another already, the stick hears one of them and cannot place
+the other, so the script needs a pair that is about to meet: 1.3 to 1.8 % of the starts at that rate. With 60
+starts two segments of two found none. So it may now start the neighbour 250 times (96 to 99 % find one), and
+stops under 5 µs a second instead of 8. No limit of section 1 changed. The run takes about 50 minutes longer.
+The script also counted the rear's `0x22` beacon for stock displays as one of its own; it no longer does.
 
 ## 7. Traps
 
