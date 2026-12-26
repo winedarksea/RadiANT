@@ -270,8 +270,9 @@ not ask for, or lose one the rider did.
    presses again. The press id is used: no later message of that press runs
    anything. With a younger age, or with no long press entry, it is the one
    short press as above. An entry whose action is *nothing* is a long press
-   entry too. A press whose gesture is still open is timed by the gear
-   changer, not by this age (section 3.5). The one-frame RadiANT form rounds
+   entry too. A short press that stops the motion is the exception: it runs,
+   inside the maximum age. A press whose gesture is still open is timed by
+   the gear changer (section 3.5). The one-frame RadiANT form rounds
    the age up to the next 100 ms, so with a long press time of 500 ms it
    runs nothing from just over 400 ms.
 6. **Order.** Outside a chord, inputs from different controls are taken in
@@ -360,6 +361,10 @@ Rules of the map:
   cannot act until the pattern is decided: at the release, or when the
   *long press time*, the *double press window* or the *chord window* runs
   out. That wait is the price of the pattern, and the rider chooses it.
+  The *long press time* runs from the *pressed*, which can come up to a
+  standby beacon late. So a *released* that comes before its end still makes
+  a long press if its press age is the *long press time* or more and the
+  control was heard down just before it (actuator section 16.2).
 - **Hold-repeat** (default rule 2) belongs to a *press* entry. A function
   with a *long press* entry has no hold-repeat.
 - **No entry, no action.** The input is counted and becomes an event.
@@ -1650,7 +1655,7 @@ older). Rule 5 of section 3.4 then reads: a
 counts as one short press, and makes q the newest; so does one with P's own
 id when P ended undecided (rule 5). When a long press entry applies to the
 control and the press age is the long press time or more, q becomes the newest
-too, but nothing runs and the answer is *expired* (rule 5). A control cannot be
+too, but nothing runs, except a stop, and the answer is *expired* (rule 5). A control cannot be
 pressed 128 times inside one maximum age, so the window never wraps onto a
 live press.
 
@@ -1669,7 +1674,7 @@ future-components section 5.6):
 | `SET_GEAR` while a shift is running | The target is replaced. The move in progress finishes at a gear, what was waiting ends *superseded*, and the new move starts from there |
 | `TOGGLE` on a gear changer with more than two gears | *Rejected: not supported* |
 | An input older than its maximum age | *Expired*. Not executed |
-| A *released* for a press never seen, or seen but never run, with a press age of the long press time or more, on a control with a long press entry | *Expired*. Nothing runs, and the press id is used (rule 5 of section 3.4) |
+| A *released* for a press never seen, or seen but never run, with a press age of the long press time or more, on a control with a long press entry | *Expired*. Nothing runs, and the press id is used. If its short press is a stop, that runs (rule 5 of section 3.4) |
 | The mechanism refuses to protect itself (a combination the maker locks out, temperature) | *Blocked: protection*, with an event |
 | Position lost (impact release, power loss on a mechanism that may move) | *Blocked: position unknown* for shifts; `RECOVER`, and a local control where one is fitted, are obeyed |
 | A derailleur asked to shift while the chain is not moving | The cage moves and the procedure is *completed*, basis *assumed* or *estimated*: a derailleur does not know the chain has followed. A gear changer that does know reports *measured* |

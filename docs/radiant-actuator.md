@@ -2036,20 +2036,22 @@ to another counter.
 
 **How a press ends.** In exactly one of four ways, and **the last three are
 shown to the rider**, who looks at the gear and presses again if it did not
-change. The first end stands: a button still held 400 ms after an unanswered
+change. The first end stands, but for one case: a press that was taken and
+then waited for a long press can still end with nothing run, and its *released*
+is answered *expired* (section 16.2). Else a button still held 400 ms after an unanswered
 *pressed* has ended unconfirmed, whatever its *released* is answered later. A
 lever that has no room for one more open press ends the oldest as unconfirmed.
 
 | End | When |
 |---|---|
 | Confirmed | Its *pressed* or its *released* was answered, and the answer is none of the cases below. *Blocked: at limit* is one of these: nothing is wrong. A later cancel does not change it |
-| Refused | One of the two was answered *rejected*, *failed*, *cancelled* or *blocked* for another reason than *at limit*, or the *pressed* was answered *expired* |
+| Refused | One of the two was answered *rejected*, *failed*, *cancelled* or *blocked* for another reason than *at limit*, or the *pressed* was answered *expired*, or the *released* of a confirmed press was |
 | Unconfirmed | A frame of it was acknowledged, and no answer that counts came within 400 ms (or two messages and 100 ms, where that is longer) of the last acknowledged one of the two, with no *released* of it still waiting to go. Also when the session changes first. It may have run |
 | Given up | Its *pressed* was not acknowledged within the maximum age, or could not be sent at all: no session, no room in the queue. Also when it was tried, not acknowledged, and the session changed |
 
 - **An answer to a *released* counts** only if its age code was at most the
   maximum age, because only then has the gear changer taken it for the tap when
-  the press was lost. *Expired* does not count. For a dropper seatpost no
+  the press was lost. *Expired* never confirms a press. For a dropper seatpost no
   answer to a *released* counts (section 16.1).
 - **Answered *already there*.** With 2 bits of the press id, a *released* can
   be taken for another press's (P itself, above). *Completed: already there* to
@@ -2286,7 +2288,21 @@ a dropper describes itself once.
   on every other kind), the *released* runs nothing. It is answered *expired*
   (state 6, reason 0; *Operation Failed* on BLE) and its press id is used, so
   nothing of that press runs later. The same goes for the *released* of a
-  press that ended undecided (next point).
+  press that ended undecided (next point). **A stop is the exception:** when
+  the short press would run `STOP`, it runs, inside the maximum age. A late
+  stop does less harm than none.
+- **A hold that began in standby.** The age of a *pressed* is its age when the
+  remote hands it to its radio. The frame may then wait for the next beacon,
+  250 ms on the standby grid, so the component sees the press too late and a
+  hold too short. So while a press is open and still waits for its long press,
+  its *released* makes it the long press if both hold: its press age is at
+  least the long press time (page 35: the age code less one, times 100 ms,
+  since the code is rounded up), and the newest message of the press was a
+  *held* of age 0, accepted at most one and a half keep-alive intervals
+  before. The age alone is not enough, since the *released* of a tap can come
+  late too. In a simulation of 20,000 holds of 500-900 ms out of standby with
+  no loss, 6,150 ran as a tap without this rule and 34 with it. Of 20,000 taps of
+  80-250 ms none ran as a long press either way.
 - **A press that ended undecided** (coordinator's correction, 2026-12-26).
   When P's gesture ended for want of keep-alives while it still waited for a
   long or a double press, nothing ran. P's *released* is then treated once

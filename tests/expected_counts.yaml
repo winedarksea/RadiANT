@@ -970,8 +970,8 @@ min_scenarios: 129
 # 2026-12-26 (cassandra, wip/lr-late-long): radiant.act_shifting +3.
 # Merged with wip/lr-levers and what it carries of wip/lr-offset: 36340 + 149.
 # 2026-12-26 (wip/lr-levers): whose *released* an answer is about, remote.link +5 in both: 36489 + 10.
-# Merged, both: 36508 + 3.
-min_testcases: 36511
+# Merged, both: 36508 + 3. And radiant.act_shifting +3, a hold that began in standby (2), a late stop.
+min_testcases: 36514
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2000,7 +2000,8 @@ min_cases.radiant.act_suspension: 29
 # 2026-12-26 (cassandra, wip/lr-late-release, review): +4, a newer release over a waiting press, a press's own override,
 # the default action of a press that was lost.
 # 2026-12-26 (cassandra, wip/lr-late-long): +3, a late release past the long press time runs nothing.
-min_cases.radiant.act_shifting: 61
+# 2026-12-26 (cassandra, wip/lr-late-long): +3, a hold that began in standby (2), a late stop.
+min_cases.radiant.act_shifting: 64
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,
@@ -2553,8 +2554,9 @@ min_cases.equipment.slots.no_offset: 1
 # quiet levers only in .quiet.
 # 2026-12-26 (wip/lr-levers): +5, a *released* taken for another press (4), the waits of the text.
 # 2026-12-26 (wip/lr-levers): +2, a frame the radio gives back unsent is no try, and a question ends.
-min_cases.remote.link: 71
-min_cases.remote.link.quiet: 72
+# 2026-12-26 (cassandra, wip/lr-late-long): +3, taps and holds awake and in standby, a lost long press is shown.
+min_cases.remote.link: 74
+min_cases.remote.link.quiet: 75
 # remote.radio, remote.radio.multi (2026-12-22, wip/ec-9r): src/main.c and src/main_multi.c on a
 # simulated radio with two gear changers: one without a window, or with an app's, is left (channel
 # closed, its number on the radio's list) and the right one paired in the 30 s; a candidate that
@@ -2567,13 +2569,14 @@ min_cases.remote.link.quiet: 72
 # 2026-12-26 (wip/lr-offset): +1 in all, the timing offset for a component on the standby grid only.
 # 2026-12-26 (wip/lr-levers): +4 in all, two levers with the real main, and a press shown as failed.
 # 2026-12-26 (wip/lr-levers): +1 in all, a press between two standby beacons.
-min_cases.remote.radio: 18
-min_cases.remote.radio.no_offset: 18
-min_cases.remote.radio.quiet: 18
+# 2026-12-26 (cassandra, wip/lr-late-long): +1 in all, an expired long press is shown.
+min_cases.remote.radio: 19
+min_cases.remote.radio.no_offset: 19
+min_cases.remote.radio.quiet: 19
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +3, as remote.radio.
-min_cases.remote.radio.multi: 17
+min_cases.remote.radio.multi: 18
 # remote.radio.one_button (2026-12-23, wip/ec-11l): the same with one button, which never forgets.
-min_cases.remote.radio.one_button: 17
+min_cases.remote.radio.one_button: 18
 # remote.replace (2026-12-23, wip/ec-11l, owner rulings 119 and 120): a new pairing over an old one with
 # three gear changers: a failed one, a full component, the same one again, the oldest of a full pod, a
 # power cut at every write, records from before.
@@ -2604,7 +2607,8 @@ min_cases.remote.multi: 13
 # replaces it, the old component does not take the call.
 # 2026-12-24 (wip/ec-11l, review): +3, a record that cannot be stored: a new pairing, a first one, a forget.
 # 2026-12-24 (wip/ec-12a, review): +1, a counter block that could not be stored is tried again.
-min_cases.remote.ble: 39
+# 2026-12-26 (cassandra, wip/lr-late-long): +3, a press refused, expired or dropped is shown.
+min_cases.remote.ble: 42
 # dongle_thread.act_ctrl (2026-12-19, bluefin dng, EC plan 5a): the dongle's component
 # kinds (page values, records, gear changer included; commands and page 1 against the
 # tools' own encoder and decoder), the coordinator's group outcome, the brake-light relay
