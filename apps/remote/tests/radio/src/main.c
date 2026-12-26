@@ -11,6 +11,8 @@
  *
  * The last part puts a second lever (another rm_link) on the first gear changer, pressed
  * in the same slot as the application's: tests/link has the same for two rm_link alone.
+ * Both levers acknowledge a tagged answer they hear, and two acknowledgements of equal
+ * strength at once spoil each other. -DRM_QUIET=1: both are CONFIG_REMOTE_QUIET_LEVER.
  *
  * Provenance: this project's own specification (docs/radiant-actuator.md
  * 13.1, 28.1.2). No ANT+ document was read for it.
@@ -69,7 +71,15 @@ static struct {
 	bool replies;           /* to the beacon under way */
 	enum both both;
 	uint32_t clashes;
+	int64_t linger;
+	uint32_t spoilt;        /* answers lost to two acknowledgements at once */
 } other;
+
+static struct {                 /* kept across an assign, as the radio's */
+	bool (*fn)(void *ctx, uint8_t channel, const uint8_t payload[8]);
+	void *ctx;
+} filters[CHANS];
+static bool answer_ok;          /* the tagged answer of comps[0] under way gets through */
 
 static struct chan {
 	bool assigned;
@@ -199,6 +209,19 @@ radiant_ant_err_t radiant_ant_fast_offset_set(uint8_t channel, bool on)
 }
 #endif
 
+#if defined(CONFIG_REMOTE_QUIET_LEVER)
+radiant_ant_err_t radiant_ant_answer_filter_set(uint8_t channel, radiant_ant_answer_filter_fn fn,
+						void *ctx)
+{
+	if (channel >= CHANS || chans[channel].open) {
+		return REFUSED;
+	}
+	filters[channel].fn = fn;
+	filters[channel].ctx = ctx;
+	return 0;
+}
+#endif
+
 radiant_ant_err_t radiant_ant_channel_radio_freq_set(uint8_t channel, uint8_t freq)
 {
 	(void)channel;
@@ -306,6 +329,44 @@ static bool excluded(const struct chan *c, uint16_t devnum)
 	return false;
 }
 
+static bool chan_answers(uint8_t ch, const struct radiant_act_tx *tx)
+{
+	return filters[ch].fn == NULL ||
+	       filters[ch].fn(filters[ch].ctx, ch, tx->packets[0]);
+}
+
+static bool other_listens(void)
+{
+	return other.on && comps[0].on_air &&
+	       (rm_link_busy(&other.l) || k_uptime_get() < other.linger);
+}
+
+static bool other_answers(void)
+{
+	uint16_t slots = other.l.ctl_ready ? (uint16_t)BIT(other.l.ctl.slot) : 0u;
+
+	return other_listens() && (!IS_ENABLED(CONFIG_REMOTE_QUIET_LEVER) ||
+				   rm_link_answers(slots, comps[0].tx.packets[0]));
+}
+
+/* The acknowledgements of a tagged answer of comps[0]. */
+static void answer_acks(void)
+{
+	uint32_t n = other_answers() ? 1u : 0u;
+
+	for (uint8_t ch = 0; ch < CHANS; ch++) {
+		const struct chan *c = &chans[ch];
+
+		n += c->open && !c->closing && c->on == &comps[0] &&
+				     chan_answers(ch, &comps[0].tx) ? 1u : 0u;
+	}
+	answer_ok = n == 1u || (n > 1u && other.both != NEITHER);
+	if (!answer_ok) {
+		other.spoilt += n > 1u ? 1u : 0u;
+		(void)radiant_act_tagged_failed(&comps[0].core, &comps[0].tx);
+	}
+}
+
 static void chan_slot(uint8_t ch)
 {
 	struct chan *c = &chans[ch];
@@ -348,7 +409,9 @@ static void chan_slot(uint8_t ch)
 	c->misses = 0u;
 	if (c->on->tx.npackets != 0u &&
 	    !(no48 && c->on->tx.npackets == 1u &&
-	      c->on->tx.packets[0][0] == RADIANT_ACT_PAGE_DISCOVERY)) {
+	      c->on->tx.packets[0][0] == RADIANT_ACT_PAGE_DISCOVERY) &&
+	    (c->on->tx.npackets != 2u ||
+	     ((c->on != &comps[0] || answer_ok) && chan_answers(ch, &c->on->tx)))) {
 		message(ch, &c->on->tx);
 	}
 	/* a tagged answer is a burst: it has no reply slot */
@@ -384,7 +447,8 @@ static void other_slot(uint32_t clashes)
 	bool clash = other.clashes != clashes;
 	uint8_t n = other.out_n;
 
-	if (comps[0].on_air && tx->npackets != 0u) {
+	if (other_listens() && tx->npackets != 0u &&
+	    (tx->npackets != 2u || (answer_ok && other_answers()))) {
 		uint8_t buf[16];
 
 		memcpy(buf, tx->packets[0], 8u);
@@ -413,6 +477,9 @@ static void slot(void)
 	for (size_t i = 0; i < ARRAY_SIZE(comps); i++) {
 		radiant_act_advance(&comps[i].core, k_uptime_get());
 		radiant_act_radiant_slot(&comps[i].core, k_uptime_get(), &comps[i].tx);
+	}
+	if (comps[0].on_air && comps[0].tx.npackets == 2u) {
+		answer_acks();
 	}
 	other.replies = other.on && other.out_n != 0u && comps[0].on_air &&
 			comps[0].tx.npackets == 1u;
@@ -1044,6 +1111,7 @@ static void two_levers(uint8_t mine)
 	window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
 	zassert_true(pair_ms() >= 0);
 	if (mine == 0u) {
+		run_ms(5000);           /* its channel closes: no acknowledgement from it */
 		pair_other();
 	}
 	(void)app_counts(&at);
@@ -1058,6 +1126,7 @@ static void both_inputs(bool pressed)
 {
 	rm_post_input(0u, pressed);
 	k_sleep(K_USEC(200));           /* the rm thread: both before the next beacon */
+	other.linger = k_uptime_get() + CONFIG_REMOTE_LINGER_MS;
 	(void)rm_link_input(&other.l, k_uptime_get(), 0u, pressed);
 }
 
@@ -1083,7 +1152,9 @@ static void sleep_now(void)
 }
 
 /* Equal strength: the gear changer hears neither frame and acknowledges nothing. The
- * two go again on different beacons, and both presses shift, awake and out of standby. */
+ * two go again on different beacons, and both presses shift, awake and out of standby.
+ * Quiet levers then hear their answers. The others spoil each other's, and the light says
+ * that a press failed which did shift. */
 ZTEST(rm_radio, test_two_levers_of_equal_strength)
 {
 	for (uint8_t k = 0; k < 4u; k++) {
@@ -1107,15 +1178,25 @@ ZTEST(rm_radio, test_two_levers_of_equal_strength)
 				run_ms(4000);
 				sleep_now();
 			}
-			zassert_equal(press_two(1500), 0, "no sign on the light");
+			int sign = press_two(1500);
+
+			zassert_true(!IS_ENABLED(CONFIG_REMOTE_QUIET_LEVER) || sign == 0,
+				     "no sign on the light");
 			zassert_true(other.clashes > clashes, "they met");
 			zassert_equal(runs[mine], 1u, "slot %u, standby %d, pair %d: %u", mine,
 				      standby, i, runs[mine]);
 			zassert_equal(runs[1u - mine], 1u, "the other: %u", runs[1u - mine]);
 		}
 		n = app_counts(&at);
-		zassert_equal(n.confirmed - was.confirmed, 5u);
-		zassert_equal(n.unconfirmed + n.given_up, was.unconfirmed + was.given_up);
+		if (IS_ENABLED(CONFIG_REMOTE_QUIET_LEVER)) {
+			zassert_equal(n.confirmed - was.confirmed, 5u);
+			zassert_equal(n.unconfirmed + n.given_up, was.unconfirmed + was.given_up);
+			zassert_equal(other.spoilt, 0u);
+		} else {
+			zassert_equal(n.confirmed + n.unconfirmed - was.confirmed -
+				      was.unconfirmed, 5u);
+			zassert_true(other.spoilt != 0u);
+		}
 	}
 }
 
@@ -1191,7 +1272,8 @@ ZTEST(rm_radio, test_two_levers_and_a_restart)
 		other.both = NEITHER;
 		tap();
 		run_ms(500);
-		zassert_equal(press_two(1500), 0);
+		at = (uint8_t)press_two(1500);
+		zassert_true(!IS_ENABLED(CONFIG_REMOTE_QUIET_LEVER) || at == 0u);
 		zassert_equal(runs[0], 1u, "%u", runs[0]);
 		zassert_equal(runs[1], 1u, "%u", runs[1]);
 	}

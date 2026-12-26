@@ -214,7 +214,9 @@
 # 2026-12-25 (wip/ch572-enc): 123, radiant.port_ble.security and radiant.ch572_bond.
 # 2026-12-26 (wip/lr-offset): 127, equipment.slots.grid, .other_kind and .no_offset (which of the
 # component's own slots move) and remote.radio.no_offset (the lever built without the option).
-min_scenarios: 127
+# 2026-12-26 (wip/lr-levers): 129, remote.link.quiet and remote.radio.quiet (levers with
+# CONFIG_REMOTE_QUIET_LEVER, off as shipped).
+min_scenarios: 129
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -958,7 +960,9 @@ min_scenarios: 127
 # 2026-12-26 (wip/lr-levers): two levers on one gear changer. remote.link +13, remote.radio +4 in each
 # of four: 36315 + 29.
 # 2026-12-26 (wip/lr-levers): the review of it, remote.link +8: 36344 + 8.
-min_testcases: 36352
+# 2026-12-26 (wip/lr-levers): levers acknowledge each other's answers. remote.link +1, .quiet 64 and
+# remote.radio.quiet 17 (new), remote.multi +2: 36352 + 84.
+min_testcases: 36436
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2500,7 +2504,10 @@ min_cases.equipment.slots.no_offset: 1
 # 2026-12-24 (wip/ec-11o): +1, a forgotten pairing leaves no private key.
 # 2026-12-26 (wip/lr-levers): +13, two levers pressed at once: equal strength, capture, standby, a restart.
 # 2026-12-26 (wip/lr-levers): +8, every two slots, three and four levers, refused presses, given up, no link.
-min_cases.remote.link: 62
+# 2026-12-26 (wip/lr-levers): +2 (the rejoin's numbers, a lone *released*), and the one that needs
+# quiet levers only in .quiet.
+min_cases.remote.link: 63
+min_cases.remote.link.quiet: 64
 # remote.radio, remote.radio.multi (2026-12-22, wip/ec-9r): src/main.c and src/main_multi.c on a
 # simulated radio with two gear changers: one without a window, or with an app's, is left (channel
 # closed, its number on the radio's list) and the right one paired in the 30 s; a candidate that
@@ -2514,6 +2521,7 @@ min_cases.remote.link: 62
 # 2026-12-26 (wip/lr-levers): +4 in all, two levers with the real main, and a press shown as failed.
 min_cases.remote.radio: 17
 min_cases.remote.radio.no_offset: 17
+min_cases.remote.radio.quiet: 17
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +3, as remote.radio.
 min_cases.remote.radio.multi: 16
 # remote.radio.one_button (2026-12-23, wip/ec-11l): the same with one button, which never forgets.
@@ -2531,7 +2539,8 @@ min_cases.remote.btn: 17
 # route per control across two components, the gear changer's side, the fallbacks.
 # 2026-12-19 (bluefin r6r): 10, review 09 (a release routed to a pairing that rejoins).
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +1, one pairing leaves.
-min_cases.remote.multi: 11
+# 2026-12-26 (wip/lr-levers): +2, what a quiet lever leaves to others.
+min_cases.remote.multi: 13
 # remote.ble (2026-12-19, bluefin gcx1): the BLE lever link (rm_ble) and its inactivity end,
 # with the lever route vectors of tools/gen_lever_route_vectors.py.
 # 2026-12-19 (bluefin r6r): 23, review 04, 07 and 08 (the write boundary age check, sequence

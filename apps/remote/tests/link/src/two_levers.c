@@ -11,9 +11,13 @@
  *   - of equal strength (EQUAL), the gear changer hears neither and acknowledges nothing;
  *   - with capture (CAPTURE), it hears one and acknowledges it, and both levers take that
  *     for their own acknowledgement: it names nobody.
- * `both_ack`: a lever acknowledges the answers to the other lever too, as the radio does
- * today. At equal strength the two acknowledgements then spoil each other, and the gear
- * changer gives the answer up.
+ * Every lever that hears a tagged answer acknowledges it, also one for another lever. At
+ * equal strength (EQUAL) two acknowledgements at once spoil each other, and the gear
+ * changer gives the answer up; with CAPTURE it hears one. That is how a lever is shipped.
+ * -DRM_QUIET=1 is the same suite for a lever with CONFIG_REMOTE_QUIET_LEVER, which leaves
+ * the answers to the others alone. What holds for only one of the two builds is under
+ * QUIET below: without the option most presses that ran are shown as failed at equal
+ * strength, and two levers do not get back into a new session (review of 2026-12-26).
  *
  * Every step the gear changer takes is counted against the press it came from, so a
  * press lost and a press run twice are both seen.
@@ -42,7 +46,13 @@
 #define LEVERS     4u
 /* of each row of test_print_the_numbers; -DLEVER_NUMBERS=400 for a table to quote */
 #if !defined(LEVER_NUMBERS)
-#define LEVER_NUMBERS 40
+#define LEVER_NUMBERS 10
+#endif
+
+#if defined(CONFIG_REMOTE_QUIET_LEVER)
+#define QUIET 1
+#else
+#define QUIET 0
 #endif
 
 enum air_mode { EQUAL, CAPTURE };
@@ -72,17 +82,19 @@ static struct lever {
 	uint32_t inputs_ok;     /* ... acknowledged */
 	bool wins;              /* CAPTURE: it is the stronger one now */
 	bool gone;              /* its battery is out */
+	bool quiet;             /* built with CONFIG_REMOTE_QUIET_LEVER */
 	bool after_end;         /* counted(): its *released* ran as another tap */
 } lev[LEVERS];
 
 static size_t levers = 2u;       /* of them in the case under way */
+static int64_t second_after;     /* tally(): the other levers press so much later; 0: 0-10 ms */
 
 static struct {
 	uint32_t k;
 	uint32_t busy;
 	bool failed;
 	enum air_mode mode;
-	bool both_ack;
+	uint32_t spoilt;        /* answers lost to two acknowledgements at once */
 	uint8_t loss;           /* %, of every frame each way */
 	uint32_t clashes;
 	uint32_t drop_acks;     /* frames that arrive and are not acknowledged */
@@ -262,8 +274,17 @@ static void buttons(struct lever *v, int64_t upto)
 	if (v->press_t == 0 && v->release_t != 0 && v->release_t <= upto) {
 		now = v->release_t;
 		v->release_t = 0;
+		v->linger = now + LINGER_MS;
 		(void)rm_link_input(&v->l, now, 0u, false);
 	}
+}
+
+/* As main.c's lever_answers(). */
+static bool answers(const struct lever *v, const uint8_t payload[8])
+{
+	uint16_t slots = v->l.ctl_ready ? (uint16_t)(1u << v->l.ctl.slot) : 0u;
+
+	return !v->quiet || rm_link_answers(slots, payload);
 }
 
 /* ── The air ────────────────────────────────────────────────────────────── */
@@ -330,19 +351,22 @@ static void tagged(int64_t t)
 {
 	uint8_t buf[16];
 	bool there[LEVERS];
-	bool ok = false;
+	bool ok;
 	uint32_t n = 0u;
 
 	memcpy(buf, air.tx.packets[0], 8);
 	memcpy(&buf[8], air.tx.packets[1], 8);
 	for (size_t i = 0; i < levers; i++) {
 		there[i] = listens(&lev[i]) && arrives();
+		if (there[i] && !answers(&lev[i], buf)) {
+			/* the radio drops it: neither acknowledged nor delivered */
+			zassert_not_equal(lev[i].l.ctl.slot, air.tx.tagged_to, "its own answer");
+			there[i] = false;
+		}
 		n += there[i] ? 1u : 0u;
-		ok = ok || (there[i] && (air.both_ack || lev[i].l.ctl.slot == air.tx.tagged_to));
 	}
-	if (n > 1u && air.both_ack && air.mode == EQUAL) {
-		ok = false;     /* two acknowledgements at once */
-	}
+	ok = n == 1u || (n > 1u && air.mode == CAPTURE);
+	air.spoilt += n > 1u && !ok ? 1u : 0u;
 	if (air.lose_answers != 0u) {
 		air.lose_answers--;
 		ok = false;
@@ -470,12 +494,14 @@ static void start(const uint8_t *slots, size_t n)
 	memset(lev, 0, sizeof(lev));
 	memset(&refuse, 0, sizeof(refuse));
 	levers = n;
+	second_after = 0;
 	rng = 0x13579BDFu;
 	dice = 0x2468ACE1u;
 	now = 1000;
 	gear_start();
 	for (size_t i = 0; i < n; i++) {
 		lev[i].gone = true;
+		lev[i].quiet = QUIET != 0;
 	}
 	for (size_t i = 0; i < n; i++) {
 		lev[i].gone = false;
@@ -543,6 +569,12 @@ static void accounted(void)
 	}
 }
 
+static bool in_session(const struct lever *v)
+{
+	return !v->l.rejoin && v->l.state == RM_READY &&
+	       v->l.ctl.session_id == comp.core.session_id;
+}
+
 struct tally {
 	uint32_t presses;
 	uint32_t ran;
@@ -575,7 +607,7 @@ static void print_tally(const char *what, struct tally *t)
 	       t->silent, t->wrong, pct(t, 50), pct(t, 95), pct(t, 100));
 }
 
-/* `pairs` presses 0-10 ms apart, at any phase of the beacon. `lone`: lever 0 only. */
+/* `pairs` presses 0-10 ms (or `second_after`) apart, at any phase of the beacon. `lone`: lever 0 only. */
 static void tally(struct tally *t, uint32_t pairs, bool standby, bool lone)
 {
 	memset(t, 0, sizeof(*t));
@@ -602,7 +634,9 @@ static void tally(struct tally *t, uint32_t pairs, bool standby, bool lone)
 			lev[0].release_t = lev[0].press_t + HOLD_MS;
 			run_ms(2600);
 		} else {
-			press_both(1 + step(&dice) % 250u, step(&dice) % 11u);
+			int64_t in = 1 + step(&dice) % 250u;
+
+			press_both(in, second_after != 0 ? second_after : step(&dice) % 11u);
 		}
 		for (size_t i = 0; i < (lone ? 1u : levers); i++) {
 			const struct lever *v = &lev[i];
@@ -642,7 +676,12 @@ ZTEST(rm_levers, test_equal_awake)
 	zassert_true(air.clashes >= PRESSES / 4u, "%u beacons with two replies", air.clashes);
 	zassert_equal(tl.ran, tl.presses);
 	zassert_equal(tl.twice, 0u);
-	zassert_equal(tl.given_up + tl.unconfirmed, 0u);
+	if (QUIET) {
+		zassert_equal(air.spoilt, 0u);
+		zassert_equal(tl.wrong, 0u);
+	} else {
+		zassert_true(air.spoilt != 0u, "two acknowledgements at once");
+	}
 	zassert_true(pct(&tl, 100) < 60u, "%u ms", pct(&tl, 100));
 }
 
@@ -661,7 +700,7 @@ ZTEST(rm_levers, test_every_two_slots)
 				zassert_equal(tl.ran, tl.presses, "slots %u %u, standby %d: %u of %u",
 					      a, b, standby, tl.ran, tl.presses);
 				zassert_equal(tl.twice, 0u);
-				zassert_equal(tl.given_up + tl.unconfirmed, 0u);
+				zassert_true(!QUIET || tl.wrong == 0u);
 				zassert_true(pct(&tl, 100) <= (standby != 0 ? 1030u : 240u),
 					     "slots %u %u, standby %d: %u ms", a, b, standby,
 					     pct(&tl, 100));
@@ -693,6 +732,7 @@ ZTEST(rm_levers, test_three_and_four_levers)
 			if (standby == 0 || k < 4u) {
 				zassert_equal(tl.ran, tl.presses, "set %zu, standby %d: %u of %u", k,
 					      standby, tl.ran, tl.presses);
+				zassert_true(!QUIET || tl.wrong == 0u);
 			}
 		}
 	}
@@ -809,11 +849,13 @@ ZTEST(rm_levers, test_restart_with_presses_under_way)
 			zassert_equal(shown(&lev[i]), 1u, "%zu: %u", i, shown(&lev[i]));
 			zassert_true(rm_link_take_failed(&lev[i].l));
 			zassert_equal(lev[i].l.ctl.session_id, comp.core.session_id);
+			zassert_true(!QUIET || in_session(&lev[i]));
 		}
 		accounted();
 		press_both(1, 5);
 		zassert_equal(lev[0].runs, 1u);
 		zassert_equal(lev[1].runs, 1u);
+		zassert_true(!QUIET || shown(&lev[0]) + shown(&lev[1]) == 2u);
 		accounted();
 	}
 }
@@ -847,8 +889,10 @@ ZTEST(rm_levers, test_a_second_press_behind_a_waiting_one)
 	zassert_equal(lev[0].runs, 1u);
 	zassert_equal(v->runs, 2u, "%u", v->runs);
 	zassert_equal(comp.gc.gear, gear + 1u - 2u);
-	zassert_equal(v->l.n.confirmed, 2u);
-	zassert_equal(shown(v), 0u);
+	if (QUIET) {
+		zassert_equal(v->l.n.confirmed, 2u);
+		zassert_equal(shown(v), 0u);
+	}
 	accounted();
 }
 
@@ -965,16 +1009,42 @@ ZTEST(rm_levers, test_a_lone_lever)
 	}
 }
 
-static bool in_session(const struct lever *v)
+/* Rule 4 for a lever that is alone and cannot know it: its press got through out of standby
+ * at the second try, and the *released* behind it lets one beacon pass. The gear changer is
+ * awake by then, so that costs 8 ms of a frame that only ends the press: it has run. */
+ZTEST(rm_levers, test_a_lone_released_lets_one_beacon_pass)
 {
-	return !v->l.rejoin && v->l.state == RM_READY &&
-	       v->l.ctl.session_id == comp.core.session_id;
+	struct lever *v = &lev[0];
+	int64_t gap;
+
+	both(0u, 1u);
+	sleep_now();
+	run_ms(1000);
+	ready(v);
+	air.deaf = true;
+	v->press_t = now + 1;
+	v->release_t = now + 81;
+	slots_while(v->tries == 0u);
+	air.deaf = false;
+	slots_while(v->tries < 3u);
+	zassert_equal(v->runs, 1u);
+	gap = v->try_t[2] - v->try_t[1];
+	printk("  the *released* %d ms after its press\n", (int)gap);
+	zassert_true(gap >= 2 * 8 && gap <= 4 * 9, "%d ms", (int)gap);
+	run_ms(1500);
+	zassert_equal(v->runs, 1u);
+	zassert_equal(shown(v), 0u);
+	accounted();
 }
 
+#if QUIET
 /* The gear changer restarts, and every two levers get back into its new session, although
  * both ask for page 48 and for control at the same beacons. Slot 7 with slot 3, out of
  * standby: the press of slot 7 may never get through, so that lever cannot know of the
- * restart. It is shown, and the next press does it. */
+ * restart. It is shown, and the next press does it.
+ *
+ * Only for quiet levers. Two that acknowledge each other's answers do not get there: see
+ * test_print_the_rejoin. */
 ZTEST(rm_levers, test_every_two_slots_after_a_restart)
 {
 	uint32_t again = 0u;
@@ -1029,6 +1099,7 @@ ZTEST(rm_levers, test_every_two_slots_after_a_restart)
 	}
 	zassert_true(again <= 6u, "%u", again);
 }
+#endif
 
 /* A command that waits does not hold up a press. */
 ZTEST(rm_levers, test_a_press_does_not_wait_behind_a_command)
@@ -1292,7 +1363,8 @@ ZTEST(rm_levers, test_no_press_is_lost_in_silence)
 
 			air.loss = (uint8_t)((d >> 8) % 60u);
 			air.mode = (d & 1u) != 0u ? EQUAL : CAPTURE;
-			air.both_ack = (d & 2u) != 0u;
+			/* a quiet lever beside one that is not, too */
+			lev[1].quiet = QUIET && (d & 2u) != 0u;
 			lev[0].wins = (d & 4u) != 0u;
 			lev[1].wins = !lev[0].wins;
 			if ((d & 0x18u) == 0u) {
@@ -1338,73 +1410,114 @@ ZTEST(rm_levers, test_no_press_is_lost_in_silence)
 	zassert_equal(silent, 0u);
 }
 
-/* The numbers, with frames lost at random as well (each way). Nothing is asserted: the
- * same rows are printed for the code before. */
+/* The numbers, with frames lost at random as well (each way). Nothing is asserted.
+ * `quiet`: the levers that leave each other's answers alone, a bit each. A lone lever has
+ * nobody to leave anything to: its rows are for both. */
 ZTEST(rm_levers, test_print_the_numbers)
 {
-	static const struct {
-		const char *what;
-		enum air_mode mode;
-		bool both_ack;
-		uint8_t loss;
-		bool standby;
-		bool lone;
-		uint8_t a;
-		uint8_t b;
-	} rows[] = {
-		{ "lone, awake, slot 0, 0 %", EQUAL, false, 0, false, true, 0, 1 },
-		{ "lone, awake, slot 0, 10 %", EQUAL, false, 10, false, true, 0, 1 },
-		{ "lone, awake, slot 0, 20 %", EQUAL, false, 20, false, true, 0, 1 },
-		{ "lone, awake, slot 1, 10 %", EQUAL, false, 10, false, true, 1, 2 },
-		{ "lone, awake, slot 1, 20 %", EQUAL, false, 20, false, true, 1, 2 },
-		{ "lone, awake, slot 2, 10 %", EQUAL, false, 10, false, true, 2, 3 },
-		{ "lone, awake, slot 2, 20 %", EQUAL, false, 20, false, true, 2, 3 },
-		{ "lone, awake, slot 3, 10 %", EQUAL, false, 10, false, true, 3, 0 },
-		{ "lone, awake, slot 3, 20 %", EQUAL, false, 20, false, true, 3, 0 },
-		{ "lone, standby, slot 0, 0 %", EQUAL, false, 0, true, true, 0, 1 },
-		{ "lone, standby, slot 0, 10 %", EQUAL, false, 10, true, true, 0, 1 },
-		{ "lone, standby, slot 0, 20 %", EQUAL, false, 20, true, true, 0, 1 },
-		{ "lone, standby, slot 1, 10 %", EQUAL, false, 10, true, true, 1, 2 },
-		{ "lone, standby, slot 1, 20 %", EQUAL, false, 20, true, true, 1, 2 },
-		{ "lone, standby, slot 2, 10 %", EQUAL, false, 10, true, true, 2, 3 },
-		{ "lone, standby, slot 2, 20 %", EQUAL, false, 20, true, true, 2, 3 },
-		{ "lone, standby, slot 3, 10 %", EQUAL, false, 10, true, true, 3, 0 },
-		{ "lone, standby, slot 3, 20 %", EQUAL, false, 20, true, true, 3, 0 },
-		{ "equal, awake, slots 0 1, 0 %", EQUAL, false, 0, false, false, 0, 1 },
-		{ "equal, awake, slots 0 1, 10 %", EQUAL, false, 10, false, false, 0, 1 },
-		{ "equal, awake, slots 0 1, 20 %", EQUAL, false, 20, false, false, 0, 1 },
-		{ "equal, awake, slots 1 2, 0 %", EQUAL, false, 0, false, false, 1, 2 },
-		{ "equal, awake, slots 1 2, 10 %", EQUAL, false, 10, false, false, 1, 2 },
-		{ "equal, awake, slots 1 2, 20 %", EQUAL, false, 20, false, false, 1, 2 },
-		{ "equal, awake, slots 2 3, 0 %", EQUAL, false, 0, false, false, 2, 3 },
-		{ "equal, awake, slots 2 3, 10 %", EQUAL, false, 10, false, false, 2, 3 },
-		{ "equal, awake, slots 2 3, 20 %", EQUAL, false, 20, false, false, 2, 3 },
-		{ "equal, standby, slots 0 1, 0 %", EQUAL, false, 0, true, false, 0, 1 },
-		{ "equal, standby, slots 0 1, 10 %", EQUAL, false, 10, true, false, 0, 1 },
-		{ "equal, standby, slots 0 1, 20 %", EQUAL, false, 20, true, false, 0, 1 },
-		{ "equal, standby, slots 1 2, 0 %", EQUAL, false, 0, true, false, 1, 2 },
-		{ "equal, standby, slots 1 2, 10 %", EQUAL, false, 10, true, false, 1, 2 },
-		{ "equal, standby, slots 1 2, 20 %", EQUAL, false, 20, true, false, 1, 2 },
-		{ "equal, standby, slots 2 3, 0 %", EQUAL, false, 0, true, false, 2, 3 },
-		{ "equal, standby, slots 2 3, 10 %", EQUAL, false, 10, true, false, 2, 3 },
-		{ "equal, standby, slots 2 3, 20 %", EQUAL, false, 20, true, false, 2, 3 },
-		{ "equal, standby, slots 1 3, 0 %", EQUAL, false, 0, true, false, 1, 3 },
-		{ "capture, awake, slots 0 1, 0 %", CAPTURE, false, 0, false, false, 0, 1 },
-		{ "capture, awake, slots 0 1, 10 %", CAPTURE, false, 10, false, false, 0, 1 },
-		{ "capture, awake, slots 0 1, 20 %", CAPTURE, false, 20, false, false, 0, 1 },
-		{ "capture, standby, slots 0 1, 0 %", CAPTURE, false, 0, true, false, 0, 1 },
-		{ "capture, standby, slots 0 1, 10 %", CAPTURE, false, 10, true, false, 0, 1 },
-		{ "capture, standby, slots 0 1, 20 %", CAPTURE, false, 20, true, false, 0, 1 },
-		{ "equal, awake, both acknowledge", EQUAL, true, 0, false, false, 0, 1 },
-		{ "capture, awake, both acknowledge", CAPTURE, true, 0, false, false, 0, 1 },
-	};
+	static const uint8_t losses[] = { 0, 1, 5, 10, 20 };
+	static const uint8_t pairs[][2] = { { 0, 1 }, { 1, 2 }, { 2, 3 }, { 1, 3 } };
+	char what[64];
 
-	for (size_t i = 0; i < ARRAY_SIZE(rows); i++) {
-		both(rows[i].a, rows[i].b);
-		air.mode = rows[i].mode;
-		air.both_ack = rows[i].both_ack;
-		air.loss = rows[i].loss;
-		tally(&tl, LEVER_NUMBERS, rows[i].standby, rows[i].lone);
-		print_tally(rows[i].what, &tl);
+	for (uint8_t a = 0; a < 4u; a++) {
+		for (int standby = 0; standby < 2; standby++) {
+			for (size_t k = 0; k < ARRAY_SIZE(losses); k++) {
+				both(a, (a + 1u) % 4u);
+				air.loss = losses[k];
+				tally(&tl, LEVER_NUMBERS, standby != 0, true);
+				snprintk(what, sizeof(what), "lone slot %u %s %u %%", a,
+					 standby != 0 ? "standby" : "awake", losses[k]);
+				print_tally(what, &tl);
+			}
+		}
+	}
+	for (int how = 0; how < 8; how++) {
+		enum air_mode mode = (how & 1) != 0 ? CAPTURE : EQUAL;
+		bool standby = (how & 2) != 0;
+		int64_t after = (how & 4) != 0 ? 1000 : 0;
+
+		for (size_t p = 0; p < (LEVER_NUMBERS >= 400 && after == 0 ? 4u : 1u); p++) {
+			for (size_t k = 0; k < ARRAY_SIZE(losses); k++) {
+				for (uint8_t quiet = 0; quiet < 4u; quiet += quiet == 1u ? 2u : 1u) {
+					both(pairs[p][0], pairs[p][1]);
+					air.mode = mode;
+					air.loss = losses[k];
+					second_after = after;
+					lev[0].quiet = (quiet & 1u) != 0u;
+					lev[1].quiet = (quiet & 2u) != 0u;
+					tally(&tl, LEVER_NUMBERS, standby, false);
+					snprintk(what, sizeof(what), "%s %s %u %u %s%u %% quiet %u",
+						 mode == EQUAL ? "equal" : "capture",
+						 standby ? "standby" : "awake", pairs[p][0],
+						 pairs[p][1], after != 0 ? "+1 s " : "", losses[k],
+						 quiet);
+					print_tally(what, &tl);
+				}
+			}
+		}
+	}
+}
+
+/* How two levers get back into the session of a gear changer that restarted, for every
+ * two slots, 30 s for each restart. A lever that is done and not in it presses again.
+ * Nothing is asserted: levers that are not quiet do not get there at equal strength, and
+ * keep their radio on meanwhile. */
+ZTEST(rm_levers, test_print_the_rejoin)
+{
+	uint8_t last = LEVER_NUMBERS >= 400 ? RADIANT_ACT_SLOTS : 3u;
+
+	for (int how = 0; how < 8; how++) {
+		bool standby = (how & 1) != 0;
+		bool quiet = (how & 2) != 0;
+		enum air_mode mode = (how & 4) != 0 ? CAPTURE : EQUAL;
+		uint32_t restarts = 0u;
+		uint32_t stuck = 0u;
+		int64_t worst = 0;
+
+		for (uint8_t a = 0; a < last; a++) {
+			for (uint8_t b = a + 1u; b < last; b++) {
+				both(a, b);
+				air.mode = mode;
+				lev[0].quiet = quiet;
+				lev[1].quiet = quiet;
+				for (uint32_t n = 0; n < MAX(LEVER_NUMBERS / 20u, 1u); n++) {
+					int64_t t0;
+
+					lev[n & 1u].wins = true;
+					lev[~n & 1u].wins = false;
+					run_ms(1000 + n * 37);
+					gear_restart();
+					if (standby) {
+						sleep_now();
+					}
+					t0 = now;
+					while ((!in_session(&lev[0]) || !in_session(&lev[1])) &&
+					       now - t0 < 30000) {
+						for (size_t i = 0; i < levers; i++) {
+							if (!in_session(&lev[i]) &&
+							    !rm_link_busy(&lev[i].l)) {
+								lev[i].press_t = now + 1;
+								lev[i].release_t = now + 81;
+							}
+						}
+						slot();
+					}
+					restarts++;
+					if (now - t0 >= 30000) {
+						stuck++;
+						both(a, b); /* from the beginning */
+						air.mode = mode;
+						lev[0].quiet = quiet;
+						lev[1].quiet = quiet;
+						continue;
+					}
+					worst = MAX(worst, now - t0);
+					run_ms(3000);
+				}
+			}
+		}
+		printk("  rejoin, %s, %s, %s: %u of %u not there after 30 s, the others in at most "
+		       "%d ms\n", mode == EQUAL ? "equal" : "capture", standby ? "standby" : "awake",
+		       quiet ? "quiet" : "not quiet", stuck, restarts, (int)worst);
 	}
 }

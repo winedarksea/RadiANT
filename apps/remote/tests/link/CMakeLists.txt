@@ -38,6 +38,10 @@ target_compile_definitions(app PRIVATE
   CONFIG_RADIANT_BLE_ECOMP=1
   CONFIG_EQUIPMENT_KIND_STUB=1
 )
+# -DRM_QUIET=1: two_levers.c for levers with CONFIG_REMOTE_QUIET_LEVER (off as shipped)
+if(RM_QUIET)
+  target_compile_definitions(app PRIVATE CONFIG_REMOTE_QUIET_LEVER=1)
+endif()
 if(LEVER_NUMBERS)
   target_compile_definitions(app PRIVATE LEVER_NUMBERS=${LEVER_NUMBERS})
 endif()
