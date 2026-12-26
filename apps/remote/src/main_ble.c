@@ -15,6 +15,7 @@
  *   - latency 0 while the link is encrypted, raised after (a remote that
  *     sleeps through events while it is encrypted can miss a packet and
  *     sleep for seconds): done, bt_conn_le_param_update() once secure;
+ *   - no latency while an answer is awaited (rm_ble.h, io.listen): listen_apply();
  *   - a short connection event, and a slow standby interval or subrating
  *     while the component is in standby: the central's to choose
  *     (apps/equipment eq_ble_remote.c); OWNER-PENDING here.
@@ -39,6 +40,9 @@
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/bluetooth/uuid.h>
 #include <zephyr/bluetooth/hci.h>
+#if defined(CONFIG_BT_LL_SOFTDEVICE)
+#include <bluetooth/hci_vs_sdc.h>
+#endif
 #if defined(CONFIG_REMOTE_SHELL)
 #include <zephyr/shell/shell.h>
 #endif
@@ -51,8 +55,19 @@ LOG_MODULE_REGISTER(remote, CONFIG_REMOTE_LOG_LEVEL);
 
 #define RM_REVISION  1u
 /* After encryption: the central's interval, latency raised so the remote
- * sleeps between presses and still sends at the next event after one. */
+ * sleeps between presses and still sends at the next event after one.
+ *
+ * It sleeps on after it has sent, too: at latency 30 and 7.5 ms the answer can wait
+ * 233 ms, and at 15 ms 465 ms, where RM_RETRY_MS gives a write 300 ms. Nordic's
+ * controller can be told to listen at every event meanwhile (listen_apply()). No
+ * standard command does that and a connection update takes several intervals, so with
+ * another controller the latency is low all the time: at most 90 ms, room for two
+ * events lost, at the cost of the lever's battery. */
+#if defined(CONFIG_BT_LL_SOFTDEVICE)
 #define RM_LATENCY   30u
+#else
+#define RM_LATENCY   5u
+#endif
 #define RM_TIMEOUT   400u    /* 4 s */
 
 static const struct rm_control controls[] = {
@@ -136,6 +151,7 @@ static struct bt_gatt_discover_params status_disc;
 static struct bt_gatt_discover_params status_ccc_disc;
 static struct bt_gatt_subscribe_params status_sub;
 static bool status_asked;               /* on this link; the rm thread's */
+static atomic_t status_waits;           /* its answers are still to come */
 static uint8_t wbuf[RM_BLE_BODY];
 static atomic_t write_pending;
 static atomic_t pairing_open;           /* pairing_accept takes a bond only now */
@@ -229,6 +245,7 @@ static uint8_t on_status(struct bt_conn *c, struct bt_gatt_subscribe_params *p,
 
 	ARG_UNUSED(c);
 	if (data == NULL) {
+		atomic_set(&status_waits, 0); /* no CCC, or the subscription ended */
 		p->value_handle = 0u;
 		return BT_GATT_ITER_STOP;
 	}
@@ -240,6 +257,15 @@ static uint8_t on_status(struct bt_conn *c, struct bt_gatt_subscribe_params *p,
 	return BT_GATT_ITER_CONTINUE;
 }
 
+static void on_status_subscribed(struct bt_conn *c, uint8_t err,
+				 struct bt_gatt_subscribe_params *p)
+{
+	ARG_UNUSED(c);
+	ARG_UNUSED(err);
+	ARG_UNUSED(p);
+	atomic_set(&status_waits, 0);
+}
+
 static uint8_t on_status_found(struct bt_conn *c, const struct bt_gatt_attr *attr,
 			       struct bt_gatt_discover_params *params)
 {
@@ -248,18 +274,23 @@ static uint8_t on_status_found(struct bt_conn *c, const struct bt_gatt_attr *att
 
 	ARG_UNUSED(params);
 	if (attr == NULL) {
+		atomic_set(&status_waits, 0);
 		LOG_WRN("BLE: no Status, a refused press is not shown");
 		return BT_GATT_ITER_STOP;
 	}
 	chrc = attr->user_data;
 	memset(&status_sub, 0, sizeof(status_sub));
 	status_sub.notify = on_status;
+	status_sub.subscribe = on_status_subscribed;
 	status_sub.value = BT_GATT_CCC_NOTIFY;
 	status_sub.value_handle = chrc->value_handle;
 	status_sub.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE;
 	status_sub.disc_params = &status_ccc_disc;
 	atomic_set_bit(status_sub.flags, BT_GATT_SUBSCRIBE_FLAG_VOLATILE); /* as `sub` */
 	rc = bt_gatt_subscribe(c, &status_sub);
+	if (rc != 0) {
+		atomic_set(&status_waits, 0);
+	}
 	if (rc != 0 && rc != -EALREADY) {
 		LOG_WRN("BLE: subscribe to Status %d", rc);
 	}
@@ -267,9 +298,13 @@ static uint8_t on_status_found(struct bt_conn *c, const struct bt_gatt_attr *att
 }
 
 /* Once a link, when it is joined and no input waits: the first press after a
- * reconnection does not wait for it. The rm thread. */
-static void status_discover(void)
+ * reconnection does not wait for it. The lever listens until it is done, or a press
+ * made meanwhile waits for it. The rm thread, before the tick. */
+static void status_discover(int64_t now)
 {
+	if (atomic_get(&status_waits) == 0) {
+		ble.listen_until = 0;
+	}
 	if (status_asked || conn == NULL || ble.state != RM_BLE_READY || ble.q_n != 0u) {
 		return;
 	}
@@ -280,7 +315,68 @@ static void status_discover(void)
 	status_disc.start_handle = BT_ATT_FIRST_ATTRIBUTE_HANDLE;
 	status_disc.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE;
 	status_disc.type = BT_GATT_DISCOVER_CHARACTERISTIC;
-	(void)bt_gatt_discover(conn, &status_disc);
+	atomic_set(&status_waits, 1);
+	if (bt_gatt_discover(conn, &status_disc) != 0) {
+		atomic_set(&status_waits, 0);
+		return;
+	}
+	ble.listen_until = now + RM_BLE_SECURE_MS;
+}
+
+/* ── Listening at every event ───────────────────────────────────────────── */
+
+/* The rm thread's. rm_ble asks under rm_mutex; the command goes after unlocking, as it
+ * waits for the controller. A Bluetooth callback may not send it: it would wait for
+ * itself. */
+static bool listen_want;
+static bool listen_on;          /* what this link's controller was told */
+static int64_t listen_again;    /* after a failure */
+
+static void io_listen(void *user, bool on)
+{
+	ARG_UNUSED(user);
+	listen_want = on;
+}
+
+static void conn_drop(void)
+{
+	if (conn != NULL) {
+		bt_conn_unref(conn);
+		conn = NULL;
+	}
+	listen_want = false;
+	listen_on = false;      /* a new link starts with its latency */
+	listen_again = 0;
+}
+
+/* The controller's own setting: no word to the component, no connection update. If it
+ * fails, the link works as before, and it is tried again (a lever left listening would
+ * empty its battery). `conn` stays valid: only this thread lets it go. */
+static void listen_apply(int64_t now)
+{
+#if defined(CONFIG_BT_LL_SOFTDEVICE)
+	sdc_hci_cmd_vs_peripheral_latency_mode_set_t p = {
+		.mode = listen_want ? SDC_HCI_VS_PERIPHERAL_LATENCY_MODE_DISABLE
+				    : SDC_HCI_VS_PERIPHERAL_LATENCY_MODE_ENABLE,
+	};
+	uint16_t handle;
+	int rc;
+
+	if (conn == NULL || listen_want == listen_on || now < listen_again ||
+	    bt_hci_get_conn_handle(conn, &handle) != 0) {
+		return;
+	}
+	p.conn_handle = handle;
+	rc = hci_vs_sdc_peripheral_latency_mode_set(&p);
+	if (rc != 0) {
+		LOG_WRN("BLE: latency mode %d", rc);
+		listen_again = now + 1000;
+		return;
+	}
+	listen_on = listen_want;
+#else
+	ARG_UNUSED(now);
+#endif
 }
 
 static void on_connected(struct bt_conn *c, uint8_t err)
@@ -684,10 +780,7 @@ static void rm_thread_fn(void *a, void *b, void *c)
 		app_restart_alive(now, false);
 		(void)k_mutex_lock(&rm_mutex, K_FOREVER);
 		if (atomic_set(&lost_disconnect, 0) != 0 && e.type != EV_DISCONNECTED) {
-			if (conn != NULL) {
-				bt_conn_unref(conn);
-				conn = NULL;
-			}
+			conn_drop();
 			atomic_set(&write_pending, 0);
 			rm_ble_disconnected(&ble, now);
 		}
@@ -703,10 +796,7 @@ static void rm_thread_fn(void *a, void *b, void *c)
 			rm_ble_connected(&ble, now);
 			break;
 		case EV_DISCONNECTED:
-			if (conn != NULL) {
-				bt_conn_unref(conn);
-				conn = NULL;
-			}
+			conn_drop();
 			atomic_set(&write_pending, 0);
 			rm_ble_disconnected(&ble, now);
 			break;
@@ -752,11 +842,12 @@ static void rm_thread_fn(void *a, void *b, void *c)
 			}
 		}
 		run_buttons(now);
+		status_discover(now);
 		rm_ble_tick(&ble, now);
-		status_discover();
 		show_presses();
 		show_pairing();
 		k_mutex_unlock(&rm_mutex);
+		listen_apply(now);
 	}
 }
 
@@ -883,6 +974,7 @@ int main(void)
 		.disconnect = io_disconnect,
 		.write_cp = io_write_cp,
 		.persist = io_persist,
+		.listen = io_listen,
 	};
 	const struct rm_ble_record *restored = NULL;
 	int rc;

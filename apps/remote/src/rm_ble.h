@@ -76,6 +76,12 @@
  *     never written. *Blocked: at limit* is none. The response says only
  *     Operation Failed for both; the Status record behind it has the reason
  *     (15.3), so with no such record nothing is shown.
+ *   - Listening: the link has peripheral latency, so the lever sleeps through most
+ *     connection events, and the answer to a write waits at the component until the
+ *     lever listens again. io.listen(true) has it listen at every event from the
+ *     connection until the join is done and while an item is queued or unanswered;
+ *     then io.listen(false). A late answer to an item given up is not waited for:
+ *     it may never come.
  *   - The end: RM_BLE_READY with nothing queued, nothing held and no input
  *     for idle_ms (CONFIG_REMOTE_BLE_IDLE_S) asks io.disconnect(). A press
  *     after that advertises again, its INPUT queued until the link is
@@ -159,6 +165,10 @@ struct rm_ble_io {
 	int (*write_cp)(void *user, const uint8_t *body, size_t len);
 	/* Store the record. 0, or a negative errno: a new pairing then fails. */
 	int (*persist)(void *user, const struct rm_ble_record *r);
+	/* Listen at every connection event (true), or sleep as the peripheral latency
+	 * allows (false), which is how a new link starts. Only on a change. It may fail
+	 * or be left out (NULL): the answers then come later, nothing else. */
+	void (*listen)(void *user, bool on);
 };
 
 enum rm_ble_state {
@@ -230,6 +240,10 @@ struct rm_ble {
 	int64_t adv_until;
 	int64_t link_t;          /* this link began */
 	int64_t last_input;
+	bool listening;          /* the last io.listen() on this link */
+	/* Listen until then too: the glue waits for an answer of its own (a GATT
+	 * discovery). The glue sets it, and 0 when it has it. */
+	int64_t listen_until;
 
 	/* the join: steps of 0xFF Request Control, or a record number */
 	uint8_t plan[RM_JOIN_STEPS];
