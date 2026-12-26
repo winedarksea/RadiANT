@@ -547,8 +547,9 @@ ZTEST(ble_conn, test_other_channels)
 	idle();
 	zassert_equal(peer.n_got, 2u);
 	expect_got(0u, (const uint8_t[]){10, 6, 0, 5, 0, 1, 7, 2, 0, 0, 0}, 11u);
-#ifdef BLE_SECURITY
-	/* This one asks for legacy pairing: authentication requirements. */
+#if defined(BLE_SECURITY) && !defined(BLE_PAIR_BUTTON)
+	/* This one asks for legacy pairing: authentication requirements. Nobody
+	 * holds the button here, so with one it is refused as without security. */
 	expect_got(1u, (const uint8_t[]){6, 2, 0, 6, 0, 5, 3}, 7u);
 #else
 	expect_got(1u, (const uint8_t[]){6, 2, 0, 6, 0, 5, 5}, 7u);

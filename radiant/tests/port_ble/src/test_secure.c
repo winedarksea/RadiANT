@@ -12,6 +12,7 @@
 #include "ble_conn.h"
 #include "ble_crypto.h"
 #include "ble_ftms.h"
+#include "ble_pair.h"
 #include "ble_rand.h"
 #include "fake_chip.h"
 #include "peer.h"
@@ -131,8 +132,25 @@ static void smp(uint8_t op, const uint8_t *d, uint8_t len)
 	smp_raw(op, b, len);
 }
 
+#ifdef BLE_PAIR_BUTTON
+static void hold(void)
+{
+	ble_pair_button(now_ms, false);
+	ble_pair_button(now_ms, true);
+	ble_pair_button(now_ms + BLE_PAIR_HOLD_MS, true);
+	ble_pair_button(now_ms + BLE_PAIR_HOLD_MS, false);
+	zassert_true(ble_pair_open());
+}
+static bool no_hold;
+#endif
+
 static void request(void)
 {
+#ifdef BLE_PAIR_BUTTON
+	if (!no_hold) {
+		hold();
+	}
+#endif
 	c.paired = false;
 	c.failed = 0u;
 	smp(REQ, &c.req[1], 6u);
@@ -459,6 +477,10 @@ static void before(void *f)
 	ble_smp_own = (struct ble_smp_addr){{0x56, 0x9D, 0x52, 0x44, 0x41, 0xD2, 1}};
 	now_ms = 1000u;
 	polls = 64u;
+#ifdef BLE_PAIR_BUTTON
+	no_hold = false;
+	ble_pair_begin();
+#endif
 	client(1u);
 	link_up();
 }
@@ -1272,3 +1294,80 @@ ZTEST(ble_secure, test_random_packets_at_any_point)
 	}
 	zassert_true(closed > 50u && sealed > 50u && bonds > 50u, "%u %u %u", closed, sealed, bonds);
 }
+
+#ifdef BLE_PAIR_BUTTON
+ZTEST(ble_secure, test_button_needed_to_pair)
+{
+	uint8_t ltk[16];
+
+	/* Refused before any work, and the link goes on without encryption. */
+	no_hold = true;
+	zassert_false(pair());
+	zassert_equal(c.failed, 0x05u);
+	zassert_equal(fake_chip.loans, 0u);
+	link_works();
+	hold();
+	zassert_true(pair());
+	zassert_equal(fake_chip_bonds(), 1u);
+	memcpy(ltk, c.ltk, 16u);
+
+	/* One client for each hold. */
+	zassert_false(ble_pair_open());
+	client(2u);
+	link_down();
+	link_up();
+	zassert_false(pair());
+	zassert_equal(c.failed, 0x05u);
+	zassert_equal(fake_chip_bonds(), 1u);
+
+	/* The first one needs no button to come back, but it does to pair again. */
+	client(1u);
+	memcpy(c.ltk, ltk, 16u);
+	zassert_true(reconnect());
+	link_works();
+	link_down();
+	link_up();
+	zassert_false(pair());
+	zassert_equal(c.failed, 0x05u);
+	zassert_mem_equal(fake_chip.bond[0].ltk, ltk, 16u);
+	hold();
+	zassert_true(pair());
+}
+
+ZTEST(ble_secure, test_button_window_and_a_pairing_under_way)
+{
+	/* A pairing that fails leaves the window open. */
+	no_hold = true;
+	hold();
+	c.fault = FLIP;
+	c.fault_at = CHECK;
+	zassert_false(pair());
+	zassert_true(ble_pair_open());
+
+	/* One that began inside the window may end after it. */
+	link_down();
+	link_up();
+	request();
+	events(3u);
+	zassert_true(fake_chip.lent);
+	ble_pair_button(now_ms + BLE_PAIR_HOLD_MS + BLE_PAIR_WINDOW_MS, false);
+	zassert_false(ble_pair_open());
+	for (unsigned int i = 0u; i < 3000u && fake_chip.lent; i++) {
+		event(false, false);
+	}
+	zassert_true(c.encrypted);
+	zassert_equal(fake_chip_bonds(), 1u);
+}
+
+ZTEST(ble_secure, test_button_and_a_client_that_wants_no_bond)
+{
+	no_hold = true;
+	c.req[3] = 0x08u;
+	zassert_false(pair());
+	zassert_equal(c.failed, 0x05u);
+	hold();
+	zassert_true(pair());
+	zassert_equal(fake_chip_bonds(), 0u);
+	zassert_false(ble_pair_open());
+}
+#endif

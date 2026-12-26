@@ -17,6 +17,7 @@
 #include "ble_conn.h"
 #include "ble_link.h"
 #ifdef BLE_SECURITY
+#include "ble_pair.h"
 #include "ble_rand.h"
 #include "ble_smp.h"
 #include "ch572_bond.h"
@@ -383,6 +384,34 @@ static void forget_poll(void)
 }
 #endif
 
+#ifdef BLE_PAIR_BUTTON
+/* PA`BLE_PAIR_BUTTON`, to ground when pressed. WCH's documents give PA1 to the ROM
+ * bootloader (evaluation board reference, 4) and PA8 or PA7 to the reset
+ * (datasheet, table 2-3); PA0 and PA1 are USB's. */
+_Static_assert((BLE_PAIR_BUTTON >= 2 && BLE_PAIR_BUTTON <= 6) ||
+		       (BLE_PAIR_BUTTON >= 9 && BLE_PAIR_BUTTON <= 11),
+	       "BLE_PAIR_BUTTON: PA2 to PA6 or PA9 to PA11");
+#define BUTTON_BIT (1u << BLE_PAIR_BUTTON)
+
+static void button_begin(void)
+{
+	R32_PA_DIR &= ~BUTTON_BIT;
+	R32_PA_PD_DRV &= ~BUTTON_BIT;
+	R32_PA_PU |= BUTTON_BIT;
+	ble_pair_begin();
+}
+
+static void button_poll(void)
+{
+	bool was = ble_pair_open();
+
+	ble_pair_button(ch572_uptime_ms(), (R32_PA_PIN & BUTTON_BIT) == 0u);
+	if (ble_pair_open() != was) {
+		ch572_printf("ch572 ble: pairing %s\r\n", was ? "closed" : "open");
+	}
+}
+#endif
+
 static void event_poll(void)
 {
 	uint8_t c = ble_conn.channel;
@@ -470,6 +499,9 @@ static void ended_poll(void)
 
 void ble_link_poll(void)
 {
+#ifdef BLE_PAIR_BUTTON
+	button_poll();
+#endif
 	if (state != IDLE) {
 		/* An end that never came. */
 		if (SysTick->CNT - started > CYC(20000u + lasts_us)) {
@@ -557,6 +589,9 @@ void ble_link_init(const uint8_t addr[6], const uint8_t *adv, uint8_t adv_len,
 	ch572_bond_begin(ch572_usb_lend(true));
 	(void)ch572_usb_lend(false);
 	(void)ble_rand_begin();
+#endif
+#ifdef BLE_PAIR_BUTTON
+	button_begin();
 #endif
 	to_advertising();
 }

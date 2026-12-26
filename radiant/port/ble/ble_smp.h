@@ -4,7 +4,8 @@
  * (Bluetooth Core, Vol 3, Part H). For ble_conn.c, with BLE_SECURITY. A client
  * may pair and does not have to; one that knows only legacy pairing is refused.
  *
- * Who may pair: anyone, there is no button. But no pairing takes a stored client's
+ * Who may pair: anyone, at any time; with BLE_PAIR_BUTTON, only after a button was
+ * held (ble_pair.h). A product should have one. No pairing takes a stored client's
  * place. One that is stored may pair again if it shows that it is the same: by
  * its address and its secret identity key (IRK). Without that, or with
  * BLE_BONDS clients stored, a new pairing is refused until the bonds are

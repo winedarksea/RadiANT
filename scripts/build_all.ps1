@@ -654,6 +654,8 @@ $bareTargets = @(
     @{ dir='ch572_hr';           port='ch572';   app='hr';      elf='ch572_hr' }
     @{ dir='ch572_trainer';      port='ch572';   app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_SECURITY=ON');  pairing=$true }
     @{ dir='ch572_trainer_open'; port='ch572';   app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_SECURITY=OFF'); pairing=$false }
+    # As a product: a pairing button, here on PA5.
+    @{ dir='ch572_trainer_button'; port='ch572'; app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_PAIR_BUTTON=5');  pairing=$true; button=$true }
     @{ dir='pb03f_light';        port='phy62xx'; app='light';   elf='radiant_light' }
 )
 
@@ -1879,6 +1881,10 @@ try {
             if ($t.ContainsKey('pairing')) {
                 $has = [bool](& "${prefix}nm.exe" $elf | Where-Object { $_ -cmatch ' ble_smp_rx$' })
                 if ($has -ne $t.pairing) { throw "$($t.dir): pairing code in the image is $has, expected $($t.pairing)" }
+            }
+            if ($t.app -eq 'trainer') {
+                $has = [bool](& "${prefix}nm.exe" $elf | Where-Object { $_ -cmatch ' ble_pair_button$' })
+                if ($has -ne [bool]$t.button) { throw "$($t.dir): the pairing button in the image is $has, expected $([bool]$t.button)" }
             }
             Select-String -Path $log -Pattern '^\s*(FLASH|RAM|ram):' | ForEach-Object { Write-Host "  $($_.Line.Trim())" }
             Write-Host "  ok: $($t.elf).elf"

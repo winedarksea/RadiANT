@@ -31,6 +31,11 @@ if(SECURITY)
     ../../port/ble/ble_smp.c
   )
   target_compile_definitions(app PRIVATE BLE_SECURITY=1 BLE_CRYPTO_TEST=1)
+  # BUTTON=1 as well: a pairing needs the button, which every test then holds.
+  if(BUTTON)
+    target_sources(app PRIVATE src/test_pair.c ../../port/ble/ble_pair.c)
+    target_compile_definitions(app PRIVATE BLE_PAIR_BUTTON=1)
+  endif()
 endif()
 # src holds the fake chip's ble_chip.h.
 target_include_directories(app PRIVATE src ../../port/ble ../../include)

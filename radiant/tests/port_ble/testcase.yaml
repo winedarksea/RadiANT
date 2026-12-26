@@ -16,3 +16,7 @@ tests:
     extra_args: SECURITY=1
     # Hundreds of pairings with P-256 under ASAN: 8 s alone, 60 s on a busy server.
     timeout: 300
+  # And with a pairing button.
+  radiant.port_ble.button:
+    extra_args: SECURITY=1 BUTTON=1
+    timeout: 300
