@@ -47,6 +47,11 @@ extern "C" {
 #define EQ_RF_CHANNEL      57u
 #define EQ_TRANS_TYPE      0x05u
 #define EQ_GRID_EVERY      30u     /* the standby grid keeps 1 slot in 30 */
+/* Kept slots that Bluetooth has refused in a row, after which another slot is kept.
+ * An observer gives up after eight. Not fewer than five: beside an interval of 22.5 ms
+ * four in a row are refused and the fifth goes out, and each move costs an observer
+ * its search (with three, more presses were lost there). */
+#define EQ_GLUE_REFUSED    5u
 
 struct eq_glue_counts {
 	uint32_t slots;        /* core slots run */
@@ -95,8 +100,12 @@ struct eq_glue {
 	 * slots, and an observer that listens to those hears no gap. */
 	uint8_t phase;         /* of the slot last sent, 0 the kept one */
 	uint8_t thin;          /* the divisor that leads back to slot 0 */
-	bool pull_in;          /* eq_glue_pull_in(), until the next slot */
+	bool pull_in;          /* eq_glue_pull_in(), or EQ_GLUE_REFUSED: until the
+				* next slot */
+	uint8_t refused;       /* kept slots in a row that did not go out */
 	int64_t slot_us;       /* that slot's time; 0 before the first */
+	int64_t slot_t;        /* when its event came */
+	int64_t due_us;        /* the time of the slot staged after it */
 	/* The same for a component whose member listens to its standby beacon (the
 	 * gear changer's rear): the kind then calls eq_glue_kept() each slot. */
 	bool keeps_slot;

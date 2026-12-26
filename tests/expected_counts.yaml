@@ -965,7 +965,8 @@ min_scenarios: 129
 # 2026-12-26 (wip/lr-standby): presses out of standby. equipment.slots.rear and .rear.no_offset 1 each (new).
 # Then equipment.fwd +1.
 # Then equipment.slots.rear, .rear.no_offset, equipment.glue and .l4_all +1 each.
-min_testcases: 36375
+# Then equipment.glue and .l4_all +1 each.
+min_testcases: 36377
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2409,7 +2410,8 @@ min_cases.radiant.gate.slrun: 123
 # floor is the count of both branches (45).
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +1, that a slot was heard is stored.
 # 2026-12-26 (wip/lr-standby): +1, the rear keeps the same slot in every standby.
-min_cases.equipment.glue: 47
+# Then +1, no Bluetooth interval silences the thinned beacon.
+min_cases.equipment.glue: 48
 # equipment.glue.l4_all (2026-12-19, m6m1, wip/ec-6m): the same suite built with
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL (review finding 14: the app declares level 4).
 # +1 (2026-12-21, wip/ec-8c): the same ruling 66 case.
@@ -2424,7 +2426,8 @@ min_cases.equipment.glue: 47
 # 2026-12-23 (cassandra e11ifull1, wip/ec-11i): as equipment.glue, whose 45 cases it runs.
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +1, as equipment.glue.
 # 2026-12-26 (wip/lr-standby): +1, as equipment.glue.
-min_cases.equipment.glue.l4_all: 47
+# Then +1, as equipment.glue.
+min_cases.equipment.glue.l4_all: 48
 # equipment.fwd (2026-12-19, bluefin gcx1, wip/ec-gcx): the gear changer's forwarding link
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run

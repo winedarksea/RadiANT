@@ -1466,6 +1466,106 @@ ZTEST(eq_glue, test_every_standby_keeps_the_same_slot)
 	}
 }
 
+/* The radio beside a Bluetooth connection with an event every `iv` us: a slot that
+ * begins within 6 ms of one is refused 4 ms ahead, nothing says so, and the next
+ * one is g.every slots on. Runs `ms` of standby from a wake on, with the app's tick
+ * of 20 ms. Returns the longest time without a slot, in ms; `*moved` counts the
+ * standby beacons at another place of the grid than the one before. */
+static int refused_slots(uint32_t iv, uint32_t shift, int ms, int *moved)
+{
+	const uint32_t lead = 4000u;
+	int64_t us = (now + 8) * 1000, end = us + (int64_t)ms * 1000;
+	int64_t t0 = us, tick = us, last = us;
+	int64_t next = 0;
+	int64_t worst = 0;
+	int place = -1;
+
+#define AT(n) (t0 + (n) * 273000000 / 32768)
+	*moved = 0;
+	g.slot_us = 0;
+	radiant_act_wake(&g.core, now, true);
+	while (us < end) {
+		bool no = (AT(next) + shift) % iv < 6000u;
+		int64_t ev = no ? AT(next) - lead : AT(next);
+		uint8_t want;
+
+		us = MAX(us, MIN(ev, tick));
+		now = us / 1000;
+		radiant_act_advance(&g.core, now);
+		if (ev <= us && no) {
+			next += g.every;
+			continue;
+		}
+		if (ev <= us) {
+			worst = MAX(worst, us - last);
+			last = us;
+			if (g.every == EQ_GRID_EVERY) {
+				*moved += place >= 0 && next % EQ_GRID_EVERY != place;
+				place = (int)(next % EQ_GRID_EVERY);
+			}
+			next += g.every;
+			if (g.keeps_slot) {
+				(void)eq_glue_kept(&g, now);
+			}
+			(void)eq_glue_slot(&g, now, &(struct radiant_act_tx){ 0 });
+		} else {
+			tick += 20000;
+		}
+		want = eq_glue_every(&g);
+		if (want < g.every) {
+			while (next - g.every >= 0 && AT(next - 1) >= us + lead &&
+			       AT(next - 1) > last) {
+				next--;
+			}
+		}
+		eq_glue_set_every(&g, want);
+	}
+#undef AT
+	return (int)(MAX(worst, end - last) / 1000);
+}
+
+/* A gear changer is never silent, whatever Bluetooth's interval: neither the divisor
+ * that leads back to the kept slot (18 slots are 5 x 30 ms) nor the standby one (30
+ * slots are 250 ms, less 61 us) may meet a Bluetooth event slot after slot. The
+ * rear, and the front, whose own beacon is thinned the same way. Beside the usual
+ * intervals the kept slot stays where it is. */
+ZTEST(eq_glue, test_no_bluetooth_interval_silences_the_beacon)
+{
+	for (int front = 0; front < 2; front++) {
+		int worst = 0;
+		uint32_t at = 0u;
+
+		for (uint32_t iv = 7500u; iv <= 500000u; iv += iv < 60000u ? 1250u : 5000u) {
+			for (uint32_t k = 0u; k < 8u; k++) {
+				int moved, ms;
+
+				start(RADIANT_ACT_PERIOD_STANDBY, 500);
+				g.keeps_slot = front == 0;
+				g.coordinator_elsewhere = front != 0;
+				g.followed_lent = front != 0;
+				now += k * 37;
+				ms = refused_slots(iv, k * iv / 8u, 30000, &moved);
+				/* the grid's place against the events moves on by over
+				 * 2 ms each time: soon free again */
+				zassert_true(moved == 0 || iv < 15000u ||
+					     MIN(249939u % iv, iv - 249939u % iv) < 2000u,
+					     "%u us: %d moves", iv, moved);
+				/* a place is free for 16 s at least */
+				zassert_true(moved <= 3 || 250000u % iv != 0u, "%u us: %d moves",
+					     iv, moved);
+				if (ms > worst) {
+					worst = ms;
+					at = iv;
+				}
+			}
+		}
+		TC_PRINT("%s: at most %d ms without a slot, at %u us\n",
+			 front ? "front" : "rear", worst, at);
+		zassert_true(worst < 8 * 250, "%s silent for %d ms beside an interval of %u us",
+			     front ? "front" : "rear", worst, at);
+	}
+}
+
 /* Both in standby: a kept slot beside the coordinator's moves away once, any
  * other stays. */
 ZTEST(eq_glue, test_the_kept_slot_steps_aside_for_the_coordinators)
