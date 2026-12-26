@@ -1474,7 +1474,7 @@ simulation only). On a shared (MPSL) radio a slot beside a Bluetooth connection 
 refused, and the app is not told. 30 slots are 249.94 ms, 61 µs less than 250 ms. Beside
 a connection interval that divides 250 ms (12.5, 25, 31.25, 50, 62.5 or 125 ms) a kept slot
 that is refused once is therefore refused again and again, until the two have drifted
-apart: up to 20 s without a beacon. So a gear changer keeps its place only while it can
+apart: over 30 s without a beacon. So a gear changer keeps its place only while it can
 be heard there. When five kept slots in a row did not go out, the first slot that does
 is the kept one from then on, and its observers search once. Fewer than five would move it
 beside 22.5 ms too, where four in a row are refused and the fifth goes out: with three, more
