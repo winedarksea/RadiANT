@@ -1718,6 +1718,13 @@ static int add_slot(struct radiant_act_core *c, uint8_t role, uint8_t transport,
 	struct radiant_act_slot *s;
 	uint8_t index = 0xFF;
 
+	if (transport == RADIANT_ACT_TRANSPORT_BLE && address != NULL) {
+		/* by its address: once it has sent record 7 its `id` is that */
+		int held = radiant_act_ble_slot(c, address);
+
+		same = held >= 0 ? &c->slots[held] : NULL;
+	}
+
 	if (route == RADIANT_ACT_ROUTE_OPEN && same == NULL) {
 		int open = 0;
 		int victim = -1;
@@ -6231,6 +6238,13 @@ bool radiant_act_ble_unpaired(struct radiant_act_core *c, radiant_act_ms_t now,
 
 	c->now = now;
 	return slot >= 0 && remove_slot(c, (uint8_t)slot, 1);
+}
+
+bool radiant_act_ble_slot_gone(struct radiant_act_core *c, radiant_act_ms_t now,
+			       uint8_t slot)
+{
+	c->now = now;
+	return remove_slot(c, slot, 1);
 }
 #endif
 

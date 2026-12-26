@@ -990,7 +990,8 @@ min_scenarios: 133
 # Then equipment.slots.rear, .rear.no_offset, equipment.glue and .l4_all +1 each.
 # Then equipment.glue and .l4_all +1 each.
 # 2026-12-26 (cassandra, wip/lr-ble-answer): +4 (remote.ble).
-min_testcases: 36818
+# 2026-12-26 (cassandra, wip/lr-pair-again): radiant.ble_ecomp +3, one lever, one slot.
+min_testcases: 36821
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1920,7 +1921,9 @@ min_cases.radiant.act.production_queues: 78
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +1, a remote whose bond is deleted is none to lose.
 # 2026-12-24 (wip/ec-12a, review): +1, Add Controller refused while windows are held.
 # 2026-12-26 (cassandra, wip/lr-pair-again): +1, a bond deleted for a new pairing keeps its slot.
-min_cases.radiant.ble_ecomp: 45
+# 2026-12-26 (cassandra, wip/lr-pair-again): +3, a described remote pairs into its own slot,
+# a start removes doubles and slots without a bond, a renewal that fails frees the slot.
+min_cases.radiant.ble_ecomp: 48
 # radiant.fan (2026-12-19, bluefin fan, EC plan 4 wave A): radiant/tests/fan - every
 # tests/vectors/ecomp/fan.json vector byte-exact (1), the section 12 cases and
 # the fan traces hand-ported (21), and the fan model's parity transcripts on

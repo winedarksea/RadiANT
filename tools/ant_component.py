@@ -3530,7 +3530,11 @@ class Component:
     def _add_slot(self, role, transport, route, k_slot=None, address=None,
                   identity=None):
         """Create a slot; returns the slot or a refusal reason (int)."""
-        same = self._find_identity(transport, identity)
+        if transport == TRANSPORT_BLE:
+            # by its address: after record 7 its identity is that value
+            same = self._ble_slot(address)
+        else:
+            same = self._find_identity(transport, identity)
         if route == ROUTE_OPEN:
             open_slots = [s for s in self.used_slots() if s.route == ROUTE_OPEN]
             limit = self.table_size - 2

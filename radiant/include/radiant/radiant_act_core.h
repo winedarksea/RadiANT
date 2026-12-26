@@ -921,6 +921,9 @@ void radiant_act_ble_link_lost(struct radiant_act_core *c,
  * bonds at the component): the slot goes, cause 1. True when one went. */
 bool radiant_act_ble_unpaired(struct radiant_act_core *c, radiant_act_ms_t now,
 			      const uint8_t address[6]);
+/* The same for one slot by its index. */
+bool radiant_act_ble_slot_gone(struct radiant_act_core *c, radiant_act_ms_t now,
+			       uint8_t slot);
 /* The event ring for RACP (23.6): the pages an operator selects, oldest
  * first, through `emit`; returns the count. */
 int radiant_act_select_events(const struct radiant_act_core *c,

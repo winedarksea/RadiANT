@@ -670,7 +670,7 @@ ZTEST(ecomp_flow, test_renewed_bond_keeps_its_slot)
 	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 0);
 	zassert_equal(fx_pair(1, 2, RADIANT_ACT_WINDOW_REMOTE), 1);
 	radiant_ble_ecomp_bond_deleted(&fx.e, fx.now, a1);
-	radiant_ble_ecomp_bond_renewed(&fx.e, a2);
+	radiant_ble_ecomp_bond_renewed(&fx.e, fx.now, a2);
 	(void)fx_drain();
 	zassert_equal(radiant_act_ble_slot(&fx.core, a2), 1, "the slot stays");
 	zassert_equal(radiant_ble_ecomp_link_slot(&fx.e, 1), -1, "its link has none");
@@ -725,6 +725,144 @@ ZTEST(ecomp_flow, test_record_7_replaces_its_own_role_only)
 	zassert_true(radiant_act_ble_slot(&fx.core, lever) < 0, "its old slot goes");
 	zassert_true(radiant_act_ble_slot(&fx.core, anew) >= 0);
 	zassert_true(radiant_act_ble_slot(&fx.core, app) >= 0);
+}
+
+/* The BLE slots of `id`, as bits. */
+static uint32_t slots_of(uint8_t id)
+{
+	uint8_t a[6];
+	uint32_t m = 0u;
+
+	fx_addr(id, a);
+	for (uint8_t i = 0; i < fx.cfg.table_size; i++) {
+		if (fx.core.slots[i].used && memcmp(fx.core.slots[i].address, a, 6) == 0) {
+			m |= 1u << i;
+		}
+	}
+	return m;
+}
+
+/* A join as the lever's: records 0, 1 and 7, then Request Control. */
+static void join(uint8_t link)
+{
+	static const uint8_t rec[][8] = {
+		{ RADIANT_ACT_OP_DESCRIBE, 0, 1, 1u << 2, 0xFF, 0xFF, 1, 0 },
+		{ RADIANT_ACT_OP_DESCRIBE, 1, 1, 0, 0xFF, 0xFF, 0xFF, 0xFF },
+		{ RADIANT_ACT_OP_DESCRIBE, 7, 0x11, 0x22, 0x33, 0x44, 0xFF, 0xFF },
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(rec); i++) {
+		zassert_equal(fx_write(link, CHR(CP), rec[i], sizeof(rec[i])), ATT(OK));
+	}
+	(void)fx_drain();
+	zassert_equal(fx_request_control(link), RADIANT_ACT_CP_SUCCESS);
+}
+
+/* The slots as stored, a new core, and the bonds of the ids in `bonds` (bits). */
+static uint32_t restart(uint32_t bonds)
+{
+	struct radiant_act_slot kept[RADIANT_ACT_SLOTS];
+	uint32_t have = 0u, gone;
+
+	memcpy(kept, fx.core.slots, sizeof(kept));
+	fx_init(NULL);
+	memcpy(fx.core.slots, kept, sizeof(kept));
+	radiant_ble_ecomp_attach(&fx.e, &fx.core);
+	for (uint8_t id = 1; id < 8u; id++) {
+		have |= (bonds & (1u << id)) != 0u ? slots_of(id) : 0u;
+	}
+	gone = radiant_ble_ecomp_tidy(&fx.e, fx.now, have);
+	(void)fx_drain();
+	return gone;
+}
+
+static void again(uint8_t link, uint8_t id)
+{
+	uint8_t a[6];
+
+	fx_addr(id, a);
+	radiant_ble_ecomp_bond_renewed(&fx.e, fx.now, a);
+	radiant_ble_ecomp_disconnected(&fx.e, fx.now, link);
+	zassert_true(fx_pair(link, id, RADIANT_ACT_WINDOW_REMOTE) >= 0);
+	join(link);
+}
+
+/* Measured on air, 2026-12-26: a lever that had sent record 7 was not known by its
+ * address any more, and each second pairing left it two slots. */
+ZTEST(ecomp_flow, test_described_remote_pairs_again_in_its_slot)
+{
+	fx_init(NULL);
+	zassert_equal(fx_pair(1, 2, RADIANT_ACT_WINDOW_REMOTE), 0);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 1);
+	join(0);
+	for (int round = 0; round < 2; round++) {
+		for (int i = 0; i < 3; i++) {
+			again(0, 1);
+			zassert_equal(slots_of(1), BIT(1), "round %d, %d", round, i);
+			zassert_true(fx.core.slots[1].session_active);
+			zassert_true(fx.core.slots[1].has_desc_rev);
+			zassert_equal(fx.nunpaired, 0, "its new bond stays");
+		}
+		zassert_equal(restart(BIT(1) | BIT(2)), 0u);
+		zassert_equal(slots_of(1), BIT(1));
+		zassert_equal(slots_of(2), BIT(0));
+	}
+	/* the bond kept at the component, a new one all the same */
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 1);
+	zassert_equal(slots_of(1), BIT(1));
+	/* a stranger gets a slot of its own */
+	join(0);
+	zassert_equal(fx_pair(2, 3, RADIANT_ACT_WINDOW_REMOTE), 2);
+	zassert_equal(slots_of(1), BIT(1));
+}
+
+/* A start: a described slot without a bond goes too; and of two slots with one address,
+ * stored by an older version, the one without a description goes and the bond stays. */
+ZTEST(ecomp_flow, test_start_tidies_the_slots)
+{
+	fx_init(NULL);
+	zassert_equal(fx_pair(1, 2, RADIANT_ACT_WINDOW_REMOTE), 0);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 1);
+	join(0);
+	fx.core.slots[2] = fx.core.slots[1];
+	fx.core.slots[2].index = 2;
+	fx.core.slots[2].id_type = RADIANT_ACT_ID_ADDRESS;
+	fx.core.slots[2].has_desc_rev = false;
+	zassert_equal(restart(BIT(1) | BIT(2)), BIT(2));
+	zassert_equal(slots_of(1), BIT(1));
+	zassert_true(fx.core.slots[1].has_desc_rev);
+	zassert_equal(fx.nunpaired, 0, "the bond is slot 1's");
+	zassert_equal(restart(BIT(2)), BIT(1), "described, and no bond");
+	zassert_equal(slots_of(2), BIT(0));
+}
+
+/* The old bond is gone and the new pairing does not come: the slot goes with the
+ * window, and only that slot. */
+ZTEST(ecomp_flow, test_renewed_slot_goes_with_the_window)
+{
+	uint8_t a1[6];
+
+	fx_init(NULL);
+	fx_addr(1, a1);
+	zassert_equal(fx_pair(1, 2, RADIANT_ACT_WINDOW_REMOTE), 0);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 1);
+	join(0);
+	zassert_ok(radiant_act_open_window(&fx.core, fx.now, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	radiant_ble_ecomp_bond_renewed(&fx.e, fx.now, a1);
+	radiant_ble_ecomp_disconnected(&fx.e, fx.now, 0);
+	radiant_ble_ecomp_renew_check(&fx.e, fx.now);
+	zassert_equal(slots_of(1), BIT(1), "the window is open");
+	fx_advance(RADIANT_ACT_WINDOW_MS + 10);
+	radiant_ble_ecomp_renew_check(&fx.e, fx.now);
+	zassert_equal(slots_of(1), 0u);
+	zassert_equal(slots_of(2), BIT(0));
+	/* paired in time: nothing goes later */
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 1);
+	again(0, 1);
+	fx_advance(RADIANT_ACT_WINDOW_MS + 10);
+	radiant_ble_ecomp_renew_check(&fx.e, fx.now);
+	zassert_equal(slots_of(1), BIT(1));
 }
 
 static void small_table(struct radiant_act_config *cfg)

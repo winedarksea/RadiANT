@@ -549,6 +549,26 @@ void radiant_ble_ecomp_attach(struct radiant_ble_ecomp *e,
 	}
 }
 
+uint32_t radiant_ble_ecomp_tidy(struct radiant_ble_ecomp *e, radiant_act_ms_t now,
+				uint32_t bonds)
+{
+	struct radiant_act_core *c = e->core;
+	uint32_t gone = 0u;
+
+	for (uint8_t i = 0; i < c->cfg.table_size; i++) {
+		const struct radiant_act_slot *s = &c->slots[i];
+
+		/* commands go to the lowest slot of an address: that one stays */
+		if (s->used && s->transport == RADIANT_ACT_TRANSPORT_BLE &&
+		    ((bonds & (1u << i)) == 0u ||
+		     radiant_act_ble_slot(c, s->address) != i) &&
+		    radiant_act_ble_slot_gone(c, now, i)) {
+			gone |= 1u << i;
+		}
+	}
+	return gone;
+}
+
 /* ── Status (23.4) ──────────────────────────────────────────────────────── */
 
 static uint8_t lock_state(struct radiant_act_core *c)
@@ -1097,6 +1117,9 @@ int radiant_ble_ecomp_bonded(struct radiant_ble_ecomp *e, radiant_act_ms_t now,
 		e->refused_full++;
 		return got;
 	}
+	if (e->renewing && memcmp(e->renew, address, 6) == 0) {
+		e->renewing = false;
+	}
 	if (link_live(e, link)) {
 		e->links[link].bonded = true;
 		e->links[link].sc = true;
@@ -1107,12 +1130,8 @@ int radiant_ble_ecomp_bonded(struct radiant_ble_ecomp *e, radiant_act_ms_t now,
 	return got;
 }
 
-void radiant_ble_ecomp_bond_renewed(struct radiant_ble_ecomp *e,
-				    const uint8_t address[6])
+static void links_unbonded(struct radiant_ble_ecomp *e, const uint8_t address[6])
 {
-	if (e->core == NULL) {
-		return;
-	}
 	for (uint8_t i = 0; i < RADIANT_BLE_ECOMP_LINKS; i++) {
 		struct radiant_ble_ecomp_link *l = &e->links[i];
 
@@ -1123,6 +1142,35 @@ void radiant_ble_ecomp_bond_renewed(struct radiant_ble_ecomp *e,
 	}
 }
 
+static void renew_failed(struct radiant_ble_ecomp *e, radiant_act_ms_t now)
+{
+	e->renewing = false;
+	(void)radiant_act_ble_unpaired(e->core, now, e->renew);
+}
+
+void radiant_ble_ecomp_bond_renewed(struct radiant_ble_ecomp *e,
+				    radiant_act_ms_t now,
+				    const uint8_t address[6])
+{
+	if (e->core == NULL) {
+		return;
+	}
+	links_unbonded(e, address);
+	if (e->renewing && memcmp(e->renew, address, 6) != 0) {
+		renew_failed(e, now); /* another one's turn */
+	}
+	e->renewing = true;
+	memcpy(e->renew, address, 6);
+}
+
+void radiant_ble_ecomp_renew_check(struct radiant_ble_ecomp *e,
+				   radiant_act_ms_t now)
+{
+	if (e->renewing && e->core != NULL && !window_open(e->core, now)) {
+		renew_failed(e, now);
+	}
+}
+
 void radiant_ble_ecomp_bond_deleted(struct radiant_ble_ecomp *e,
 				    radiant_act_ms_t now,
 				    const uint8_t address[6])
@@ -1130,7 +1178,7 @@ void radiant_ble_ecomp_bond_deleted(struct radiant_ble_ecomp *e,
 	if (e->core == NULL) {
 		return;
 	}
-	radiant_ble_ecomp_bond_renewed(e, address);
+	links_unbonded(e, address);
 	(void)radiant_act_ble_unpaired(e->core, now, address);
 }
 

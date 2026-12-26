@@ -654,8 +654,8 @@ transmit power while pairing, so that only parts within a few metres meet.
   next call. A component that only went on using the old key would be turned away
   until the call ends. A link that is lost, that the component ends, or that was
   never encrypted deletes nothing: a stranger with a copied address cannot encrypt
-  it. If the new pairing then does not come, the old one is gone at the component,
-  and the rider pairs again.
+  it. If the new pairing then does not come, the old one is gone at the component:
+  the slot goes too when the window closes, and the rider pairs again.
 - **One side lost its key** (a reset, or a replaced part): the remote shows
   *failed*, and the rider pairs again. On BLE the component removes the old
   key only when that remote pairs inside an open window. On RadiANT the old

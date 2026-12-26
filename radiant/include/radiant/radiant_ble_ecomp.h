@@ -269,6 +269,11 @@ struct radiant_ble_ecomp {
 	 * queued): the glue then deletes every bond that has no BLE slot */
 	bool sweep;
 
+	/* The peer whose bond was deleted for a new pairing that has not come
+	 * yet: its slot waits, until the window closes. */
+	bool renewing;
+	uint8_t renew[6];
+
 	/* The link of the Control Point write being run and the slot it
 	 * names: a procedure that removes the requester's own slot (Remove
 	 * Controller, 28.1.6) is still answered on that link, as the model
@@ -317,6 +322,11 @@ void radiant_ble_ecomp_init(struct radiant_ble_ecomp *e,
  * NVM): the bond behind each BLE slot. */
 void radiant_ble_ecomp_attach(struct radiant_ble_ecomp *e,
 			      struct radiant_act_core *core);
+/* After radiant_ble_ecomp_attach(), at a start: removes the BLE slots without a bond,
+ * and those whose address a lower slot has (an older version could make a second one).
+ * `bonds`: bit i, a bond for slot i's address is stored. Returns the slots removed. */
+uint32_t radiant_ble_ecomp_tidy(struct radiant_ble_ecomp *e, radiant_act_ms_t now,
+				uint32_t bonds);
 
 /* Links. */
 void radiant_ble_ecomp_connected(struct radiant_ble_ecomp *e, uint8_t link,
@@ -408,9 +418,13 @@ void radiant_ble_ecomp_bond_deleted(struct radiant_ble_ecomp *e,
 				    radiant_act_ms_t now,
 				    const uint8_t address[6]);
 /* A bond deleted so that the same peer can pair anew: its links count as not
- * bonded, and its slot stays for the new bond. */
+ * bonded, and its slot stays for the new bond while the window is open. */
 void radiant_ble_ecomp_bond_renewed(struct radiant_ble_ecomp *e,
+				    radiant_act_ms_t now,
 				    const uint8_t address[6]);
+/* About once a second: the window closed without that new bond, and the slot goes. */
+void radiant_ble_ecomp_renew_check(struct radiant_ble_ecomp *e,
+				   radiant_act_ms_t now);
 /* True: the bond is tied to a slot, and radiant_ble_pairing must never
  * evict it (10.2: no silent eviction). */
 bool radiant_ble_ecomp_protected(const struct radiant_ble_ecomp *e,
@@ -495,7 +509,7 @@ struct radiant_ble_ecomp *radiant_ble_ecomp_svc(void);
 int radiant_ble_ecomp_svc_open_window(uint8_t window);
 /* Deletes the bond of `identity` (a bt_addr_le_t's bytes) so that this peer can
  * pair anew, and keeps its slot; bt_unpair() alone removes the slot too. Ends its
- * link. Without a new pairing the slot goes at the next start. Not from a
+ * link. Without a new pairing the slot goes when the window closes. Not from a
  * Bluetooth callback, and not under the lock. */
 int radiant_ble_ecomp_svc_renew_bond(const uint8_t identity[7]);
 void radiant_ble_ecomp_svc_set_adv_cb(
