@@ -2656,6 +2656,14 @@ class Record7Tests(unittest.TestCase):
                                 else s.address for s in c.used_slots()),
                          ["C0FFEE000002", "C0FFEE000003"])
 
+    def test_same_address_again_keeps_its_slot(self):
+        ident = {"opcode": A.OP_DESCRIBE, "record": 7, "b1": 0x11, "b2": 0x22,
+                 "b3": 0x33, "b4": 0x44, "b5": 0xFF, "b6": 0xFF}
+        c = make("tire")
+        for _ in range(3):
+            ble(c, "C0FFEE000001", window=A.WINDOW_REMOTE, request=False).send(dict(ident))
+            self.assertEqual([s.index for s in c.used_slots()], [0])
+
 
 class XAuthTests(unittest.TestCase):
     def component(self, kind="tire", **kw):

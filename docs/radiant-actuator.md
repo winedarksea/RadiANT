@@ -2504,7 +2504,8 @@ record; byte 0 is the record number.
   revision for the slot answers it *rejected: not configured* (reason 13);
   the controller sends its records and asks again. A pairing always ends
   with a full description.
-- On BLE the identity is the bond's identity address; record 7 is then
+- On BLE the identity is the bond's identity address, before and after record 7:
+  the same address pairs into its own slot. Record 7 is then
   optional. When a controller sends it, the component removes another BLE slot
   with the same fixed identity and the **same role**: that controller has bonded
   anew under another address. The value is only declared, so it never removes a

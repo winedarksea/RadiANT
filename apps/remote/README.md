@@ -226,7 +226,8 @@ bond removed. When the record cannot be stored the pairing has failed and the ne
 goes instead. No shift goes during the call, since a lever has one link. A call nobody
 answers leaves the old pairing. The old component is not told; it keeps its slot for this
 lever's address, and gives it back at a new pairing. A lever that calls the
-component it is already paired with ends in *failed*, and the old pairing goes on: forget first.
+component it is already paired with is paired anew, in the slot it had: the component drops
+its old bond when the lever has ended the link made with it.
 `rm forget` drops the bond here only: the
 component knows the lever by its address and gives it the same slot at the next
 pairing, so no slot is lost. It finds then that the lever has no key, drops its own bond

@@ -72,3 +72,44 @@ enum eq_call_verdict eq_call_decide(struct eq_call *c, int64_t now, uint8_t out[
 	eq_call_reset(c);
 	return v;
 }
+
+void eq_again_reset(struct eq_again *a)
+{
+	memset(a, 0, sizeof(*a));
+}
+
+void eq_again_linked(struct eq_again *a, uint8_t link, const uint8_t addr[7], bool bonded)
+{
+	eq_again_reset(a);
+	a->linked = bonded;
+	a->link = link;
+	memcpy(a->addr, addr, sizeof(a->addr));
+}
+
+void eq_again_secured(struct eq_again *a, int64_t now, uint8_t link)
+{
+	if (a->linked && a->link == link && !a->secured) {
+		a->secured = true;
+		a->t = now;
+	}
+}
+
+void eq_again_ended(struct eq_again *a, int64_t now, uint8_t link, uint8_t reason)
+{
+	if (!a->linked || a->link != link) {
+		return;
+	}
+	a->linked = false;
+	a->proven = a->secured && reason == EQ_AGAIN_REASON &&
+		    now - a->t <= EQ_AGAIN_AT_ONCE_MS;
+	a->t = now;
+}
+
+bool eq_again_take(struct eq_again *a, int64_t now, int64_t left_ms, const uint8_t addr[7])
+{
+	bool take = a->proven && now - a->t <= EQ_AGAIN_VALID_MS &&
+		    left_ms >= EQ_AGAIN_LEFT_MS && memcmp(a->addr, addr, sizeof(a->addr)) == 0;
+
+	a->proven = false;
+	return take;
+}

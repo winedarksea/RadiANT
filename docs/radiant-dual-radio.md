@@ -647,9 +647,20 @@ transmit power while pairing, so that only parts within a few metres meet.
   slot, for 2 to 3 s, and forget it in every case (owner ruling 114,
   2026-12-23). It says which of the two happened when it can. Else each time it
   forgets and pairs again takes one more slot, until the table is full.
+- **On BLE, when both still have the old bond**, the remote's call asks for a new
+  one. The remote ends a link that the old bond encrypted, at once (within 1 s of the encryption) and with the
+  reason *remote user terminated* (`0x13`). Only then, and inside its open remote
+  window, does the component delete the old bond, keep the slot, and pair at the
+  next call. A component that only went on using the old key would be turned away
+  until the call ends. A link that is lost, or that the component ends, deletes nothing here, and
+  a stranger with a copied address cannot encrypt one. If the new pairing then does not come, the old one is gone at the component:
+  the slot goes too when the window closes, and the rider pairs again.
 - **One side lost its key** (a reset, or a replaced part): the remote shows
   *failed*, and the rider pairs again. On BLE the component removes the old
-  key only when that remote pairs inside an open window. On RadiANT the old
+  key when, inside its open window, a remote that calls with that address says that it has
+  no key. A stranger with a copied address can say so too: it gains nothing by it, but
+  the rider then has to pair the true remote again. So a window opens only by the rider's
+  hand, and for a short time. On RadiANT the old
   slot stays until it is removed in an app or by the 15 s hold, since the
   remote can no longer remove it itself. It never does so because a
   connection reported a missing key, which anyone could fake to unpair a

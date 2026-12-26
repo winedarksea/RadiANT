@@ -880,6 +880,9 @@ static void drain_fn(struct k_work *w)
 	radiant_ble_ecomp_svc_lock();
 	/* the sweep deletes slotless bonds, a self-removed requester's
 	 * among them: it waits for the same gate as the revocation above */
+	if (ready) {
+		radiant_ble_ecomp_renew_check(&ecomp, now_ms());
+	}
 	do_sweep = ready && ecomp.sweep && !have_pending &&
 		   atomic_get(&ind_busy) == 0;
 	if (do_sweep) {
@@ -928,6 +931,25 @@ static bool hook_accept(struct bt_conn *conn, bool window_open, bool peer_sc)
 	return r == 0;
 }
 
+/* A slot knows its peer by the 6 bytes; the host's bonds tell a public address from a
+ * random one. So a peer with a bonded one's bytes and the other type gets no bond, and
+ * the end of its bond takes no slot. */
+static void match_other_type(const struct bt_bond_info *info, void *user)
+{
+	struct find_bond *f = user;
+
+	f->ok = f->ok || (bt_addr_eq(&info->addr.a, &f->found.a) &&
+			  info->addr.type != f->found.type);
+}
+
+static bool other_type_bonded(const bt_addr_le_t *id)
+{
+	struct find_bond f = { .found = *id };
+
+	bt_foreach_bond(BT_ID_DEFAULT, match_other_type, &f);
+	return f.ok;
+}
+
 static bool hook_bonded(struct bt_conn *conn,
 			const uint8_t identity[RADIANT_BLE_ADDR_BYTES])
 {
@@ -941,6 +963,10 @@ static bool hook_bonded(struct bt_conn *conn,
 	if (bt_conn_get_info(conn, &info) == 0) {
 		sc = (info.security.flags & BT_SECURITY_FLAG_SC) != 0;
 		level = (uint8_t)info.security.level;
+	}
+	if (other_type_bonded(id)) {
+		LOG_WRN("Equipment Component: another peer's address: bond refused");
+		return false;
 	}
 	radiant_ble_ecomp_svc_lock();
 	r = ready ? radiant_ble_ecomp_bonded(&ecomp, now_ms(), link, id->a.val, sc,
@@ -969,16 +995,42 @@ static bool hook_protect(const uint8_t identity[RADIANT_BLE_ADDR_BYTES])
 	return p;
 }
 
+/* The bond radiant_ble_ecomp_svc_renew_bond() is deleting. Under the lock. */
+static const uint8_t *renewing;
+
 static void hook_deleted(const uint8_t identity[RADIANT_BLE_ADDR_BYTES])
 {
 	const bt_addr_le_t *id = (const bt_addr_le_t *)identity;
 
+	if (other_type_bonded(id)) {
+		return;
+	}
 	radiant_ble_ecomp_svc_lock();
-	if (ready) {
+	if (ready && renewing != NULL &&
+	    memcmp(renewing, identity, RADIANT_BLE_ADDR_BYTES) == 0) {
+		radiant_ble_ecomp_bond_renewed(&ecomp, now_ms(), id->a.val);
+	} else if (ready) {
 		radiant_ble_ecomp_bond_deleted(&ecomp, now_ms(), id->a.val);
 	}
 	radiant_ble_ecomp_svc_unlock();
 	radiant_ble_ecomp_svc_kick();
+}
+
+int radiant_ble_ecomp_svc_renew_bond(const uint8_t identity[7])
+{
+	bt_addr_le_t addr;
+	int err;
+
+	BUILD_ASSERT(sizeof(addr) == RADIANT_BLE_ADDR_BYTES);
+	memcpy(&addr, identity, sizeof(addr));
+	radiant_ble_ecomp_svc_lock();
+	renewing = identity;
+	radiant_ble_ecomp_svc_unlock();
+	err = bt_unpair(BT_ID_DEFAULT, &addr); /* calls hook_deleted() */
+	radiant_ble_ecomp_svc_lock();
+	renewing = NULL;
+	radiant_ble_ecomp_svc_unlock();
+	return err;
 }
 
 static const struct radiant_ble_pairing_hooks hooks = {
@@ -1004,17 +1056,19 @@ void radiant_ble_ecomp_svc_init(const struct radiant_act_io *app,
 
 static void bond_seen(const struct bt_bond_info *info, void *user)
 {
-	uint8_t *have = user;
-	int slot = radiant_act_ble_slot(ecomp.core, info->addr.a.val);
+	uint32_t *have = user;
 
-	if (slot >= 0) {
-		have[slot] = 1;
+	for (uint8_t i = 0; i < ecomp.core->cfg.table_size; i++) {
+		if (memcmp(ecomp.core->slots[i].address, info->addr.a.val, 6) == 0) {
+			*have |= 1u << i;
+		}
 	}
 }
 
 int radiant_ble_ecomp_svc_attach(struct radiant_act_core *core)
 {
-	uint8_t have[RADIANT_ACT_SLOTS] = { 0 };
+	uint32_t have = 0u;
+	uint32_t gone;
 
 	if (core == NULL) {
 		return -EINVAL;
@@ -1039,15 +1093,12 @@ int radiant_ble_ecomp_svc_attach(struct radiant_act_core *core)
 	ecomp.l4_all = IS_ENABLED(CONFIG_RADIANT_BLE_ECOMP_L4_ALL);
 	/* a BLE slot whose bond is gone (the bonds were reset while off)
 	 * goes now; settings must be loaded */
-	bt_foreach_bond(BT_ID_DEFAULT, bond_seen, have);
+	bt_foreach_bond(BT_ID_DEFAULT, bond_seen, &have);
+	gone = radiant_ble_ecomp_tidy(&ecomp, now_ms(), have);
 	for (uint8_t i = 0; i < core->cfg.table_size; i++) {
-		const struct radiant_act_slot *s = &core->slots[i];
-
-		if (s->used && s->transport == RADIANT_ACT_TRANSPORT_BLE &&
-		    s->id_type == RADIANT_ACT_ID_ADDRESS && !have[i]) {
-			LOG_WRN("Equipment Component: slot %u has no bond: removed",
-				i);
-			(void)radiant_act_ble_unpaired(core, now_ms(), s->address);
+		if ((gone & (1u << i)) != 0u) {
+			LOG_WRN("Equipment Component: slot %u has no bond of its own: "
+				"removed", i);
 		}
 	}
 	for (uint8_t l = 0; l < CONFIG_BT_MAX_CONN; l++) {
