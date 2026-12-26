@@ -1173,7 +1173,7 @@ ZTEST(act_shifting, test_late_release_and_the_long_press_time)
 		  { 80, 80, false }, { 20, 20, false } };
 
 	for (size_t i = 0; i < ARRAY_SIZE(k); i++) {
-		uint8_t b[7], cp = 0;
+		uint8_t b[7];
 		uint8_t want = k[i].runs ? 5 : 4;
 		struct radiant_act_proc *p;
 
@@ -1186,10 +1186,11 @@ ZTEST(act_shifting, test_late_release_and_the_long_press_time)
 		(void)radiant_act_shifting_input_body(
 			++fx.seq, 0, RADIANT_ACT_SHIFTING_FN_HARDER,
 			RADIANT_ACT_ACTION_RELEASED, 200, k[i].age_10ms, b);
-		p = cmd_on(fx.slot, b, sizeof(b), &cp);
+		p = cmd(b, sizeof(b));
 		if (!k[i].runs) {
 			expect(p, RADIANT_ACT_EXPIRED, RADIANT_ACT_R_NONE);
-			zassert_equal(cp, RADIANT_ACT_CP_FAILED, "cp %u", cp);
+			zassert_equal(radiant_act_cp_result(p->state, p->reason, false),
+				      RADIANT_ACT_CP_FAILED);
 		}
 		advance(300);
 		zassert_equal(fx.gc.gear, want, "case %u: gear %u",

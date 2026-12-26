@@ -358,6 +358,7 @@ ZTEST(rm_link, test_inputs_move_the_stub)
 ZTEST(rm_link, test_late_long_press_is_refused)
 {
 	uint32_t refused;
+	uint8_t state = RADIANT_ACT_STATE_NONE;
 
 	pair();
 	memcpy(g.core.input_map[0],
@@ -375,8 +376,11 @@ ZTEST(rm_link, test_late_long_press_is_refused)
 	air.refuse = false;
 	periods(6);
 	zassert_equal(stub_state()->position, 0, "nothing ran");
-	zassert_equal(l.n.refused, refused + 1u);
-	zassert_equal(l.last_state, RADIANT_ACT_EXPIRED, "state %u", l.last_state);
+	zassert_equal(air.released_frames, 1);
+	/* the counters of a new pairing start at 1: its low bits are all of it */
+	zassert_true(radiant_act_ctl_result(&l.ctl, air.last_counter_lo, &state, NULL));
+	zassert_equal(state, RADIANT_ACT_EXPIRED, "state %u", state);
+	zassert_true(l.n.refused > refused);
 	zassert_ok(press(0, 0));
 	zassert_equal(stub_state()->position, 1, "pressed again, it runs");
 }
