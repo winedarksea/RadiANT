@@ -33,6 +33,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 UF2_SCRIPT = REPO / "scripts" / "flash_uf2.ps1"
 TI_SCRIPT = REPO / "scripts" / "flash_ti.ps1"
+JLINK_SCRIPT = REPO / "scripts" / "flash_sim_jlink.ps1"
 
 POWERSHELL = shutil.which("powershell.exe") if os.name == "nt" else None
 
@@ -299,6 +300,20 @@ class FlashTiStubTest(HostileNameCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("-Serial", result.stdout + result.stderr)
         self.assertFalse(self.log.exists(), "the tool ran anyway")
+
+
+@unittest.skipIf(POWERSHELL is None, "needs Windows and powershell.exe")
+class SavedImageTest(unittest.TestCase):
+    def test_a_second_readback_does_not_overwrite_the_first(self):
+        with tempfile.TemporaryDirectory() as d:
+            saved = Path(d) / "before.bin"
+            saved.write_bytes(IMAGE)
+            # No J-Link is reached: the name given for it does not exist.
+            result = run_ps(JLINK_SCRIPT, ["-ReadbackPath", str(saved), "-Serial", "1",
+                                           "-JLinkExe", str(Path(d) / "none.exe")], d)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("not overwritten", " ".join((result.stdout + result.stderr).split()))
+            self.assertEqual(saved.read_bytes(), IMAGE)
 
 
 if __name__ == "__main__":
