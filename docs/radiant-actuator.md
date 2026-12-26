@@ -1870,16 +1870,26 @@ is one 8-byte frame in a beacon's reply slot.
   *released* comes: its keep-alives stopped for 3 intervals, or it was the
   second press of a double. Until this correction that *released* was read
   as 4 ahead of P, so as a press never seen, and one press shifted twice.
-  Read as P it is a used id: answered, counted, moves nothing. The price: a
+  Read as P it is a used id: answered, counted, moves nothing, unless P
+  ended without having acted (next point). The price: a
   tap whose *pressed* was lost is lost too when exactly 3 presses (or 7, 11,
   ...) of that control before it were not accepted either: nothing of them
   was heard, or only messages past their maximum age. The lever is answered
-  *already there*, so it does not learn of it. If its *pressed* is accepted,
-  the press acts as always. In a simulation of 59,879 presses at 0-20 % loss
+  *already there*, so it does not learn of it. That count holds while the
+  lever counts on. A lever that restarts within the same session (a battery
+  change) starts its ids anew, and they no longer line up with P: the first
+  tap of a control after that, if its *pressed* was lost, is lost in one of
+  the four alignments of its 2 bits with P's. In a simulation of 59,879 presses at 0-20 % loss
   the old reading ran 758 of them twice, this one none, and 9 *released*
   frames met the price. *Held* moves nothing in either reading, since
   it only renews an open press; it takes P so that its procedure names the
   press it belongs to.
+- **A press heard is not yet a press run** (coordinator's correction,
+  2026-12-26). A control with a long press or double press entry waits
+  before it acts (shifting section 3.5). If its keep-alives are lost for 3
+  intervals meanwhile, its gesture ends and nothing has run. The component
+  remembers that of P (section 16.2), and P's *released* then makes the one
+  short press.
 - **The age code stands for two burst fields.** On *pressed* and *held*
   it is the message's age, the burst's age so far (byte 7 of page 32), and
   the press age of `INPUT` parameter 5 is then 0, as on page 32. On
@@ -2098,10 +2108,21 @@ a dropper describes itself once.
   sent on *released* and 0 on *pressed* and *held*. A *released* with a new
   press id and a press age inside the maximum age counts as one short press
   (rule 5 of shifting section 3.4).
+- **A press that ended undecided** (coordinator's correction, 2026-12-26).
+  When P's gesture ended for want of keep-alives while it still waited for a
+  long or a double press, nothing ran. P's *released* is then treated once
+  as if P were new: one short press if its age allows, on page 32, page 35
+  and BLE. A P that acted, was refused, expired or was used in a chord is
+  used, as before. **Nothing runs** either if, between the press and that
+  *released*, the component took a `STOP`, a `CANCEL` or a mapped stop, was
+  locked, raised a fault, changed its mode, started or ended a rider
+  override, or reached a battery level that ends motion; or if the
+  controller released its control. A newer press, a new session and an
+  unpairing forget it.
 - **On page 35** the press id travels as its low 2 bits and is extended as
   section 14.4 says: a *released* that finds no matching press open, with
-  P's bits, is P's own and moves nothing. The age code of a *released* is
-  the press age.
+  P's bits, is P's own, and moves nothing unless P ended undecided. The age
+  code of a *released* is the press age.
 - **Keep-alives.** A held control sends *held* at the component's declared
   keep-alive interval (the kind's declaration 17). A gesture with no *held*
   or *released* for 3 intervals ends, as a momentary release does (section

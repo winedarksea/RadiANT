@@ -240,10 +240,19 @@ not ask for, or lose one the rider did.
    Phase 2 traces. The press id is 8 bits and wraps, and section 5.4 gives
    the window that says which ids are used, kept per slot and control
    until the session changes. The one-frame RadiANT form carries only 2 bits
-   of the id. There a *released* with the newest press's bits is that
-   press's own, late, and moves nothing, so a tap whose *pressed* was lost
-   right after exactly 3 presses not accepted either is lost (coordinator's
-   correction 2026-12-26, actuator section 14.4).
+   of the id. There, with no matching press open, a *released* with the
+   newest press's bits is that press's own, late, and moves nothing. So a
+   tap whose *pressed* was lost right after exactly 3 presses (or 7, 11,
+   ...) not accepted either is lost, and so is, in one of four alignments,
+   the first tap whose *pressed* was lost after a lever restarted within
+   the session (coordinator's correction 2026-12-26, actuator section 14.4).
+   **A press that was seen but never ran is one tap as well**
+   (coordinator's correction 2026-12-26): a control with a long press or
+   double press entry waits, and if its keep-alives are lost for 3
+   intervals its gesture ends with nothing run. Its *released* then counts
+   as for a press never seen, once, in every form of the message; not after
+   a stop, a lock, a fault, a change of mode or a rider override came in
+   between (actuator section 16.2).
 6. **Order.** Outside a chord, inputs from different controls are taken in
    the order they arrive. A tie goes to the lower slot, then the lower
    control id. Two *harder* presses from two controls are two taps. A new
@@ -1617,7 +1626,8 @@ first press of each control in a new session is new, whatever its id
 (q - P) mod 256 is 1-127, and otherwise **used** (it was seen, or is
 older). Rule 5 of section 3.4 then reads: a
 *released* with a new press id and a press age inside the maximum age
-counts as one short press, and makes q the newest. A control cannot be
+counts as one short press, and makes q the newest; so does one with P's own
+id when P ended undecided (rule 5). A control cannot be
 pressed 128 times inside one maximum age, so the window never wraps onto a
 live press.
 
