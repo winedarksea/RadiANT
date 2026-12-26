@@ -64,7 +64,8 @@ erases nothing.
   the erase. A client that is connected in the clear stays.
 - **The erase is one record of 64 bytes.** If the power goes before it is complete, all the bonds are still
   there and the light has not confirmed: hold again. Once it is complete no key comes back,
-  whatever happens at the next start, and clients can pair. A test cuts the power at every write and erase, and again in the
+  whatever happens at the next start, and clients can pair (if one is refused, restart the device: after some 30 pairings
+  without a restart it takes no more). A test cuts the power at every write and erase, and again in the
   start after it.
 - **The keys stay readable in the flash until the next start**, which wipes them. Before giving the
   trainer away, erase and then restart it.
