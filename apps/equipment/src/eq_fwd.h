@@ -212,7 +212,8 @@ struct eq_fwd_item {
 #define EQ_FWD_COPY_HELD_MS (EQ_FWD_COPY_MS + 200)
 /* Passes back to back until a member at 8190 counts (one slot in 30) has had a
  * part, which sends it to 273 counts; then EQ_FWD_PASS_GAP slots of the
- * channel's own pages follow each. */
+ * channel's own pages follow each, but the slot the standby beacon keeps has a
+ * part: such a member may hear no other. */
 #define EQ_FWD_PASSES      6u
 #define EQ_FWD_PASS_GAP    2u
 /* A command built elsewhere (eq_fwd_primary_lend()): at most this many passes,

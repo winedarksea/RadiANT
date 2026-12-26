@@ -13,8 +13,16 @@ project(equipment_slots_tests)
 
 set(eq ../../src)
 set(radiant ../../../../radiant)
-target_sources(app PRIVATE src/main.c ${radiant}/tests/fake_radio.c
-  ${eq}/main.c ${eq}/eq_glue.c ${eq}/eq_evq.c ${eq}/kind_stub.c)
+target_sources(app PRIVATE ${radiant}/tests/fake_radio.c
+  ${eq}/main.c ${eq}/eq_glue.c ${eq}/eq_evq.c)
+target_sources_ifdef(CONFIG_EQUIPMENT_KIND_STUB app PRIVATE src/main.c ${eq}/kind_stub.c)
+if(CONFIG_EQUIPMENT_KIND_SHIFTING)
+  target_sources(app PRIVATE src/rear.c ${eq}/kind_shifting.c ${eq}/eq_fwd.c
+    ${eq}/eq_gpair.c ${eq}/eq_store.c ${eq}/eq_reset.c)
+  # what only the shell uses
+  set_source_files_properties(${eq}/kind_shifting.c PROPERTIES COMPILE_OPTIONS -Wno-unused-function)
+  target_link_options(app PUBLIC -Wl,--wrap=eq_kind_page_take)
+endif()
 # its main() is the test's to call
 set_source_files_properties(${eq}/main.c PROPERTIES COMPILE_DEFINITIONS "main=equipment_main")
 target_compile_definitions(app PRIVATE FAKE_RADIO_ARM_LOG_MAX=8192 FAKE_RADIO_EVENT_LOG_MAX=8192)

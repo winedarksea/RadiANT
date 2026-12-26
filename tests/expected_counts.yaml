@@ -218,7 +218,8 @@
 # 2026-12-26 (wip/lr-levers): 129, remote.link.quiet and remote.radio.quiet (levers with
 # CONFIG_REMOTE_QUIET_LEVER, off as shipped).
 # 2026-12-26 (wip/lr-sec-fixes): 130, radiant.act.sec_lock.
-min_scenarios: 131
+# 2026-12-26 (wip/lr-standby): 129, equipment.slots.rear and .rear.no_offset (the rear beside its 0x22 leader).
+min_scenarios: 133
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -981,7 +982,12 @@ min_scenarios: 131
 # remote.link, remote.link.quiet and radiant.ble_ecomp +1).
 # 2026-12-26 (cassandra sec3d, wip/lr-sec-fixes): +4 (remote.multi, remote.replace,
 # dongle_thread.act_link and radiant.ble_ecomp +1).
-min_testcases: 36800
+# Merged with wip/lr-offset: 36340 + 28.
+# 2026-12-26 (wip/lr-standby): presses out of standby. equipment.slots.rear and .rear.no_offset 1 each (new).
+# Then equipment.fwd +1.
+# Then equipment.slots.rear, .rear.no_offset, equipment.glue and .l4_all +1 each.
+# Then equipment.glue and .l4_all +1 each.
+min_testcases: 36809
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2480,7 +2486,9 @@ min_cases.radiant.gate.slrun: 123
 # floor is the count of both branches (45).
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +1, that a slot was heard is stored.
 # 2026-12-26 (wip/lr-power-on-standby): +1, the radio's rate after a power-on without a command.
-min_cases.equipment.glue: 47
+# 2026-12-26 (wip/lr-standby): +1, the rear keeps the same slot in every standby.
+# Then +1, no Bluetooth interval silences the thinned beacon.
+min_cases.equipment.glue: 49
 # equipment.glue.l4_all (2026-12-19, m6m1, wip/ec-6m): the same suite built with
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL (review finding 14: the app declares level 4).
 # +1 (2026-12-21, wip/ec-8c): the same ruling 66 case.
@@ -2495,7 +2503,9 @@ min_cases.equipment.glue: 47
 # 2026-12-23 (cassandra e11ifull1, wip/ec-11i): as equipment.glue, whose 45 cases it runs.
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +1, as equipment.glue.
 # 2026-12-26 (wip/lr-power-on-standby): +1, as equipment.glue.
-min_cases.equipment.glue.l4_all: 47
+# 2026-12-26 (wip/lr-standby): +1, as equipment.glue.
+# Then +1, as equipment.glue.
+min_cases.equipment.glue.l4_all: 49
 # equipment.fwd (2026-12-19, bluefin gcx1, wip/ec-gcx): the gear changer's forwarding link
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run
@@ -2553,7 +2563,8 @@ min_cases.equipment.glue.l4_all: 47
 # 2026-12-23 (cassandra f1, wip/ec-11i): +1, silence over the link keeps the record of a slot.
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +3, grouping again after a reset of the rear or the front, and in the middle of one.
 # 2026-12-23 (wip/ec-11g): +1, the front acknowledges only commands to its own slot.
-min_cases.equipment.fwd: 135
+# 2026-12-26 (wip/lr-standby): +1, the slot standby keeps has a part of the waiting command.
+min_cases.equipment.fwd: 136
 # equipment.grid (2026-12-22, wip/ec-9r): a component on the standby grid against a controller
 # that hears one slot in 30, at all 30 phases - a lever's pairing and join, the broadcast root,
 # presses at 8190 and 273 counts, a rear grouping with a front, no page 60 after its window.
@@ -2592,6 +2603,10 @@ min_cases.equipment.queue.aero: 8
 min_cases.equipment.slots.grid: 1
 min_cases.equipment.slots.other_kind: 1
 min_cases.equipment.slots.no_offset: 1
+# equipment.slots.rear and .no_offset (2026-12-26, wip/lr-standby): main.c with the gear changer's rear and
+# its 0x22 leader: the first beacon after a press, and the slot each standby keeps.
+min_cases.equipment.slots.rear: 2
+min_cases.equipment.slots.rear.no_offset: 2
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.

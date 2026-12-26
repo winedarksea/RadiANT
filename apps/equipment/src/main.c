@@ -526,6 +526,18 @@ static void eq_thread_fn(void *a, void *b, void *c)
 		}
 		want = eq_glue_every(&glue);
 		now_every = glue.every;
+#if defined(CONFIG_EQUIPMENT_KIND_BURST)
+		if (now_every > 1u && want == 1u && !have && !kb && !burst_busy) {
+			/* A wake: a forwarded command goes out from the first slot
+			 * on, in place of the page loaded in standby. A member that
+			 * is searching finds this component by that slot. The page
+			 * does not tell it that this component is awake, so it
+			 * listened at that place of the grid 250 ms later, for up to
+			 * 2 s. A second master of this component (the 0x22 leader)
+			 * can have that slot each time. */
+			have = page_slot(now, &tx);
+		}
+#endif
 		eq_unlock();
 
 #if defined(CONFIG_EQUIPMENT_ANT)
@@ -550,7 +562,7 @@ static void eq_thread_fn(void *a, void *b, void *c)
 			load(&tx);
 		}
 #if defined(CONFIG_EQUIPMENT_KIND_BURST)
-		if (kb || e.type == EV_SLOT || e.type == EV_XFER_END) {
+		if (kb || have || e.type == EV_SLOT || e.type == EV_XFER_END) {
 			eq_glue_loaded(&glue, now, have && tx.npackets == 1u
 							   ? tx.packets[0]
 							   : NULL);
