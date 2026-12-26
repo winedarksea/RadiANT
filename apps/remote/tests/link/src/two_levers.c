@@ -50,6 +50,11 @@
 #define LEVER_NUMBERS 10
 #endif
 
+/* taps, and holds, of each cell of test_long_and_short_*; -DHOLD_NUMBERS=20000 for a table */
+#if !defined(HOLD_NUMBERS)
+#define HOLD_NUMBERS 300
+#endif
+
 #if defined(CONFIG_REMOTE_QUIET_LEVER)
 #define QUIET 1
 #else
@@ -99,6 +104,10 @@ static struct {
 	enum air_mode mode;
 	uint32_t spoilt;        /* answers lost to two acknowledgements at once */
 	uint8_t loss;           /* %, of every frame each way */
+	uint32_t burst_ms;      /* 0: each frame by itself; else the mean of a time in which
+				 * every frame each way is lost, `loss` % of all time */
+	bool in_burst;
+	int64_t burst_t;
 	uint32_t clashes;
 	uint32_t drop_acks;     /* frames that arrive and are not acknowledged */
 	uint32_t lose_answers;
@@ -115,6 +124,11 @@ static struct {                 /* what the gear changer says instead of shiftin
 	uint8_t state;
 	uint8_t reason;
 } refuse;
+
+static struct {                 /* what the gear changer took: steps up, and down */
+	uint32_t up;
+	uint32_t down;
+} acted;
 
 static uint32_t step(uint32_t *s)
 {
@@ -133,6 +147,16 @@ static uint32_t rnd(void *user, uint8_t bits)
 
 static bool arrives(void)
 {
+	if (air.burst_ms != 0u && air.loss != 0u) {
+		uint32_t clear_ms = air.burst_ms * (100u - air.loss) / air.loss;
+
+		for (; air.burst_t < now; air.burst_t++) {
+			if (step(&dice) % (air.in_burst ? air.burst_ms : clear_ms) == 0u) {
+				air.in_burst = !air.in_burst;
+			}
+		}
+		return !air.in_burst;
+	}
 	return step(&dice) % 100u >= air.loss;
 }
 
@@ -159,6 +183,8 @@ static bool counted(struct radiant_act_core *c, struct radiant_act_proc *p, uint
 			if (lev[i].runs++ == 0u) {
 				lev[i].ran_t = now;
 			}
+			acted.up += value > 0 ? 1u : 0u;
+			acted.down += value < 0 ? 1u : 0u;
 		}
 	}
 	return radiant_act_shifting_ops.action(c, p, action, value);
@@ -1656,4 +1682,111 @@ ZTEST(rm_levers, test_print_the_rejoin)
 		       "%d ms\n", mode == EQUAL ? "equal" : "capture", standby ? "standby" : "awake",
 		       quiet ? "quiet" : "not quiet", stuck, restarts, (int)worst);
 	}
+}
+
+/* ── A long press entry: taps and holds ─────────────────────────────────── */
+
+struct gestures {
+	uint32_t as_short;
+	uint32_t as_long;
+	uint32_t nothing;
+	uint32_t twice;
+	uint32_t silent;        /* nothing ran, and nothing was shown */
+};
+
+/* Rules for a change here, fixed 2026-12-26 before the first run, with HOLD_NUMBERS=20000:
+ *   1. standby, no loss: at most 0.5 % of the holds run as a tap;
+ *   2. no tap runs as a long press without loss, and in no cell more than before;
+ *   3. in no cell more taps run nothing than before, beyond noise (3 sigma);
+ *   4. awake, holds are in no cell worse than before, beyond noise.
+ *
+ * HOLD_NUMBERS presses of `lo` to `hi` ms on one lever. A press is one step up and a long
+ * press (500 ms) one down. The same presses for every version of the code. */
+static struct gestures gestures(bool standby, uint8_t loss, uint32_t burst_ms, uint32_t lo,
+				uint32_t hi)
+{
+	static const uint8_t at[1] = { 0u };
+	struct gestures g = { 0 };
+	uint32_t plan = 0x1F2E3D4Cu + lo;
+
+	start(at, 1u);
+	memcpy(comp.core.input_map[0],
+	       ((const uint8_t[5]){ 0u, 0u, 0xFF, RADIANT_ACT_A_STEP, 1u }), 5);
+	memcpy(comp.core.input_map[1],
+	       ((const uint8_t[5]){ RADIANT_ACT_PAT_LONG << 6, 0u, 0xFF, RADIANT_ACT_A_STEP,
+				    0xFF }), 5);
+	comp.core.map_used = 3u;
+	for (uint32_t n = 0; n < HOLD_NUMBERS; n++) {
+		uint32_t failed;
+
+		air.loss = 0u;
+		run_ms(400);
+		if (standby) {
+			sleep_now();
+			run_ms(600);
+		}
+		air.loss = loss;
+		air.burst_ms = burst_ms;
+		/* any part of a burst: how it was 5 s ago does not matter */
+		air.in_burst = step(&dice) % 100u < loss;
+		air.burst_t = now;
+		ready(&lev[0]);
+		memset(&acted, 0, sizeof(acted));
+		(void)rm_link_take_failed(&lev[0].l);
+		failed = shown(&lev[0]);
+		lev[0].press_t = now + 1 + step(&plan) % 250u;
+		lev[0].release_t = lev[0].press_t + lo + step(&plan) % (hi - lo + 1u);
+		run_ms(2600);
+		if (acted.up + acted.down > 1u) {
+			g.twice++;
+		} else if (acted.up != 0u) {
+			g.as_short++;
+		} else if (acted.down != 0u) {
+			g.as_long++;
+		} else {
+			g.nothing++;
+			g.silent += shown(&lev[0]) == failed ? 1u : 0u;
+		}
+	}
+	printk("  %s %2u %% %s %3u-%3u ms: short %5u long %5u nothing %4u (not shown %3u) twice %u\n",
+	       standby ? "standby" : "awake  ", loss, burst_ms != 0u ? "bursts" : "single", lo, hi,
+	       g.as_short, g.as_long, g.nothing, g.silent, g.twice);
+	return g;
+}
+
+static void long_and_short(bool standby)
+{
+	static const struct {
+		uint8_t loss;
+		uint16_t burst_ms;
+	} cells[] = { { 0, 0 }, { 5, 0 }, { 10, 0 }, { 20, 0 }, { 5, 200 }, { 10, 200 }, { 20, 200 } };
+	struct gestures tap0 = { 0 };
+	struct gestures hold0 = { 0 };
+
+	for (size_t i = 0; i < ARRAY_SIZE(cells); i++) {
+		struct gestures tap = gestures(standby, cells[i].loss, cells[i].burst_ms, 80u, 250u);
+		struct gestures hold = gestures(standby, cells[i].loss, cells[i].burst_ms, 500u, 900u);
+
+		if (cells[i].loss == 0u) {
+			tap0 = tap;
+			hold0 = hold;
+		}
+	}
+	zassert_equal(tap0.as_short, HOLD_NUMBERS, "every tap is one");
+	zassert_equal(hold0.as_short + hold0.as_long, HOLD_NUMBERS);
+	/* 1 %: a hold within a slot of 500 ms may be either */
+	zassert_true(hold0.as_short * 100u <= HOLD_NUMBERS, "%u of %u holds ran as a tap",
+		     hold0.as_short, HOLD_NUMBERS);
+}
+
+ZTEST(rm_levers, test_long_and_short_awake)
+{
+	long_and_short(false);
+}
+
+/* In standby the *pressed* arrives up to 250 ms after the press, and what follows it at
+ * once: a hold of 500 ms looks 250 ms shorter. */
+ZTEST(rm_levers, test_long_and_short_standby)
+{
+	long_and_short(true);
 }
