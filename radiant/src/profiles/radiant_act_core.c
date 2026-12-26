@@ -4012,25 +4012,24 @@ static void gesture_newer(struct radiant_act_core *c,
 	gesture_end(c, g, tap ? 1 : 0);
 }
 
-/* _short_press: a *released* for a press never seen is one short press. */
+/* _short_press: a *released* for a press never seen is one short press: the
+ * press entry's action, or the default one with no such entry, as
+ * gesture_start() resolves a press that was heard. */
 static void short_press(struct radiant_act_core *c, struct radiant_act_gesture *g,
 			struct radiant_act_proc *p)
 {
 	struct map_hit hits[RADIANT_ACT_MAP_ENTRIES];
 	uint8_t n = map_entries(c, g->slot, g->control, g->function, hits);
 	struct radiant_act_entry en = { 0 };
-	bool non_chord = false;
 
 	for (uint8_t i = 0; i < n; i++) {
 		if (hits[i].pattern == RADIANT_ACT_PAT_PRESS && !en.set) {
 			entry_from(&en, hits[i].e);
 		}
-		non_chord |= hits[i].pattern != RADIANT_ACT_PAT_CHORD;
 	}
-	if (!non_chord) {
+	if (!en.set) {
 		uint8_t a, v;
 
-		memset(&en, 0, sizeof(en));
 		if (default_action(c, g->slot, g->control, g->function, &a, &v)) {
 			en.set = true;
 			en.action = a;

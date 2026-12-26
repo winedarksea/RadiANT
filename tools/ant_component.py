@@ -4860,11 +4860,13 @@ class Component:
         self._gesture_end(g, cause=1)
 
     def _short_press(self, g, proc):
-        """Rule 5: a *released* for a press never seen is one short press."""
+        """Rule 5: a *released* for a press never seen is one short press:
+        the press entry's action, or the default one with no such entry, as
+        _gesture_start resolves a press that was heard."""
         entries = self._patterns_for(g)
         press = next((e for _i, p, e in entries if p == PAT_PRESS), None)
         entry = (press[3], press[4], press[3] >> 4) if press else None
-        if not [x for x in entries if x[1] != PAT_CHORD]:
+        if press is None:
             d = self.default_action(g.slot, g.control, g.function)
             entry = (d[0], d[1], 0) if d else None
         if entry and entry[0] & 0x0F == A_MOMENTARY:
