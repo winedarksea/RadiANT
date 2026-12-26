@@ -23,7 +23,7 @@ reads.
   (`radiant/port/ble`) is a demonstrator, not a product. An app may pair with it for
   an encrypted link and does not have to, so a stranger can still take control
   ([docs](docs/ch572-ble-encryption.md)). A product names a pairing button with
-  `-DBLE_PAIR_BUTTON=<pin>`: a new app can then pair only for 60 s after a 3 s hold. Not
+  `-DBLE_PAIR_BUTTON=<pin>`: a new app can then start to pair only for 60 s after a 3 s hold. Not
   tried on a board.
 - `ble_central.ps1 -Mode ftms-conformance -NoEncryption` tests a device that is not paired.
 - A small controller that holds a target power with a brake

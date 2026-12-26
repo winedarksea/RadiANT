@@ -164,7 +164,8 @@ A US grant does not count in the EU, and neither does the exemption.
   for lights already sold. The rest applies from 11 December 2027. [`docs/eu/`](eu/README.md) has forms and a bike light risk assessment.
 
 **If your product has Bluetooth**, unlike this light, give it a pairing button. A new phone should be able to pair only for a
-short time after the button is held. Our CH572 trainer accepts new phones at any time only because its
+short time after the button is held. The button decides who can pair, not who can connect: an app that never pairs
+can still control a product that does not require encryption. Our CH572 trainer accepts new phones at any time only because its
 development kit has no button to use; [its build option for a product](../radiant/port/ch572/README.md#bluetooth-beside-radiant)
 names the button's pin.
 

@@ -52,7 +52,7 @@ later client will use. Both end with `K 0`.
 
 **Pairing that is always open is for the development kit only**, which has no button to use. A
 product is expected to have a pairing button. Built with `-DBLE_PAIR_BUTTON=<pin>`, the trainer takes a new
-pairing only within 60 s of a 3 s hold, and one for each hold. Bonded clients reconnect without it. That stops
+pairing only if it starts within 60 s of a 3 s hold, and one for each hold. A pairing begun in time may finish later. Bonded clients reconnect without it. That stops
 strangers from filling the places at other times. It does not stop one from taking control without
 pairing ([details](../radiant/port/ch572/README.md#bluetooth-beside-radiant)). It has not been tried on a board.
 

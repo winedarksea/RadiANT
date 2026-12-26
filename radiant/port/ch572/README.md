@@ -188,8 +188,8 @@ button's pin:
 -DBLE_PAIR_BUTTON=5        # PA5, a button to ground; the chip's own pull-up is used
 ```
 
-- **Hold it for 3 s and one new app can pair in the next 60 s.** Otherwise a request to pair
-  is refused, and the link goes on without encryption. The times are those of
+- **Hold it for 3 s and one new app can start to pair in the next 60 s.** A pairing begun in that
+  time may finish after it. Otherwise a request to pair is refused, and the link goes on without encryption. The times are those of
   [every RadiANT component](../../../docs/radiant-dual-radio.md#55-pairing-a-controller-with-a-component).
 - **An app that has paired reconnects at any time.** If it lost its key it needs the
   button again.
