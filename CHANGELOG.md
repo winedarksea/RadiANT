@@ -22,6 +22,9 @@ reads.
   files, with a simulated brake and rider. Its small BLE peripheral
   (`radiant/port/ble`) has no encryption: a demonstrator, not a product.
 - `ble_central.ps1 -Mode ftms-conformance -NoEncryption` tests such a device.
+- A small controller that holds a target power with a brake
+  (`apps/trainer/src/trainer_erg.h`), for real smart-trainer drivers too. It eases
+  off when the rider slows instead of stalling them. Tried in simulation only.
 - `apps/trainer`'s model can solve in integers (`TRAINER_MODEL_INTEGER`), for a chip
   without floating point.
 - Heart-rate sensors answer a display's request for each page they send, so a
@@ -221,6 +224,12 @@ reads.
 
 ### Changed
 
+- The trainer simulators (`apps/trainer`, `apps/smart_trainer`, the CH572 trainer)
+  no longer report the target as the rider's power. A simulated rider pushes
+  against a simulated brake: the power reaches a new target in a few seconds and
+  moves around it. Effort and cadence also vary a little in the other modes;
+  `rider vary=0` (console `v 0`) makes them steady. `trainer_source.h` now says
+  that a driver reports measured power, never the target.
 - The dimmable bike light no longer dims its steady modes twice: 100, 80, 60,
   40 and 20 % are now those duties. `apps/bike_light` on the Feather and the
   Pro Micro has `light uf2` only with the shell.

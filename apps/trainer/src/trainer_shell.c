@@ -358,12 +358,13 @@ SHELL_CMD_REGISTER(ackfault, &sub_ackfault,
 
 #endif /* CONFIG_RADIANT_ACK_FAULTS */
 
-/* `rider [power=W] [cadence=RPM]`. Either may be left out; with neither,
+/* `rider [power=W] [cadence=RPM] [vary=0|1]`. Any may be left out; with none,
  * just print the status block. */
 static int cmd_rider(const struct shell *sh, size_t argc, char **argv)
 {
 	long power = -1;
 	long cadence = -1;
+	long vary = -1;
 
 	for (size_t i = 1; i < argc; i++) {
 		char *end = NULL;
@@ -380,22 +381,26 @@ static int cmd_rider(const struct shell *sh, size_t argc, char **argv)
 				shell_error(sh, "cadence is 0..254 rpm");
 				return -EINVAL;
 			}
+		} else if (strcmp(argv[i], "vary=0") == 0) {
+			vary = 0;
+		} else if (strcmp(argv[i], "vary=1") == 0) {
+			vary = 1;
 		} else {
-			shell_error(sh, "expected power=W or cadence=RPM");
+			shell_error(sh, "expected power=W, cadence=RPM or vary=0|1");
 			return -EINVAL;
 		}
 	}
 
-	if (power >= 0 || cadence >= 0) {
-		trainer_node_set_rider((int32_t)power, (int32_t)cadence);
+	if (power >= 0 || cadence >= 0 || vary >= 0) {
+		trainer_node_set_rider((int32_t)power, (int32_t)cadence, (int32_t)vary);
 	}
 	trainer_node_print(sh);
 	return 0;
 }
 
 SHELL_CMD_ARG_REGISTER(rider, NULL,
-		       "rider [power=W] [cadence=RPM] - the simulated rider",
-		       cmd_rider, 1, 2);
+		       "rider [power=W] [cadence=RPM] [vary=0|1] - the simulated rider",
+		       cmd_rider, 1, 3);
 
 /* `silence <ms>`: the FE-C master goes off air, then comes back.
  * 500 ms is two FE-C periods, the least that guarantees a close completes

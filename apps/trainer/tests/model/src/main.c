@@ -1,7 +1,8 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
  *
- * The trainer simulator's physics and its ACK fault model.
+ * The trainer simulator's physics, its rider and brake controller in ERG, and
+ * its ACK fault model.
  *
  * THE PHYSICS AGAINST HAND-COMPUTED NUMBERS, not against itself. Every
  * expected force below is worked out in the comment beside it from FE-C
@@ -25,6 +26,7 @@
 #include <radiant/radiant_profile_fec.h>
 #include <radiant/radiant_profile_fec_tx.h>
 #include "trainer_ackfault.h"
+#include "trainer_erg.h"
 #include "trainer_model.h"
 
 #define NEWTON_TOL 0.01f
@@ -202,31 +204,15 @@ ZTEST(trainer_model, test_invalid_fields_fall_back_to_the_defaults)
 	zassert_equal(m.crr_5e5, TRAINER_DEFAULT_CRR_5E5, NULL);
 }
 
-ZTEST(trainer_model, test_erg_reports_the_target_and_basic_brakes)
+ZTEST(trainer_model, test_basic_brakes_and_page_17_says_so)
 {
-	struct trainer_model       m;
-	struct radiant_profile_fec_general g;
+	struct trainer_model                m;
+	struct radiant_profile_fec_general  g;
 	struct radiant_profile_fec_settings s;
-	struct radiant_profile_fec_trainer t;
-
-	trainer_model_init(&m);
-	trainer_model_target_power(&m, 1000u); /* 250 W */
-	tick(&m, 250u);
-	zassert_equal(m.power_w, 250u, "ERG reports the target, not the rider");
-	trainer_model_pages(&m, &en, &g, &s, &t);
-	zassert_equal(t.inst_power_w, 250u, NULL);
-	zassert_equal(t.flags, RADIANT_PROFILE_FEC_TARGET_POWER_OK, NULL);
-
-	/* Stop pedalling: no power, and the textbook "speed too low". */
-	trainer_model_set_rider(&m, 200u, 0u);
-	tick(&m, 250u);
-	trainer_model_pages(&m, &en, &g, &s, &t);
-	zassert_equal(t.inst_power_w, 0u, NULL);
-	zassert_equal(t.flags, RADIANT_PROFILE_FEC_TARGET_POWER_SPEED_LOW, NULL);
-	zassert_equal(g.state, RADIANT_PROFILE_FEC_STATE_READY, NULL);
+	struct radiant_profile_fec_trainer  t;
 
 	/* BASIC 10 %: a 200 N brake on a flat road, plus rolling. */
-	trainer_model_set_rider(&m, 200u, 90u);
+	trainer_model_init(&m);
 	trainer_model_basic_resistance(&m, 20u);
 	zassert_true(fabs_f(trainer_model_resistance_n(&m, 0.0f) -
 			    (200.0f + 3.3354f)) < NEWTON_TOL, NULL);
@@ -234,6 +220,308 @@ ZTEST(trainer_model, test_erg_reports_the_target_and_basic_brakes)
 	trainer_model_pages(&m, &en, &g, &s, &t);
 	zassert_equal(s.resistance_half_pct, 20u,
 		      "page 17 reports the commanded resistance in BASIC");
+}
+
+/* ── ERG: the simulated ride ────────────────────────────────────────────── */
+
+#define TICK_S 4u /* ticks in a second */
+
+struct ride {
+	uint32_t mean_dw; /* 0.1 W */
+	uint16_t min_w, max_w;
+	uint32_t at_target;
+};
+
+static void ride(struct trainer_model *m, uint32_t seconds, uint16_t target_w, struct ride *r)
+{
+	uint32_t n = seconds * TICK_S;
+	uint32_t sum = 0u;
+
+	*r = (struct ride){ .min_w = UINT16_MAX };
+	for (uint32_t i = 0u; i < n; i++) {
+		trainer_model_tick(m, 250u);
+		sum += m->power_w;
+		r->min_w = MIN(r->min_w, m->power_w);
+		r->max_w = MAX(r->max_w, m->power_w);
+		r->at_target += (m->power_w == target_w);
+	}
+	r->mean_dw = sum * 10u / n;
+}
+
+/* The reported power is the rider's, not the setting: it takes a few seconds
+ * to reach a new target, and then stays near it without being equal to it. */
+ZTEST(trainer_model, test_erg_power_comes_to_the_target_and_moves_around_it)
+{
+	for (uint32_t seed = 1u; seed <= 50u; seed++) {
+		struct trainer_model m;
+		struct ride          r;
+		uint32_t             ticks = 0u;
+
+		trainer_model_init(&m);
+		trainer_model_vary(&m, seed);
+		trainer_model_target_power(&m, 150u * 4u);
+		ride(&m, 60u, 150u, &r);
+
+		trainer_model_target_power(&m, 250u * 4u);
+		do {
+			trainer_model_tick(&m, 250u);
+			ticks++;
+		} while (m.power_w < 238u && ticks < 100u);
+		zassert_between_inclusive(ticks, 5u, 7u * TICK_S, "seed %u: 95%% after %u ticks",
+					  seed, ticks);
+
+		ride(&m, 30u, 250u, &r);
+		zassert_true(r.max_w < 300u, "seed %u: overshoot to %u W", seed, r.max_w);
+		ride(&m, 600u, 250u, &r);
+		zassert_within(r.mean_dw, 2500u, 25u, "seed %u: mean %u dW", seed, r.mean_dw);
+		zassert_true(r.min_w > 200u && r.max_w < 300u, "seed %u: %u..%u W", seed, r.min_w,
+			     r.max_w);
+		zassert_true(r.min_w < 240u && r.max_w > 260u, "seed %u: %u..%u W is too even",
+			     seed, r.min_w, r.max_w);
+		zassert_true(r.at_target < 600u * TICK_S / 5u, "an echo of the target");
+		zassert_false(m.erg_speed_low);
+	}
+}
+
+ZTEST(trainer_model, test_a_steady_rider_settles_at_the_target)
+{
+	static const uint16_t target[] = {50u, 100u, 150u, 250u, 400u, 800u};
+	struct trainer_model  m;
+
+	trainer_model_init(&m);
+	trainer_model_vary(&m, 0u);
+	for (size_t i = 0u; i < ARRAY_SIZE(target); i++) {
+		struct ride r;
+
+		trainer_model_target_power(&m, (uint16_t)(target[i] * 4u));
+		ride(&m, 120u, target[i], &r);
+		ride(&m, 60u, target[i], &r);
+		zassert_true(r.min_w + 1u >= target[i] && r.max_w <= target[i] + 1u,
+			     "%u W: %u..%u", target[i], r.min_w, r.max_w);
+		zassert_within(m.crank_rpm, 90u, 1u);
+	}
+}
+
+ZTEST(trainer_model, test_erg_when_the_cadence_falls)
+{
+	struct trainer_model               m;
+	struct radiant_profile_fec_general  g;
+	struct radiant_profile_fec_settings s;
+	struct radiant_profile_fec_trainer  t;
+	struct ride                        r;
+	float                              force;
+
+	trainer_model_init(&m);
+	trainer_model_target_power(&m, 250u * 4u);
+	ride(&m, 60u, 250u, &r);
+	force = m.resistance_n;
+
+	/* 60 rpm: the same power, from more force. */
+	trainer_model_set_rider(&m, 200u, 60u);
+	ride(&m, 30u, 250u, &r);
+	ride(&m, 60u, 250u, &r);
+	zassert_within(r.mean_dw, 2500u, 75u, "%u dW", r.mean_dw);
+	zassert_true(m.resistance_n > force * 1.3f);
+	zassert_false(m.erg_speed_low);
+
+	/* 40 rpm is too slow: less power, said so, and the cranks still turn. */
+	trainer_model_set_rider(&m, 200u, 40u);
+	ride(&m, 30u, 250u, &r);
+	ride(&m, 60u, 250u, &r);
+	zassert_true(r.max_w < 200u && r.min_w > 100u, "%u..%u W", r.min_w, r.max_w);
+	zassert_within(m.crank_rpm, 40u, 3u);
+	trainer_model_pages(&m, &en, &g, &s, &t);
+	zassert_equal(t.flags, RADIANT_PROFILE_FEC_TARGET_POWER_SPEED_LOW, NULL);
+	zassert_equal(t.cadence_rpm, m.crank_rpm);
+
+	/* Stop: no power at once, and the brake lets go. */
+	trainer_model_set_rider(&m, 200u, 0u);
+	trainer_model_tick(&m, 250u);
+	trainer_model_pages(&m, &en, &g, &s, &t);
+	zassert_equal(t.inst_power_w, 0u, NULL);
+	zassert_equal(t.cadence_rpm, 0u, NULL);
+	zassert_equal(t.flags, RADIANT_PROFILE_FEC_TARGET_POWER_SPEED_LOW, NULL);
+	zassert_equal(g.state, RADIANT_PROFILE_FEC_STATE_READY, NULL);
+	ride(&m, 10u, 250u, &r);
+	zassert_equal(r.max_w, 0u);
+	zassert_equal(m.speed_mm_s, 0u);
+	zassert_equal(m.resistance_n, 0.0f);
+
+	/* And start again. */
+	trainer_model_set_rider(&m, 200u, 90u);
+	ride(&m, 40u, 250u, &r);
+	ride(&m, 60u, 250u, &r);
+	zassert_within(r.mean_dw, 2500u, 75u, "%u dW", r.mean_dw);
+	zassert_within(m.crank_rpm, 90u, 5u);
+}
+
+/* More than the rider can turn: they slow, and the brake lets them. */
+ZTEST(trainer_model, test_erg_beyond_the_rider_does_not_stall_them)
+{
+	struct trainer_model m;
+	struct ride          r;
+
+	trainer_model_init(&m);
+	trainer_model_target_power(&m, 2000u * 4u);
+	ride(&m, 60u, 0u, &r);
+	for (uint32_t i = 0u; i < 120u * TICK_S; i++) {
+		trainer_model_tick(&m, 250u);
+		zassert_true(m.crank_rpm >= 10u && m.power_w >= 100u, "%u rpm, %u W", m.crank_rpm,
+			     m.power_w);
+		zassert_true(m.erg_speed_low);
+	}
+	trainer_model_target_power(&m, 150u * 4u);
+	ride(&m, 30u, 150u, &r);
+	ride(&m, 60u, 150u, &r);
+	zassert_within(r.mean_dw, 1500u, 50u, "%u dW", r.mean_dw);
+	zassert_false(m.erg_speed_low);
+}
+
+ZTEST(trainer_model, test_a_seed_is_a_ride_and_every_mode_varies)
+{
+	struct trainer_model a, b, c;
+	struct ride          r;
+	uint32_t             differ = 0u;
+
+	trainer_model_init(&a);
+	trainer_model_init(&b);
+	trainer_model_init(&c);
+	trainer_model_vary(&c, 7u);
+	for (uint32_t i = 0u; i < 4000u; i++) {
+		if (i == 1000u) {
+			trainer_model_target_power(&a, 800u);
+			trainer_model_target_power(&b, 800u);
+			trainer_model_target_power(&c, 800u);
+		}
+		trainer_model_tick(&a, 250u);
+		trainer_model_tick(&b, 250u);
+		trainer_model_tick(&c, 250u);
+		zassert_equal(a.power_w, b.power_w);
+		zassert_equal(a.speed_mm_s, b.speed_mm_s);
+		zassert_equal(a.crank_rpm, b.crank_rpm);
+		differ += (a.power_w != c.power_w);
+	}
+	zassert_true(differ > 2000u);
+
+	/* On the road the power is the rider's own, 200 W, and varies too. */
+	trainer_model_init(&a);
+	ride(&a, 600u, 200u, &r);
+	zassert_within(r.mean_dw, 2000u, 40u, "%u dW", r.mean_dw);
+	zassert_true(r.min_w < 195u && r.max_w > 205u && r.min_w > 160u && r.max_w < 240u,
+		     "%u..%u W", r.min_w, r.max_w);
+}
+
+/* ── The brake controller by itself ─────────────────────────────────────── */
+
+static const struct trainer_erg_cfg erg_cfg = {
+	.max_force_mn = 300000u,
+	.rise_mn_s = 6000u,
+	.fall_mn_s = 20000u,
+	.low_speed_mm_s = 2000u,
+	.low_cadence_rpm = 50u,
+};
+
+ZTEST(trainer_model, test_the_brake_moves_gradually_to_target_over_speed)
+{
+	struct trainer_erg e;
+	uint32_t           was;
+
+	trainer_erg_start(&e, 0u, 10000u);
+	/* 300 W at 10 m/s is 30 N, 1.5 N a step: 20 steps. */
+	for (uint32_t i = 1u; i <= 25u; i++) {
+		(void)trainer_erg_step(&e, &erg_cfg, 300u, 10000u, 90, -1, 250u);
+		zassert_equal(e.force_mn, MIN(i * 1500u, 30000u), "step %u: %u", i, e.force_mn);
+	}
+	/* Down at 5 N a step, to 10 N. */
+	was = e.force_mn;
+	zassert_equal(trainer_erg_step(&e, &erg_cfg, 100u, 10000u, 90, -1, 250u), was - 5000u);
+	for (uint32_t i = 0u; i < 4u; i++) {
+		(void)trainer_erg_step(&e, &erg_cfg, 100u, 10000u, 90, -1, 250u);
+	}
+	zassert_equal(e.force_mn, 10000u);
+	/* No target, no force. */
+	for (uint32_t i = 0u; i < 4u; i++) {
+		(void)trainer_erg_step(&e, &erg_cfg, 0u, 10000u, 90, 50, 250u);
+	}
+	zassert_equal(e.force_mn, 0u);
+	zassert_equal(e.trim, 0);
+}
+
+ZTEST(trainer_model, test_a_slow_rider_gets_less_force_not_more)
+{
+	struct trainer_erg e;
+	uint32_t           last = UINT32_MAX;
+
+	/* By speed, with no cadence sensor, and by cadence at a good speed. */
+	for (uint32_t v = 2000u; v <= 2000u; v -= 100u) {
+		trainer_erg_start(&e, 0u, v);
+		for (uint32_t i = 0u; i < 200u; i++) {
+			(void)trainer_erg_step(&e, &erg_cfg, 250u, v, -1, -1, 250u);
+		}
+		zassert_true(e.force_mn < last, "%u mm/s: %u mN", v, e.force_mn);
+		zassert_equal(e.speed_low, v < 2000u);
+		last = e.force_mn;
+	}
+	zassert_equal(last, 0u, "none at a standstill");
+
+	last = UINT32_MAX;
+	for (int32_t rpm = 50; rpm >= 0; rpm--) {
+		/* One gear: speed and cadence fall together. */
+		uint32_t v = (uint32_t)rpm * 6000u / 60u;
+
+		trainer_erg_start(&e, 0u, v);
+		for (uint32_t i = 0u; i < 200u; i++) {
+			(void)trainer_erg_step(&e, &erg_cfg, 250u, v, rpm, -1, 250u);
+		}
+		zassert_true(e.force_mn < last, "%d rpm: %u mN", rpm, e.force_mn);
+		zassert_equal(e.speed_low, rpm < 50);
+		last = e.force_mn;
+	}
+	zassert_equal(last, 0u);
+}
+
+/* A brake that gives 5 % too little is corrected; one that gives half is
+ * broken, and the correction stops at its limit. */
+ZTEST(trainer_model, test_the_measured_power_corrects_the_brake)
+{
+	struct trainer_erg e;
+	int32_t            power = 0;
+
+	trainer_erg_start(&e, 25000u, 10000u);
+	for (uint32_t i = 0u; i < 1000u; i++) {
+		power = (int32_t)(trainer_erg_step(&e, &erg_cfg, 250u, 10000u, 90, power, 250u) /
+				  100u * 95u / 100u);
+	}
+	zassert_within(power, 250, 1, "%d W", power);
+	for (uint32_t i = 0u; i < 1000u; i++) {
+		power = (int32_t)(trainer_erg_step(&e, &erg_cfg, 250u, 10000u, 90, power, 250u) /
+				  200u);
+	}
+	zassert_within(e.force_mn, 27500u, 10u, "%u mN", e.force_mn);
+}
+
+/* Any input gives a force inside the brake's range, and none divides by 0. */
+ZTEST(trainer_model, test_the_brake_controller_takes_any_input)
+{
+	static const uint16_t target[] = {0u, 1u, 250u, 4000u, 65535u};
+	static const uint32_t speed[] = {0u, 1u, 1999u, 2000u, 9000u, 100000u};
+	static const int32_t  cadence[] = {-1, 0, 1, 49, 50, 255};
+	static const int32_t  power[] = {-1, 0, 250, 65535};
+	static const uint32_t dt[] = {0u, 1u, 250u, 60000u};
+	struct trainer_erg    e;
+
+	trainer_erg_start(&e, 0u, 0u);
+	for (uint32_t i = 0u; i < 200000u; i++) {
+		uint32_t x = i * 2654435761u;
+
+		(void)trainer_erg_step(&e, &erg_cfg, target[(x >> 4) % ARRAY_SIZE(target)],
+				       speed[(x >> 9) % ARRAY_SIZE(speed)],
+				       cadence[(x >> 14) % ARRAY_SIZE(cadence)],
+				       power[(x >> 19) % ARRAY_SIZE(power)],
+				       dt[(x >> 24) % ARRAY_SIZE(dt)]);
+		zassert_true(e.force_mn <= erg_cfg.max_force_mn);
+		zassert_true(e.speed_mm_s <= 100000u);
+	}
 }
 
 ZTEST(trainer_model, test_pages_carry_type_25_virtual_speed_and_the_grade)
@@ -246,6 +534,7 @@ ZTEST(trainer_model, test_pages_carry_type_25_virtual_speed_and_the_grade)
 	uint8_t                                 acc_before;
 
 	trainer_model_init(&m);
+	trainer_model_vary(&m, 0u);
 	memset(&tr, 0, sizeof(tr));
 	tr.grade_centi_pct = 300;
 	tr.grade_valid = true;
@@ -288,6 +577,7 @@ ZTEST(trainer_model, test_a_late_tick_credits_the_time_that_passed)
 	uint64_t                           prev = now_ticks;
 
 	trainer_model_init(&m); /* 200 W at 90 rpm, SIM */
+	trainer_model_vary(&m, 0u);
 	for (uint32_t i = 0u; i < 1000u; i++) {
 		uint32_t dt_ms = 250u + (i * 37u) % 60u + ((i % 25u) == 0u ? 300u : 0u);
 
@@ -310,7 +600,8 @@ ZTEST(trainer_model, test_a_late_tick_credits_the_time_that_passed)
  * The tick against the floating-point solver, which this image has whatever the
  * tick uses. In trainer.model the two are the same code; trainer.model.integer
  * builds the tick in integers (TRAINER_MODEL_INTEGER), and there this is what
- * keeps the second copy of the equations equal to the first.
+ * keeps the second copy of the equations equal to the first. A steady rider,
+ * and not ERG, where no road is solved.
  */
 static struct {
 	uint32_t n;
@@ -321,8 +612,7 @@ static struct {
 
 static void tick_and_compare(struct trainer_model *m)
 {
-	float    power = (m->mode == TRAINER_MODE_ERG) ? (float)m->target_power_qw * 0.25f
-						       : (float)m->rider_power_w;
+	float    power = (float)m->rider_power_w;
 	float    speed = trainer_model_solve_speed(m, power);
 	uint32_t want = (uint32_t)(speed * 1000.0f + 0.5f);
 	uint32_t mm_s;
@@ -386,6 +676,7 @@ ZTEST(trainer_model, test_the_tick_agrees_with_the_floating_point_solver)
 
 	memset(&diff, 0, sizeof(diff));
 	trainer_model_init(&m);
+	trainer_model_vary(&m, 0u);
 	for (size_t r = 0; r < ARRAY_SIZE(rider); r++) {
 		m.user_weight_10g = rider[r].user_10g;
 		m.bike_weight_50g = rider[r].bike_50g;
@@ -395,9 +686,6 @@ ZTEST(trainer_model, test_the_tick_agrees_with_the_floating_point_solver)
 					set_road(&m, grade[g], wind[w], rider[r].coeff,
 						 rider[r].drafting, rider[r].crr);
 					trainer_model_set_rider(&m, power_w[p], 90u);
-					tick_and_compare(&m);
-					trainer_model_target_power(
-						&m, (uint16_t)(power_w[p] * 4u + 1u));
 					tick_and_compare(&m);
 					trainer_model_basic_resistance(
 						&m, (uint8_t)((g * 200u) /
@@ -419,8 +707,13 @@ ZTEST(trainer_model, test_a_command_waits_for_the_next_tick_and_is_whole_there)
 	uint32_t             before;
 
 	trainer_model_init(&m);
+	trainer_model_vary(&m, 0u);
 	for (uint32_t i = 0u; i < 1000u; i++) {
-		tick_and_compare(&m);
+		if (m.mode == TRAINER_MODE_ERG) {
+			trainer_model_tick(&m, 250u);
+		} else {
+			tick_and_compare(&m);
+		}
 		before = m.speed_mm_s;
 		switch (i % 3u) {
 		case 0u:

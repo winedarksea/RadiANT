@@ -14,6 +14,29 @@
 
 #define G_MS2 9.81f
 
+/* The simulated rider and machine in ERG. Plausible, not measured. */
+#define RIDE_MASS_KG       40u     /* what the flywheel feels like */
+#define RIDE_TURN_N_M      816u    /* most work in one crank turn, N x m (130 Nm) */
+#define RIDE_CATCH_UP_MM_S 900     /* the cadence error they push hardest at */
+#define RIDE_GEAR_MM       5500u   /* 50/19 on a 2.1 m wheel */
+#define RIDE_GEAR_MIN_MM   2500u
+#define RIDE_GEAR_MAX_MM   8000u
+
+/* Wander per tick, and how much of it is pulled back: effort about 2 % over
+ * some 4 s, cadence about 1 % over some 8 s. 1/16 per mille. */
+#define EFFORT_STEP   (12 * 16)
+#define EFFORT_DECAY  16
+#define CADENCE_STEP  (3 * 16)
+#define CADENCE_DECAY 32
+
+static const struct trainer_erg_cfg erg_cfg = {
+	.max_force_mn = TRAINER_MAX_RESISTANCE_N * 1000u,
+	.rise_mn_s = TRAINER_ERG_RISE_MN_S,
+	.fall_mn_s = TRAINER_ERG_FALL_MN_S,
+	.low_speed_mm_s = TRAINER_ERG_LOW_SPEED_MM_S,
+	.low_cadence_rpm = TRAINER_ERG_LOW_CADENCE_RPM,
+};
+
 void trainer_model_init(struct trainer_model *m)
 {
 	memset(m, 0, sizeof(*m));
@@ -28,6 +51,14 @@ void trainer_model_init(struct trainer_model *m)
 	m->user_weight_10g = TRAINER_DEFAULT_USER_WEIGHT_10G;
 	m->bike_weight_50g = TRAINER_DEFAULT_BIKE_WEIGHT_50G;
 	m->wheel_diameter_cm = TRAINER_DEFAULT_WHEEL_DIAM_CM;
+	trainer_model_vary(m, TRAINER_DEFAULT_RIDER_SEED);
+}
+
+void trainer_model_vary(struct trainer_model *m, uint32_t seed)
+{
+	m->seed = seed;
+	m->effort_wander = 0;
+	m->cadence_wander = 0;
 }
 
 void trainer_model_set_rider(struct trainer_model *m, uint16_t power_w,
@@ -50,6 +81,21 @@ void trainer_model_basic_resistance(struct trainer_model *m,
 void trainer_model_target_power(struct trainer_model *m,
 				uint16_t power_quarter_w)
 {
+	if (m->mode != TRAINER_MODE_ERG) {
+		uint32_t gear = RIDE_GEAR_MM;
+
+		/* The brake starts from the force there is, and the rider from
+		 * their speed, in the gear that gives them their cadence. */
+		m->push_mn = (uint32_t)(m->resistance_n * 1000.0f);
+		trainer_erg_start(&m->erg, m->push_mn, m->speed_mm_s);
+		if (m->crank_rpm != 0u) {
+			gear = m->speed_mm_s * 60u / m->crank_rpm;
+			gear = (gear < RIDE_GEAR_MIN_MM)   ? RIDE_GEAR_MIN_MM
+			       : (gear > RIDE_GEAR_MAX_MM) ? RIDE_GEAR_MAX_MM
+							   : gear;
+		}
+		m->gear_mm = (uint16_t)gear;
+	}
 	m->mode = TRAINER_MODE_ERG;
 	m->target_power_qw = power_quarter_w;
 }
@@ -214,43 +260,109 @@ static void solve_integer(struct trainer_model *m, uint32_t power_qw)
 }
 #endif
 
-void trainer_model_tick(struct trainer_model *m, uint32_t dt_ms)
+/* A value that wanders around 0: a random step, and a pull back. */
+static int16_t wander(uint32_t *seed, int16_t now, int32_t step, int32_t decay)
 {
-	float power;
-#if !defined(TRAINER_MODEL_INTEGER)
-	float speed;
-#endif
+	uint32_t x = *seed;
 
-	m->erg_speed_low = false;
+	if (x == 0u) {
+		return 0;
+	}
+	/* xorshift32, which never reaches 0. */
+	x ^= x << 13;
+	x ^= x >> 17;
+	x ^= x << 5;
+	*seed = x;
+	return (int16_t)(now - now / decay +
+			 (int32_t)((x >> 16) % (uint32_t)(2 * step + 1)) - step);
+}
 
-	if (m->cadence_rpm == 0u) {
-		/* Not pedalling is no power in every mode, and in ERG it is
-		 * the textbook "speed too low to reach the target". */
-		power = 0.0f;
-		m->erg_speed_low = (m->mode == TRAINER_MODE_ERG);
-	} else if (m->mode == TRAINER_MODE_ERG) {
-		power = (float)m->target_power_qw * 0.25f;
+/* `value` with a wander applied. Up to 2^19. */
+static uint32_t varied(uint32_t value, int16_t by)
+{
+	return (uint32_t)((int32_t)value + (int32_t)(value >> 2) * by / 4000);
+}
+
+/* ERG: one step of the rider against the brake. Integers in every build. */
+static void ride_erg(struct trainer_model *m, uint32_t dt_ms)
+{
+	uint32_t dt = (dt_ms > 500u) ? 500u : dt_ms;
+	uint32_t crank_mrpm = varied(m->cadence_rpm * 1000u, m->cadence_wander);
+	uint32_t push = 0u;
+	uint32_t brake;
+	int32_t speed = (int32_t)m->speed_mm_s;
+
+	brake = trainer_erg_step(&m->erg, &erg_cfg,
+				 (uint16_t)((m->target_power_qw + 2u) / 4u), m->speed_mm_s,
+				 (m->cadence_rpm != 0u) ? m->crank_rpm : 0, m->power_w, dt_ms);
+	/* A real brake is not exactly what it was asked to be. */
+	brake -= brake / 32u;
+
+	if (m->cadence_rpm != 0u) {
+		/* The rider feels the load, and pushes harder than that while
+		 * they are below their cadence. */
+		int32_t behind = (int32_t)(crank_mrpm * (m->gear_mm / 4u) / 15000u) - speed;
+		int32_t most = (int32_t)(RIDE_TURN_N_M * 1000000u / m->gear_mm);
+		int32_t p = (int32_t)m->push_mn;
+
+		behind = (behind > RIDE_CATCH_UP_MM_S)	  ? RIDE_CATCH_UP_MM_S
+			 : (behind < -RIDE_CATCH_UP_MM_S) ? -RIDE_CATCH_UP_MM_S
+							  : behind;
+		p += ((int32_t)brake - p) / 4 + behind * 8;
+		p = (p < 0) ? 0 : (p > most) ? most : p;
+		m->push_mn = (uint32_t)p;
+		push = varied((uint32_t)p, m->effort_wander);
 	} else {
-		power = (float)m->rider_power_w;
+		/* Freewheeling: the belt and the air stop the wheel. */
+		m->push_mn = 0u;
+		speed -= speed / 8 + 20;
 	}
 
+	speed += ((int32_t)push - (int32_t)brake) * (int32_t)dt / (int32_t)(RIDE_MASS_KG * 1000u);
+	speed = (speed < 0) ? 0 : speed;
+	m->speed_mm_s = (uint32_t)speed;
+	speed = (m->cadence_rpm != 0u) ? speed * 60 / m->gear_mm : 0;
+	m->crank_rpm = (uint8_t)((speed > 254) ? 254 : speed);
+	m->resistance_n = (float)brake * 0.001f;
+	/* What a trainer measures: the rider's force x speed. It includes what
+	 * speeds the flywheel up, so it is not the brake's. */
+	m->power_w = (uint16_t)((push / 10u * (m->speed_mm_s / 10u) + 5000u) / 10000u);
+	m->erg_speed_low = m->erg.speed_low;
+}
+
+/* SIM and BASIC: the rider's power, and the speed it gives. */
+static void ride_road(struct trainer_model *m)
+{
+	/* Not pedalling is no power. */
+	uint32_t power_qw = (m->cadence_rpm == 0u)
+				    ? 0u
+				    : varied(m->rider_power_w * 4u, m->effort_wander);
+	uint32_t crank;
+
 #if defined(TRAINER_MODEL_INTEGER)
-	solve_integer(m, (uint32_t)(power * 4.0f));
+	solve_integer(m, power_qw);
 #else
-	speed = trainer_model_solve_speed(m, power);
+	float speed = trainer_model_solve_speed(m, (float)power_qw * 0.25f);
+
 	m->speed_mm_s = (uint32_t)(speed * 1000.0f + 0.5f);
 	m->resistance_n = trainer_model_resistance_n(m, speed);
 #endif
-	m->power_w = (uint16_t)(power + 0.5f);
+	m->power_w = (uint16_t)((power_qw > 4u * 65535u) ? 65535u : (power_qw + 2u) / 4u);
+	crank = (varied(m->cadence_rpm * 1000u, m->cadence_wander) + 500u) / 1000u;
+	m->crank_rpm = (uint8_t)((crank > 254u) ? 254u : crank);
+	m->erg_speed_low = false;
+}
 
-	/* Page 25's event count and accumulated power advance in the device's
-	 * energy accumulator, from the same tick, in apps/trainer (see
-	 * trainer_model.h). Only apps/smart_trainer's build, which reads
-	 * neither, still keeps these two counters. */
-#if !defined(TRAINER_MODEL_ENERGY_OWNED)
-	m->event_count++;
-	m->acc_power_w = (uint16_t)(m->acc_power_w + m->power_w);
-#endif
+void trainer_model_tick(struct trainer_model *m, uint32_t dt_ms)
+{
+	m->effort_wander = wander(&m->seed, m->effort_wander, EFFORT_STEP, EFFORT_DECAY);
+	m->cadence_wander = wander(&m->seed, m->cadence_wander, CADENCE_STEP, CADENCE_DECAY);
+	if (m->mode == TRAINER_MODE_ERG) {
+		ride_erg(m, dt_ms);
+	} else {
+		ride_road(m);
+	}
+
 	m->elapsed_ms += dt_ms;
 	m->distance_um += (uint64_t)m->speed_mm_s * dt_ms;
 }
@@ -300,7 +412,7 @@ void trainer_model_pages(const struct trainer_model *m,
 	memset(t, 0, sizeof(*t));
 	/* Copied, never accumulated here: one update, every channel. */
 	t->event_count = e->event_count;
-	t->cadence_rpm = m->cadence_rpm;
+	t->cadence_rpm = m->crank_rpm;
 	t->cadence_valid = true;
 	t->acc_power_w = e->acc_power_w;
 	t->inst_power_w = m->power_w;

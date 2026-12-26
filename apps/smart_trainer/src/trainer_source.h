@@ -19,6 +19,27 @@
  * 4 Hz and FTMS notifies at 1 Hz). Any thread, any rate; the latest report
  * wins. Session events (trainer_source_report_event()) likewise.
  *
+ * ─── A target is not a measurement ─────────────────────────────────────────
+ *
+ * REPORT WHAT YOU MEASURED, NEVER WHAT YOU WERE ASKED FOR. Both radios send
+ * the report's power as the rider's power, and nothing here can tell it from
+ * an echo of the target. power_w is the rider's power as this machine measures
+ * it (a strain gauge; or brake force x speed, calibrated), in every mode. If
+ * it cannot measure, power_valid is false.
+ *
+ * In ERG the driver closes the loop: the rider makes the power, and the brake
+ * changes its force so that their power comes near the target. So the reported
+ * power reaches a new target over a few seconds, then moves around it, and
+ * drops when the rider eases off. The loop belongs in the driver, at its own
+ * rate, not in set_target_power(), which only stores the target. The brake
+ * force is about target / speed, but:
+ *   - the change is gradual, up over seconds: a target can jump by hundreds of
+ *     watts, and a rider can start from a standstill;
+ *   - a slow or stopping rider gets LESS force, not more: target / speed grows
+ *     as they slow, and stalls them. Say so with erg_speed_low.
+ * apps/trainer/src/trainer_erg.h does this, and any driver may use it: it is
+ * in this build. Its defaults have been tried in simulation only.
+ *
  * ─── What a hook's return means (Phase 3's success semantics) ──────────────
  *
  * A hook returns 0 when the BRAKE ACCEPTED the command, -ENOTSUP when it cannot
@@ -114,7 +135,9 @@ struct trainer_source_ops {
 
 	/* ── Targets. NULL = not supported (see the header comment). ─────── */
 
-	/* ERG: hold this power regardless of cadence (FE-C 49, FTMS 0x05). */
+	/* ERG: from now on, brake so that the rider's power comes near this at
+	 * any cadence (FE-C 49, FTMS 0x05). Not a power to report: see "A
+	 * target is not a measurement" above. */
 	int (*set_target_power)(uint16_t watts);
 	/* Basic resistance, per mille of maximum (FE-C 48, FTMS 0x04). */
 	int (*set_resistance)(uint16_t permille);
@@ -143,7 +166,7 @@ struct trainer_source_ops {
 
 /* A measurement. `_valid` false sends that field's sentinel. */
 struct trainer_report {
-	uint16_t power_w;
+	uint16_t power_w;      /* MEASURED, in ERG too; never the target */
 	bool     power_valid;
 	uint8_t  cadence_rpm;
 	bool     cadence_valid;
@@ -154,7 +177,8 @@ struct trainer_report {
 	 * basic-resistance mode. Invalid = 0xFF there. */
 	uint16_t resistance_n;
 	bool     resistance_valid;
-	/* ERG cannot be met at this cadence (FE-C page 25 flags). */
+	/* ERG: the rider is too slow for the target, and the brake has eased
+	 * off (FE-C page 25 flags; struct trainer_erg's speed_low). */
 	bool     erg_speed_low;
 	/* The rider is turning the cranks. A session that is IDLE starts
 	 * (RUNNING) on the first report with this set. STOPPED restarts on a

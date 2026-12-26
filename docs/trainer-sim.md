@@ -11,7 +11,11 @@ use. The two jobs:
   16, 25 and 17 in SS10.1's interleave, page 54 declares basic resistance,
   target power and simulation (maximum resistance 2000 N), and every control
   page gets a page 71 answer. A simulated rider supplies power and cadence,
-  set from the shell. Zwift or a head unit pairs with it as a trainer.
+  set from the shell and wandering a little around that. With a target power
+  the rider pushes against a simulated brake, so the reported power comes near
+  the target in a few seconds and moves around it
+  ([how](smart-trainer-reference-design.md#2a-holding-a-target-power)).
+  Zwift or a head unit pairs with it as a trainer.
   It is **dual-profile** (`CONFIG_TRAINER_POWER_CHANNEL`, default y): a
   second master, Bicycle Power `0x0B` (page `0x10`, period 8182), on the same
   device number, so a head unit can also pair it as a power meter. One
@@ -61,7 +65,7 @@ port moves between sessions (it was COM3 on 2026-11-04), so find it by sending
 
 | Command | What it does |
 |---|---|
-| `rider [power=W] [cadence=RPM]` | Sets the simulated rider (default 200 W, 90 rpm). With no arguments it prints the model: mode, road, speed, power. |
+| `rider [power=W] [cadence=RPM] [vary=0\|1]` | Sets the simulated rider (default 200 W, 90 rpm). `vary=0` makes them steady, for exact values. With a target power, `power` has no effect. With no arguments it prints the model: mode, road, speed, power. |
 | `ackfault show` | Prints the fault parameters. |
 | `ackfault set k=v ...` | Sets parameters: `offset_us` (signed), `jitter_us`, `mute_pm`, `deaf_pm`, `p_bad`, `p_good`, `bad_action=mute\|deaf`, `busy_ms`, `seed`. All or nothing, and decision state is not reset. |
 | `ackfault preset NAME` | `ideal`, `late300`, `late-edge` (+250 us), `jitter` (±200 us), `lossy25` (25 % MUTE), `wahoo`. Installs the parameters and resets decision state. |
@@ -80,7 +84,8 @@ nRF54L15 and nRF52840), off in `instrument.conf`, and off with
 `-Dtrainer_EXTRA_CONF_FILE=no_provenance.conf`. It serves on the `0x0B`
 channel; the FE-C channel stays byte-identical to a provenance-off build
 (`docs/radiant-provenance-spec.md` 12.3.9). The trainer signs class 1, source 2
-(modelled), reported-power kind 2 fixed at boot (it reports the ERG setpoint),
+(modelled), reported-power kind 2 fixed at boot (nothing is measured, so it is
+not kind 0; in ERG the simulated power is near the setpoint, not equal to it),
 and vouch bit 0 ("simulated source") as a floor nothing can clear, so a
 competition-mode verifier refuses its sessions: it is a bench device.
 
@@ -210,8 +215,9 @@ against the real trainer (Phase 6). Both need a person at the bench.
   `test_transfer.c`).
 - `radiant/tests/src/test_profile_fec_tx.c`: page 25, pages 50/51 on request,
   page 55 in full, and the trainer interleave.
-- `apps/trainer/tests/model`: the physics against hand-computed forces, and
-  the fault model's statistics over 10,000 draws.
+- `apps/trainer/tests/model`: the physics against hand-computed forces, the
+  brake controller and the rider with a target power, and the fault model's
+  statistics over 10,000 draws.
 - `tools/test_fec_ack_sweep.py`: the join and the classifier.
 
 On Windows, the C suites run on a DK: `scripts\run_ztest_hw.ps1 -App <dir>`,

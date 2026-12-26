@@ -429,8 +429,9 @@ static void unit_boot_fn(void *arg)
 	(void)radiant_product_unit_boot(CONFIG_SMART_TRAINER_DEVICE_NUMBER, arg);
 }
 
-/* The simulated source reports the setpoint in ERG. Keep the reported kind
- * and simulated vouch floor fixed regardless of which radio controls it. */
+/* The simulated source measures nothing, so its power is never kind 0, "as
+ * measured" (12.1.4). Keep the reported kind and simulated vouch floor fixed
+ * regardless of which radio controls it. */
 static void smart_trainer_provenance_start(uint16_t devnum)
 {
 	struct prov_glue_cfg cfg;
@@ -442,7 +443,7 @@ static void smart_trainer_provenance_start(uint16_t devnum)
 	}
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.prov.cls = RADIANT_PROFILE_PROV_CLASS_TRAINER;
-	cfg.prov.fields.reported_kind = 2u; /* R104: the setpoint, fixed */
+	cfg.prov.fields.reported_kind = 2u; /* R104: fixed; nothing is measured */
 	cfg.prov.fields.left_gain = RADIANT_PROFILE_PROV_GAIN_UNITY;
 	cfg.prov.fields.right_gain = RADIANT_PROFILE_PROV_GAIN_UNAVAILABLE;
 	cfg.prov.fields.crank_length = RADIANT_PROFILE_PROV_CRANK_UNAVAILABLE;

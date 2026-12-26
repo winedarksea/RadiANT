@@ -11,7 +11,8 @@
  *
  * The brake and the rider are simulated, by apps/trainer's physics model; the
  * console sets the rider. A real trainer supplies its own trainer_source_ops
- * and calls report() with what it measures.
+ * and calls report() with what it measures, never with the target
+ * (trainer_source.h).
  *
  * TRAINER_BLE: the same trainer over Bluetooth too (trainer_ble.c). One state;
  * the arbiter decides which side's commands count.
@@ -350,6 +351,9 @@ static void __attribute__((noinline)) console(void)
 		trainer_sim_model_set_rider(&sim, sim.model.rider_power_w,
 					    (uint8_t)app_console_number(&line[1]));
 		break;
+	case 'v':
+		trainer_model_vary(&sim.model, app_console_number(&line[1]));
+		break;
 	case 'x':
 		(void)trainer_inbox_event(&reports, TRAINER_EVT_CONSOLE_STOP);
 		break;
@@ -358,7 +362,7 @@ static void __attribute__((noinline)) console(void)
 		break;
 	default:
 		app_board_printf("s status, z clear the maxima, w <rider's W>, c <cadence, 0 "
-				 "stops>, x stop, r reset\r\n");
+				 "stops>, v <seed, 0 steady>, x stop, r reset\r\n");
 		break;
 	}
 }

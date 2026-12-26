@@ -132,7 +132,7 @@ void trainer_sim_model_tick(struct trainer_sim_model *s, uint32_t dt_ms,
 	memset(out, 0, sizeof(*out));
 	out->power_w = m->power_w;
 	out->power_valid = true;
-	out->cadence_rpm = m->cadence_rpm;
+	out->cadence_rpm = m->crank_rpm;
 	out->cadence_valid = true;
 	out->speed_mm_s = m->speed_mm_s;
 	out->speed_valid = true;

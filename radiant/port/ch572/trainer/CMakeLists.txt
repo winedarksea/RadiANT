@@ -27,6 +27,7 @@ add_executable(ch572_trainer ${RADIANT_ROOT}/port/trainer/trainer_main.c
 	${APPS}/smart_trainer/src/trainer_logic.c
 	${APPS}/smart_trainer/src/trainer_sim_model.c
 	${APPS}/trainer/src/trainer_model.c
+	${APPS}/trainer/src/trainer_erg.c
 	${RADIANT_ROOT}/src/ble/radiant_ble_ftms_core.c
 	${RADIANT_ROOT}/src/ble/radiant_ble_ftms_data.c)
 target_include_directories(ch572_trainer PRIVATE ${RADIANT_ROOT}/port/app

@@ -48,12 +48,9 @@ radiant_assert_backend("trainer")
 target_sources(app PRIVATE
   src/main.c
   src/trainer_model.c
+  src/trainer_erg.c
   src/trainer_shell.c
 )
-# Page 25's event count and accumulated power belong to the device's one energy
-# accumulator here, not to the model (trainer_model.h). apps/smart_trainer
-# compiles trainer_model.c without this and keeps its build unchanged.
-target_compile_definitions(app PRIVATE TRAINER_MODEL_ENERGY_OWNED=1)
 if(CONFIG_RADIANT_ACK_FAULTS)
   target_sources(app PRIVATE src/trainer_ackfault.c)
 endif()

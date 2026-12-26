@@ -15,17 +15,24 @@
  *   wind          = 0.5 x c_wind x (v + v_wind)^2 x drafting
  *
  * where v_wind is positive for a headwind, and the sum is clamped at 0 N: a
- * trainer brake cannot push the rider downhill. The rider's power is fixed
- * (the shell sets it), so the speed reported is the steady state at which
- * resistance x speed equals that power, found by bisection. That speed is
- * VIRTUAL - page 16 says so - because no wheel is turning anywhere.
+ * trainer brake cannot push the rider downhill. Outside ERG the speed reported
+ * is the steady state at which resistance x speed equals the rider's power,
+ * found by bisection. That speed is VIRTUAL - page 16 says so - because no
+ * wheel is turning anywhere.
  *
  * Three modes, one per control page, and the last command received wins:
  *   SIM    pages 50/51/55 set the road; power is the rider's.
- *   ERG    page 49: the trainer holds power at the target, so the REPORTED
- *          power is the target and speed follows it on the current road.
+ *   ERG    page 49: trainer_erg.h sets the brake, as in a real trainer, and
+ *          the rider pushes against it, in the gear they were in, to keep
+ *          their cadence. The REPORTED power is the rider's force x speed:
+ *          near the target after a few seconds, not equal to it. The road
+ *          does not matter.
  *   BASIC  page 48: a fraction of page 54's maximum resistance (2000 N) as a
  *          constant brake force on a flat road.
+ *
+ * THE RIDER VARIES, in every mode: effort and cadence wander by a few percent
+ * around what the shell set, from a seeded generator. trainer_model_vary(m, 0)
+ * makes them steady, for a test or a bench script that needs exact values.
  */
 
 #ifndef TRAINER_MODEL_H_
@@ -37,6 +44,8 @@
 #include <radiant/radiant_profile_energy.h>
 #include <radiant/radiant_profile_fec.h>
 #include <radiant/radiant_profile_fec_tx.h>
+
+#include "trainer_erg.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -56,6 +65,7 @@ extern "C" {
 /* The rider before the shell says otherwise. */
 #define TRAINER_DEFAULT_RIDER_POWER_W     200u
 #define TRAINER_DEFAULT_RIDER_CADENCE_RPM 90u
+#define TRAINER_DEFAULT_RIDER_SEED        0x52494445u
 
 /* Bisection bounds and depth. 30 m/s is 108 km/h; 40 halvings of that is far
  * below a millimetre per second, which is the resolution page 16 carries. On a
@@ -71,9 +81,18 @@ enum trainer_mode {
 };
 
 struct trainer_model {
-	/* The rider. */
+	/* The rider, as set. In ERG the power is the brake's to decide. */
 	uint16_t rider_power_w;
 	uint8_t  cadence_rpm;
+	/* How far from that they are now, 1/16 per mille. seed 0 = steady. */
+	int16_t  effort_wander;
+	int16_t  cadence_wander;
+	uint32_t seed;
+
+	/* ERG only: the brake, the rider's force at the wheel, their gear. */
+	struct trainer_erg erg;
+	uint32_t push_mn;
+	uint16_t gear_mm; /* metres forward per crank turn, x 1000 */
 
 	enum trainer_mode mode;
 	uint8_t  resistance_half_pct; /* page 48 */
@@ -92,24 +111,17 @@ struct trainer_model {
 	/* What the last tick produced. */
 	uint32_t speed_mm_s;
 	uint16_t power_w;      /* reported, page 25 */
-	float    resistance_n; /* total, at speed_mm_s */
+	uint8_t  crank_rpm;    /* reported cadence */
+	float    resistance_n; /* total, at speed_mm_s; in ERG the brake's */
 	bool     erg_speed_low;
 
-	/* Page 25's event count and accumulated power are NOT the model's in
-	 * apps/trainer: the device's one energy accumulator
+	/* Page 25's event count and accumulated power are NOT the model's: in
+	 * apps/trainer the device's one energy accumulator
 	 * (radiant_profile_energy.h) owns them, fed once per tick by the
 	 * application with power_w and the measured interval, and
 	 * trainer_model_pages() copies them from it - so FE-C and the Bicycle
 	 * Power channel carry the same pair and energy advances once.
-	 * apps/trainer and its model test build with TRAINER_MODEL_ENERGY_OWNED
-	 * and these two fields do not exist there. apps/smart_trainer compiles
-	 * this file too, keeps its own page 25 counters (trainer_equip.c) and
-	 * reads neither of these; they stay in its build only so that image
-	 * is unchanged (scripts/check_zero_cost.ps1's smart_trainer row). */
-#if !defined(TRAINER_MODEL_ENERGY_OWNED)
-	uint8_t  event_count;
-	uint16_t acc_power_w;
-#endif
+	 * apps/smart_trainer keeps its own (trainer_equip.c). */
 	/* Page 16's accumulators, advanced by each tick's measured time. */
 	uint32_t elapsed_ms;
 	uint64_t distance_um;
@@ -119,6 +131,10 @@ void trainer_model_init(struct trainer_model *m);
 
 void trainer_model_set_rider(struct trainer_model *m, uint16_t power_w,
 			     uint8_t cadence_rpm);
+
+/* The rider's variation from here on: a seed, or 0 for a steady rider. The
+ * same seed gives the same ride. */
+void trainer_model_vary(struct trainer_model *m, uint32_t seed);
 
 /* One per control page. 48 selects BASIC, 49 ERG, and the road pages 50 and
  * 51 select SIM, because sending them is how a controller says it is
@@ -143,8 +159,8 @@ float trainer_model_resistance_n(const struct trainer_model *m, float speed_ms);
  * TRAINER_SPEED_MAX_MS if even that is not enough resistance. */
 float trainer_model_solve_speed(const struct trainer_model *m, float power_w);
 
-/* Advance by `dt_ms`, the measured time since the last tick: solve the speed
- * and power, advance page 16's elapsed time and distance. The caller then
+/* Advance by `dt_ms`, the measured time since the last tick: the rider, the
+ * speed and the power, then page 16's elapsed time and distance. The caller then
  * makes the tick's one energy update with power_w. */
 void trainer_model_tick(struct trainer_model *m, uint32_t dt_ms);
 

@@ -99,7 +99,9 @@ because a custom source has no metadata the code could sign honestly.
 - **Reported kind** (12.1.4, R104/R153): a fixed configuration value at boot,
   never toggled by a control mode. A trainer that in any mode can report its
   setpoint in place of a measurement signs kind 2 at all times; one that
-  measures power in every mode signs kind 0. A treadmill follows its source:
+  measures power in every mode, ERG included
+  ([how](smart-trainer-reference-design.md#2a-holding-a-target-power)), signs
+  kind 0. A treadmill follows its source:
   source 10 signs kind 2, source 9 kind 0.
 - **Vouch.** A device that physically measures sets no vouch floor; bit 0
   ("simulated source") is for simulators only, and a simulator's floor can

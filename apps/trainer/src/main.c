@@ -142,6 +142,7 @@ static K_MUTEX_DEFINE(pw_lock);
 /* The rider, from the shell thread. -1 = no change pending. */
 static atomic_t rider_power_req = ATOMIC_INIT(-1);
 static atomic_t rider_cadence_req = ATOMIC_INIT(-1);
+static atomic_t rider_vary_req = ATOMIC_INIT(-1);
 
 static void model_tick_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(model_tick, model_tick_fn);
@@ -635,6 +636,7 @@ static void model_tick_fn(struct k_work *w)
 {
 	atomic_val_t power = atomic_set(&rider_power_req, -1);
 	atomic_val_t cadence = atomic_set(&rider_cadence_req, -1);
+	atomic_val_t vary = atomic_set(&rider_vary_req, -1);
 	uint64_t     now = node_clock_now();
 	uint64_t     ms = node_clock_ms(now);
 
@@ -645,6 +647,10 @@ static void model_tick_fn(struct k_work *w)
 			&model,
 			(power >= 0) ? (uint16_t)power : model.rider_power_w,
 			(cadence >= 0) ? (uint8_t)cadence : model.cadence_rpm);
+	}
+
+	if (vary >= 0) {
+		trainer_model_vary(&model, (vary != 0) ? TRAINER_DEFAULT_RIDER_SEED : 0u);
 	}
 
 	trainer_model_tick(&model, (uint32_t)(ms - model_ms));
@@ -659,7 +665,7 @@ static void model_tick_fn(struct k_work *w)
 	 * hook prov_glue_init() installed, before the update is credited. */
 	(void)radiant_profile_energy_periodic(&energy, model.power_w, now);
 #if defined(CONFIG_TRAINER_POWER_CHANNEL)
-	radiant_profile_power_event(&pw, &energy, model.cadence_rpm);
+	radiant_profile_power_event(&pw, &energy, model.crank_rpm);
 	k_mutex_unlock(&pw_lock);
 #endif
 	publish();
@@ -667,13 +673,16 @@ static void model_tick_fn(struct k_work *w)
 	k_work_schedule(&model_tick, K_MSEC(MODEL_TICK_MS));
 }
 
-void trainer_node_set_rider(int32_t power_w, int32_t cadence_rpm)
+void trainer_node_set_rider(int32_t power_w, int32_t cadence_rpm, int32_t vary)
 {
 	if (power_w >= 0) {
 		atomic_set(&rider_power_req, power_w);
 	}
 	if (cadence_rpm >= 0) {
 		atomic_set(&rider_cadence_req, cadence_rpm);
+	}
+	if (vary >= 0) {
+		atomic_set(&rider_vary_req, vary);
 	}
 }
 
@@ -691,9 +700,10 @@ void trainer_node_print(const struct shell *sh)
 	k_sched_unlock();
 
 	shell_print(sh,
-		    "mode=%s rider=%uW/%urpm grade=%d.%02d%% crr=%u/5e-5 "
+		    "mode=%s rider=%uW/%urpm%s grade=%d.%02d%% crr=%u/5e-5 "
 		    "wind=%dkph cw=%u.%02u draft=%u.%02u mass=%u.%02u+%u.%02ukg",
 		    modes[m.mode], m.rider_power_w, m.cadence_rpm,
+		    (m.seed != 0u) ? "" : " steady",
 		    (int)(m.grade_centi_pct / 100),
 		    (int)((m.grade_centi_pct < 0 ? -m.grade_centi_pct
 						 : m.grade_centi_pct) % 100),
@@ -703,9 +713,9 @@ void trainer_node_print(const struct shell *sh)
 		    m.user_weight_10g % 100u, (m.bike_weight_50g * 5u) / 100u,
 		    (m.bike_weight_50g * 5u) % 100u);
 	shell_print(sh,
-		    "speed=%u mm/s power=%u W resistance=%d N target=%u qW "
+		    "speed=%u mm/s power=%u W cadence=%u rpm resistance=%d N target=%u qW "
 		    "basic=%u half-pct events=%u",
-		    (unsigned)m.speed_mm_s, m.power_w, (int)m.resistance_n,
+		    (unsigned)m.speed_mm_s, m.power_w, m.crank_rpm, (int)m.resistance_n,
 		    m.target_power_qw, m.resistance_half_pct, en.event_count);
 	shell_print(sh, "energy=%u J updates=%u acc_power=%u W%s",
 		    (unsigned)radiant_profile_energy_joules(&en), (unsigned)en.updates,
@@ -725,9 +735,10 @@ static void ident_boot_fn(void *arg)
  * 12.1.5): class 1; source 2, trainer internal, modelled (the power comes
  * from trainer_model.h's physics, not a strain gauge), fixed; vouch bit 0,
  * simulated, as a floor no change can clear (ruling R107), so every
- * statement is negative; reported-power kind 2, the setpoint, FIXED at boot
- * (ruling R104: in ERG mode this trainer reports its target, so it signs 2
- * in every mode and a control page never moves it); one gain at unity
+ * statement is negative; reported-power kind 2, FIXED at boot (ruling R104: a
+ * control page never moves it). In ERG the power is a simulated rider's near
+ * the target, not the target itself, but nothing here measures, so it is not
+ * kind 0 either (12.1.4); one gain at unity
  * (factory), no right gain and no crank length (status 2, their sentinels);
  * no auto-zero; no calibration yet, and the calibration kept in RAM only, so
  * after a reboot its age is unavailable; dev_norm unavailable. U is twice
@@ -748,7 +759,7 @@ static void trainer_provenance_start(uint16_t devnum)
 	}
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.prov.cls = RADIANT_PROFILE_PROV_CLASS_TRAINER;
-	cfg.prov.fields.reported_kind = 2u; /* R104: the setpoint, fixed */
+	cfg.prov.fields.reported_kind = 2u; /* R104: fixed; nothing is measured */
 	cfg.prov.fields.left_gain = RADIANT_PROFILE_PROV_GAIN_UNITY;
 	cfg.prov.fields.right_gain = RADIANT_PROFILE_PROV_GAIN_UNAVAILABLE;
 	cfg.prov.fields.crank_length = RADIANT_PROFILE_PROV_CRANK_UNAVAILABLE;
@@ -932,7 +943,7 @@ int main(void)
 		LOG_ERR("radiant_profile_power_init: %d", err);
 		return 0;
 	}
-	radiant_profile_power_event(&pw, &energy, model.cadence_rpm);
+	radiant_profile_power_event(&pw, &energy, model.crank_rpm);
 #endif
 
 	if (radiant_ant_network_address_set(ANT_NETWORK, ant_plus_key) !=

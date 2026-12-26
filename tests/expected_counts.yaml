@@ -946,7 +946,8 @@ min_scenarios: 121
 # .crc_bits: 35960 + 132. Then +2 more in each of the last two: 36092 + 4.
 # 2026-12-25 (wip/ch572-physics): +19, trainer.model 15 -> 17 and trainer.model.integer 17.
 # 2026-12-25 (wip/ch572): +52, radiant.port_ble (new).
-min_testcases: 36167
+# 2026-12-25 (wip/trainer-erg): +19, trainer.model and .integer 17 -> 26, smart_trainer.glue 37 -> 38.
+min_testcases: 36186
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1553,8 +1554,8 @@ min_cases.radiant.unit.diag: 1828
 # that passed (page 25 copied from the energy accumulator).
 # 2026-12-25: 17 (cassandra ch572phys): the tick against the floating-point solver, and
 # a command between two ticks. Both matter in the integer build.
-min_cases.trainer.model: 17
-min_cases.trainer.model.integer: 17
+min_cases.trainer.model: 26
+min_cases.trainer.model.integer: 26
 # radiant.lp_clock (power plan pass B2): the low-power timebase arithmetic,
 # 31 unit cases and seven 100 000-cycle drift simulations (three of them
 # negative controls).
@@ -1960,7 +1961,7 @@ min_cases.radiant.act_shifting: 45
 # passive Start, and the trainer_logic suite (round trips, sequence, drop
 # path, console and FTMS resets, inbox ordering, Service Data bytes).
 # 2026-11-29: 36 with FE-C inbox replacement, capacity, and status coverage.
-min_cases.smart_trainer.glue: 37
+min_cases.smart_trainer.glue: 38
 # smart_trainer.node and smart_trainer.node_unprovisioned (2026-11-30, Bluefin
 # pvstf1): one FE-C trace case each, pinned to the same digest.
 min_cases.smart_trainer.node: 1
