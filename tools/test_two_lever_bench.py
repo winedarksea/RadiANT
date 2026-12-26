@@ -144,7 +144,7 @@ class Rows(unittest.TestCase):
             self.assertIn("restarted", self.one(gear(8, 1), {}, sessions=s)["invalid"])
         r = B.make_row("lone", "new", ["a"], gear(6, 0), gear(7, 1),
                        {"a": counts(presses=9)}, {"a": counts(presses=1)}, {})
-        self.assertIsNotNone(r["invalid"])
+        self.assertEqual(r["invalid"], "lever a" + B.RESTARTED)
 
     def test_a_lone_press_and_the_wrong_lever(self):
         r = B.make_row("lone", "new", ["a"], gear(6, 0), gear(5, 1), {"a": counts()},
@@ -315,9 +315,16 @@ class Judgement(unittest.TestCase):
     def test_restarts(self):
         few = B.fake_rows(old=GOOD["old"], new={"lose": 0.05, "restart": 0.01})
         self.assertGreater(sum(r["invalid"] is not None for r in few), 0)
-        self.assertEqual(B.judge(few)[0], 0)
         many = B.fake_rows(old=GOOD["old"], new={"lose": 0.05, "restart": 0.2})
-        self.assertEqual(B.judge(many)[0], 2)
+        one = B.fake_rows(**GOOD)
+        r = next(r for r in one if r["code"] == "new" and r["row"] == "pair")
+        r["invalid"] = "lever a" + B.RESTARTED
+        for rows in (few, many, one, few[:-1]):         # the last: a block broke off
+            code, lines = B.judge(rows)
+            self.assertEqual(code, 1, lines)
+            self.assertIn("FAIL: " + B.LIMITS[7], lines)
+        r["code"] = "old"
+        self.assertNotIn("FAIL: " + B.LIMITS[7], B.judge(one)[1])
 
     def test_a_retry_that_waits_is_not_slower(self):
         """One lone press in ten lost its first frame, and the new code waits longer."""
@@ -390,6 +397,10 @@ class Commands(unittest.TestCase):
             path.write_text("".join(json.dumps(r) + "\n" for r in B.fake_rows(**GOOD)),
                             encoding="utf-8")
             self.assertEqual(self.main("judge", str(path))[0], 0)
+            path.write_text(path.read_text(encoding="utf-8")[:-20], encoding="utf-8")
+            code, out = self.main("judge", str(path))
+            self.assertEqual(code, 2)
+            self.assertIn("damaged", out)
 
     def test_the_blocks_make_the_numbers(self):
         for code in ("old", "new"):

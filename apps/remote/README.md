@@ -50,8 +50,11 @@ double-tap.
   component hears neither, or only the stronger one. So an input that was not
   acknowledged goes again after a number of beacons that depends on the lever's
   slot: at once in slot 0, one beacon later in slot 1. In standby (4 beacons a
-  second) a table gives the waits, so that every two levers get through inside
-  the second. The first try never waits. The whole rule is in `src/rm_link.c`,
+  second) a table gives the waits, so that every two levers of equal signal
+  strength get through inside the second. When the component hears one lever
+  much better than the other, the weaker one's press can still be lost: in
+  simulation 21 % of the presses made together awake and 43 % in standby, and
+  the lever shows them. The first try never waits. The whole rule is in `src/rm_link.c`,
   above `retry_slow[]`.
 - **Two levers and the component's answers**: a lever acknowledges every answer it
   hears, also one for another lever. When both do and their signals are about

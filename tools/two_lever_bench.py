@@ -68,16 +68,18 @@ LIMITS = [
     "presses, or without a time (new code)",
     "a lone press pays for a lost frame with its retry only: at most 5 % run over 50 ms + 2 "
     "beacons a lost frame late, and at most 10 points more of them lose one than with the old",
+    "no board restarts while the levers run the new code",
 ]
-# Limits 1 to 4 are the plan's. Changed since: 1 and 4 must be more than chance, and 5, 6
-# and 7 are new (review of 2026-12-26: a code that broke them passed).
+# Limits 1 to 4 are the plan's. Changed since: 1 and 4 must be more than chance, and 5 to 8
+# are new (reviews of 2026-12-26: a code that broke them passed).
 #
 # 1. Two equal codes that both lose 5 % passed "fewer lost" in half the runs. Now a run
 #    passes it when so few of the lost presses fall to the new code in at most 5 % of the ways
 #    to deal the rows out to the two codes; fails it when the new code loses more, in pairs or
 #    alone, and that comes in at most 1 % of the ways; and is NOT SHOWN in between. So it is
 #    when neither code loses a press: then the levers did not meet, or their signals differ,
-#    and the retry was not tested.
+#    and the retry was not tested. A new code that loses 10 % where the old loses 5 % fails in
+#    about three runs of four and is NOT SHOWN in the fourth.
 # 4. The time of a press depends on where in a beacon it falls, so the P50 and P95 of two
 #    equal codes differ by more than 1 ms in most runs: a bare 1 ms fails nearly always. So it
 #    must also be more than chance: the four differences are taken in each of the six pairs of
@@ -85,14 +87,18 @@ LIMITS = [
 #    be rare among the 64 ways to swap the names old and new inside the pairs.
 # 5. The rider who sees the sign presses again, and is one gear too far. The old code gives
 #    no sign of a press that a lever thinks delivered, so any such sign is a new fault. In simulation a
-#    lever that hears its answers shows 0 to 0.2 % of them, up to 10 % loss; levers that
-#    spoil each other's answers show 68 to 100 %. 2 % is 12 of 600: ten times the first,
-#    and below what a rider would notice as a pattern.
+#    lever that hears its answers shows 0 to 0.4 % of them awake and out of standby in slots 0
+#    and 1, up to 10 % loss (1.4 % in the worst pair of slots); levers that spoil each other's
+#    answers show 65 to 100 %. 2 % is 12 of 600: above the first, and below what a rider would
+#    notice as a pattern.
 # 6. The time is not compared with the old code's pairs, whose late presses are lost and have
 #    no time. When the gear changer hears only the stronger lever, the other press runs with
 #    its *released*, 80 ms later: with four retries of slot 1 that is under 150 ms.
 # 7. A lone press that lost a frame used to be left out: a code that lost frames could be as
 #    late as it liked. The room loses frames too, so 10 points more are allowed.
+# 8. Such a row says nothing about the presses, and a few invalid rows are allowed: so a crash
+#    passed. It is counted in every row of the file, also those of a block that broke off. A
+#    lever that restarts between two rows is not seen.
 # `simulate` shows how often each limit fails for good codes and for bad ones.
 
 SETTLE_S = 2.0         # after a press: a press is answered or given up by then
@@ -136,6 +142,9 @@ def read_lever(text):
 
 # ── One row ──────────────────────────────────────────────────────────────────
 
+RESTARTED = " restarted"
+
+
 def ran(before, after):
     """(steps harder, steps easier) between two readings at rest, or None when the gear
     and the counter (4 bits) do not fit."""
@@ -171,12 +180,14 @@ def make_row(kind, code, pressed, before, after, was, now, times, gap_ms=None,
     if steps is None:
         why = "the gear could not be read"
     if None in sessions or sessions[0] != sessions[1]:
-        why = "the gear changer restarted"
+        why = "the gear changer" + RESTARTED
     for k in pressed:
         if was.get(k) is None or now.get(k) is None:
             why = f"lever {k}: no counts"
         elif was[k]["code"] != code or now[k]["code"] != code:
             why = f"lever {k} does not run the {code} code"
+        elif now[k]["presses"] < was[k]["presses"]:
+            why = f"lever {k}" + RESTARTED
         elif now[k]["presses"] - was[k]["presses"] != 1:
             why = f"lever {k} did not press once"
     if why is None and any(steps["ab".index(k)] for k in LEVERS if k not in pressed):
@@ -389,6 +400,8 @@ def judge(rows):
     codes = {r["code"] for r in rows}
     if "quiet" in codes and "new" not in codes:
         rows = [{**r, "code": "new" if r["code"] == "quiet" else r["code"]} for r in rows]
+    restarts = sum(r["code"] == "new" and (r.get("invalid") or "").endswith(RESTARTED)
+                   for r in rows)
     blocks, lines = split(rows)
     if "quiet" in codes and "new" not in codes:
         lines.append("\"new\" is the new code with CONFIG_REMOTE_QUIET_LEVER")
@@ -404,7 +417,8 @@ def judge(rows):
                      ", ".join(f"{n} {'-' if x is None else x}" for n, x in v.items()))
     missing = not_measured(rows, blocks)
     if missing:
-        return 2, lines + ["NOT MEASURED: " + m for m in missing]
+        lines += ["NOT MEASURED: " + m for m in missing]
+        return (1, lines + ["FAIL: " + LIMITS[7]]) if restarts else (2, lines)
 
     def total(kind, code, field):
         return sum(t[kind, code, k][field] for k in LEVERS)
@@ -439,6 +453,7 @@ def judge(rows):
         met(max(false.values()) <= FALSE_SIGNS),
         met(in_time("pair")),
         met(in_time("lone") and not more_frames),
+        met(not restarts),
     ]
     lines += [f"{what}: {limit}" for what, limit in zip(results, LIMITS)]
     lines.append(f"so few lost by chance: {by_chance:.1%}")
@@ -800,7 +815,11 @@ def main(argv=None):
         print("INVENTED BOARDS: these numbers say nothing about a lever")
         rows = fake_rows(old={"lose": 0.3}, new={"lose": 0.1})
     else:
-        rows = load(args.file)
+        try:
+            rows = load(args.file)
+        except ValueError as e:
+            print(f"NOT MEASURED: {args.file} is damaged: {e}")
+            return 2
     code, lines = judge(rows)
     print("\n".join(lines))
     return code
