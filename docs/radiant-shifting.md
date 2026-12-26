@@ -1294,6 +1294,11 @@ rate is the press latency (section 8):
   different period, which would need a close and a reopen and would lose
   every listener. The first accepted input brings every slot back, and its
   own acknowledgement goes out as usual.
+- **Awake slots may go out 0 to 1 ms late**, by a pattern from the device number
+  meant to keep two gear changers from colliding slot after slot
+  (proposed until the bench passes: [actuator section
+  13.1.1](radiant-actuator.md#1311-the-timing-offset-of-the-awake-grid)). The slot
+  that standby keeps is never late.
 - **Observers use 8190 counts**: displays, and a group member that only
   trims. That is every 30th slot awake and every slot in standby. An
   observer keeps the gear changer when it wakes. When it goes to standby,
@@ -1377,7 +1382,9 @@ reply slots of its own channel, but in a regrouping it removes its old slot on
 the member's channel, and is answered there.
 
 The times on the air, in ms after the primary's frame (period 8.33 ms; a frame
-is on the air from 0.05 before its time to 0.10 after it):
+is on the air from 0.05 before its time to 0.10 after it). All times in this
+section are without the timing offset. With it the primary's frame is up to 1 ms
+later against the member's kept slot, which is never late:
 
 | Exchange | Command or answer packets | Acknowledgements |
 |---|---|---|
@@ -1413,7 +1420,7 @@ had 7-18 together and none expired. At one slot in 30 the next try is clear.
 neighbour's for example, sends every slot while it is awake and follows nobody.
 Its frames drift through those bands with the two clocks: at 10 ppm a band of
 0.3 ms takes 30 s, at 40 ppm 7 s. In that time presses need many retries or
-expire. Only another RF channel would help (the open question below).
+expire. The timing offset is meant to break up such a run (end of this section).
 
 **A radio shared with Bluetooth (MPSL).** There the own frame is asked for
 3.6 ms ahead and its reply window ends 2.4 ms after it, so one own slot takes
@@ -1504,9 +1511,12 @@ most 8.3 ms away. Otherwise the search waits up to 250 ms, and a press that
 wakes both gear changers took about 1.4 s in simulation instead of 0.36 s.
 
 One finding of the transport experiment (Phase 0B) bears on the
-channel itself: two fast gear changers sharing an RF channel collide. So the
-RF frequency probably has to be chosen per drivetrain at pairing rather than
-fixed. That is open for the owner (section 8).
+channel itself: two fast gear changers sharing an RF channel collide. The
+frequency is still not chosen per drivetrain: every drivetrain uses RF 57
+([actuator section 11.1](radiant-actuator.md#111-owner-rulings-at-the-phase-1-checkpoint-2026-12-18),
+ruling 2), and the timing offset of actuator section 13.1.1 is to keep the two
+apart. If its bench fails, the fallback is a channel move that the component
+announces.
 
 ### 5.2 State pages
 
@@ -1981,11 +1991,12 @@ Phase 0B of the actuator plan chooses for the dropper.
     446 ms at 4 Hz (0 missed of 200). Four beacons of press life are enough.
   - **Two 120 Hz gear changers on the same RF channel collide** for tens of
     seconds at a time. P99 went from 15 ms to 0.6-0.8 s and 1 % of presses
-    were lost. On separate RF channels they do not disturb each other. So
-    this link needs an RF channel per drivetrain, chosen at pairing, or a
-    rule that moves a master off a neighbour's phase. A second run with 72
-    random alignments lost the same 1 %
-    ([record](evidence/bench/2026-12-16-two-pairs.md)).
+    were lost. On separate RF channels they do not disturb each other.
+    A second run with 72 random alignments lost the same 1 %
+    ([record](evidence/bench/2026-12-16-two-pairs.md)). Every drivetrain
+    still uses RF 57 by owner ruling, and the timing offset is to keep two
+    of them apart ([actuator section 13.1.1](radiant-actuator.md), proposed
+    until its bench passes).
   - The lever's radio time per awake press is about 5 ms of receive and
     one frame of transmit.
   - No missed press, extra step or wrong direction in any arm on its own

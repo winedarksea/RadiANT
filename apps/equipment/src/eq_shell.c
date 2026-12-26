@@ -12,6 +12,10 @@
 #include <zephyr/kernel.h>
 #include <zephyr/shell/shell.h>
 
+#if defined(CONFIG_EQUIPMENT_BLE)
+#include <radiant/radiant_ble_adv.h>
+#endif
+
 #include "app_restart.h"
 #include "eq_app.h"
 
@@ -75,8 +79,14 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 
 	shell_print(sh, "kind %s (%u) device type 0x%02x #%u", kname, kkind, device_type,
 		    eq_devnum());
-	shell_print(sh, "radios: RadiANT %s, BLE %s; period %u%s, every %u%s",
-		    radiant_on ? "on" : "off", ble_on ? "on" : "off", period,
+	shell_print(sh, "radios: RadiANT %s, BLE %s%s; period %u%s, every %u%s",
+		    radiant_on ? "on" : "off", ble_on ? "on" : "off",
+#if defined(CONFIG_EQUIPMENT_BLE)
+		    radiant_ble_adv_is_active() ? ", advertising" : "",
+#else
+		    "",
+#endif
+		    period,
 		    grid ? " (standby grid)" : "", every, standby ? ", standby" : "");
 	shell_print(sh, "session %08x%s, mode %u, %slocked, slots %u/%u, faults %u",
 		    session_id, rc->resumed ? " (resumed)" : "", mode, locked ? "" : "un",

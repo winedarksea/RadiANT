@@ -189,7 +189,12 @@ _Static_assert(RADIANT_FAST_OFFSET_SLOTS <= 32u, "fo_cand is one 32-bit mask");
  * fo_cand: the slot indexes (bit k = index k of the 30-slot cycle) that the
  * slot at t_next can be. A master knows its own: exactly one bit. A slave
  * starts with all 30 and narrows them from the gaps between frames it hears;
- * it applies offsets only once one bit is left (locked).
+ * it applies offsets only once one bit is left and fo_proof is set (locked).
+ *
+ * fo_proof: one bit a channel, a slave's only: a gap that a plain grid does not
+ * have has been among those that narrowed fo_cand. Two offsets of the pattern
+ * can be alike, and the gap between them is then the one of a master that sends
+ * no offsets: such gaps alone can leave one candidate, but not prove it.
  *
  * fo_n: a slave's steps from the last frame it heard to t_next (0 = none). */
 #define FO_ALL      ((1u << RADIANT_FAST_OFFSET_SLOTS) - 1u)
@@ -207,6 +212,7 @@ _Static_assert(RADIANT_FAST_OFFSET_SLOTS <= 32u, "fo_cand is one 32-bit mask");
 #define FO_TOL_STEP_US 2u
 
 static uint32_t fo_on;
+static uint32_t fo_proof;
 static uint32_t fo_cand[RADIANT_CHANNEL_COUNT];
 static uint8_t fo_n[RADIANT_CHANNEL_COUNT];
 #endif
@@ -297,11 +303,20 @@ static uint32_t fo_rot(uint32_t m, uint32_t k)
 	return ((m << k) | (m >> (RADIANT_FAST_OFFSET_SLOTS - k))) & FO_ALL;
 }
 
+/* A master knows its place by itself; a slave needs the proof too. */
 static bool fo_locked(const struct chan *c)
 {
 	uint32_t m = fo_cand[c - channels];
 
-	return m != 0u && (m & (m - 1u)) == 0u;
+	return m != 0u && (m & (m - 1u)) == 0u &&
+	       (fo_is_master(c) || (fo_proof & (1u << (uint32_t)(c - channels))) != 0u);
+}
+
+/* A slave that knows nothing of its place. */
+static void fo_forget(uint8_t i)
+{
+	fo_cand[i] = FO_ALL;
+	fo_proof &= ~(1u << i);
 }
 
 static uint8_t fo_idx(const struct chan *c)
@@ -348,7 +363,10 @@ static void fo_reset(const struct chan *c)
 {
 	uint8_t i = (uint8_t)(c - channels);
 
-	fo_cand[i] = fo_is_master(c) ? 1u : FO_ALL;
+	fo_forget(i);
+	if (fo_is_master(c)) {
+		fo_cand[i] = 1u;
+	}
 	fo_n[i] = 0u;
 }
 
@@ -366,7 +384,7 @@ static bool fo_narrow(struct chan *c, radiant_time_t t_sync)
 	uint32_t k;
 
 	if (n == 0u || n >= RADIANT_FAST_OFFSET_SLOTS) {
-		fo_cand[i] = FO_ALL;
+		fo_forget(i);
 		return false;
 	}
 	tol = FO_TOL_US + FO_TOL_STEP_US * n;
@@ -385,7 +403,14 @@ static bool fo_narrow(struct chan *c, radiant_time_t t_sync)
 			keep |= 1u << k;
 		}
 	}
-	fo_cand[i] = (keep != 0u) ? keep : FO_ALL;
+	if (keep == 0u) {
+		fo_forget(i);
+		return false;
+	}
+	fo_cand[i] = keep;
+	if (d > (int64_t)tol || d < -(int64_t)tol) {
+		fo_proof |= 1u << i;
+	}
 	return fo_locked(c);
 }
 #else
@@ -551,6 +576,7 @@ static void chan_defaults(struct chan *c)
 #endif
 #if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
 	fo_on &= ~(1u << (uint32_t)(c - channels));
+	fo_proof &= ~(1u << (uint32_t)(c - channels));
 	fo_cand[c - channels] = 0u;
 	fo_n[c - channels] = 0u;
 #endif
@@ -1884,7 +1910,7 @@ radiant_channel_err_t radiant_channel_fast_offset_set(uint8_t channel, bool on)
 	/* A master's slot at t_next becomes index 0 if it had none (opened
 	 * before this); a slave finds its place from the next two frames. */
 	if (!fo_is_master(c)) {
-		fo_cand[channel] = FO_ALL;
+		fo_forget(channel);
 		fo_n[channel] = 0u;
 	} else if (!fo_locked(c)) {
 		fo_cand[channel] = 1u;
@@ -1930,12 +1956,22 @@ uint32_t radiant_channel_guard_us(uint8_t channel)
 	/* A slave on an enabled channel that has not found its master's place
 	 * in the pattern expects each frame on the last one's instant plus a
 	 * step, and the frame can land anywhere within the largest offset of
-	 * that on either side. */
+	 * that on either side.
+	 *
+	 * On a channel that has found it, two misses in a row may be the sign of a
+	 * wrong place (the master went to standby and back within 8 slots), and
+	 * only a frame that is heard shows it (fo_on_slot()). So the one window
+	 * after them reaches every place that frame can have. One, and not each
+	 * window until a frame comes: far more often the master or the channel was
+	 * busy, and beside Bluetooth a window 2 ms longer is refused more often.
+	 * For the same reason none once a window of this run was denied. A wrong
+	 * place gives two misses again within a cycle or two. */
 	if (ch_valid(channel)) {
 		const struct chan *c = &channels[channel];
 
 		if (fo_enabled(c) && !fo_is_master(c) &&
-		    c->state == RADIANT_CH_STATE_TRACKING && !fo_locked(c)) {
+		    c->state == RADIANT_CH_STATE_TRACKING &&
+		    (!fo_locked(c) || (c->miss_count == 2u && c->denied_count == 0u))) {
 			guard += RADIANT_FAST_OFFSET_MAX_US;
 		}
 	}
@@ -2145,7 +2181,7 @@ static void fo_on_slot(struct chan *c, radiant_time_t t_sync)
 			/* Not where the pattern puts it: the wrong place in the
 			 * pattern (or a master that stopped sending offsets). Start
 			 * again from this frame, on its raw instant. */
-			fo_cand[i] = FO_ALL;
+			fo_forget(i);
 			c->t_next = t_sync + step;
 		} else {
 			if (clean) {
@@ -2261,7 +2297,7 @@ void radiant_channel_on_acquired(uint8_t channel, const struct radiant_channel_i
 #if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
 	/* t_next is this frame's raw instant plus one step: the first gap the
 	 * slave can narrow its place in the pattern from. */
-	fo_cand[channel] = FO_ALL;
+	fo_forget(channel);
 	fo_n[channel] = 1u;
 #endif
 	c->miss_count = 0u;

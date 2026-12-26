@@ -115,6 +115,18 @@ like a neighbour on old firmware), lost none, with P99 24.2 ms. Two devices
 with different patterns, or one with a pattern and one without, drift apart
 within a few slots either way.
 
+*Correction, 2026-12-26.* The arms also differed in how fast the two grids slide
+past each other, because the offset ends the side finding below. By the rates on
+the stick's clock (B's measured on 2026-12-26) that was about 103 µs a second in
+arm 1, 17 in arm 2 and 224 in arm 3. The rate changes how long a collision lasts
+(2.8, 17 and 1.3 s), not its share of the time, 3.5 %.
+
+- *Arm 3 stands.* The rate alone would have left about 14 of its 36 segments with a
+  collision, 11 or 12 of them of a second or more, and a press begun in one takes over 50 ms. None did.
+- *Arm 2 is weaker than it looks.* At 17 µs a second only about 2 of 36 segments
+  would have met at all, and none by chance about once in ten. That it helps rests
+  on arm 3 and on the pattern seen on the air.
+
 **What it costs.** With B silent the offset changes nothing measurable: P50
 8.8 against 8.9 ms, P95 12.7 ms in both. With B on RF 66 (arm 4), P99 is
 16.6 ms against arm 5's 17.9. Arm 2's P95 (15.3 ms) is 2.6 ms above the

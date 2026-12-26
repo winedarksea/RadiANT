@@ -414,8 +414,8 @@ static void drop_queue(struct rm_link *l)
  *   4. When a *pressed* got through out of standby and not at the first try, the frame
  *      queued behind it, its *released*, lets one beacon pass: the other lever's press is
  *      due there.
- *   5. An input does not wait behind a command or a question that waits: that one is
- *      dropped, and made again after the input.
+ *   5. An input does not wait behind a command or a question that the radio gave back:
+ *      that one is dropped, and made again after the input.
  *   6. An input or a question that the radio gives back with no beacon heard since the
  *      hand-over never went: the radio sends a frame only behind a beacon. That was no try,
  *      and it is handed over again at once, for the same beacon. It is the rule in standby:

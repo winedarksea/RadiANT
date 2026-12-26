@@ -313,8 +313,9 @@ ZTEST(api, test_fast_offset_lock_survives_drift_after_misses)
 		radiant_time_t w = radiant_channel_next_slot(FCH);
 
 		(void)radiant_channel_on_slot_missed(FCH, w + radiant_channel_guard_us(FCH));
+		zassert_equal(m == 1u, radiant_channel_guard_us(FCH) > RADIANT_CHANNEL_GUARD_MAX_US,
+			      "%u misses: the wide window is the one after two", m + 1u);
 	}
-	zassert_true(radiant_channel_guard_us(FCH) >= 200u, "window too narrow for the case");
 	radiant_channel_on_slot(FCH, g0 + i * fper_us() + off(i) + 200u);
 	i++;
 	zassert_true(radiant_channel_guard_us(FCH) <= RADIANT_CHANNEL_GUARD_MAX_US,
@@ -325,6 +326,13 @@ ZTEST(api, test_fast_offset_lock_survives_drift_after_misses)
 	radiant_channel_on_slot(FCH, g0 + i * fper_us() + off(i) + 200u);
 	i++;
 	zassert_true(radiant_channel_guard_us(FCH) <= RADIANT_CHANNEL_GUARD_MAX_US);
+	/* two misses with a window denied in the run: no wide window */
+	(void)radiant_channel_on_slot_missed(FCH, g0 + i++ * fper_us());
+	(void)radiant_channel_on_slot_denied(FCH, g0 + i++ * fper_us());
+	(void)radiant_channel_on_slot_missed(FCH, g0 + i++ * fper_us());
+	zassert_true(radiant_channel_guard_us(FCH) <= RADIANT_CHANNEL_GUARD_MAX_US);
+	radiant_channel_on_slot(FCH, g0 + i * fper_us() + off(i) + 200u);
+	i++;
 	radiant_channel_on_slot(FCH, g0 + i * fper_us() + off(i) + 500u);
 	zassert_true(radiant_channel_guard_us(FCH) > RADIANT_CHANNEL_GUARD_MAX_US,
 		     "a frame 300 us out with no misses kept the lock");
@@ -536,12 +544,10 @@ ZTEST(api, test_fast_offset_follower_through_standby_and_back)
 
 /* The primary goes to standby and comes back before its follower has given it
  * up (under 8 slots). The pattern starts again at the slot that standby kept, so
- * the follower's place in it is wrong. KNOWN LIMIT, measured here and not
- * wished for: the follower notices only by a frame further out than its slip
- * limit, and its window is seldom wider than that, so in about a third of the
- * runs it stays in the wrong place and goes on losing frames for the 10 s
- * simulated. The bounds are what it does today. The gear changer goes to standby
- * after 30 minutes without an input, and an input inside 67 ms of that is rare. */
+ * the follower's place in it is wrong, and it loses frames. The window after two
+ * misses in a row reaches every place the next one can have, and that frame
+ * shows that the place is wrong: half a second later it loses none, at any
+ * phase. */
 ZTEST(api, test_fast_offset_follower_through_a_short_standby)
 {
 	uint32_t stuck = 0u, runs = 0u;
@@ -563,7 +569,7 @@ ZTEST(api, test_fast_offset_follower_through_a_short_standby)
 	}
 	k_sched_unlock();
 	TC_PRINT("short standby: %u of %u runs still lose frames after 0.5 s\n", stuck, runs);
-	zassert_true(stuck * 2u < runs, "%u of %u", stuck, runs);
+	zassert_equal(0u, stuck, "%u of %u", stuck, runs);
 }
 
 /* A lever opens at any place of the pattern and keeps the channel over several
@@ -596,13 +602,12 @@ ZTEST(api, test_fast_offset_lever_opens_anywhere_and_keeps_the_channel)
 }
 
 /* A slave with the option on a master without it (a component from before, or
- * one built without it). KNOWN LIMIT, as above: where offsets of the pattern
- * happen to be alike the slave takes a place in a pattern that is not there, and
- * for about one device number in six it stays there and loses a fifth to two
- * thirds of the frames. The other numbers lose none or few. */
+ * one built without it): frames an exact period apart are no proof of a place
+ * in the pattern, also where offsets of it happen to be alike, so the slave
+ * takes none, keeps the wide window and hears every frame. */
 ZTEST(api, test_fast_offset_slave_on_a_plain_master)
 {
-	uint32_t slots = 0u, missed = 0u, bad = 0u, worst = 0u;
+	uint32_t slots = 0u, missed = 0u, bad = 0u, worst = 0u, sure = 0u;
 
 	k_sched_lock();
 	for (uint32_t i = 0u; i < 300u; i++) {
@@ -612,12 +617,13 @@ ZTEST(api, test_fast_offset_slave_on_a_plain_master)
 		missed += pr.missed;
 		worst = MAX(worst, pr.missed);
 		bad += pr.missed > 120u ? 1u : 0u;
+		sure += radiant_channel_guard_us(SCH) <= RADIANT_CHANNEL_GUARD_MAX_US ? 1u : 0u;
 		pair_close();
 	}
 	k_sched_unlock();
 	TC_PRINT("plain master: %u of %u slots missed, %u of 300 numbers over 10 %%, worst %u of 1200\n",
 		 missed, slots, bad, worst);
-	zassert_true(missed * 10u < slots, "%u of %u", missed, slots);
-	zassert_true(bad <= 60u, "%u of 300 numbers", bad);
+	zassert_equal(0u, missed, "%u of %u", missed, slots);
+	zassert_equal(0u, sure, "%u slaves took a place in a pattern that is not sent", sure);
 }
 #endif /* CONFIG_RADIANT_FAST_SLOT_OFFSET */

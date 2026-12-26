@@ -93,6 +93,10 @@ if ($ReadbackPath) {
     if ($HexPath -or $Erase) {
         throw "-ReadbackPath reads the board; it takes neither -HexPath nor -Erase."
     }
+    # A second attempt would save the bench image that the first one flashed.
+    if (Test-Path -LiteralPath $ReadbackPath) {
+        throw "$ReadbackPath exists and is not overwritten: it may be the only copy of what the board held."
+    }
 } elseif (-not $HexPath) {
     # sysbuild writes merged.hex at the top of the build directory and
     # zephyr.hex one level further in. merged.hex is the one to program: it

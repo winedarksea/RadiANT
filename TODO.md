@@ -269,7 +269,20 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
     [12-24](docs/evidence/bench/2026-12-24-ecomp-buttons.md)). Open: step 2's time from
     press to acknowledgement at the rear, step 4's 200 presses with the Bluetooth lever
     (it pairs and shifts, 10 of 10), and step 5, two bikes with the timing offset
-    (decided 2026-12-25 to adopt; no app turns it on yet, bench pending).
+    (decided 2026-12-25 to adopt; since 2026-12-26 `apps/equipment` and
+    `apps/remote` turn it on for the standby grid, bench pending).
+  - **A press out of standby can be lost behind the rear's own Shifting beacon** (seen
+    in simulation, 2026-12-26, not yet on a board; with and without the timing offset,
+    beside Bluetooth and without it). The rear with `shifting_leader.conf` sends its `0x22`
+    beacon every 250.00 ms, and the front, until it follows every slot, listens every
+    249.94 ms. When the front finds the rear by a beacon 0.5 to 5.5 ms after a `0x22` frame,
+    each later one it waits for meets the next `0x22` frame, which has the radio: it hears
+    nothing for 2 s, and most of those presses are gone after 1 s. Beside
+    Bluetooth 1.5 % of the presses from standby were lost without the offset and 1.9 % with
+    it (79 and 99 of 5233): with it the front found the rear in such a place more often. To
+    try: the front follows every slot as soon as it finds the rear awake, or the rear moves
+    its `0x22` slot away from the beacon it keeps. On the bench: 200 presses from standby
+    with and without `shifting_leader.conf`.
   - **B1-B7, no record.** Session notes say that B2-B7 ran and B1 in part, on
     2026-12-20 to 12-22. The raw files are untracked, in
     `C:\wt_ecimg\archive\benchmarks\2026-12-20-ecomp\`: **do not delete that worktree.**
@@ -1546,7 +1559,20 @@ so the RadiANT command link matters as much.
   common. The [timing offset](docs/radiant-link-review.md#fast-beacons-that-do-not-collide-for-long)
   ended it on the test rig: 0 of 1529 presses lost against 26 of 1530
   ([record](docs/evidence/bench/2026-12-18-fast-beacon-offset.md)). Decided 2026-12-25 to
-  adopt; no app turns it on yet, and the bench with the real gear changers and lever is pending.
+  adopt; `apps/equipment` and `apps/remote` turn it on since 2026-12-26. The bench with the real gear
+  changers and lever is pending: limits and steps in the
+  [runbook](docs/evidence/bench/2026-12-26-timing-offset-runbook.md), tool `tools/offset_bench.py`.
+- [ ] **A master without the timing offset runs its grid 251 ppm short** at 273 counts, about 2 us a
+  slot, on a stick's receive clock
+  ([record](docs/evidence/bench/2026-12-18-fast-beacon-offset.md)). 36 ppm of that is arithmetic: the
+  period is rounded to 8331 us, with the offset too. The rest seems to come from setting the next slot
+  from the last transmit's own time. A channel with the offset does not do that (-11 ppm in the same
+  run), so the awake gear changer avoids it. A slave tracks either. At slower rates the same 2 us would be a
+  smaller share: under 10 ppm at 4 Hz. Open: find the 2 us for a plain master at 120 Hz.
+  On the nRF5340's network core on 2026-12-26 the two rates were 120.0 ppm apart, not 240
+  ([runbook, section 8](docs/evidence/bench/2026-12-26-timing-offset-runbook.md)): one whole
+  microsecond a slot, against two on the nRF54L15. So look at the whole microseconds between the time a
+  transmit asks for and the one it reports (`T_SYNC_CAL_TX_US`). Not measured on an nRF52840.
 - [ ] **Still to measure: a RadiANT-only lever with a BLE link between the gear changers.** The rear
   one then runs its 120 Hz beacon beside the BLE link.
 - [ ] **Still to measure for the BLE link**: two pairs side by side, charge with a current meter,

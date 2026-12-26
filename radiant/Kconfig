@@ -2039,7 +2039,8 @@ config RADIANT_FAST_SLOT_OFFSET
 	  A slave on an enabled channel finds its master's place in the
 	  pattern from the gaps between frames, then expects each frame at its
 	  offset, so its window guard does not grow. Until then its window is
-	  1 ms wider on each side.
+	  1 ms wider on each side, and so is one window after two misses in a
+	  row, which finds the place again if the master moved on without it.
 
 	  Both ends need it: a slave that tracks every slot of such a master
 	  without it loses frames. A slave at 30 times the period does not.

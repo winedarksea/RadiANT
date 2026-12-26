@@ -3098,7 +3098,7 @@ no channel.
 | Device type | `0x67` (provisional) |
 | Component kind | 7, *gear changer*, of the Equipment Component Service |
 | Channel period | **273** (120 Hz) awake; in standby the same channel sends every 30th slot only (8190 counts, 4 Hz). Observers open at **8190** |
-| RF channel | 57 until the owner rules on a channel per drivetrain (shifting section 8) |
+| RF channel | 57 for every drivetrain ([radiant-actuator.md](radiant-actuator.md) section 11.1, ruling 2) |
 | Transmission type | `0x05` |
 | Pages | The kind pages below, and the common component pages of [radiant-actuator.md](radiant-actuator.md). The page rotation moves on once every 30 slots |
 | Profile version | 1 |
