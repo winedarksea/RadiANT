@@ -41,20 +41,33 @@ listener the key.
 | Case | What happens |
 |---|---|
 | A new client pairs | It gets one of 8 places |
-| All 8 are taken | New clients are refused ("pairing not supported") and can go on without encryption. Nobody is pushed out. The console's `K 0` forgets all bonds |
+| All 8 are taken | New clients are refused ("pairing not supported") and can go on without encryption. Nobody is pushed out. The console's `K 0` forgets all bonds, and so does a product's button |
 | A known client lost its key and pairs again | Its bond is replaced, if it sends the same secret identity key (IRK) as before. Phones and Windows do |
 | Someone else claims a known client's address | Refused; the old bond stays. The exception is another device that this client has paired with: it was given the same identity key. The client's next encryption then fails, and the link ends |
-| The board lost the key (after `K 0`) | It refuses to encrypt and the link stays open. The client must forget the trainer and pair again; Windows does not connect until then |
+| The board lost the key (after `K 0` or the button) | It refuses to encrypt and the link stays open. The client must forget the trainer and pair again; Windows does not connect until then |
 | A client without an identity key | It is remembered by its address if that is a lasting one, but cannot renew its bond. With a changing address it gets encryption for this connection and no bond |
 
 A stranger can still fill the free places, or take a place under an address that a
-later client will use. Both end with `K 0`.
+later client will use. Both end with `K 0` or the button.
 
 **Pairing that is always open is for the development kit only**, which has no button to use. A
-product is expected to have a pairing button. Built with `-DBLE_PAIR_BUTTON=<pin>`, the trainer takes a new
+product is expected to have a pairing button and a light. Built with `-DBLE_PAIR_BUTTON=<pin>` and
+`-DBLE_PAIR_LIGHT=<pin>`, the trainer takes a new
 pairing only if it starts within 60 s of a 3 s hold, and one for each hold. A pairing begun in time may finish later. Bonded clients reconnect without it. That stops
 strangers from filling the places at other times. It does not stop one from taking control without
 pairing ([details](../radiant/port/ch572/README.md#bluetooth-beside-radiant)). It has not been tried on a board.
+
+**Holding that button for 15 s erases every bond.** The light warns from 7 s, and letting go before 15 s
+erases nothing.
+
+- **An encrypted link ends first, and so does a pairing under way**, or its new key would be stored after
+  the erase. A client that is connected in the clear stays.
+- **The erase is one record of 64 bytes.** If the power goes before it is complete, all the bonds are still
+  there and the light has not confirmed: hold again. Once it is complete no key comes back,
+  whatever happens at the next start, and clients can pair. A test cuts the power at every write and erase, and again in the
+  start after it.
+- **The keys stay readable in the flash until the next start**, which wipes them. Before giving the
+  trainer away, erase and then restart it.
 
 **Storage.** Two flash sectors take turns, as a log of 64-byte records with a check sum. A bond is one write
 of 0.3 ms with interrupts off, in a gap between radio slots. Erasing and moving happen only at

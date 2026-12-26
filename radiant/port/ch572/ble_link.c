@@ -4,7 +4,8 @@
  * Section numbers: Bluetooth Core, Vol 6, Part B.
  *
  * Console: B status, Z its counters to zero, A <0|1> advertise. With BLE_TRACE,
- * T the last radio events. With BLE_SECURITY, K its state, K 0 forget the bonds.
+ * T the last radio events. With BLE_SECURITY, K its state, K 0 forget the bonds;
+ * with BLE_PAIR_BUTTON that is what a hold of 15 s does.
  */
 
 #include <stddef.h>
@@ -362,11 +363,18 @@ void *ble_chip_pool(bool take)
 	return ch572_usb_lend(take);
 }
 
-/* Not in the middle of a pairing, which has the room for it. */
+/* Not in the middle of a pairing, which has the room for it: the button's build ends
+ * that first, and every encrypted link with it. Again in each pass until it is done, as
+ * a client may come back meanwhile. */
 static void forget_poll(void)
 {
 	uint32_t *room;
 
+#ifdef BLE_PAIR_BUTTON
+	if (sec.forget) {
+		ble_conn_unpair();
+	}
+#endif
 	if (!sec.forget || ble_chip_quiet_us() < 3000u) {
 		return;
 	}
@@ -380,6 +388,12 @@ static void forget_poll(void)
 			ch572_printf("ch572 ble: bonds not forgotten, restart and try again\r\n");
 		}
 		ble_smp_forgotten();
+#ifdef BLE_PAIR_BUTTON
+		ble_pair_erased(ch572_uptime_ms(), gone);
+		if (gone) {
+			ch572_printf("ch572 ble: every pairing erased\r\n");
+		}
+#endif
 	}
 }
 #endif
@@ -388,13 +402,20 @@ static void forget_poll(void)
 /* PA`BLE_PAIR_BUTTON`, to ground when pressed. WCH's documents give PA1 to the ROM
  * bootloader (evaluation board reference, 4) and PA8 or PA7 to the reset
  * (datasheet, table 2-3); PA0 and PA1 are USB's. */
-_Static_assert((BLE_PAIR_BUTTON >= 2 && BLE_PAIR_BUTTON <= 6) ||
-		       (BLE_PAIR_BUTTON >= 9 && BLE_PAIR_BUTTON <= 11),
-	       "BLE_PAIR_BUTTON: PA2 to PA6 or PA9 to PA11");
+#define PIN_OK(pin) (((pin) >= 2 && (pin) <= 6) || ((pin) >= 9 && (pin) <= 11))
+_Static_assert(PIN_OK(BLE_PAIR_BUTTON), "BLE_PAIR_BUTTON: PA2 to PA6 or PA9 to PA11");
+_Static_assert(PIN_OK(BLE_PAIR_LIGHT), "BLE_PAIR_LIGHT: PA2 to PA6 or PA9 to PA11");
+_Static_assert(BLE_PAIR_LIGHT != BLE_PAIR_BUTTON, "the button and its light on one pin");
 #define BUTTON_BIT (1u << BLE_PAIR_BUTTON)
+
+static void pair_light(bool on)
+{
+	ch572_gpio_out(BLE_PAIR_LIGHT, on != (BLE_PAIR_LIGHT_ACTIVE_LOW != 0));
+}
 
 static void button_begin(void)
 {
+	pair_light(false);
 	R32_PA_DIR &= ~BUTTON_BIT;
 	R32_PA_PD_DRV &= ~BUTTON_BIT;
 	R32_PA_PU |= BUTTON_BIT;
@@ -403,9 +424,13 @@ static void button_begin(void)
 
 static void button_poll(void)
 {
+	uint32_t now = ch572_uptime_ms();
 	bool was = ble_pair_open();
 
-	ble_pair_button(ch572_uptime_ms(), (R32_PA_PIN & BUTTON_BIT) == 0u);
+	if (ble_pair_button(now, (R32_PA_PIN & BUTTON_BIT) == 0u)) {
+		sec.forget = true;
+	}
+	pair_light(ble_pair_light(now));
 	if (ble_pair_open() != was) {
 		ch572_printf("ch572 ble: pairing %s\r\n", was ? "closed" : "open");
 	}

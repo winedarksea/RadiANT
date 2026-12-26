@@ -167,6 +167,6 @@ A US grant does not count in the EU, and neither does the exemption.
 short time after the button is held. The button decides who can pair, not who can connect: an app that never pairs
 can still control a product that does not require encryption. Our CH572 trainer accepts new phones at any time only because its
 development kit has no button to use; [its build option for a product](../radiant/port/ch572/README.md#bluetooth-beside-radiant)
-names the button's pin.
+names the pins of the button and its light.
 
 **Not covered here:** battery safety and transport, rules on a light's brightness and beam, patents, and other countries.

@@ -75,6 +75,10 @@ const uint8_t *ble_smp_ltk(void);
 /* The link is encrypted with that key. */
 void ble_smp_encrypted(void);
 void ble_smp_closed(void);
+#ifdef BLE_PAIR_BUTTON
+/* A pairing is under way. */
+bool ble_smp_pairing(void);
+#endif
 
 /* The bonds are gone (the chip has forgotten them). */
 void ble_smp_forgotten(void);

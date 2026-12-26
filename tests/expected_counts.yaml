@@ -956,7 +956,8 @@ min_scenarios: 124
 # 2026-12-26 (wip/lr-2master): +18, radiant.api.booking and .held_past +3 each, six radiant.gate scenarios +2 each.
 # 2026-12-26 (wip/lr-2master): +19, thirteen radiant.api scenarios and six radiant.gate ones +1 each.
 # 2026-12-26 (wip/ch572-pair-button): +102, radiant.port_ble.button (new).
-min_testcases: 36442
+# 2026-12-26 (wip/ch572-forget-all): +10, radiant.port_ble.button +9 and radiant.ch572_bond +1.
+min_testcases: 36452
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2635,8 +2636,9 @@ min_cases.radiant.port_ble: 52
 # and pairing, link encryption, their cryptography and random numbers (41 more).
 min_cases.radiant.port_ble.security: 93
 # radiant.port_ble.button (2026-12-26, cassandra, wip/ch572-pair-button): the same with a pairing
-# button held before each pairing, and the button's own cases (9 more).
-min_cases.radiant.port_ble.button: 102
+# button held before each pairing, and the button's own cases (9 more). wip/ch572-forget-all: 9 more
+# for its light and for the hold that erases every pairing.
+min_cases.radiant.port_ble.button: 111
 # radiant.ch572_bond (2026-12-25, cassandra enc4, wip/ch572-enc): radiant/tests/ch572_bond - the
 # CH572's bond store against a model of the flash, with the power cut at every write.
-min_cases.radiant.ch572_bond: 8
+min_cases.radiant.ch572_bond: 9

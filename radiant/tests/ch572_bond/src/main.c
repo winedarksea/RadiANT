@@ -313,6 +313,74 @@ ZTEST(ch572_bond, test_power_cuts)
 	zassert_true(cuts > 1000u, "%u", cuts);
 }
 
+/* Every operation of an erase and of the start after it, cut at every word, and that
+ * start cut once more: all the bonds are left or none. Once there are none, none
+ * comes back at any later start, and clients can pair. */
+ZTEST(ch572_bond, test_forget_with_the_power_cut)
+{
+	static volatile unsigned int log, op, how, op2;
+	static volatile bool gone;
+	static volatile unsigned int all, none;
+
+	/* The log short, about to be moved, and at its last slot. */
+	for (log = 0u; log < 3u; log++) {
+		for (op = 0u; op < 16u; op++) {
+			for (how = 0u; how < 16u; how++) {
+				for (op2 = 0u; op2 < 14u; op2++) {
+					static volatile unsigned int step;
+
+					setup(NULL);
+					for (uint8_t i = 0u; i < BLE_BONDS; i++) {
+						zassert_true(save(i, i + 1u));
+					}
+					while (log != 0u && next < (log == 1u ? SLOTS - KEEP_FREE
+									     : SLOTS - 1u)) {
+						zassert_true(save(0u, 1u));
+					}
+					gone = false;
+					step = 0u;
+					(void)setjmp(off);
+					switch (step++) {
+					case 0u:
+						power = op;
+						part = how;
+						gone = ch572_bond_forget(ram);
+						start();
+						break;
+					case 1u:
+						power = op2;
+						part = 15u - how;
+						start();
+						break;
+					default:
+						break;
+					}
+					power = UINT_MAX;
+					start();
+					zassert_true(!gone || have(0u) == 0u);
+					gone = have(0u) == 0u;
+					none += gone;
+					all += !gone;
+					for (int again = 0; again < 3; again++) {
+						for (uint8_t i = 0u; i < BLE_BONDS; i++) {
+							zassert_equal(have(i), gone ? 0u : i + 1u,
+								      "log %u op %u.%u then %u", log,
+								      op, how, op2);
+						}
+						start();
+					}
+					zassert_true(ble_chip_bond_room());
+					zassert_true(save(5u, 99u));
+					start();
+					zassert_equal(have(5u), 99u);
+					zassert_equal(have(4u), gone ? 0u : 5u);
+				}
+			}
+		}
+	}
+	zassert_true(all > 100u && none > 1000u, "%u %u", all, none);
+}
+
 ZTEST(ch572_bond, test_flash_that_does_not_work)
 {
 	zassert_true(save(0u, 11u));
