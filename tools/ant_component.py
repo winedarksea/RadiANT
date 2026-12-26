@@ -3984,6 +3984,7 @@ class Component:
                 ident = from_le(data[1:5])
                 for other in self.used_slots():
                     if other is not slot and other.transport == slot.transport \
+                            and other.role == slot.role \
                             and other.identity == ident and \
                             slot.transport != TRANSPORT_RADIANT:
                         self._remove_slot(other.index, cause=2)

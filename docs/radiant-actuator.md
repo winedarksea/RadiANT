@@ -2396,7 +2396,10 @@ record; byte 0 is the record number.
   the controller sends its records and asks again. A pairing always ends
   with a full description.
 - On BLE the identity is the bond's identity address; record 7 is then
-  optional.
+  optional. When a controller sends it, the component removes another BLE slot
+  with the same fixed identity and the **same role**: that controller has bonded
+  anew under another address. The value is only declared, so it never removes a
+  slot of another role.
 
 ### 16.5 The resolved assignment (common parameter 10)
 
@@ -2464,7 +2467,7 @@ characteristic carries bytes 1-7.
 | 4 | Fault cleared | Page 53 bytes 3-6 |
 | 5 | Mode changed | Mode before; mode after; slot that changed it (`0xFE` the component's own controls, `0xFF` the component); command reason class |
 | 6 | Controller added | Slot; role; transport (0 RadiANT, 1 BLE); route (0 window, 1 open pairing, 2 app) |
-| 7 | Controller removed | Slot; role; cause (0 command, 1 reset at the component, 2 replaced by the same identity, BLE only); `0xFF` |
+| 7 | Controller removed | Slot; role; cause (0 command, 1 reset at the component, 2 replaced by the same identity, and for record 7 the same role, BLE only); `0xFF` |
 | 8 | Pairing refused | Role asked; reason (28 controllers full, 2 not permitted); transport; `0xFF` |
 | 9 | Calibration changed | Routine; result (0 done, 1 failed); `0xFF`; `0xFF` |
 | 10 | Lock changed | Lock state after (the kind's); slot (`0xFE` local); `0xFF`; `0xFF` |

@@ -2601,6 +2601,22 @@ def hear_step(c, r):
     return page
 
 
+class Record7Tests(unittest.TestCase):
+    def test_replaces_its_own_role_only(self):
+        ident = {"opcode": A.OP_DESCRIBE, "record": 7, "b1": 0x11, "b2": 0x22,
+                 "b3": 0x33, "b4": 0x44, "b5": 0xFF, "b6": 0xFF}
+        c = make("tire")
+        for address, window in (("C0FFEE000001", A.WINDOW_REMOTE),
+                                ("C0FFEE000002", A.WINDOW_APP)):
+            ble(c, address, window=window, request=False).send(dict(ident))
+        self.assertEqual(sorted(s.role for s in c.used_slots()),
+                         sorted((A.ROLE_RIDER, A.ROLE_CONFIG_APP)))
+        ble(c, "C0FFEE000003", window=A.WINDOW_REMOTE, request=False).send(dict(ident))
+        self.assertEqual(sorted(s.address.hex().upper() if isinstance(s.address, bytes)
+                                else s.address for s in c.used_slots()),
+                         ["C0FFEE000002", "C0FFEE000003"])
+
+
 class XAuthTests(unittest.TestCase):
     def component(self, kind="tire", **kw):
         return make(kind, section28=S28.ComponentSection28(x_auth=True, **kw))

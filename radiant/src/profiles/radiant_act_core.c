@@ -1892,10 +1892,12 @@ static struct radiant_act_proc *session_command(struct radiant_act_core *c,
 		memcpy(s->desc[rec], data, 7);
 		s->desc_have |= (uint8_t)(1u << rec);
 		if (rec == 7 && s->transport != RADIANT_ACT_TRANSPORT_RADIANT) {
+			/* self-declared: it may free its own old slot, not another role's */
 			for (uint8_t i = 0; i < c->cfg.table_size; i++) {
 				struct radiant_act_slot *o = &c->slots[i];
 
 				if (o->used && o != s && o->transport == s->transport &&
+				    o->role == s->role &&
 				    id_equal(o, RADIANT_ACT_ID_RECORD7, &data[1])) {
 					(void)remove_slot(c, i, 2);
 				}
