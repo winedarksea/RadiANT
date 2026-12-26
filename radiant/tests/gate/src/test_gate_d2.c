@@ -253,7 +253,7 @@ ZTEST(radiant_gate_d2, test_d2_a_transmit_takes_a_tracked_windows_booking)
 /* Two masters 3 ms apart. MPSL refuses the second one's booking, whose air the
  * first one's follow-on holds; its transmit is still served, from that held air,
  * because the grant is asked before the bookings. fake_radio.c does it in the
- * same order, and api's test_two_masters_close_the_first_is_deaf rests on it. */
+ * same order, and api's test_two_masters_by_phase rests on it. */
 ZTEST(radiant_gate_d2, test_d2_a_transmit_with_a_refused_booking_rides_the_held_grant)
 {
 	const uint32_t air = 226u, follow = 4550u;

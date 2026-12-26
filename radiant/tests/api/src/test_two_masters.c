@@ -37,17 +37,22 @@
 #define TM_TT       5u
 #define TM_AIR_LEN  15u
 #define TM_SLOTS    24u
+#define TM_MASTERS  4u
+/* The window counted, in slots of the first: the fake radio logs 200 arms a run. */
+#define TM_WINDOW(n) (((n) > 2u) ? TM_SLOTS / 2u : TM_SLOTS)
 /* Preamble, body and CRC around the t_sync of a frame, and the interrupt. */
 #define TM_LATE_US  110u
 
 struct tm_result {
-	uint32_t slots[2];    /* beacons sent */
+	uint32_t slots[TM_MASTERS]; /* beacons sent */
 	uint32_t asked;       /* frames the slave sent */
 	uint32_t acked;       /* acknowledged where the slave listens */
 };
 
-static const uint8_t tm_type[2] = {0x78u, 0x1Eu};
-static const uint8_t tm_rf[2] = {57u, 39u};
+static const uint8_t tm_type[TM_MASTERS] = {0x78u, 0x1Eu, 0x0Bu, 0x79u};
+static const uint8_t tm_rf[TM_MASTERS] = {57u, 39u, 57u, 57u};
+/* The third at twice the rate: its slots and the others' keep their distance too. */
+static const uint16_t tm_counts[TM_MASTERS] = {TM_COUNTS, TM_COUNTS, TM_COUNTS / 2u, TM_COUNTS};
 
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
 static void tm_gate(void)
@@ -85,7 +90,10 @@ static void tm_events(struct tm_result *r, bool count)
 			continue;
 		}
 		a = fake_radio_arm_for_op(e->op);
-		ch = (a->addr[4] == tm_type[0]) ? 0u : 1u;
+		ch = 0u;
+		while (ch + 1u < TM_MASTERS && a->addr[4] != tm_type[ch]) {
+			ch++;
+		}
 		if (a->body[1] != RADIANT_CTRL_BROADCAST) {
 			if (count && ch == 0u && tm_ack_at != 0u &&
 			    e->t_sync + 10u >= tm_ack_at && e->t_sync <= tm_ack_at + 10u) {
@@ -141,14 +149,15 @@ static void tm_run_to(radiant_time_t t, struct tm_result *r, bool count)
 	}
 }
 
-static void tm_open(uint8_t ch)
+/* `offset` counts of start offset; 0: the stack chooses the phase. */
+static void tm_open(uint8_t ch, uint16_t offset)
 {
 	zassert_ok(radiant_ant_channel_assign(ch, (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER,
 					      0u, 0u));
 	zassert_ok(radiant_ant_channel_id_set(ch, TM_DEV, tm_type[ch], TM_TT));
-	zassert_ok(radiant_ant_channel_period_set(ch, TM_COUNTS));
+	zassert_ok(radiant_ant_channel_period_set(ch, tm_counts[ch]));
 	zassert_ok(radiant_ant_channel_radio_freq_set(ch, tm_rf[ch]));
-	zassert_ok(radiant_ant_channel_open(ch));
+	zassert_ok(radiant_ant_channel_open_with_offset(ch, offset));
 }
 
 /*
@@ -166,10 +175,12 @@ static void tm_forget(void)
 	(void)radiant_event_drain(0u);
 }
 
-/* The second master's slots `off_us` after the first's; TM_ALONE: no second. */
+/* The other masters opened `off_us` after a slot of the first; TM_ALONE: no other. */
 #define TM_ALONE UINT32_MAX
+/* The smallest start offset, 31 us: a phase the application asks for. */
+#define TM_ASKED 1u
 
-static void tm_run(uint32_t off_us, struct tm_result *r)
+static void tm_run(uint32_t off_us, bool asked, uint8_t n, struct tm_result *r)
 {
 	static const uint8_t key[8] = {0xB9u, 0xA5u, 0x21u, 0xFBu,
 				       0xBDu, 0x72u, 0xC3u, 0x45u};
@@ -199,23 +210,28 @@ static void tm_run(uint32_t off_us, struct tm_result *r)
 	tm_last = 0u;
 
 	zassert_ok(radiant_ant_network_address_set(0u, key));
-	tm_open(0u);
+	tm_open(0u, 0u);
 	t = radiant_radio_now() + period + 1000u;
 	tm_run_to(t, r, false);
 	zassert_true(tm_last != 0u, "the first master sent nothing");
 	if (off_us != TM_ALONE) {
-		/* A master's first slot is one period after its open. */
-		tm_run_to(tm_last + off_us, r, false);
+		/* A master's first slot is one period after its open, and the offset. */
+		const uint32_t at = off_us - (asked ? 31u : 0u);
+
+		tm_run_to(tm_last + at, r, false);
 		if (off_us <= 1000u) {
-			tm_run_to(tm_last + period + off_us, r, false);
+			tm_run_to(tm_last + period + at, r, false);
 		}
-		tm_open(1u);
+		for (uint8_t ch = 1u; ch < n; ch++) {
+			tm_open(ch, asked ? TM_ASKED : 0u);
+		}
 	}
 	/* Three periods to settle, then the window, ending between slots. */
 	tm_run_to(tm_last + 3u * period + period / 2u, r, false);
-	tm_run_to(radiant_radio_now() + TM_SLOTS * period, r, true);
+	tm_run_to(radiant_radio_now() + TM_WINDOW(n) * period, r, true);
+	zassert_true(fake_radio_event_count() < FAKE_RADIO_EVENT_LOG_MAX, "log full");
 
-	for (uint8_t ch = 0u; ch < 2u; ch++) {
+	for (uint8_t ch = 0u; ch < n; ch++) {
 		if (ch == 0u || off_us != TM_ALONE) {
 			(void)radiant_ant_channel_close(ch);
 		}
@@ -224,10 +240,13 @@ static void tm_run(uint32_t off_us, struct tm_result *r)
 }
 
 /*
- * What is sent and heard, by how far the second master is behind: the edges of every
- * band a sweep in steps of 50 us found, both sides of each. The bench's predictions
- * (docs/evidence/bench/2026-12-26-two-masters-ble-runbook.md, section 2) are this
- * table. KNOWN DEFECT wherever a number is short of 24, 24 and 12; a fix moves them.
+ * What is sent and heard, by how far the second master is behind when the application
+ * asks for that phase itself (a start offset): the edges of every band a sweep in steps
+ * of 50 us found, both sides of each. The bench's predictions
+ * (docs/evidence/bench/2026-12-26-two-masters-ble-runbook.md, section 2) are this table.
+ * Two masters that share air for good cannot both be served, so a short number here is
+ * the price of the phase the application chose. Without an offset the stack chooses:
+ * the cases below.
  */
 struct tm_row {
 	uint32_t off_us;
@@ -243,8 +262,9 @@ static const struct tm_row tm_rows[] = {
 	{4050u, 24u, 12u, 12u},   {4550u, 24u, 12u, 12u},
 	{4600u, 24u, 0u, 12u},    {5950u, 24u, 0u, 12u},
 	{6000u, 24u, 24u, 12u},   {26550u, 24u, 24u, 12u},
-	/* The first one's reply window is cut short for the lead of the second. */
-	{26600u, 24u, 24u, 0u},   {27050u, 24u, 24u, 0u},
+	/* One lead behind the first one's reply window: the second is booked, so the
+	 * window stays whole (ADR 0021 decision 19). */
+	{26600u, 24u, 24u, 12u},  {27050u, 24u, 24u, 12u},
 	{27100u, 24u, 24u, 12u},  {240250u, 24u, 24u, 12u},
 	{240300u, 0u, 24u, 0u},   {241700u, 0u, 24u, 0u},
 	{241750u, 24u, 24u, 0u},  {244800u, 24u, 24u, 0u},
@@ -272,12 +292,57 @@ ZTEST(api, test_two_masters_by_phase)
 	for (size_t i = 0u; i < ARRAY_SIZE(tm_rows); i++) {
 		const struct tm_row *w = &tm_rows[i];
 
-		tm_run(w->off_us, &r);
+		tm_run(w->off_us, true, 2u, &r);
 		zassert_true(r.slots[0] == w->first && r.slots[1] == w->second &&
 				     r.acked == w->acked,
 			     "%u us: first sent %u, second %u, acknowledged %u; want %u, %u, %u",
 			     w->off_us, r.slots[0], r.slots[1], r.acked, w->first, w->second,
 			     w->acked);
+	}
+}
+
+/* Opened off_us after the first's slot, with no phase asked for: everything is sent and
+ * heard, by `n` masters. */
+static void tm_all_served(uint32_t off_us, uint8_t n)
+{
+	struct tm_result r;
+
+	tm_run(off_us, false, n, &r);
+	for (uint8_t ch = 0u; ch < n; ch++) {
+		const uint32_t want = TM_WINDOW(n) * TM_COUNTS / tm_counts[ch];
+
+		zassert_true(r.slots[ch] + 1u >= want && r.slots[ch] <= want + 1u,
+			     "opened %u us behind, %u masters: channel %u sent %u of %u",
+			     off_us, n, ch, r.slots[ch], want);
+	}
+	zassert_equal(TM_WINDOW(n), r.slots[0], "opened %u us behind, %u masters: first sent %u",
+		      off_us, n, r.slots[0]);
+	zassert_equal(TM_WINDOW(n) / 2u, r.acked,
+		      "opened %u us behind, %u masters: acknowledged %u of %u", off_us, n,
+		      r.acked, r.asked);
+}
+
+/*
+ * The bench fault of 2026-12-11 and 2026-12-26 (0 of 200 requests heard): a second master
+ * opened a few milliseconds behind the first one stayed there, and the first was deaf.
+ * Whenever the application opens it, both are served.
+ */
+ZTEST(api, test_two_masters_are_both_served_whenever_the_second_opens)
+{
+	for (size_t i = 0u; i < ARRAY_SIZE(tm_rows); i++) {
+		tm_all_served(tm_rows[i].off_us, 2u);
+	}
+}
+
+/* The third and the fourth find what the ones before them left, one with half the
+ * others' period. */
+ZTEST(api, test_four_masters_are_all_served)
+{
+	static const uint32_t off[] = {50u, 2500u, 5000u, 26600u, 123000u, 241000u, 245000u};
+
+	for (size_t i = 0u; i < ARRAY_SIZE(off); i++) {
+		tm_all_served(off[i], 3u);
+		tm_all_served(off[i], 4u);
 	}
 }
 
@@ -291,58 +356,13 @@ ZTEST(api, test_two_masters_apart_are_both_served)
 	struct tm_result      r;
 
 	for (size_t i = 0u; i < ARRAY_SIZE(off); i++) {
-		tm_run(off[i], &r);
+		tm_run(off[i], true, 2u, &r);
 		zassert_equal(TM_SLOTS, r.slots[0], "first, %d us apart: %u slots",
 			      (int)off[i], r.slots[0]);
 		zassert_equal((off[i] == TM_ALONE) ? 0u : TM_SLOTS, r.slots[1],
 			      "second, %d us apart: %u slots", (int)off[i], r.slots[1]);
 		zassert_equal(TM_SLOTS / 2u, r.acked, "%d us apart: acknowledged %u of %u",
 			      (int)off[i], r.acked, r.asked);
-	}
-}
-
-/*
- * KNOWN DEFECT (TODO.md, MPSL), as it is today. The second master 1.45 to 4.0 ms
- * behind: its transmit fits the air the first one's grant still holds, so it is
- * sent, and the first one's reply window, due 1940 us after its beacon, never
- * opens or closes before the peer's frame at 2190 us. Both masters send every
- * slot and the first is deaf, as on the bench of 2026-12-11.
- *
- * A fix changes r.acked: some of the first master's frames have to be heard, at
- * the price of some of the second one's slots.
- */
-ZTEST(api, test_two_masters_close_the_first_is_deaf)
-{
-	static const uint32_t off[] = {1500u, 3000u, 3900u};
-	struct tm_result      r;
-
-	for (size_t i = 0u; i < ARRAY_SIZE(off); i++) {
-		tm_run(off[i], &r);
-		zassert_equal(TM_SLOTS, r.slots[0], "%u us: first sent %u", off[i], r.slots[0]);
-		zassert_equal(TM_SLOTS, r.slots[1], "%u us: second sent %u", off[i], r.slots[1]);
-		zassert_equal(TM_SLOTS / 2u, r.asked, "%u us: asked %u", off[i], r.asked);
-		zassert_equal(0u, r.acked, "%u us: acknowledged %u", off[i], r.acked);
-	}
-}
-
-/*
- * KNOWN DEFECT, as it is today. 4.6 to 5.95 ms behind, the second one's air is
- * past what the first one's grant can serve and still inside what it asked for:
- * MPSL refuses its request every period, and it is never sent.
- *
- * A fix changes r.slots[1], which should then be near TM_SLOTS, with r.acked
- * still TM_SLOTS / 2.
- */
-ZTEST(api, test_two_masters_close_the_second_is_never_sent)
-{
-	static const uint32_t off[] = {4600u, 5600u};
-	struct tm_result      r;
-
-	for (size_t i = 0u; i < ARRAY_SIZE(off); i++) {
-		tm_run(off[i], &r);
-		zassert_equal(TM_SLOTS, r.slots[0], "%u us: first sent %u", off[i], r.slots[0]);
-		zassert_equal(0u, r.slots[1], "%u us: second sent %u", off[i], r.slots[1]);
-		zassert_equal(TM_SLOTS / 2u, r.acked, "%u us: acknowledged %u", off[i], r.acked);
 	}
 }
 #endif /* CONFIG_RADIANT_SCHED_BOOKING */
