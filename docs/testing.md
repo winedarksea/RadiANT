@@ -305,7 +305,8 @@ key from the host over `MESG_NETWORK_KEY_ID`.
 
 **Which jobs run without a secret: all of them.** Every job in
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) — `host-tests`,
-`ztest`, `generated-drift`, `readme-cap`, `import-smoke` and `upstream-zephyr`
+`ztest`, `generated-drift`, `readme-cap`, `import-smoke`, `upstream-zephyr`,
+`bike-light` and `ch572`
 — which is the whole fast lane, and is what makes a fork's pull request green.
 And every job in [`release.yml`](../.github/workflows/release.yml), from the
 `build-*` and `ship-*` image jobs and `zero-cost` to `release-notes`,
