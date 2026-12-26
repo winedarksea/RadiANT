@@ -313,9 +313,9 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
   milliseconds behind, 396 of 400 with it closed
   (`docs/evidence/bench/2026-12-26-two-masters-ble.md`). A master now opens in the
   middle of the gap our other masters leave (ADR 0024 decision 6).
-    With it: 180 of 200 as shipped, 364 of 400 with running dynamics closed.
-  - Open: running dynamics lose about 1.5 points more with Bluetooth than without,
-    over the limit, before the fix and with it. It is about what Bluetooth
+  With it: 180 of 200 as shipped, 364 of 400 with running dynamics closed.
+  - Open: running dynamics lose 1.2 points more with Bluetooth than without before
+    the fix, and 1.4 to 1.5 with it, over the limit. It is about what Bluetooth
     advertising takes. Accept it, or advertise less often.
   - Not on air: ADR 0021 decision 19 (a second master 26.6 to 27.05 ms behind).
     Only an offset given by the application gets there with equal periods.

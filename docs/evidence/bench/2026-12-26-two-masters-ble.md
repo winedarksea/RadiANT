@@ -111,8 +111,8 @@ without. Two runs, 2000 requests:
 - **The phase is where the core puts it:** 116.9 to 126.1 ms in all 60 blocks with
   RD open, inside the 115 to 131 ms asked for.
 - **One limit failed, so the verdict of the tool is FAIL:** RD messages lost with
-  Bluetooth, 1.5 points (random) and 1.4 points (shipped) more than without; the
-  limit is about +1. This was expected, and decided before the run not to count against
+  Bluetooth, 1.5 points (random) and 1.4 points (shipped) more than without.
+  The limit allows no loss that is clear of zero. This was expected, and decided before the run not to count against
   the fix: the loss was there before it (1.3 %), and is about what
   the Bluetooth side refuses ([above](#the-second-failed-limit)). It stays open.
 - **The room was worse than in the first part.** Heart rate lost 7 to 13 % in every
