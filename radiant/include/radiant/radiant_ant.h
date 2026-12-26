@@ -358,10 +358,15 @@ radiant_ant_err_t radiant_ant_channel_ext_assign_set(uint8_t channel, uint8_t ex
  *
  * @param channel  An assigned channel.
  * @param offset   Delay before the channel's first slot, in the same 32768 Hz
- *                 counts radiant_ant_channel_period_set() uses. Zero means "as soon
- *                 as possible". A master uses this to phase its slot away from
- *                 another channel's; it is a one-shot offset applied to the
- *                 first slot only, after which the channel period governs.
+ *                 counts radiant_ant_channel_period_set() uses, on top of the one
+ *                 period a master waits anyway. It is a one-shot offset applied to
+ *                 the first slot only, after which the channel period governs.
+ *                 Any value but zero is kept exactly, also where it puts the slot
+ *                 on another channel's. Zero asks for no phase: alone, a master
+ *                 starts one period after the call. Beside other open masters of
+ *                 this device whose periods share a grid with its own, it starts
+ *                 up to one period later still, in the middle of the widest gap
+ *                 they leave, so that no two of them share air for good.
  *
  *                 The unit is worth stating because a uint16_t of microseconds
  *                 would top out at 65 ms - less than a single 4 Hz period - so
@@ -381,7 +386,7 @@ radiant_ant_err_t radiant_ant_channel_ext_assign_set(uint8_t channel, uint8_t ex
 radiant_ant_err_t radiant_ant_channel_open_with_offset(uint8_t channel, uint16_t offset);
 
 /**
- * Open a channel with no start offset.
+ * Open a channel with no start offset: the core picks a master's phase, as above.
  *
  * A convenience for the overwhelmingly common case, and the only form the
  * serial protocol's MESG_OPEN_CHANNEL carries. Deliberately a static inline

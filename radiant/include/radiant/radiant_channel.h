@@ -439,6 +439,11 @@ radiant_channel_err_t radiant_channel_unassign(uint8_t channel);
  * The offset is applied on top of that period, not instead of it - offset 0
  * does not mean "transmit now", which the measurement falsifies.
  *
+ * Offset 0 means "no phase asked for". Beside other open masters whose period has
+ * a common divisor of 8 ms or more with this one's, the first slot then moves up
+ * to one more period on, to the middle of the widest gap between their slots
+ * (ADR 0024 decision 6). Any other offset is kept to the count.
+ *
  * A SLAVE enters SEARCHING with its first receive window at now + offset and
  * search deadline beyond that - no period wait, it has nothing to align to yet.
  *

@@ -804,6 +804,88 @@ radiant_channel_err_t radiant_channel_unassign(uint8_t channel)
 	return RADIANT_CH_OK;
 }
 
+#if RADIANT_CHANNEL_COUNT > 1
+/* The places in the new master's period that place_master() compares. */
+#define PLACE_STEPS       64u
+/* Masters whose slots come closer than half of this somewhere in every cycle, 8 ms
+ * in counts, have no phase that keeps them apart: their periods drift through each
+ * other, or are too short. */
+#define PLACE_GRID_COUNTS 262u
+
+/* t_next of a master that is on the air. The radio's interrupt moves it on, and a
+ * 64-bit read is two on our processors. */
+static radiant_time_t t_next_whole(const struct chan *c)
+{
+	const volatile radiant_time_t *p = &c->t_next;
+	radiant_time_t t;
+
+	do {
+		t = *p;
+	} while (t != *p);
+	return t;
+}
+
+/*
+ * How long after `t` master c should send its first slot, to be as far as it can
+ * from the slots of our other open masters. 0 with none to keep clear of.
+ *
+ * All masters run from one clock. Two of one period, or of periods with a common
+ * divisor, keep the phase they start with for as long as both are open. A few
+ * milliseconds apart, the later one's transmit takes the reply window of the
+ * earlier one, or is refused itself, in every slot of the session (ADR 0024,
+ * amendment 2026-12-26).
+ */
+static radiant_time_t place_master(const struct chan *c, radiant_time_t t)
+{
+	const uint32_t step = (uint32_t)period_us(c) / PLACE_STEPS;
+	/* The least distance to any other master's slot, in 16 us. */
+	uint16_t gap[PLACE_STEPS];
+	uint32_t best = 0u;
+
+	memset(gap, 0xFF, sizeof(gap));
+	for (uint8_t i = 0u; i < RADIANT_CHANNEL_COUNT; i++) {
+		const struct chan *o = &channels[i];
+		radiant_time_t tn;
+		uint32_t a = c->period;
+		uint32_t g = o->period;
+		uint32_t d;
+
+		if (o == c || o->state != RADIANT_CH_STATE_TRACKING ||
+		    (o->type & RADIANT_CH_TYPE_MASTER_BIT) == 0u) {
+			continue;
+		}
+		while (a != 0u) {
+			const uint32_t r = g % a;
+
+			g = a;
+			a = r;
+		}
+		if (g < PLACE_GRID_COUNTS) {
+			continue;
+		}
+		g = (uint32_t)radiant_channel_counts_to_us(g);
+		tn = t_next_whole(o);
+		d = (t >= tn) ? (uint32_t)(t - tn) % g : g - (uint32_t)(tn - t) % g;
+		for (uint32_t k = 0u; k < PLACE_STEPS; k++) {
+			uint32_t m;
+
+			d %= g;
+			m = ((d < g - d) ? d : g - d) / 16u;
+			if (m < gap[k]) {
+				gap[k] = (uint16_t)m;
+			}
+			d += step;
+		}
+	}
+	for (uint32_t k = 1u; k < PLACE_STEPS; k++) {
+		if (gap[k] > gap[best]) {
+			best = k;
+		}
+	}
+	return (radiant_time_t)best * step;
+}
+#endif
+
 radiant_channel_err_t radiant_channel_open(uint8_t channel, uint16_t offset,
 				   radiant_time_t now)
 {
@@ -838,6 +920,12 @@ radiant_channel_err_t radiant_channel_open(uint8_t channel, uint16_t offset,
 		 * anyway, which is also the only reading under which offset
 		 * does what it's for (phasing one master's slot from another's). */
 		c->t_next = start + period_us(c);
+#if RADIANT_CHANNEL_COUNT > 1
+		/* No phase asked for: the clearest one within a second period. */
+		if (offset == 0u) {
+			c->t_next += place_master(c, c->t_next);
+		}
+#endif
 		c->state = RADIANT_CH_STATE_TRACKING;
 		c->t_search_start = RADIANT_TIME_NEVER;
 	} else {
