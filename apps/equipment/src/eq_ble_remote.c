@@ -18,7 +18,9 @@
  *     30 ms every 60 ms while calls are collected for 1 s (eq_ble_call.h:
  *     a RadiANT remote may be pairing in the same window). One remote:
  *     connect, and ask for encryption; the service's pairing hooks take the
- *     bond. Two: neither (5.5).
+ *     bond. Two: neither (5.5). A remote that is bonded already, and calls
+ *     for a new bond, ends the link made with the old one: the old bond
+ *     goes when its next call is answered (eq_ble_call.h, eq_again).
  *   - Otherwise: the bonded remotes (a BLE slot with the rider role and a
  *     bond) on the filter accept list, and an automatic connection to the
  *     first of them that advertises, while any is not connected. The scan
@@ -41,10 +43,14 @@
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/hci.h>
 
+#include <radiant/radiant_ble_ecomp.h>
+
 #include "eq_app.h"
 #include "eq_ble_call.h"
 
 LOG_MODULE_DECLARE(equipment, CONFIG_EQUIPMENT_LOG_LEVEL);
+
+BUILD_ASSERT(EQ_AGAIN_REASON == BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 
 #define TICK_MS        250
 #define MAX_REMOTES    CONFIG_RADIANT_ACT_SLOTS
@@ -64,6 +70,7 @@ static struct bt_conn *creating;
 static bt_addr_le_t called;      /* the last remote connected for its call */
 static atomic_t call_link;       /* the newest link is that one */
 static atomic_t called_no_key;   /* and it does not have its key any more */
+static struct eq_again again;    /* or it has, and wants a new one; under eq_lock() */
 static bt_addr_le_t listed[MAX_REMOTES];
 static uint8_t n_listed;
 /* Reconnected remotes that have not encrypted yet, by connection index, and since when */
@@ -79,6 +86,25 @@ static const struct bt_le_conn_param *conn_param(void)
 
 /* ── The call (a remote window) ─────────────────────────────────────────── */
 
+static void addr7(uint8_t out[7], const bt_addr_le_t *addr)
+{
+	out[0] = addr->type;
+	memcpy(&out[1], addr->a.val, 6);
+}
+
+/* The slot stays, and is the one the new pairing gets. */
+static void drop_bond(const bt_addr_le_t *addr)
+{
+	uint8_t a[7];
+	int rc;
+
+	addr7(a, addr);
+	rc = radiant_ble_ecomp_svc_renew_bond(a);
+	if (rc != 0) {
+		LOG_WRN("BLE remote: old bond not deleted (%d)", rc);
+	}
+}
+
 static void on_scan(const bt_addr_le_t *addr, int8_t rssi, uint8_t adv_type,
 		    struct net_buf_simple *buf)
 {
@@ -88,8 +114,7 @@ static void on_scan(const bt_addr_le_t *addr, int8_t rssi, uint8_t adv_type,
 	if (adv_type != BT_GAP_ADV_TYPE_ADV_IND || !eq_call_parse(buf->data, buf->len)) {
 		return;
 	}
-	a[0] = addr->type;
-	memcpy(&a[1], addr->a.val, 6);
+	addr7(a, addr);
 	(void)eq_lock();
 	eq_call_heard(&call, k_uptime_get(), a);
 	eq_unlock();
@@ -115,6 +140,7 @@ static void window_step(int64_t now)
 {
 	uint8_t a[7];
 	enum eq_call_verdict v;
+	bool anew;
 	uint16_t want;
 	int rc;
 
@@ -145,6 +171,8 @@ static void window_step(int64_t now)
 	}
 	(void)eq_lock();
 	v = eq_call_decide(&call, now, a);
+	anew = v == EQ_CALL_TAKE &&
+	       eq_again_take(&again, now, glue->core.window_until - now, a);
 	eq_unlock();
 	if (v == EQ_CALL_TWO) {
 		/* OWNER-PENDING: 5.5 has the component show *failed* and the
@@ -158,6 +186,12 @@ static void window_step(int64_t now)
 
 		memcpy(peer.a.val, &a[1], 6);
 		scan_stop();
+		if (anew) {
+			/* as late as this: a call that is not heard again
+			 * leaves the old pairing as it was */
+			LOG_INF("BLE remote: a bonded remote calls: paired anew");
+			drop_bond(&peer);
+		}
 		rc = bt_conn_le_create(&peer,
 				       BT_CONN_LE_CREATE_PARAM(BT_CONN_LE_OPT_NONE,
 							       EQ_CALL_SCAN_INTERVAL_FAST,
@@ -278,12 +312,15 @@ static void tick_fn(struct k_work *w)
 		 * (5.5). This ends the link; its call is heard again. The
 		 * slot stays, and is the one it gets. */
 		LOG_INF("BLE remote: a remote without its key: paired anew");
-		(void)bt_unpair(BT_ID_DEFAULT, &called);
+		drop_bond(&called);
 	}
 	bt_conn_foreach(BT_CONN_TYPE_LE, insecure_one, NULL);
 	(void)eq_lock();
 	window = glue->core.window == RADIANT_ACT_WINDOW_REMOTE &&
 		 glue->core.now < glue->core.window_until;
+	if (!window) {
+		eq_again_reset(&again);
+	}
 	eq_unlock();
 	if (window) {
 		window_step(now);
@@ -316,6 +353,15 @@ static void on_connected(struct bt_conn *c, uint8_t err)
 	auto_on = false; /* the automatic connection ends with its link */
 	n_listed = 0u;
 	atomic_set(&call_link, by_call ? 1 : 0);
+	if (by_call) {
+		uint8_t a[7];
+
+		addr7(a, &called);
+		(void)eq_lock();
+		eq_again_linked(&again, bt_conn_index(c), a,
+				bt_le_bond_exists(BT_ID_DEFAULT, &called));
+		eq_unlock();
+	}
 	if (!by_call) { /* a new pairing has the host's own time limit, 30 s */
 		since[bt_conn_index(c)] = k_uptime_get_32();
 		atomic_set_bit(&waiting, bt_conn_index(c));
@@ -328,8 +374,10 @@ static void on_connected(struct bt_conn *c, uint8_t err)
 
 static void on_disconnected(struct bt_conn *c, uint8_t reason)
 {
-	ARG_UNUSED(reason);
 	atomic_clear_bit(&waiting, bt_conn_index(c));
+	(void)eq_lock();
+	eq_again_ended(&again, k_uptime_get(), bt_conn_index(c), reason);
+	eq_unlock();
 	n_listed = 0u;
 	(void)k_work_reschedule(&tick, K_MSEC(10));
 }
@@ -342,6 +390,9 @@ static void on_security(struct bt_conn *c, bt_security_t level, enum bt_security
 
 	if (err == BT_SECURITY_ERR_SUCCESS && level >= BT_SECURITY_L2) {
 		atomic_clear_bit(&waiting, bt_conn_index(c));
+		(void)eq_lock();
+		eq_again_secured(&again, k_uptime_get(), bt_conn_index(c));
+		eq_unlock();
 	}
 	if (err == BT_SECURITY_ERR_SUCCESS || bt_conn_get_info(c, &info) != 0 ||
 	    info.role != BT_CONN_ROLE_CENTRAL) {

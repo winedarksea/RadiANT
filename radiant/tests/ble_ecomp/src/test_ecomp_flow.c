@@ -657,6 +657,28 @@ ZTEST(ecomp_flow, test_deleted_bond_removes_its_slot)
 	zassert_equal(radiant_ble_ecomp_link_slot(&fx.e, 0), -1);
 }
 
+/* A bond deleted for a new pairing: the slot waits for the same remote, which gets it
+ * back though a lower one is free. Until then the old link may do nothing. */
+ZTEST(ecomp_flow, test_renewed_bond_keeps_its_slot)
+{
+	uint8_t a1[6];
+	uint8_t a2[6];
+
+	fx_init(NULL);
+	fx_addr(1, a1);
+	fx_addr(2, a2);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 0);
+	zassert_equal(fx_pair(1, 2, RADIANT_ACT_WINDOW_REMOTE), 1);
+	radiant_ble_ecomp_bond_deleted(&fx.e, fx.now, a1);
+	radiant_ble_ecomp_bond_renewed(&fx.e, a2);
+	(void)fx_drain();
+	zassert_equal(radiant_act_ble_slot(&fx.core, a2), 1, "the slot stays");
+	zassert_equal(radiant_ble_ecomp_link_slot(&fx.e, 1), -1, "its link has none");
+	radiant_ble_ecomp_disconnected(&fx.e, fx.now, 1);
+	zassert_equal(fx_pair(1, 2, RADIANT_ACT_WINDOW_REMOTE), 1, "the same slot");
+	zassert_equal(radiant_ble_ecomp_link_slot(&fx.e, 1), 1);
+}
+
 ZTEST(ecomp_flow, test_same_identity_keeps_its_new_bond)
 {
 	uint8_t a1[6];

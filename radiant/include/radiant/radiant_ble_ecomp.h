@@ -407,6 +407,10 @@ int radiant_ble_ecomp_bonded(struct radiant_ble_ecomp *e, radiant_act_ms_t now,
 void radiant_ble_ecomp_bond_deleted(struct radiant_ble_ecomp *e,
 				    radiant_act_ms_t now,
 				    const uint8_t address[6]);
+/* A bond deleted so that the same peer can pair anew: its links count as not
+ * bonded, and its slot stays for the new bond. */
+void radiant_ble_ecomp_bond_renewed(struct radiant_ble_ecomp *e,
+				    const uint8_t address[6]);
 /* True: the bond is tied to a slot, and radiant_ble_pairing must never
  * evict it (10.2: no silent eviction). */
 bool radiant_ble_ecomp_protected(const struct radiant_ble_ecomp *e,
@@ -489,6 +493,11 @@ void radiant_ble_ecomp_svc_unlock(void);
 void radiant_ble_ecomp_svc_kick(void);
 struct radiant_ble_ecomp *radiant_ble_ecomp_svc(void);
 int radiant_ble_ecomp_svc_open_window(uint8_t window);
+/* Deletes the bond of `identity` (a bt_addr_le_t's bytes) so that this peer can
+ * pair anew, and keeps its slot; bt_unpair() alone removes the slot too. Ends its
+ * link. Without a new pairing the slot goes at the next start. Not from a
+ * Bluetooth callback, and not under the lock. */
+int radiant_ble_ecomp_svc_renew_bond(const uint8_t identity[7]);
 void radiant_ble_ecomp_svc_set_adv_cb(
 	void (*cb)(const uint8_t sd[RADIANT_BLE_ECOMP_ADV_LEN]));
 void radiant_ble_ecomp_svc_adv_data(uint8_t sd[RADIANT_BLE_ECOMP_ADV_LEN]);

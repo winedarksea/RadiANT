@@ -969,16 +969,39 @@ static bool hook_protect(const uint8_t identity[RADIANT_BLE_ADDR_BYTES])
 	return p;
 }
 
+/* The bond radiant_ble_ecomp_svc_renew_bond() is deleting. Under the lock. */
+static const uint8_t *renewing;
+
 static void hook_deleted(const uint8_t identity[RADIANT_BLE_ADDR_BYTES])
 {
 	const bt_addr_le_t *id = (const bt_addr_le_t *)identity;
 
 	radiant_ble_ecomp_svc_lock();
-	if (ready) {
+	if (ready && renewing != NULL &&
+	    memcmp(renewing, identity, RADIANT_BLE_ADDR_BYTES) == 0) {
+		radiant_ble_ecomp_bond_renewed(&ecomp, id->a.val);
+	} else if (ready) {
 		radiant_ble_ecomp_bond_deleted(&ecomp, now_ms(), id->a.val);
 	}
 	radiant_ble_ecomp_svc_unlock();
 	radiant_ble_ecomp_svc_kick();
+}
+
+int radiant_ble_ecomp_svc_renew_bond(const uint8_t identity[7])
+{
+	bt_addr_le_t addr;
+	int err;
+
+	BUILD_ASSERT(sizeof(addr) == RADIANT_BLE_ADDR_BYTES);
+	memcpy(&addr, identity, sizeof(addr));
+	radiant_ble_ecomp_svc_lock();
+	renewing = identity;
+	radiant_ble_ecomp_svc_unlock();
+	err = bt_unpair(BT_ID_DEFAULT, &addr); /* calls hook_deleted() */
+	radiant_ble_ecomp_svc_lock();
+	renewing = NULL;
+	radiant_ble_ecomp_svc_unlock();
+	return err;
 }
 
 static const struct radiant_ble_pairing_hooks hooks = {

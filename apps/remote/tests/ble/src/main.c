@@ -1390,3 +1390,82 @@ ZTEST(rm_ble, test_call_collect)
 	zassert_equal(eq_call_decide(&c, 3000, out), EQ_CALL_TWO, "two: neither");
 	zassert_equal(eq_call_decide(&c, 5000, out), EQ_CALL_WAIT, "a new collection");
 }
+
+/* A remote paired already calls for a new bond (dual-radio 5.5). */
+static const uint8_t AGAIN_A[7] = { 1, 1, 2, 3, 4, 5, 0xC0 };
+static const uint8_t AGAIN_B[7] = { 1, 1, 2, 3, 4, 6, 0xC0 };
+
+/* The link of a call on link 1: encrypted at 1000, ended at `end`. */
+static struct eq_again again_after(bool bonded, bool secured, int64_t end, uint8_t reason)
+{
+	struct eq_again a;
+
+	eq_again_reset(&a);
+	eq_again_linked(&a, 1, AGAIN_A, bonded);
+	if (secured) {
+		eq_again_secured(&a, 1000, 1);
+	}
+	eq_again_ended(&a, end, 1, reason);
+	return a;
+}
+
+ZTEST(rm_ble, test_again_bond_goes_once)
+{
+	struct eq_again a = again_after(true, true, 1250, EQ_AGAIN_REASON);
+
+	zassert_true(eq_again_take(&a, 4000, 40000, AGAIN_A));
+	zassert_false(eq_again_take(&a, 4001, 40000, AGAIN_A), "one proof, one bond");
+}
+
+/* A stranger with the remote's address cannot encrypt the link. */
+ZTEST(rm_ble, test_again_not_for_a_stranger)
+{
+	struct eq_again a = again_after(true, false, 1250, EQ_AGAIN_REASON);
+
+	zassert_false(eq_again_take(&a, 4000, 40000, AGAIN_A), "never encrypted");
+	/* nor can its own link, beside the remote's, end for it */
+	eq_again_linked(&a, 1, AGAIN_A, true);
+	eq_again_secured(&a, 1000, 1);
+	eq_again_ended(&a, 1100, 2, EQ_AGAIN_REASON);
+	zassert_false(eq_again_take(&a, 4000, 40000, AGAIN_A), "another link");
+	eq_again_linked(&a, 1, AGAIN_A, true);
+	eq_again_secured(&a, 1000, 2);
+	eq_again_ended(&a, 1100, 1, EQ_AGAIN_REASON);
+	zassert_false(eq_again_take(&a, 4000, 40000, AGAIN_A), "another link's encryption");
+	/* and the proof is for its own address */
+	a = again_after(true, true, 1250, EQ_AGAIN_REASON);
+	zassert_false(eq_again_take(&a, 4000, 40000, AGAIN_B));
+}
+
+/* Out of range, ended by this side, a bad MIC: no proof. Nor a remote that stayed a
+ * while, nor one that has just made its first bond. */
+ZTEST(rm_ble, test_again_not_for_a_lost_link)
+{
+	static const uint8_t other[] = { 0x08, 0x16, 0x3D, 0x3E, 0x05, 0x15, 0x22 };
+	struct eq_again a;
+
+	for (size_t i = 0; i < ARRAY_SIZE(other); i++) {
+		a = again_after(true, true, 1250, other[i]);
+		zassert_false(eq_again_take(&a, 4000, 40000, AGAIN_A), "0x%02x", other[i]);
+	}
+	a = again_after(true, true, 1000 + EQ_AGAIN_AT_ONCE_MS + 1, EQ_AGAIN_REASON);
+	zassert_false(eq_again_take(&a, 4000, 40000, AGAIN_A), "not at once");
+	a = again_after(false, true, 1250, EQ_AGAIN_REASON);
+	zassert_false(eq_again_take(&a, 4000, 40000, AGAIN_A), "a new bond");
+}
+
+/* The old bond stays when the call or the window is over. */
+ZTEST(rm_ble, test_again_ends_with_the_window)
+{
+	struct eq_again a = again_after(true, true, 1250, EQ_AGAIN_REASON);
+
+	zassert_false(eq_again_take(&a, 4000, EQ_AGAIN_LEFT_MS - 1, AGAIN_A), "no time left");
+	a = again_after(true, true, 1250, EQ_AGAIN_REASON);
+	zassert_false(eq_again_take(&a, 1250 + EQ_AGAIN_VALID_MS + 1, 40000, AGAIN_A), "old");
+	a = again_after(true, true, 1250, EQ_AGAIN_REASON);
+	eq_again_reset(&a);
+	zassert_false(eq_again_take(&a, 4000, 40000, AGAIN_A), "the window closed");
+	a = again_after(true, true, 1250, EQ_AGAIN_REASON);
+	eq_again_linked(&a, 1, AGAIN_A, true);
+	zassert_false(eq_again_take(&a, 4000, 40000, AGAIN_A), "a newer link");
+}

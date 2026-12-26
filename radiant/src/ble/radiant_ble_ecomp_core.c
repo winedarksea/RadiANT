@@ -1107,8 +1107,7 @@ int radiant_ble_ecomp_bonded(struct radiant_ble_ecomp *e, radiant_act_ms_t now,
 	return got;
 }
 
-void radiant_ble_ecomp_bond_deleted(struct radiant_ble_ecomp *e,
-				    radiant_act_ms_t now,
+void radiant_ble_ecomp_bond_renewed(struct radiant_ble_ecomp *e,
 				    const uint8_t address[6])
 {
 	if (e->core == NULL) {
@@ -1122,6 +1121,16 @@ void radiant_ble_ecomp_bond_deleted(struct radiant_ble_ecomp *e,
 			racp_end(e, i);
 		}
 	}
+}
+
+void radiant_ble_ecomp_bond_deleted(struct radiant_ble_ecomp *e,
+				    radiant_act_ms_t now,
+				    const uint8_t address[6])
+{
+	if (e->core == NULL) {
+		return;
+	}
+	radiant_ble_ecomp_bond_renewed(e, address);
 	(void)radiant_act_ble_unpaired(e->core, now, address);
 }
 
