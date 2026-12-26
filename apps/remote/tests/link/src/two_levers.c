@@ -39,6 +39,10 @@
 #define RADIO_GIVES_UP_MS 500  /* no beacon for a frame it holds (radiant_ant.c) */
 #define LINGER_MS  3000         /* CONFIG_REMOTE_LINGER_MS */
 #define PRESSES    400u
+/* of each row of test_print_the_numbers; -DLEVER_NUMBERS=400 for a table to quote */
+#if !defined(LEVER_NUMBERS)
+#define LEVER_NUMBERS 40
+#endif
 
 enum air_mode { EQUAL, CAPTURE };
 
@@ -1024,7 +1028,7 @@ ZTEST(rm_levers, test_print_the_numbers)
 		air.mode = rows[i].mode;
 		air.both_ack = rows[i].both_ack;
 		air.loss = rows[i].loss;
-		tally(&tl, PRESSES, rows[i].standby, rows[i].lone);
+		tally(&tl, LEVER_NUMBERS, rows[i].standby, rows[i].lone);
 		print_tally(rows[i].what, &tl);
 	}
 }

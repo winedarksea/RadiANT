@@ -38,3 +38,6 @@ target_compile_definitions(app PRIVATE
   CONFIG_RADIANT_BLE_ECOMP=1
   CONFIG_EQUIPMENT_KIND_STUB=1
 )
+if(LEVER_NUMBERS)
+  target_compile_definitions(app PRIVATE LEVER_NUMBERS=${LEVER_NUMBERS})
+endif()
