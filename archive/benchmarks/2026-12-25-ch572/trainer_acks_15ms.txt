@@ -1,0 +1,14 @@
+18:27:40 BLE 0: acked 208 of 234 = 88.9 % | frames 234 missed 8 lost 0 | chip: requests ? time left min 419 mean 419 late 0/0 poll 1204 loop 2424
+    interval 15000 us 1
+18:28:50 BLE 1: acked 212 of 235 = 90.2 % | frames 236 missed 6 lost 0 | values 61 of 60 gap 1.01 | events 4049 heard 3968 missed 0 skipped 81 late 13 stolen 0 dropped 0 stale 0 off -3..4 | chip: requests ? time left min 419 mean 419 late 0/0 poll 1199 loop 2469
+    interval 15000 us 1
+18:30:01 BLE 1: acked 203 of 231 = 87.9 % | frames 231 missed 11 lost 0 | values 61 of 60 gap 1.02 | events 4054 heard 3934 missed 2 skipped 118 late 26 stolen 0 dropped 0 stale 0 off -22..23 | chip: requests ? time left min 419 mean 419 late 0/0 poll 1201 loop 2550
+18:31:04 BLE 0: acked 205 of 234 = 87.6 % | frames 237 missed 6 lost 0 | chip: requests ? time left min 419 mean 419 late 0/0 poll 1199 loop 2397
+18:32:06 BLE 0: acked 212 of 234 = 90.6 % | frames 234 missed 9 lost 0 | chip: requests ? time left min 419 mean 419 late 0/0 poll 1199 loop 2418
+    interval 15000 us 1
+18:33:21 BLE 1: acked 212 of 234 = 90.6 % | frames 235 missed 8 lost 0 | values 61 of 60 gap 1.01 | events 4048 heard 3959 missed 7 skipped 82 late 12 stolen 0 dropped 0 stale 0 off -3..4 | chip: requests ? time left min 419 mean 419 late 0/0 poll 1199 loop 2546
+    interval 15000 us 1
+18:34:32 BLE 1: acked 211 of 233 = 90.6 % | frames 234 missed 9 lost 0 | values 61 of 60 gap 1.02 | events 4049 heard 3923 missed 2 skipped 123 late 35 stolen 0 dropped 0 stale 0 off -24..26 | chip: requests ? time left min 419 mean 419 late 0/0 poll 1200 loop 2473
+18:35:35 BLE 0: acked 209 of 233 = 89.7 % | frames 235 missed 8 lost 0 | chip: requests ? time left min 419 mean 419 late 0/0 poll 1202 loop 2396
+TOTAL BLE 0: acked 834 of 935 = 89.20 %, frames missed 31 of 971, values 0 of 0
+TOTAL BLE 1: acked 838 of 933 = 89.82 %, frames missed 34 of 970, values 244 of 240

@@ -20,6 +20,10 @@ The scripts are kept as they ran: paths are the bench PC's.
 | `scripts/trace.py`, `pause.sh`, `abhr.sh`, `loss.py`, `lone.py`, `tdump.py`, `edgelog.py` | What produced those |
 | `pb03f_*.txt` | The PB-03F light from flash against the Garmin stick (the settings test was not saved) |
 | `trainer.txt` | The smart trainer against the nRF5340, and its counters after the Edge; from `scripts/fec.py` and `feclisten.py` |
+| `trainer_both_60min.txt` | The trainer commanded over FE-C and FTMS for an hour, then its counters; from `scripts/both4.py`. `_small_stack` is the hour on the build before, `trainer_both_3min.txt` the short run after the stack fix |
+| `trainer_acks_15ms.txt` | FE-C acknowledgements with the BLE link off and on, at a 15 ms interval, from `scripts/cmdfast.py`; `cmdtr.py` is the same at 40 ms (its log was not kept) |
+| `trainer_ftms_conformance.json` | The FTMS conformance run on the final build |
+| `scripts/two.py` | What those scripts share |
 | `scripts/both.py` | The 5340 receives the heart rate while the PC holds the BLE link |
 | `scripts/ble1.py`, `swp.py` | The PC as scanner, over a sweep of the answer's delay; alone and beside the sensor |
 | `scripts/ble2.py` | The PC as client: read, subscribe, stay |

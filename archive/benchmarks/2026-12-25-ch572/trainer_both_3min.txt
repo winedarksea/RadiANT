@@ -1,0 +1,12 @@
+18:46:30 fec acked 27 of 29, pages 237 missed 6, values 58
+18:47:29 fec acked 25 of 28, pages 226 missed 8, values 59
+18:48:27 fec acked 25 of 30, pages 226 missed 7, values 58
+18:49:25 fec acked 26 of 29, pages 224 missed 8, values 58
+18:49:25 233 s held
+{'pages': 913, 'cp': 32, 'cp ms': 3814, 'fec ble': 85, 'miss': 29, 'lost': 0, 'fec acked ble': 76, 'right ble': 73, 'ble targets': 24, 'seen in page 25': 24, 'fec ant': 31, 'fec acked ant': 27, 'right ant': 25, 'ant turns': 4, 'seen over BLE': 4}
+values 233, longest gap 1.16 s, statuses, problems 0
+ch572 ble: on 1 age 234 s interval 40000 us | adv 0 req 0 conn 0 | events 5865 heard 5709 crcerr 0 missed 5 skipped 151 late 33 off -2..5 | dropped 0 ended 0 why 0 ctrl 1 upd 2 map 190 att 61 ntf 327 refused 0 stolen 0 unasked 0 think 331 cyc stale 0
+trainer #40278: running, mode power, power 331 W cadence 90 speed 10509 mm/s, target 331 W, resistance 0/1000, grade 0/10000, epoch 4
+tx 966 commands 215 dropped 0 other 0 collisions 0 skipped 0, poll 1292 us loop 2520 us model 355 us
+radio: tx 1181 failed 0 rx 215 crc 7 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 215 replies 215 time left min 398 mean 398 us
+windows 966 of 500 us, frames at min 232 mean 233 max 236 us

@@ -1,0 +1,33 @@
+{
+  "mode": "ftms-conformance",
+  "machine": "bike",
+  "name": "RadiANT Trainer",
+  "address": "D2:41:44:52:9D:56",
+  "utc": "2026-12-26T00:49:50.3904901Z",
+  "verdict": "PASS",
+  "cases": [
+    {"id": "ADV-SVCDATA", "title": "FTMS Service Data: Available + machine type", "verdict": "PASS", "detail": "service data 26 18 01 20 00"},
+    {"id": "DISC-SVC", "title": "FTMS service + mandatory characteristics/properties", "verdict": "PASS", "detail": "7 characteristic(s)"},
+    {"id": "FEATURE-READ", "title": "Fitness Machine Feature reads as 8 octets", "verdict": "PASS", "detail": "features 0x00005086, target settings 0x0000600C"},
+    {"id": "RANGES", "title": "a sane Supported Range per target-setting bit", "verdict": "PASS", "detail": "resistance 00 00 C8 00 01 00; power 00 00 D0 07 01 00"},
+    {"id": "TRAINING-STATUS", "title": "Training Status reads (optional characteristic)", "verdict": "PASS", "detail": "flags 0x00, status 0x0D"},
+    {"id": "DATA-NOTIFY", "title": "machine data notifies; every record parses", "verdict": "PASS", "detail": "4 record(s) in ~3 s, e.g. 74 08 C7 0E B4 00 6C 01 00 00 00 4B 01 22 00"},
+    {"id": "DATA-FEATURES", "title": "data-record fields agree with Feature bits", "verdict": "PASS", "detail": "flags union 0x0874"},
+    {"id": "CP-UNENCRYPTED", "title": "Control Point write unencrypted is rejected", "verdict": "SKIP", "detail": "--no-encryption: the device has none, which FTMS Table 4.1 requires"},
+    {"id": "PAIR", "title": "Just Works pairing with encryption", "verdict": "SKIP", "detail": "--no-encryption"},
+    {"id": "CP-NO-CCCD", "title": "CP write without indications -> ATT 0xFD", "verdict": "PASS", "detail": "ATT error 0xFD (CCCD Improperly Configured)"},
+    {"id": "CP-NO-CONTROL", "title": "procedure before Request Control -> 0x05", "verdict": "PASS", "detail": "0x05 Control Not Permitted"},
+    {"id": "CP-REQUEST-CONTROL", "title": "Request Control -> 0x01 Success", "verdict": "PASS", "detail": "0x01 Success"},
+    {"id": "CP-UNSUPPORTED-OP", "title": "RFU op code 0x7F -> 0x02", "verdict": "PASS", "detail": "0x02 Op Code Not Supported"},
+    {"id": "CP-INVALID-PARAM", "title": "Stop/Pause parameter 0x03 -> 0x03", "verdict": "PASS", "detail": "0x03 Invalid Parameter"},
+    {"id": "CP-IN-PROGRESS", "title": "second write while pending -> ATT 0xFE", "verdict": "PASS", "detail": "ATT error 0xFE (Procedure Already In Progress) on attempt 1; exactly one response indicated"},
+    {"id": "CP-SET-TARGET", "title": "Set Target Power/Resistance -> 0x01 + status", "verdict": "PASS", "detail": "0x01 Success; status 08 64 00"},
+    {"id": "CP-DENIED-MOTION", "title": "motion authorization", "verdict": "SKIP", "detail": "a trainer is passive: no motion authorization (plan Phase 4 item 2)"},
+    {"id": "CP-RESET", "title": "Reset -> 0x01 Success", "verdict": "PASS", "detail": "0x01 Success"},
+    {"id": "STATUS-TO-INITIATOR", "title": "Reset status 0x01 reaches the initiating client", "verdict": "PASS", "detail": "status 01"},
+    {"id": "RESET-ELAPSED", "title": "Reset zeros the FTMS elapsed time", "verdict": "PASS", "detail": "elapsed 41 s -> 0 s"},
+    {"id": "RESET-RELEASES-CONTROL", "title": "after Reset, procedure w/o Request Control -> 0x05", "verdict": "PASS", "detail": "0x05 Control Not Permitted"},
+    {"id": "DISCONNECT-NO-STALE", "title": "disconnect mid-command: no stale response", "verdict": "PASS", "detail": "no indication in 3 s on the new link"},
+    {"id": "DISCONNECT-RELEASES-CONTROL", "title": "disconnect mid-command releases control", "verdict": "PASS", "detail": "Reset w/o control 0x05 Control Not Permitted; Request Control 0x01 Success"}
+  ]
+}

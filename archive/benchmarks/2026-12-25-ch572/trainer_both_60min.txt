@@ -1,0 +1,76 @@
+18:51:02 fec acked 25 of 29, pages 233 missed 8, values 59
+18:52:00 fec acked 25 of 28, pages 226 missed 6, values 58
+18:52:58 fec acked 28 of 30, pages 226 missed 7, values 58
+18:53:56 fec acked 27 of 29, pages 222 missed 10, values 58
+18:54:54 fec acked 25 of 27, pages 224 missed 8, values 58
+18:55:53 fec acked 27 of 28, pages 231 missed 5, values 59
+18:56:52 fec acked 26 of 29, pages 227 missed 9, values 59
+18:57:50 fec acked 27 of 29, pages 226 missed 6, values 58
+18:58:48 fec acked 25 of 27, pages 224 missed 7, values 58
+18:59:46 fec acked 26 of 27, pages 224 missed 9, values 58
+19:00:44 fec acked 26 of 29, pages 225 missed 7, values 58
+19:01:43 fec acked 25 of 29, pages 230 missed 6, values 59
+19:02:41 fec acked 27 of 29, pages 225 missed 7, values 58
+19:03:39 fec acked 25 of 28, pages 223 missed 9, values 58
+19:04:37 fec acked 25 of 29, pages 227 missed 6, values 58
+19:05:35 fec acked 26 of 29, pages 223 missed 9, values 58
+19:06:33 fec acked 27 of 30, pages 224 missed 8, values 58
+19:07:32 fec acked 27 of 28, pages 230 missed 5, values 59
+19:08:30 fec acked 27 of 29, pages 223 missed 9, values 58
+19:09:28 fec acked 27 of 30, pages 228 missed 5, values 58
+19:10:27 fec acked 27 of 29, pages 225 missed 9, values 59
+19:11:25 fec acked 27 of 29, pages 227 missed 5, values 58
+19:12:23 fec acked 26 of 30, pages 221 missed 11, values 57
+19:13:21 fec acked 23 of 29, pages 225 missed 7, values 59
+19:14:19 fec acked 27 of 28, pages 227 missed 6, values 58
+19:15:17 fec acked 26 of 28, pages 223 missed 10, values 58
+19:16:15 fec acked 27 of 29, pages 227 missed 5, values 58
+19:17:13 fec acked 25 of 28, pages 222 missed 10, values 58
+19:18:11 fec acked 23 of 28, pages 225 missed 8, values 58
+19:19:09 fec acked 24 of 29, pages 224 missed 8, values 58
+19:20:07 fec acked 24 of 27, pages 223 missed 9, values 58
+19:21:05 fec acked 27 of 28, pages 226 missed 6, values 58
+19:22:03 fec acked 24 of 30, pages 223 missed 9, values 58
+19:23:02 fec acked 25 of 28, pages 229 missed 5, values 59
+19:24:00 fec acked 25 of 29, pages 224 missed 8, values 58
+19:24:58 fec acked 25 of 26, pages 226 missed 6, values 58
+19:25:57 fec acked 24 of 29, pages 226 missed 10, values 59
+19:26:55 fec acked 25 of 30, pages 220 missed 12, values 58
+19:27:53 fec acked 25 of 26, pages 227 missed 6, values 58
+19:28:52 fec acked 28 of 28, pages 227 missed 8, values 59
+19:29:50 fec acked 28 of 29, pages 226 missed 6, values 58
+19:30:48 fec acked 25 of 26, pages 222 missed 10, values 58
+19:31:46 fec acked 27 of 31, pages 227 missed 6, values 58
+19:32:44 fec acked 27 of 29, pages 226 missed 7, values 58
+19:33:42 fec acked 27 of 29, pages 225 missed 7, values 58
+19:34:40 fec acked 24 of 28, pages 227 missed 5, values 58
+19:35:38 fec acked 28 of 29, pages 224 missed 8, values 58
+19:36:37 fec acked 24 of 27, pages 227 missed 6, values 59
+19:37:35 fec acked 24 of 27, pages 222 missed 10, values 58
+19:38:33 fec acked 27 of 30, pages 226 missed 6, values 58
+19:39:31 fec acked 27 of 31, pages 211 missed 17, values 58
+19:40:29 fec acked 15 of 31, pages 180 missed 38, values 58
+19:41:27 fec acked 16 of 28, pages 206 missed 27, values 58
+19:42:25 fec acked 26 of 28, pages 218 missed 14, values 58
+19:43:23 fec acked 25 of 26, pages 227 missed 5, values 58
+19:44:22 fec acked 25 of 27, pages 226 missed 10, values 59
+19:45:20 fec acked 26 of 29, pages 222 missed 9, values 58
+19:46:17 fec acked 28 of 30, pages 227 missed 5, values 57
+19:47:15 fec acked 26 of 28, pages 224 missed 8, values 58
+19:48:14 fec acked 27 of 29, pages 225 missed 7, values 59
+19:49:12 fec acked 25 of 28, pages 226 missed 6, values 58
+19:50:10 fec acked 16 of 29, pages 197 missed 32, values 58
+19:50:10 3606 s held
+{'pages': 13859, 'cp': 496, 'cp ms': 62249, 'fec ble': 1283, 'miss': 553, 'lost': 4, 'fec acked ble': 1136, 'right ble': 1083, 'ble targets': 372, 'seen in page 25': 372, 'fec ant': 487, 'fec acked ant': 437, 'right ant': 406, 'ant turns': 62, 'seen over BLE': 62, 'no page 71 ble': 7}
+values 3607, longest gap 1.16 s, statuses, problems 0
+ch572 ble: on 1 age 3607 s interval 40000 us | adv 0 req 0 conn 0 | events 90197 heard 88053 crcerr 0 missed 41 skipped 2103 late 331 off -24..28 | dropped 0 ended 0 why 0 ctrl 1 upd 2 map 3134 att 525 ntf 5074 refused 0 stolen 0 unasked 0 think 346 cyc stale 0
+trainer #40278: running, mode power, power 287 W cadence 90 speed 9983 mm/s, target 287 W, resistance 0/1000, grade 0/10000, epoch 67
+tx 15545 commands 3500 dropped 0 other 0 collisions 0 skipped 0, poll 1293 us loop 3354 us model 356 us
+radio: tx 19045 failed 0 rx 3500 crc 46 outside 5 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 3500 replies 3500 time left min 398 mean 398 us
+windows 15545 of 500 us, frames at min 217 mean 233 max 251 us
+ch572 app: up 3887945 ms, start 0, bad starts 0, stack never used 492 B, rf tx 19051 rx 3551 crcerr 0 timeout 12047 other 0 unasked 75 (0xd), tx took 277 us, call 6 us
+ch572 ble: on 1 age 3609 s interval 40000 us | adv 0 req 0 conn 0 | events 90253 heard 88109 crcerr 0 missed 41 skipped 2103 late 331 off -24..28 | dropped 0 ended 0 why 0 ctrl 1 upd 2 map 3135 att 525 ntf 5076 refused 0 stolen 0 unasked 0 think 346 cyc stale 0
+trainer #40278: running, mode power, power 287 W cadence 90 speed 9983 mm/s, target 287 W, resistance 0/1000, grade 0/10000, epoch 67
+tx 15554 commands 3500 dropped 0 other 0 collisions 0 skipped 0, poll 1293 us loop 4841 us model 356 us
+radio: tx 19054 failed 0 rx 3500 crc 46 outside 5 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 3500 replies 3500 time left min 398 mean 398 us
+windows 15554 of 500 us, frames at min 217 mean 233 max 251 us
