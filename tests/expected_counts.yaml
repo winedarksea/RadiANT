@@ -214,7 +214,8 @@
 # 2026-12-25 (wip/ch572-enc): 123, radiant.port_ble.security and radiant.ch572_bond.
 # 2026-12-26 (wip/lr-offset): 127, equipment.slots.grid, .other_kind and .no_offset (which of the
 # component's own slots move) and remote.radio.no_offset (the lever built without the option).
-min_scenarios: 127
+# 2026-12-26 (wip/lr-standby): 129, equipment.slots.rear and .rear.no_offset (the rear beside its 0x22 leader).
+min_scenarios: 129
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -961,7 +962,8 @@ min_scenarios: 127
 # 2026-12-26 (wip/lr-2master): +18, radiant.api.booking and .held_past +3 each, six radiant.gate scenarios +2 each.
 # 2026-12-26 (wip/lr-2master): +19, thirteen radiant.api scenarios and six radiant.gate ones +1 each.
 # Merged with wip/lr-offset: 36340 + 28.
-min_testcases: 36368
+# 2026-12-26 (wip/lr-standby): presses out of standby. equipment.slots.rear and .rear.no_offset 1 each (new).
+min_testcases: 36370
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2515,6 +2517,10 @@ min_cases.equipment.queue.aero: 8
 min_cases.equipment.slots.grid: 1
 min_cases.equipment.slots.other_kind: 1
 min_cases.equipment.slots.no_offset: 1
+# equipment.slots.rear and .no_offset (2026-12-26, wip/lr-standby): main.c with the gear changer's rear and
+# its 0x22 leader: the first beacon after a press.
+min_cases.equipment.slots.rear: 1
+min_cases.equipment.slots.rear.no_offset: 1
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.
