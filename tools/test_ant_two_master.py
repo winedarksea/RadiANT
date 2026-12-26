@@ -29,14 +29,14 @@ def block(image, arm, acked, n=10, hr=(20, 20), rd=(20, 20), valid=True):
 
 
 def made_up(**over):
-    """Ten blocks an arm, 95 % acknowledged and 5 % loss, except as given:
+    """Twenty blocks an arm, 95 % acknowledged and 5 % loss, except as given:
     over = {"ble_random": dict(acked=..., hr=..., rd=...)}."""
     out = []
     for image in m.IMAGES:
         for arm in m.ARMS:
             kw = {"acked": 19, "n": 20, "hr": (38, 40), "rd": (38, 40)}
             kw.update(over.get(f"{image}_{arm}", {}))
-            out += [block(image, arm, **kw) for _ in range(10)]
+            out += [block(image, arm, **kw) for _ in range(20)]
     return {"blocks": out}
 
 
@@ -143,12 +143,59 @@ class Limits(unittest.TestCase):
 
     def test_too_few_requests_is_not_a_pass(self):
         run = made_up()
+        run["blocks"] = run["blocks"][1:]
+        self.assertEqual(m.judge(run)["verdict"], "NOT VALID")      # one block short
         run["blocks"] = [b for b in run["blocks"] if b["arm"] != "shipped"]
         self.assertEqual(m.judge(run)["verdict"], "NOT VALID")
 
     def test_a_bad_closed_arm_is_not_a_pass(self):
         run = made_up(**{f"ble_{a}": {"acked": 12} for a in m.ARMS})
         self.assertEqual(m.judge(run)["verdict"], "NOT VALID")
+
+    def test_a_restart_of_the_strap_is_never_a_pass(self):
+        for image, want in (("ble", "FAIL"), ("ant", "NOT VALID")):
+            run = made_up()
+            run["blocks"].append(dict(block(image, "random", 0, valid=False), why=m.RESTARTED,
+                                      restarted=True))
+            j = m.judge(run)
+            self.assertEqual(j["verdict"], want)
+            self.assertIn("restarted by itself in 1 blocks", m.report(run))
+
+    def test_dropped_blocks_are_limited_by_cause_and_in_all(self):
+        def with_dropped(image, *why):
+            run = made_up()
+            run["blocks"] += [dict(block(image, "shipped", 0, valid=False), why=w) for w in why]
+            return m.judge(run)["verdict"]
+        self.assertEqual(with_dropped("ble", m.RD_CLOSED), "PASS")
+        self.assertEqual(with_dropped("ble", m.RD_CLOSED, m.RD_CLOSED), "FAIL")
+        self.assertEqual(with_dropped("ant", m.RD_CLOSED, m.RD_CLOSED), "NOT VALID")
+        self.assertEqual(with_dropped("ble", "RD did not open"), "PASS")
+        self.assertEqual(with_dropped("ble", *["RD did not open"] * 2), "NOT VALID")
+        self.assertEqual(with_dropped("ble", "a", "b"), "PASS")
+        self.assertEqual(with_dropped("ble", "a", "b", "c"), "NOT VALID")
+
+    def test_a_deficit_needs_its_interval_below_zero(self):
+        """Seven points below by chance: one bad block of many."""
+        run = made_up()
+        mine = [b for b in run["blocks"] if (b["image"], b["arm"]) == ("ble", "shipped")]
+        for b in mine[:2]:
+            for r in b["requests"]:
+                r["acked"] = False
+        j = m.judge(run)
+        self.assertLess(next(c["diff"][0] for c in j["checks"]
+                             if c["what"].startswith("ble shipped: ack")), -5)
+        self.assertEqual(j["verdict"], "PASS")
+
+    def test_the_interval_is_students(self):
+        for df, want in ((6, 3.707), (9, 3.250), (20, 2.845), (60, 2.660)):
+            self.assertAlmostEqual(m.t_quantile(0.995, df) / want, 1, delta=0.01)
+        a = [{"x": (n, 10)} for n in (9, 7, 10, 8)]
+        b = [{"x": (n, 10)} for n in (10, 9, 10, 9)]
+        d, lo, hi = m.difference(a, b, lambda x: x["x"])
+        # Welch: 85 - 95, SEs 6.455 and 2.887, 4.15 degrees of freedom, t 4.48
+        self.assertAlmostEqual(d, -10)
+        self.assertAlmostEqual(hi - d, d - lo)
+        self.assertAlmostEqual(hi - d, 4.48 * 7.071, delta=0.7)
 
     def test_invalid_blocks_do_not_count(self):
         run = made_up()
@@ -169,7 +216,8 @@ class Plan(unittest.TestCase):
                     delays[v["image"]].append(b["delay_ms"])
         self.assertEqual(len(plan), 10)
         self.assertEqual(set(n), {(i, a) for i in m.IMAGES for a in m.ARMS})
-        self.assertGreaterEqual(min(n.values()), m.MIN_REQUESTS)
+        self.assertEqual({k: m.RUNS * v for k, v in n.items()}, dict(m.sample()))
+        self.assertEqual(min(m.sample().values()), 200)
         self.assertEqual(sorted(delays["ant"]), sorted(delays["ble"]))
         for i, d in enumerate(sorted(delays["ble"])):      # one from each twentieth
             self.assertTrue(12.3 * i - 1 <= d <= 12.3 * (i + 1), (i, d))
@@ -180,11 +228,29 @@ class Plan(unittest.TestCase):
 
 
 class DryRun(unittest.TestCase):
-    def go(self, fault, seed=2):
-        rig = m.SimRig(fault, seed)
+    def go(self, fault, seed=2, loss=0.05, runs=m.RUNS):
         run = {"blocks": []}
-        m.Bench(rig, lambda *_: None).run(m.schedule(seed), run["blocks"].append)
+        for s in range(seed, seed + runs):
+            rig = m.SimRig(fault, s, loss)
+            m.Bench(rig, lambda *_: None).run(m.schedule(s), run["blocks"].append)
         return run, m.judge(run)
+
+    def test_one_run_is_not_a_result(self):
+        self.assertEqual(self.go("none", runs=1)[1]["verdict"], "NOT VALID")
+
+    def test_false_alarms_are_rare_and_a_moderate_fault_is_seen(self):
+        """The runbook's rates come from 400 results each; this is a guard."""
+        for loss in (0.05, 0.10):
+            bad = sum(self.go("none", 100 + 2 * i, loss)[1]["verdict"] != "PASS" for i in range(10))
+            self.assertLessEqual(bad, 2, loss)
+            seen = sum(self.go("partial", 100 + 2 * i, loss)[1]["verdict"] == "FAIL" for i in range(5))
+            self.assertEqual(seen, 5, loss)
+
+    def test_a_strap_that_crashes_or_closes_rd_does_not_pass(self):
+        for fault, word in (("crash", "restarted by itself"), ("closes", m.RD_CLOSED)):
+            run, j = self.go(fault)
+            self.assertEqual(j["verdict"], "FAIL")
+            self.assertTrue(any(word in f for f in j["faults"]), j["faults"])
 
     def test_a_sound_strap_passes(self):
         run, j = self.go("none")
@@ -201,7 +267,7 @@ class DryRun(unittest.TestCase):
         self.assertEqual(j["totals"][("ble", "random")]["acked"], 0)
 
     def test_the_simulated_fault_is_found_and_no_block_is_dropped(self):
-        for seed in range(6):
+        for seed in range(0, 12, 2):
             run, j = self.go("close", seed)
             self.assertIn(("ble", "shipped"), j["reproduced"])
             self.assertEqual(j["totals"][("ble", "shipped")]["acked"], 0)
@@ -213,7 +279,7 @@ class DryRun(unittest.TestCase):
         rig.flash("ble")
         bench = m.Bench(rig, lambda *_: None)
         bench.pump(rig.now() + 5)
-        b = bench.block("ble", {"arm": "random", "delay_ms": 240, "n": 10})
+        b = bench.block("ble", {"arm": "random", "delay_ms": 237, "n": 10})
         self.assertEqual((b["valid"], b["why"]), (True, "heart rate silent"))
         self.assertEqual((m._acked(b), b["hr"][0]), ((0, 10), 0))
         after = bench.block("ble", {"arm": "closed", "delay_ms": None, "n": 10})
@@ -307,29 +373,50 @@ class Visits(unittest.TestCase):
     def test_the_wrong_bluetooth_state_stops_the_run(self):
         for image, word in (("ble", "none"), ("ble", "failed"), ("ant", "advertising")):
             rig = m.SimRig("none", 1)
-            rig.status = lambda w=word: {"bluetooth": w, "up_ms": 9000}
+            rig.status = lambda w=word: {"bluetooth": w, "starts": 1, "up_ms": 9000}
             with self.assertRaisesRegex(RuntimeError, "Bluetooth should be"):
                 self.visit(rig, image)
 
+    @staticmethod
+    def says(rig, *answers):
+        """rig's status: words, starts, and the ms its uptime is behind the clock."""
+        it = iter(answers)
+
+        def status():
+            a = next(it)
+            return a and {"bluetooth": a[0], "starts": a[1], "up_ms": int(1000 * rig.now()) - a[2]}
+        rig.status = status
+
     def test_bluetooth_lost_in_a_visit_voids_the_block(self):
         rig = m.SimRig("none", 1)
-        words = iter(["advertising", "idle", "advertising"])
-        up = iter(range(1000, 9000, 1000))
-        rig.status = lambda: {"bluetooth": next(words), "up_ms": next(up)}
+        self.says(rig, ("advertising", 1, 0), ("idle", 1, 0), ("advertising", 1, 0))
         got = self.visit(rig)
         self.assertEqual([(b["valid"], b["why"]) for b in got], [(False, "Bluetooth idle"), (True, "")])
 
-    def test_a_restart_and_a_dead_console_are_told(self):
+    def test_a_stop_inside_a_block_is_seen(self):
         rig = m.SimRig("none", 1)
-        says = iter([{"bluetooth": "advertising", "up_ms": 9000},
-                     {"bluetooth": "advertising", "up_ms": 500}, None])
-        rig.status = lambda: next(says)
+        self.says(rig, ("advertising", 1, 0), ("advertising", 2, 0), ("advertising", 2, 0))
+        got = self.visit(rig)
+        self.assertEqual([(b["valid"], b["why"]) for b in got],
+                         [(False, "Bluetooth stopped and started again"), (True, "")])
+
+    def test_a_restart_early_in_a_long_block_is_seen(self):
+        """Up for 9 s at the start, 5 s are lost, and it is up for longer than 9 s after."""
+        rig = m.SimRig("none", 1)
+        rig.t = 0.0
+        self.says(rig, ("advertising", 1, 0), ("advertising", 1, 5000), ("advertising", 1, 5000))
+        got = self.visit(rig)
+        self.assertEqual([(b["restarted"], b["why"]) for b in got],
+                         [(True, m.RESTARTED), (False, "")])
+
+    def test_a_dead_console_stops_the_run(self):
+        rig = m.SimRig("none", 1)
+        self.says(rig, ("advertising", 1, 0), None)
         out = []
         with self.assertRaisesRegex(RuntimeError, "console stopped answering"):
             m.Bench(rig, lambda *_: None).run([{"image": "ble", "blocks": [
-                {"arm": "closed", "delay_ms": None, "n": 10}] * 2}], out.append)
-        self.assertEqual([b["restarted"] for b in out], [True, False])
-        self.assertIsNone(out[1]["bluetooth"])
+                {"arm": "closed", "delay_ms": None, "n": 10}]}], out.append)
+        self.assertIsNone(out[0]["bluetooth"])
 
 
 class RealRig(unittest.TestCase):
@@ -339,9 +426,10 @@ class RealRig(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.flashes, self.says, self.opened, self.said = [], ["O.K."], [], []
-        self.answers = [{"device": 777, "bluetooth": "advertising", "up_ms": 900}]
+        self.answers = [{"device": 777, "bluetooth": "advertising", "starts": 1, "up_ms": 900}]
         self.ports = ["COM14"]          # what port_of() finds, the last one for ever
         self.touched = []
+        self.dead = set()               # ports whose console says nothing
         test = self
 
         class Reader:
@@ -381,6 +469,8 @@ class RealRig(unittest.TestCase):
                 pass
 
             def status(self, _tries=3):
+                if self.port in test.dead:
+                    return None
                 return test.answers.pop(0) if len(test.answers) > 1 else test.answers[0]
 
         def script(cmd, **_):
@@ -444,6 +534,20 @@ class RealRig(unittest.TestCase):
         self.assertIn(str(Path("b.img").resolve()), self.flashes[0])
         self.assertEqual(rig.console.port, "COM15")
 
+    def test_a_uf2_strap_that_restarted_is_asked_again(self):
+        self.ports = ["COM14", None, "COM15", "COM16"]
+        rig = self.rig("--strap-uf2", "ABC")
+        rig.flash("ble")
+        self.dead = {"COM15"}
+        self.assertEqual(rig.status()["device"], 777)
+        self.assertEqual(rig.console.port, "COM16")
+        self.dead = {"COM16"}
+        self.ports = [None]
+        clock = [0.0]
+        with mock.patch.object(m.time, "monotonic", lambda: clock.__setitem__(0, clock[0] + 0.5) or clock[0]):
+            with self.assertRaisesRegex(RuntimeError, "unplugged, or it crashed"):
+                rig.status()
+
     def test_uf2_by_the_touch_when_the_shell_is_dead(self):
         clock = [0.0]
         with mock.patch.object(m.time, "monotonic", lambda: clock.__setitem__(0, clock[0] + 0.5) or clock[0]):
@@ -463,7 +567,7 @@ class RealRig(unittest.TestCase):
 
     def test_an_image_that_is_not_on_the_air_stops(self):
         clock = [0.0]
-        self.answers = [{"device": 0, "bluetooth": "failed", "up_ms": 5000}]
+        self.answers = [{"device": 0, "bluetooth": "failed", "starts": 0, "up_ms": 5000}]
         with mock.patch.object(m.time, "monotonic", lambda: clock.__setitem__(0, clock[0] + 0.5) or clock[0]):
             with self.assertRaisesRegex(RuntimeError, "not on the air"):
                 self.jlink().flash("ble")
@@ -489,14 +593,14 @@ class ConsoleTest(unittest.TestCase):
             def write(self, data):
                 if b"hrm status" in data:
                     self.rx += [b"uart:~$ hrm status\r\nhrm: device #57", b"95 bluetooth adver",
-                                b"tising up 4242 ms\r\nuart:~$ "]
+                                b"tising starts 3 up 4242 ms\r\nuart:~$ "]
 
             def close(self):
                 pass
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(
                 "sys.modules", {"serial": mock.Mock(Serial=Port)}):
             c = m.Console("COM1", str(Path(d) / "log"))
-            want = {"device": 5795, "bluetooth": "advertising", "up_ms": 4242}
+            want = {"device": 5795, "bluetooth": "advertising", "starts": 3, "up_ms": 4242}
             self.assertEqual(c.status(), want)
             self.assertEqual(c.status(), want)
             c.close()
@@ -504,17 +608,57 @@ class ConsoleTest(unittest.TestCase):
 
 
 class Tool(unittest.TestCase):
-    def test_a_saved_run_reads_back_to_the_same_report(self):
+    def saved(self, d, name, n, **over):
+        """A run as a bench writes it; the blocks are the simulated strap's."""
+        run = {"tool": "ant_two_master", "version": m.VERSION, "seed": n, "smoke": False,
+               "dry_run": None, "images": {"ant": "a", "ble": "b"}, "device": 777,
+               "setup": {"strap_uf2": "ABC"}, "blocks": []}
+        m.Bench(m.SimRig("none", n), lambda *_: None).run(m.schedule(n), run["blocks"].append)
+        run.update(over)
+        p = Path(d) / name
+        p.write_text(json.dumps(run), encoding="utf-8")
+        return str(p)
+
+    def reported(self, *files):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = m.main(["--report", *files])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_two_runs_of_one_setup_are_a_result(self):
+        with tempfile.TemporaryDirectory() as d:
+            one, two = self.saved(d, "1", 2), self.saved(d, "2", 3)
+            rc, out, _ = self.reported(one, two)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("RESULT: PASS", out)
+            rc, out, _ = self.reported(one)
+            self.assertEqual(rc, 1)
+            self.assertIn("RESULT: NOT VALID", out)
+
+    def test_what_cannot_be_pooled_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            one = self.saved(d, "1", 2)
+            for over, word in (({"smoke": True}, "smoke"), ({"dry_run": "none"}, "dry run"),
+                               ({"images": {"ant": "a", "ble": "c"}}, "same images"),
+                               ({"setup": {"strap_uf2": "DEF"}}, "same setup"),
+                               ({"device": 778}, "same device"), ({"version": 1}, "same version"),
+                               ({"seed": 2}, "same seed"), ({"stopped": "x"}, "stopped early")):
+                rc, out, err = self.reported(one, self.saved(d, "2", 3, **over))
+                self.assertEqual((rc, out), (2, ""), over)
+                self.assertIn(word, err)
+            for over in ({"smoke": True}, {"dry_run": "none"}):
+                self.assertEqual(self.reported(self.saved(d, "2", 3, **over))[0], 2)
+            self.assertEqual(self.reported(one, self.saved(d, "2", 3), self.saved(d, "3", 4))[0], 2)
+
+    def test_the_dry_run_shows_a_whole_result(self):
         with tempfile.TemporaryDirectory() as d:
             out = str(Path(d) / "run.json")
-            a, b = io.StringIO(), io.StringIO()
-            with contextlib.redirect_stdout(a):
-                rc = m.main(["--dry-run", "--seed", "4", "--fault", "starved", "--out", out])
-            with contextlib.redirect_stdout(b):
-                self.assertEqual(m.main(["--report", out]), rc)
-            self.assertEqual(rc, 1)
-            self.assertIn(b.getvalue().strip(), a.getvalue())
-            self.assertEqual(json.loads(Path(out).read_text())["seed"], 4)
+            for fault, rc, word in (("none", 0, "PASS"), ("starved", 1, "FAIL")):
+                with contextlib.redirect_stdout(io.StringIO()) as said:
+                    self.assertEqual(m.main(["--dry-run", "--seed", "4", "--fault", fault,
+                                             "--out", out]), rc)
+                self.assertIn(f"RESULT: {word}", said.getvalue())
+            self.assertEqual(self.reported(out)[0], 2)
 
     def test_an_io_error_is_not_a_fail(self):
         with tempfile.TemporaryDirectory() as d:
