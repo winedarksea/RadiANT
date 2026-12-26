@@ -233,7 +233,9 @@ description, then Request Control). A press is an INPUT (`0x08`) write
 with a new request sequence. The link stays up across presses and ends
 after `CONFIG_REMOTE_BLE_IDLE_S` (20 minutes) without an input; the next
 press advertises (without the call) and the component reconnects to its
-bond. A write with no Control Point response in `RM_RETRY_MS` (300 ms) is
+bond. Nobody else can hold that one link: outside the call the lever accepts
+connections from its component's address only, and ends a link that is not encrypted
+and subscribed within 3 s. A write with no Control Point response in `RM_RETRY_MS` (300 ms) is
 a miss (owner ruling 28): an INPUT missed is dropped and never written
 again (ruling 23, the rider taps again), and the next input goes at once;
 a join record or Request Control missed goes again unchanged. Two misses
