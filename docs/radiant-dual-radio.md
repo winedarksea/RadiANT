@@ -412,6 +412,10 @@ What the bench adds for such a link:
   that sleeps through events while the link is being encrypted can miss a
   packet and then sleep for seconds. (A component that asks for a few events
   of latency, as the fast kinds do in section 5.3, need not wait.)
+- **Listen at every connection event while an answer is awaited.** A remote that
+  sleeps on after its write hears the answer up to (latency + 1) x interval later,
+  which can be longer than it waits for one. If its controller cannot suspend the latency, keep
+  that product well below the wait.
 
 **A component that speaks RadiANT:**
 

@@ -564,6 +564,24 @@ static void join_answer(struct rm_ble *b, int64_t now, uint8_t opcode, uint8_t r
 	b->io.disconnect(b->io.user);
 }
 
+/* ── Listening ──────────────────────────────────────────────────────────── */
+
+/* Whether an answer is awaited (rm_ble.h). Called at the end of the tick, which the
+ * glue runs after every event. */
+static void listen_update(struct rm_ble *b, int64_t now)
+{
+	bool on = b->state == RM_BLE_CONNECTED || b->state == RM_BLE_JOINING ||
+		  (b->state == RM_BLE_READY && (b->q_n != 0u || now < b->listen_until));
+
+	if (on == b->listening) {
+		return;
+	}
+	b->listening = on;
+	if (b->io.listen != NULL) {
+		b->io.listen(b->io.user, on);
+	}
+}
+
 /* ── Events ─────────────────────────────────────────────────────────────── */
 
 void rm_ble_init(struct rm_ble *b, const struct rm_ble_io *io,
@@ -749,6 +767,8 @@ void rm_ble_connected(struct rm_ble *b, int64_t now)
 	}
 	b->out = false;
 	flight_clear(b); /* a new link: nothing of the old one can answer */
+	b->listening = false; /* and it starts with its latency, whatever the old one had */
+	b->listen_until = 0;
 	b->misses = 0u;
 	b->resetting = false;
 }
@@ -859,6 +879,7 @@ void rm_ble_disconnected(struct rm_ble *b, int64_t now)
 	bool insecure = b->state == RM_BLE_CONNECTED;
 	bool joining = b->state == RM_BLE_JOINING || insecure;
 
+	b->listening = false;   /* it was the link's: nothing left to tell */
 	if (b->state == RM_BLE_IDLE) {
 		return;
 	}
@@ -1048,4 +1069,5 @@ void rm_ble_tick(struct rm_ble *b, int64_t now)
 		b->state = RM_BLE_IDLE;
 		b->io.disconnect(b->io.user);
 	}
+	listen_update(b, now);
 }

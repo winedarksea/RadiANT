@@ -1584,6 +1584,9 @@ so the RadiANT command link matters as much.
   front's answer to the rear, and a tag that begins with `0x30` (1 in 256) reads as a session page. Seen in 1 of 122
   logs; the lever recovered in 0.13 s and the press ran. Find where the lever could tell them apart
   (`rm_link_hear()` in `apps/remote/src/rm_link.c`, not traced yet).
+- [ ] **A Bluetooth lever's join has no end of its own** (review of 2026-12-26, read only): a component it is
+  bonded with that refuses a join write every time gets it again each tick, as long as the link lasts, and
+  the lever listens at every connection event meanwhile. Give the join a limit, as other waits have.
 - [ ] **Long presses, small gaps** (review of 2026-12-26): over Bluetooth a press that is taken and is
   *blocked* or *failed* later shows no light, and one answered after its 1 s age shows the failure light
   though it may have run. A lever with `REMOTE_KEEPALIVE_MS` above 150 does not get the rule for holds

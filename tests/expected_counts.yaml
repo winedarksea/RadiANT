@@ -987,7 +987,8 @@ min_scenarios: 133
 # Then equipment.fwd +1.
 # Then equipment.slots.rear, .rear.no_offset, equipment.glue and .l4_all +1 each.
 # Then equipment.glue and .l4_all +1 each.
-min_testcases: 36809
+# 2026-12-26 (cassandra, wip/lr-ble-answer): +4 (remote.ble).
+min_testcases: 36813
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2688,7 +2689,8 @@ min_cases.remote.multi: 14
 # 2026-12-24 (wip/ec-11l, review): +3, a record that cannot be stored: a new pairing, a first one, a forget.
 # 2026-12-24 (wip/ec-12a, review): +1, a counter block that could not be stored is tried again.
 # 2026-12-26 (cassandra, wip/lr-late-long): +3, a press refused, expired or dropped is shown.
-min_cases.remote.ble: 44
+# 2026-12-26 (cassandra, wip/lr-ble-answer): +4, the lever listens while an answer is awaited.
+min_cases.remote.ble: 48
 # dongle_thread.act_ctrl (2026-12-19, bluefin dng, EC plan 5a): the dongle's component
 # kinds (page values, records, gear changer included; commands and page 1 against the
 # tools' own encoder and decoder), the coordinator's group outcome, the brake-light relay
