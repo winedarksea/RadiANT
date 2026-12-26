@@ -43,6 +43,7 @@ in the table below; update both together.
 | ANT+ device profile documents | Not freely redistributable, Garmin copyright | No | Only for `radiant/src/profiles/`, `tools/ant_pages.py`, profile docs |
 | Garmin libusb-win32 driver package | Garmin package wrapping LGPL libusb0 | **No** | N/A |
 | pyusb | BSD-3-Clause | No (pip) | Yes, freely |
+| p256-m (Mbed TLS) | Apache-2.0 or GPL-2.0-or-later | No; its formulas and constants in `radiant/port/ble/ble_crypto.c`, under Apache-2.0 | Yes, freely |
 | RFC 7748 (X25519) | IETF standard, free | N/A — clean-room, nothing vendored | Yes, freely |
 
 ---

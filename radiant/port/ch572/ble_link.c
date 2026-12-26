@@ -537,9 +537,11 @@ int ch572_ble_command(const char *line)
 			ch572_bond_forget();
 		}
 		ch572_printf("ch572 ble: encrypted %u, bond %u, slowest poll %u us, no plan %u, "
-			     "why %u, saved in %u us\r\n",
+			     "why %u, saved in %u us, client %02x%02x%02x..%02x\r\n",
 			     ble_conn_encrypted(), ble_chip_bond() != NULL,
-			     (unsigned int)sec.slowest, (unsigned int)sec.unknown, c->reason, ch572_bond_us);
+			     (unsigned int)sec.slowest, (unsigned int)sec.unknown, c->reason, ch572_bond_us,
+			     ble_smp_central.v[5], ble_smp_central.v[4], ble_smp_central.v[3],
+			     ble_smp_central.v[0]);
 		sec.slowest = 0u;
 		return 1;
 #endif

@@ -27,6 +27,7 @@ at once, on the [same radio](#bluetooth-beside-radiant).
 | [`light/`](light/) | The bike light ([`port/light`](../light/)) |
 | [`rf_bench/`](rf_bench/) | ANT frames in and out, one console command each |
 | `ble_link.c`, `ble_chip.h` | The radio's side of [`port/ble`](../ble/), a small BLE peripheral |
+| `ch572_bond.{h,c}`, [`enc_bench/`](enc_bench/) | For the encryption spike: one stored key, and what the cryptography costs |
 | `ch572_profile.c`, `profile.py` | Where the time goes between a request and its answer (`CH572_PROFILE`) |
 | [`loader/`](loader/) | The resident loader: the first 8 KB of flash |
 | [`loader_update/`](loader_update/) | An app that replaces that loader |
@@ -165,7 +166,8 @@ RadiANT's slots, and gives way to them
 
 **It is for demonstration, not for a product.** It is not a qualified Bluetooth stack, and
 it has no pairing or encryption, which FTMS requires for the Control Point: anyone
-near can take control.
+near can take control. `-DBLE_SECURITY=ON` adds both as a spike
+([study](../../../docs/ch572-ble-encryption.md)).
 
 What sharing the radio takes:
 

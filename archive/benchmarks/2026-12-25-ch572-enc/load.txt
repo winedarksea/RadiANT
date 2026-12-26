@@ -1,0 +1,17 @@
+round 1 sec fast 1
+held | 1433 commands in 90 s, 0 bad, ms median 60 p99 89 max 91 | values 91 gap 1.04 | interval 15000 events 6016 heard 5881 missed 3 skipped 131 late 20 crcerr 1 stolen 0 | enc 1 slowest poll 3247 us | trainer tx 409 collisions 0 failed 0 loop 4203 us, never used 680 B rx 0
+round 1 sec fast 0
+held | 440 commands in 90 s, 0 bad, ms median 195 p99 293 max 340 | values 90 gap 1.12 | interval 48750 events 1852 heard 1812 missed 1 skipped 39 late 3 crcerr 0 stolen 0 | enc 1 slowest poll 3205 us | trainer tx 799 collisions 0 failed 0 loop 4127 us, never used 680 B rx 0
+round 1 base fast 1
+held | 1392 commands in 90 s, 0 bad, ms median 60 p99 90 max 1876 | values 90 gap 1.05 | interval 15000 events 6016 heard 5879 missed 8 skipped 124 late 15 crcerr 5 stolen 0 | enc ? slowest poll ? us | trainer tx 380 collisions 0 failed 0 loop 2392 us, never used 840 B rx 0
+round 1 base fast 0
+held | 543 commands in 90 s, 0 bad, ms median 160 p99 240 max 241 | values 90 gap 1.08 | interval 40000 events 2260 heard 2236 missed 2 skipped 22 late 12 crcerr 0 stolen 0 | enc ? slowest poll ? us | trainer tx 773 collisions 0 failed 0 loop 2403 us, never used 840 B rx 1
+round 2 sec fast 1
+held | 1436 commands in 90 s, 0 bad, ms median 60 p99 76 max 106 | values 91 gap 1.04 | interval 15000 events 6015 heard 5876 missed 6 skipped 129 late 17 crcerr 4 stolen 0 | enc 1 slowest poll 3205 us | trainer tx 417 collisions 0 failed 0 loop 3985 us, never used 680 B rx 0
+round 2 sec fast 0
+round 2 base fast 1
+round 2 base fast 0
+later, not encrypted, 15 ms
+held | 953 commands in 60 s, 0 bad, ms median 60 p99 90 max 120 | values 60 gap 1.03 | interval 15000 events 4014 heard 3917 missed 1 skipped 94 late 12 crcerr 2 stolen 0 | enc ? slowest poll ? us | trainer tx 356 collisions 0 failed 0 loop 2405 us, never used 840 B rx 1
+5 minutes, encrypted
+held | 4765 commands in 300 s, 0 bad, ms median 60 p99 90 max 105 | values 300 gap 1.05 | interval 15000 events 20017 heard 19585 missed 8 skipped 414 late 58 crcerr 10 stolen 0 | enc 1 slowest poll 3243 us | trainer tx 2226 collisions 0 failed 0 loop 4202 us, never used 680 B rx 0

@@ -1,0 +1,6 @@
+1 ERR BleakDeviceNotFoundError Device with address D2:41:44:52:9D:56 was not found. ['ch572 ble: encrypted 0, bond 1, slowest poll 3077 us, no plan 0, why 0, saved in 243 us'] ['ch572 ble: on 1 age 42 s interval 40000 us | adv 75 req 20 conn 2 | events 1342 heard 1298 crcerr 0 missed 1 skipped 43 late 8 off -2..5 | dropped 0 ended 1 why 0 ctrl 1 upd 1 map 27 att 12 ntf 0 refused 0 stolen 0 unasked 0 think 522 cyc stale 0']
+2 ERR BleakDeviceNotFoundError Device with address D2:41:44:52:9D:56 was not found. ['ch572 ble: encrypted 0, bond 1, slowest poll 778 us, no plan 0, why 0, saved in 243 us'] ['ch572 ble: on 1 age 84 s interval 40000 us | adv 75 req 20 conn 2 | events 2393 heard 2341 crcerr 0 missed 5 skipped 47 late 13 off -2..5 | dropped 0 ended 1 why 0 ctrl 1 upd 1 map 55 att 12 ntf 0 refused 0 stolen 0 unasked 0 think 522 cyc stale 0']
+pairings 10 ok of 12, seconds 4.9 4.9 4.9 5.0 5.0 4.9 4.9 4.9 4.8 4.9
+radio: tx 769 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us
+pairings 20 ok of 20, seconds 5.1 5.0 5.1 5.0 5.0 5.0 5.0 4.9 5.0 5.0 5.0 5.0 5.0 5.0 5.1 5.0 5.1 5.0 5.0 5.1
+radio: tx 857 failed 0 rx 0 crc 0 outside 0 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 0 replies 0 time left min 0 mean 0 us

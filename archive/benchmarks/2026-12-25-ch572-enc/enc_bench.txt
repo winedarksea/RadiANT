@@ -1,0 +1,95 @@
+== from flash, with p256-m
+aes: ok
+cmac: ok
+f4: ok
+session key: ok
+ccm from central: ok
+ccm to central: ok
+opened: ok
+good 1, one bit wrong 0
+a's public x: ok
+both secrets: ok
+secret: ok
+a point beside the curve: bad 1 after 10 steps
+nothing: 0 to 1 us, stack 16 B
+one_block: 425 to 426 us, stack 80 B
+repo_expand: 832 to 832 us, stack 136 B
+repo_block: 698 to 698 us, stack 136 B
+seal: 3149 to 3149 us, stack 224 B
+open_it: 2215 to 3153 us, stack 240 B
+seal_9: 2199 to 2200 us, stack 224 B
+cmac_65: 2971 to 2971 us, stack 176 B
+ec_step: 145 to 196 us, stack 68 B
+key 0: 100045031 cycles
+base mult: 10343 steps, 1000 ms, longest step 195 us, x 20b003d2..0e359de6 bad 0
+key 1: 100045031 cycles
+base mult: 10343 steps, 1000 ms, longest step 195 us, x 1ea1f0f0..2faaa190 bad 0
+key 2: 100045031 cycles
+base mult: 10343 steps, 1000 ms, longest step 195 us, x 7cf27b18..47669978 bad 0
+key 3: 100045031 cycles
+base mult: 10343 steps, 1000 ms, longest step 195 us, x c1d17269..0aa2613a bad 0
+ec_run: 1000449 to 1000449 us, stack 100 B
+m_keygen: 1703102 to 1703102 us, stack 536 B
+m_ecdh: 1689195 to 1689195 us, stack 584 B
+== code in SRAM
+aes: ok
+cmac: ok
+f4: ok
+session key: ok
+ccm from central: ok
+ccm to central: ok
+opened: ok
+good 1, one bit wrong 0
+a's public x: ok
+both secrets: ok
+secret: ok
+a point beside the curve: bad 1 after 10 steps
+nothing: 0 to 1 us, stack 16 B
+one_block: 199 to 203 us, stack 80 B
+repo_expand: 837 to 838 us, stack 136 B
+repo_block: 703 to 704 us, stack 136 B
+seal: 1584 to 1585 us, stack 224 B
+open_it: 1101 to 1586 us, stack 240 B
+seal_9: 1086 to 1087 us, stack 224 B
+cmac_65: 1767 to 1767 us, stack 176 B
+ec_step: 55 to 105 us, stack 68 B
+key 0: 53185726 cycles
+base mult: 10343 steps, 531 ms, longest step 104 us, x 20b003d2..0e359de6 bad 0
+key 1: 53185726 cycles
+base mult: 10343 steps, 531 ms, longest step 104 us, x 1ea1f0f0..2faaa190 bad 0
+key 2: 53185726 cycles
+base mult: 10343 steps, 531 ms, longest step 104 us, x 7cf27b18..47669978 bad 0
+key 3: 53185726 cycles
+base mult: 10343 steps, 531 ms, longest step 104 us, x c1d17269..0aa2613a bad 0
+ec_run: 531857 to 531857 us, stack 100 B
+== code and table in SRAM
+aes: ok
+cmac: ok
+f4: ok
+session key: ok
+ccm from central: ok
+ccm to central: ok
+opened: ok
+good 1, one bit wrong 0
+a's public x: ok
+both secrets: ok
+secret: ok
+a point beside the curve: bad 1 after 10 steps
+nothing: 0 to 1 us, stack 16 B
+one_block: 54 to 57 us, stack 80 B
+repo_expand: 786 to 788 us, stack 136 B
+repo_block: 653 to 654 us, stack 136 B
+seal: 576 to 576 us, stack 224 B
+open_it: 378 to 578 us, stack 240 B
+seal_9: 363 to 364 us, stack 224 B
+cmac_65: 955 to 955 us, stack 176 B
+ec_step: 55 to 105 us, stack 68 B
+key 0: 53237963 cycles
+base mult: 10343 steps, 532 ms, longest step 104 us, x 20b003d2..0e359de6 bad 0
+key 1: 53237963 cycles
+base mult: 10343 steps, 532 ms, longest step 104 us, x 1ea1f0f0..2faaa190 bad 0
+key 2: 53237963 cycles
+base mult: 10343 steps, 532 ms, longest step 104 us, x 7cf27b18..47669978 bad 0
+key 3: 53237963 cycles
+base mult: 10343 steps, 532 ms, longest step 104 us, x c1d17269..0aa2613a bad 0
+ec_run: 532379 to 532379 us, stack 100 B
