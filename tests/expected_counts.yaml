@@ -963,7 +963,8 @@ min_scenarios: 129
 # 2026-12-26 (wip/lr-2master): +19, thirteen radiant.api scenarios and six radiant.gate ones +1 each.
 # Merged with wip/lr-offset: 36340 + 28.
 # 2026-12-26 (wip/lr-standby): presses out of standby. equipment.slots.rear and .rear.no_offset 1 each (new).
-min_testcases: 36370
+# Then equipment.fwd +1.
+min_testcases: 36371
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2478,7 +2479,8 @@ min_cases.equipment.glue.l4_all: 46
 # 2026-12-23 (cassandra f1, wip/ec-11i): +1, silence over the link keeps the record of a slot.
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +3, grouping again after a reset of the rear or the front, and in the middle of one.
 # 2026-12-23 (wip/ec-11g): +1, the front acknowledges only commands to its own slot.
-min_cases.equipment.fwd: 135
+# 2026-12-26 (wip/lr-standby): +1, the slot standby keeps has a part of the waiting command.
+min_cases.equipment.fwd: 136
 # equipment.grid (2026-12-22, wip/ec-9r): a component on the standby grid against a controller
 # that hears one slot in 30, at all 30 phases - a lever's pairing and join, the broadcast root,
 # presses at 8190 and 273 counts, a rear grouping with a front, no page 60 after its window.
