@@ -12,6 +12,10 @@ who needs the data and how soon. Test [one fixed fast frequency per component](#
 first. A sleeping lever can find it on the first press without keeping time.
 Both recommendations leave standard fitness profiles alone.
 
+**Brought up to date, 2026-12-26** (against `ffb205ee`): what has been built and
+measured since. Fast frequencies are not planned for now (owner, 2026-12-25). Their
+sections stay as proposals.
+
 ## The goal
 
 **A small maker can sell a low-risk product, such as a bike light, with no licence
@@ -31,10 +35,10 @@ design should not be what makes it necessary.
 | Needed for the goal | State on 2026-12-25 | Next step |
 |---|---|---|
 | No licence fees, no Bluetooth | Ready. The library builds without BLE | None |
-| A light in an ANT+ compatible network | Works with a Garmin Edge and a Varia, on the PB-03F and on the nRF52. The three form one network, a press on our light is noticed by the Edge, and its Peloton override works ([bench](evidence/bench/2026-12-25-light-press.md)). A PB-03F and an nRF52 light ran as a network for 45 minutes ([bench](evidence/bench/2026-12-25-phy62xx-bench.md#the-light)) | None |
+| A light in an ANT+ compatible network | Works with a Garmin Edge and a Varia, on the PB-03F and on the nRF52. The three form one network, a press on our light is noticed by the Edge, and its Peloton override works ([bench](evidence/bench/2026-12-25-light-press.md)). A PB-03F and an nRF52 light ran as a network for 45 minutes ([bench](evidence/bench/2026-12-25-phy62xx-bench.md#the-light)). The CH572's light works with an Edge 1040 and an nRF52 light too ([bench](evidence/bench/2026-12-25-ch572.md#with-a-garmin-edge-1040)) | None |
 | ANT frames with BLE's modulation | The nRF default ([ADR 0032](decisions.md#adr-0032), which lists what is untested). Stock receivers decode it: two ANT sticks in one room needed 2.1 to 3.7 dB less power than for `Nrf_1Mbit` ([bench](evidence/bench/2026-12-24-ble-default.md)). The bandwidth is still open: our analyser cannot judge it | A bandwidth figure from a lab or a better analyser |
 | Proof on a certified module | Measured on both modules ([bench](evidence/bench/2026-12-25-spectrum.md)): outside the band 47 to 60 dB below the signal, and the second harmonic the same as BLE's. The PB-03F at its lower power missed our own "within 2 dB of BLE" limit, which is finer than the set-up repeats. The restricted bands' absolute limits are not measured, and the harmonic could be close to them | The bandwidth and the restricted bands, from a lab |
-| A product to start from | `apps/bike_light` with `light.conf`: a button, a real off, the last mode, dimming, a watchdog and a battery level, on the nRF52 and nRF54L15. The PB-03F light has the same but for the battery level | On the PB-03F, a button and the chip's off mode have not been run. Current in off mode is not measured on either |
+| A product to start from | `apps/bike_light` with `light.conf`: a button, a real off, the last mode, dimming, a watchdog and a battery level, run on the nRF52 and built for the nRF54L15. The battery level is on the Feather nRF52840 only. The PB-03F light has the same but for the battery level | A one-page maker guide, being written. On the PB-03F, a button and the chip's off mode have not been run. Current in off mode is not measured on either |
 | Phone setup by NFC | Design only. The basic light does not need it | [NFC setup](#phone-setup-by-nfc-tap) |
 
 The change of modulation should also help very cheap BLE chips work in an ANT+
@@ -42,9 +46,10 @@ compatible way. Details are in the [low-cost route](#the-low-cost-route-for-smal
 
 **Link quality comes next: fix the timing of fast beacons.** The strongest link
 evidence is a pair of gear changers that repeatedly collided on one frequency. A
-small timing offset, different in each device, should end those long collisions
-with no pairing step, no clock and no page change. After that, move the fast beacons off 2457 MHz,
-where every sensor is.
+small timing offset, different in each device, ended those long collisions
+[on the bench](evidence/bench/2026-12-18-fast-beacon-offset.md), with no pairing step, no
+clock and no page change. Moving the fast beacons off 2457 MHz, where every sensor is,
+waits for a need.
 
 ## Suggested priorities
 
@@ -52,17 +57,17 @@ Each item must earn its place: it fixes something the bench or the
 specification shows, or it opens a use that is not possible today. Everything
 else waits for a product that needs it.
 
-| Priority | Work | What it gives | Effort |
+| Priority | Work | What it gives | State on 2026-12-26 |
 |---:|---|---|---|
-| 1 | Send ANT frames with BLE's 1 Mbit/s modulation | Two results from one test: a US product on a pre-certified BLE module with no radio approval of its own, and a way onto [very cheap BLE chips](#the-same-change-opens-very-cheap-ble-chips) | Low to build, medium to test |
-| 2 | A starter light with recommended module settings | A small maker has a product to copy. Starts once item 1 passes | Low–medium |
-| 3 | Timing offset on fast beacons | Ends long collisions between two drivetrains. **Built and benched 2026-12-18** (`CONFIG_RADIANT_FAST_SLOT_OFFSET`, default n): 0 of 1529 presses lost against 26 of 1530, P99 22 ms against 180 ms. Adoption waits on the owner: one pre-set limit failed on a single observer event | Done, awaiting adoption |
-| 4 | Retry and confirmation for two remotes pressing together | Reliable chords, and no press lost without a sign | Low–medium |
-| 5 | Home beacon on RF 57, one computed fast frequency per component | Moves 29 of 30 awake slots off RF 57. No channel choice for the rider | Medium |
-| 6 | Phone setup by NFC tap | Set up a RadiANT-only part from a phone, with no BLE in it and so no Bluetooth fee | Medium |
-| 7 | One comparison with BLE periodic advertising | Shows where the broadcast design is better and where it is not | Medium |
+| 1 | Send ANT frames with BLE's 1 Mbit/s modulation | Two results from one test: a US product on a pre-certified BLE module with no radio approval of its own, and a way onto [very cheap BLE chips](#the-same-change-opens-very-cheap-ble-chips) | **Done**, the nRF default since 2026-12-24. The bandwidth needs a lab |
+| 2 | A starter light with recommended module settings | A small maker has a product to copy | **Built and benched** (`light.conf;module.conf`, and on the PB-03F and CH572). The maker guide is being written |
+| 3 | Timing offset on fast beacons | Ends long collisions between two drivetrains. On the test rig (2026-12-18, `CONFIG_RADIANT_FAST_SLOT_OFFSET`): 0 of 1529 presses lost against 26 of 1530, P99 22 ms against 180 ms. One pre-set limit failed, on a single observer event | **Decided 2026-12-25 to adopt.** No app turns it on yet; bench pending with the real gear changers and lever |
+| 4 | Retry and confirmation for two remotes pressing together | Reliable chords, and no press lost without a sign | **Decided 2026-12-25; being built** |
+| 5 | Home beacon on RF 57, one computed fast frequency per component | Moves 29 of 30 awake slots off RF 57. No channel choice for the rider | Waits for a need. Medium effort |
+| 6 | Phone setup by NFC tap | Set up a RadiANT-only part from a phone, with no BLE in it and so no Bluetooth fee | Waits for a need. Medium effort |
+| 7 | One comparison with BLE periodic advertising | Shows where the broadcast design is better and where it is not | Waits for a need. Medium effort |
 
-**Waiting for a need:** [a second fast frequency or hopping](#channel-selection-for-native-links),
+**Also waiting for a need:** [a second fast frequency or hopping](#channel-selection-for-native-links),
 [longer 1 M frames, parity and bursts beside BLE](#larger-messages), a
 [Wi-Fi home bridge](#a-home-bridge-over-wi-fi), and asking a
 module maker to add ANT to its own approval. That would be the cleanest answer,
@@ -100,18 +105,20 @@ between riders runs without any setup. So the cheapest light has a button, a
 module and an LED driver. It needs neither NFC nor BLE. Add NFC only when there
 is something to set from a phone, such as a custom flash pattern.
 
-`apps/bike_light` is the starting point. It runs on nRF52840 boards today, so
-begin with an nRF52840 module such as the Raytac MDBT50Q. RadiANT also runs on the
-cheaper nRF52832, checked on air on Nordic's nRF52 DK, so a module with that chip
-needs a board file rather than a port.
+`apps/bike_light` is the starting point. Built with `light.conf` it is
+[the starter light](../apps/bike_light/README.md#the-starter-light), and has run on
+the Feather nRF52840, which carries a Raytac MDBT50Q module, and on Nordic's nRF52 DK
+with the cheaper nRF52832 ([bench](evidence/bench/2026-12-25-light-press.md)). It
+also builds for the nRF54L15 DK. A module with one of these chips needs a board
+file rather than a port.
 
-**It is a bench fixture, not yet a product.** It has a debug shell. With
-`CONFIG_BIKE_LIGHT_PWM` it dims one PWM LED, by the pattern's level, the
-intensity a controller sets and the steady 80/60/40/20 % modes, and a brake
-is always full bright. The duty rule is a plain header that a light on
-another chip can reuse. The default build still switches its LEDs fully on or
-off. A starter light also needs a button, no shell, and a one-page guide that
-takes a maker from the module to the signed declaration.
+**The starter light has no shell and no console.** A button steps through the modes and
+switches the light off, and it starts again in its last mode. It dims one PWM LED, by the
+pattern's level, the intensity a controller sets and the steady 80/60/40/20 % modes,
+and a brake is always full bright. The default build is still a bench fixture, with a
+debug shell and LEDs that are fully on or off. **Still missing:** a one-page guide that
+takes a maker from the module to the signed declaration (being written), and the current
+in off mode, which is not measured.
 
 ### Use the module inside what was tested
 
@@ -164,10 +171,11 @@ that is meant to send the narrow mode must say `=n`. Receiving stays in
 - stay at or below the transmit power on that grant;
 - leave out the long-range coded mode, unless the module was tested with it.
 
-Give these as an example configuration with the starter light. **RadiANT does not
-enforce them.** A lock in the library would add risk to radio code that works
-today, before the route itself is proven. Consider one later only if makers leave
-these settings by mistake.
+The starter light's [`module.conf`](../apps/bike_light/module.conf) sets them, and **that
+build fails** if it leaves BLE's modulation, includes the coded mode, moves off 2457 MHz or
+asks for more than +4 dBm. It does not know the module's grant: a maker whose
+grant is for less power must set less. **The RadiANT library itself enforces nothing**, and
+the PB-03F and CH572 lights have no such check.
 
 The proposed fast beacons use BLE channel centres. RF 57 is inside the
 band, halfway between two of them. Keep it there for compatibility and
@@ -197,7 +205,8 @@ Two chips look promising. This comes from public datasheets, headers and
 examples read on 2026-12-16. **The PB-03F has since sent ANT frames on the bench**
 ([record](evidence/bench/2026-12-16-ble-modulation.md#pb-03f)): a Garmin stick tracked it for 10 minutes and lost 0.16 %.
 Its chip reports itself as a PHY6222. **The CH572 runs RadiANT too** (2026-12-25, [record](evidence/bench/2026-12-25-ch572.md),
-[`port/ch572`](../radiant/port/ch572/README.md)), so far only against our own dongle firmware.
+[`port/ch572`](../radiant/port/ch572/README.md)), with a Garmin Edge 1040 and with our own dongle firmware.
+A Garmin stick or watch has not been tried.
 
 | | PHY6252 (PB-03F module) | CH572 |
 |---|---|---|
@@ -206,7 +215,7 @@ Its chip reports itself as a PHY6222. **The CH572 runs RadiANT too** (2026-12-25
 | 2457 MHz | Yes, tested | Yes, tested: the library takes the frequency in kHz |
 | Whitening off | Yes, tested: seed register 0 | Yes |
 | Receive | **Both modulations, with one register bit** (bench, 2026-12-17). In its BLE mode it reads only frames sent with BLE's modulation: a stock Garmin stick gave sync on every frame and 0 good payloads, about 8 % of bits wrong. Clearing bit 8 of register 0x40030008, which the vendor's nRF24-compatible mode does with the comment "diff demod" ([PB-03 SDK](https://github.com/Ai-Thinker-AIoT/AiThinker-Open-BlueTooth-PB-03/tree/HEAD/components/profiles/phy_plus_phy)), fixed it: 81 of 82 Garmin frames good at every Garmin power level, against 0 of 82 without. The same setting still reads BLE-modulated frames from another PB-03F (66 of 67). No other receiver setting helped, in 3 hours of shuffled comparison. 93 % of a steady sender's messages arrive, against a Garmin stick's 99 % ([bench](evidence/bench/2026-12-25-phy62xx-bench.md)) | **ANT's own modulation, as an nRF5340 sends it** (bench, 2026-12-25): 193 of about 195 frames good at close range. Range not measured |
-| Reply at 2190 µs | **Yes, timed in software**, with a stock Garmin at both ends of the exchange (bench, 2026-12-17, 30 s each). As slave: broadcast replies taken 117 of 118; acknowledged data taken 118 of 120, acks heard 117. As master: the Garmin's acknowledged data was read 61 times and acknowledged, and the Garmin reported 60 of 61 complete. PB-03F to PB-03F acknowledged data: 121 of 121. The reply is accepted over about 300 µs of reply time; no absolute calibration yet. The acks must use the measured pairs (A2→F2, B2→E2); a guessed rule that two PB-03Fs accepted, the Garmin refused | **Yes, timed in software.** The nRF5340's acknowledged data: 214 of 220 complete. No stock Garmin tried yet |
+| Reply at 2190 µs | **Yes, timed in software**, with a stock Garmin at both ends of the exchange (bench, 2026-12-17, 30 s each). As slave: broadcast replies taken 117 of 118; acknowledged data taken 118 of 120, acks heard 117. As master: the Garmin's acknowledged data was read 61 times and acknowledged, and the Garmin reported 60 of 61 complete. PB-03F to PB-03F acknowledged data: 121 of 121. The reply is accepted over about 300 µs of reply time; no absolute calibration yet. The acks must use the measured pairs (A2→F2, B2→E2); a guessed rule that two PB-03Fs accepted, the Garmin refused | **Yes, timed in software.** The nRF5340's acknowledged data: 427 of 440 complete. An Edge 1040's commands arrive and are applied; its acknowledgements were not counted |
 | Memory | 64 KB RAM, 256 KB flash | 12 KB RAM, 240 KB flash. The light uses 9.5 KB and 71 KB |
 | Certified module | [FCC ID 2ATPO-PB03](https://fccid.io/2ATPO-PB03), 2402-2480 MHz | None found |
 | NFC tag | None in the datasheet | None in the datasheet |
@@ -233,15 +242,17 @@ Reading on 2026-12-17 of the vendor SDK, public sources and our own code gives:
 
 | Product | What the chip must do | PB-03F | CH572 | Verdict |
 |---|---|---|---|---|
-| 1. A RadiANT-only bike light that receives and keeps flash sync | Send (done), follow its own reply window and acknowledge commands from a head unit | Receives, replies and acknowledges on the bench, both with another PB-03F and with a stock Garmin stick, as master and as slave. **With a Garmin Edge (12-17)** it is found and connected as a taillight, and it heard and acknowledged every command in an 8.7-minute session (48 of 48, no CRC errors); its red LED follows the modes. The Edge, which also knew a Varia, asked it to be main light with one secondary. That needs a second, shared channel, which the single-channel test firmware lacked. **RadiANT's own light on the PB-03F (12-17)** has both channels: it is main or secondary, and moved into the Varia's network on the Edge's command. **With a Zephyr light (12-18)** the two form one network in either role ([bench](evidence/bench/2026-12-18-mixed-light-network.md)) | **The same light runs on it** (12-25): commands, and a network as main or secondary, against an nRF5340. No Edge, LED or button tried yet | **Works on the bench.** A single light works with an Edge, and a network of a PB-03F and a Zephyr light works in either role. Flash sync timing not yet measured |
+| 1. A RadiANT-only bike light that receives and keeps flash sync | Send (done), follow its own reply window and acknowledge commands from a head unit | Receives, replies and acknowledges on the bench, both with another PB-03F and with a stock Garmin stick, as master and as slave. **With a Garmin Edge (12-17)** it is found and connected as a taillight, and it heard and acknowledged every command in an 8.7-minute session (48 of 48, no CRC errors); its red LED follows the modes. The Edge, which also knew a Varia, asked it to be main light with one secondary. That needs a second, shared channel, which the single-channel test firmware lacked. **RadiANT's own light on the PB-03F (12-17)** has both channels: it is main or secondary, and moved into the Varia's network on the Edge's command. **With a Zephyr light (12-18)** the two form one network in either role ([bench](evidence/bench/2026-12-18-mixed-light-network.md)) | **The same light runs on it** (12-25): commands, and a network as main or secondary, against an nRF5340. An Edge 1040 paired it and changed its modes, and its LED followed. It ran in a network with a Zephyr light in either role. No button yet, and so no off mode | **Works on the bench.** Either chip's light works with an Edge, and in a network with a Zephyr light in either role. Flash sync timing not yet measured |
 | 2. A BLE-only shifting lever | BLE peripheral that advertises, plus GATT client, as the [pairing design](radiant-dual-radio.md#55-pairing-a-controller-with-a-component) gives the remote. No RadiANT radio work | Peripheral and GATT built in the vendor stack; client use not yet tried | BLE library is peripheral or broadcaster only, which is the role a lever needs | **Easiest.** It stays inside the module's own BLE approval |
-| 3. A BLE sensor that also sends a RadiANT frame at about 1 Hz | BLE advertising or a connection, plus one ANT frame per period at an exact time, in the gaps | No API lends the radio between BLE events. The stack can notify the app after each event, but gives no time to the next | No example mixes BLE and the 2.4G mode | **Research.** Telink documents this pattern (2.4G in the BLE idle gap), so the idea is proven, not on these chips |
-| 4. A fitness machine on RadiANT or BLE, taking commands and reading an ANT+ heart-rate strap | A master with reply windows, a slave following a strap, and a BLE connection, all at once for the dual-radio form | RadiANT-only is products 1 and 3's work combined. Simultaneous BLE has the gap of product 3, more often. **Reads a real ANT+ strap (12-17): about 85 % of messages clean** (82-88 % over runs of 25-60 s; the Garmin stick reaches 95 %), about 10 % fail CRC, the rest unheard. The errors are single 1-to-0 flips in long runs of ones, so they come from the demodulator, not the signal level. No receiver setting helped. On a worn strap it got 84 % where the Garmin got 89 % (12-25), with no wrong heart rate. Heart rate repeats in every message, so a display loses little | It receives ANT's own modulation. No strap tried | **RadiANT-only or BLE-only, chosen at start, is plausible, stock strap included. Both at once is the hardest and may not fit** |
+| 3. A BLE sensor that also sends a RadiANT frame at about 1 Hz | BLE advertising or a connection, plus one ANT frame per period at an exact time, in the gaps | No API lends the radio between BLE events. The stack can notify the app after each event, but gives no time to the next | **Runs on the bench** (12-25), at 4 Hz: a heart-rate sensor beside a BLE connection to a PC, seven runs of 10 minutes, 99.6 % of RadiANT frames received and no BLE value lost. The BLE link is our own small one, not WCH's | **Shown on the CH572**, as a demonstrator without Bluetooth qualification. Still research on the PB-03F |
+| 4. A fitness machine on RadiANT or BLE, taking commands and reading an ANT+ heart-rate strap | A master with reply windows, a slave following a strap, and a BLE connection, all at once for the dual-radio form | RadiANT-only is products 1 and 3's work combined. Simultaneous BLE has the gap of product 3, more often. **Reads a real ANT+ strap (12-17): about 85 % of messages clean** (82-88 % over runs of 25-60 s; the Garmin stick reaches 95 %), about 10 % fail CRC, the rest unheard. The errors are single 1-to-0 flips in long runs of ones, so they come from the demodulator, not the signal level. No receiver setting helped. On a worn strap it got 84 % where the Garmin got 89 % (12-25), with no wrong heart rate. Heart rate repeats in every message, so a display loses little | **A simulated trainer takes commands over ANT+ FE-C and Bluetooth FTMS at once** (12-25): an hour with a PC and an nRF5340, no lost link and no unanswered Bluetooth command. An Edge 1040 and Zwift on Android were connected together. [Encryption is optional](ch572-ble-encryption.md), and ran for an hour too. It receives ANT's own modulation, but no strap was tried | **Both radios at once fit on the CH572, without the strap.** Reading a strap as well is not tried. On the PB-03F, RadiANT-only or BLE-only, chosen at start, is plausible |
 
-**Porting RadiANT itself is smaller than it looks.** The scheduler, channel,
-frame, burst, acknowledgement and search code has no Zephyr includes, only
-`CONFIG_` macros. A port is a new radio backend for the PHY6222 and a bare-metal
-build of that core. The vendor BLE stack stays a separate, closed part.
+**Both ports are built**, for the [PHY6222](../radiant/port/phy62xx/README.md) and the
+[CH572](../radiant/port/ch572/README.md). The scheduler, channel, frame, burst,
+acknowledgement and search code has no Zephyr includes, only `CONFIG_` macros. So a port is
+a radio backend and a bare-metal build of that core, and the two share
+[their lights and sensors](../radiant/port/README.md). The CH572 still links WCH's closed
+radio library. The PB-03F has no BLE beside RadiANT.
 
 **Keep the code clean.** Do not copy vendor SDK code into RadiANT, and do not
 disassemble the closed libraries ([ADR 0002](decisions.md#adr-0002)). An
@@ -624,12 +635,16 @@ Two 120 Hz gear changers on one frequency can stay aligned across many
 retries. **Try delaying each fast beacon by 0 to 1 ms** from its nominal
 slot. Derive the delay from the device number and slot (1–29) between
 home beacons. Two devices then have different patterns, so they separate within
-a few beacons. Keep slot 0 fixed so offsets never accumulate. The model
+a few beacons. Keep slot 0 fixed so offsets never accumulate. **Decided 2026-12-25 to
+adopt; bench pending** with the real gear changers and lever. The model
 uses independent random patterns. Test the actual function with adjacent
 device numbers and with two devices that generate the same pattern.
 
-- **A remote needs to know nothing.** It is closed between presses, listens
-  until it hears a beacon and answers 2190 µs later, as now.
+- **A remote needs nothing for its first answer.** It is closed between presses, listens
+  until it hears a beacon and answers 2190 µs later, as now. **A lever that keeps
+  the channel open does need the pattern**, or later beacons can fall outside its
+  window. Ours stays open while a control is held or an answer is out, and for
+  `CONFIG_REMOTE_LINGER_MS` (3 s) after. It must compute the pattern as a member does.
 - **A member that follows its primary computes the pattern** from the device
   number it already has.
 - **Displays see no change.** The 4 Hz beacon keeps its exact period.
@@ -661,7 +676,7 @@ Open from the same run: a master without the offset keeps a grid about
 251 ppm short of its period (about 2 µs early each slot), seen on the
 stick's receive clock. The offset path keeps an exact grid.
 
-Check on the bench that a following member keeps its lock. These are proposed changes to the
+Check on the bench that a following member keeps its lock. This changes the
 [shifting draft](radiant-shifting.md#51-channel) only. Leave ANT+ timing alone.
 
 **Timing does not create airtime.** With the [144 µs standard frame](../radiant/tests/src/test_lr.c),
@@ -671,6 +686,11 @@ per second on one frequency. At 120 Hz, 200 awake gear changers alone offer
 no paired device needs them.
 
 ### A home beacon on RF 57, and a computed frequency for the rest
+
+**Not planned for now** (owner, 2026-12-25). Every drivetrain stays on
+[one RF channel](radiant-actuator.md#111-owner-rulings-at-the-phase-1-checkpoint-2026-12-18),
+and the timing offset separates them. If that fails, the ruled fallback is a
+channel move that the component announces. What follows stays a proposal.
 
 **Direction** (owner, 2026-12-16): compute the frequency from the device
 number and keep adding a controller easy. In practice only controllers with a
@@ -817,26 +837,28 @@ independent test vectors under [ADR 0002](decisions.md#adr-0002) and amend
 
 The [chord](radiant-shifting.md#35-the-input-map) of two one-button levers makes this an
 ordinary case, and it has not been tested on air. Reading the specification
-and the bench code shows two faults:
+and the lever's code ([`rm_link.c`](../apps/remote/src/rm_link.c)) shows two faults:
 
 - **They collide in step.** Each lever answers the first beacon it hears, at
   the same 2190 µs. If neither gets through, both answer the next one too.
   The specification does not say when to retry.
 - **A lever can take the other's acknowledgement for its own.** When one frame
   is captured, the acknowledgement names the channel and not the lever. The
-  bench lever counts any acknowledgement as success, so the second press
-  would be lost without a sign.
+  lever then waits for the component's tagged answer. If none comes it only asks for
+  the component's session, and an answer to an earlier input ends the wait too. So
+  the second press can be lost without a sign to the rider.
 
-Test these two changes, which add no transmission and no pairing step:
+**Decided 2026-12-25; being built.** Neither change adds a pairing step:
 
 1. **Retry by controller slot.** Send the first try at once. After a failure,
    the remote in slot *n* leaves out *n* beacons before it tries again. A
    lone press loses nothing. In a table of eight the longest extra wait is
    58 ms, so give paired remotes the lowest free slots.
-2. **Confirm the press, not the frame.** An acknowledgement carries the
-   component's broadcast buffer. Try loading part of the received tag into
-   it in the 1416 µs between the two frames. If that is too tight, let the
-   next beacon name the last input accepted.
+2. **Confirm the press, not the frame.** The component's
+   [tagged answer](radiant-actuator.md#144-page-35-input-one-frame) already names the
+   input. The lever waits for the answer to its own input, and shows the press as
+   unconfirmed if none comes. It does not send it again (owner, 2026-12-25): a lost
+   shift is better than a double one.
 
 Keep rider input in one authenticated frame with replay protection, and prefer
 BLE when both parts support it. Count missed and duplicate actions, and chords
@@ -954,8 +976,10 @@ gets about 20.6 kbit/s from the [measured packet spacing](ant-radio-link.md#timi
 before startup and retries. On the [command bench](evidence/bench/2026-12-14-act-0b-transport.md#results)
 the direct radio completed 200/200 two- and three-packet attempts. Nordic's
 multiprotocol scheduler (MPSL) completed 0/80. The next packet can fall
-outside the [radio grant](../TODO.md#mpsl). Test grant extension and clean
-abort on refusal in both directions before relying on bursts beside BLE.
+outside the [radio grant](../TODO.md#mpsl). Grant extension is built since. With it, and no
+BLE running, inbound three-packet bursts completed 433 of 500 against 429 of 500 on the
+direct radio, [in a noisy room](evidence/bench/2026-12-20-mpsl-120hz-master.md#the-inbound-burst-arm).
+Measure both directions beside BLE before relying on it there.
 Keep using BLE for these commands on dual-radio products in the meantime.
 
 ### When a larger native packet would help
@@ -994,26 +1018,21 @@ legacy reception, before proposing a separate 1 M decision record.
 
 ## Bench plan and decision criteria
 
-1. **BLE modulation.** Build it as an option and compare it with `Nrf_1Mbit`,
-   off/on/off in one placement. Send to stock ANT+ displays and receive from
-   stock sensors, at strong and weak signal levels, including acknowledged
-   messages and bursts. Recheck the receive timing. Then
-   [measure both modes](#measure-it-with-a-low-cost-analyser) on the Feather's
-   Raytac module. The module route works if the bandwidth clears 500 kHz with
-   margin and stock devices lose no meaningful range. The default
-   ([ADR 0032](decisions.md#adr-0032)) rests on reception alone; the bandwidth is still to be measured. The reception result also decides whether to go on with
-   [cheap BLE chips](#the-same-change-opens-very-cheap-ble-chips). The
-   PB-03F kit is in hand. Send one fixed ANT frame from it on 2457 MHz and check
-   that an nRF board and a stock receiver both decode it. Run the same analyser
-   comparison. Then receive a stock sensor, and last measure the 2190 µs reply.
-2. **Timing offset.** Repeat the randomised two-pair test on one frequency
-   with and without the offset, then with six sensors and a busy BLE link.
-   Compare segments. Report press-to-execution P50/P95/P99, lost, expired
-   and duplicate actions, and missing acknowledgements separately. Adopt
-   it if the long outages go and a lone press is no slower.
-3. **Two remotes.** Press both together, at equal and at very different signal
+1. **BLE modulation. Done**, on [2026-12-16](evidence/bench/2026-12-16-ble-modulation.md)
+   and [2026-12-24](evidence/bench/2026-12-24-ble-default.md): stock devices lost no range,
+   and acknowledged messages and bursts did not change. The PB-03F sends, receives a stock
+   strap and replies on time. The [spectrum](evidence/bench/2026-12-25-spectrum.md) of both
+   modules is measured but for the bandwidth and the restricted bands. The module route
+   works if a lab finds the bandwidth clear of 500 kHz with margin.
+2. **Timing offset.** The randomised two-pair test on one frequency
+   [is done](evidence/bench/2026-12-18-fast-beacon-offset.md), also with the first gear
+   changer on MPSL and BLE advertising. **Decided 2026-12-25 to adopt; bench pending:** the
+   real rear, front and lever, with a stock stick as display. Still open after that: six
+   sensors and a busy BLE link. Report press-to-execution P50/P95/P99, lost, expired and duplicate
+   actions, and missing acknowledgements separately.
+3. **Two remotes. Bench pending.** Press both together, at equal and at very different signal
    levels, with and without the retry and confirmation changes.
-4. **Home beacon and fast frequencies.** Compare RF 57 alone with fixed A,
+4. **Home beacon and fast frequencies, if they are needed.** Compare RF 57 alone with fixed A,
    both with the same offsets. Test awake, standby and restart, then
    interference on A alone and on RF 57 alone. If A fails selectively,
    repeat with B. Measure first-press execution, expiry, charge, retune
@@ -1029,7 +1048,7 @@ legacy reception, before proposing a separate 1 M decision record.
    power and cadence while discovering a second HR strap. Drop and restore
    the selected strap. Report time to first usable value, longest gap and
    recovery per source, with no readings attributed to the wrong sensor.
-6. **NFC and BLE comparison**, as described in their sections.
+6. **NFC and BLE comparison, if they are needed**, as described in their sections.
 
 Count local scheduling losses apart from missed packets. Publish results
 with sample counts, run order and firmware revisions in
