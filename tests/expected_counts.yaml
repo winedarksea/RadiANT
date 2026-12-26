@@ -969,7 +969,7 @@ min_scenarios: 129
 # 2026-12-26 (wip/lr-2master): +19, thirteen radiant.api scenarios and six radiant.gate ones +1 each.
 # Merged with wip/lr-levers and what it carries of wip/lr-offset: 36340 + 149.
 # 2026-12-26 (wip/lr-levers): whose *released* an answer is about, remote.link +5 in both: 36489 + 10.
-min_testcases: 36499
+min_testcases: 36508
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2548,8 +2548,9 @@ min_cases.equipment.slots.no_offset: 1
 # 2026-12-26 (wip/lr-levers): +2 (the rejoin's numbers, a lone *released*), and the one that needs
 # quiet levers only in .quiet.
 # 2026-12-26 (wip/lr-levers): +5, a *released* taken for another press (4), the waits of the text.
-min_cases.remote.link: 68
-min_cases.remote.link.quiet: 69
+# 2026-12-26 (wip/lr-levers): +2, a frame the radio gives back unsent is no try, and a question ends.
+min_cases.remote.link: 70
+min_cases.remote.link.quiet: 71
 # remote.radio, remote.radio.multi (2026-12-22, wip/ec-9r): src/main.c and src/main_multi.c on a
 # simulated radio with two gear changers: one without a window, or with an app's, is left (channel
 # closed, its number on the radio's list) and the right one paired in the 30 s; a candidate that
@@ -2561,13 +2562,14 @@ min_cases.remote.link.quiet: 69
 # pairing left (not in .multi).
 # 2026-12-26 (wip/lr-offset): +1 in all, the timing offset for a component on the standby grid only.
 # 2026-12-26 (wip/lr-levers): +4 in all, two levers with the real main, and a press shown as failed.
-min_cases.remote.radio: 17
-min_cases.remote.radio.no_offset: 17
-min_cases.remote.radio.quiet: 17
+# 2026-12-26 (wip/lr-levers): +1 in all, a press between two standby beacons.
+min_cases.remote.radio: 18
+min_cases.remote.radio.no_offset: 18
+min_cases.remote.radio.quiet: 18
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +3, as remote.radio.
-min_cases.remote.radio.multi: 16
+min_cases.remote.radio.multi: 17
 # remote.radio.one_button (2026-12-23, wip/ec-11l): the same with one button, which never forgets.
-min_cases.remote.radio.one_button: 16
+min_cases.remote.radio.one_button: 17
 # remote.replace (2026-12-23, wip/ec-11l, owner rulings 119 and 120): a new pairing over an old one with
 # three gear changers: a failed one, a full component, the same one again, the oldest of a full pod, a
 # power cut at every write, records from before.

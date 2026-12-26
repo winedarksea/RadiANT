@@ -396,6 +396,12 @@ static void drop_queue(struct rm_link *l)
  *      due there.
  *   5. An input does not wait behind a command or a question that waits: that one is
  *      dropped, and made again after the input.
+ *   6. An input or a question that the radio gives back with no beacon heard since the
+ *      hand-over never went: the radio sends a frame only behind a beacon. That was no try,
+ *      and it is handed over again at once, for the same beacon. It is the rule in standby:
+ *      70 ms after a beacon at 4 Hz the radio has lost the component and gives back what it
+ *      holds, and while it searches it takes the frame again. (Not for a command: the radio
+ *      sends a burst into slots without a beacon too.)
  *
  * Why the table. A press may be handed over until it is 1 s old, and at 4 Hz that leaves
  * the beacons 2, 3, 4 and, handed over just in time, 5 after the first try on beacon 1.
@@ -461,6 +467,7 @@ static void beacon(struct rm_link *l)
 {
 	struct rm_item *it = head(l);
 
+	l->no_slot = false;
 	if (it != NULL && it->waiting && ++it->passed >= retry_beacons(l, it)) {
 		it->waiting = false;
 	}
@@ -658,11 +665,11 @@ static bool ri_ready(struct rm_link *l, struct rm_item *it, int64_t now)
 	return radiant_act_ri_seal(&l->ctl.k_sess, &peer, it->counter, it->data) == 0;
 }
 
-/* Rule 5: the head waits, and an input is behind it. A verified input opens the control
- * session as well as Request Control does (owner ruling 2026-12-19). */
+/* Rule 5: the head came back from the radio, and an input is behind it. A verified input
+ * opens the control session as well as Request Control does (owner ruling 2026-12-19). */
 static bool yields(const struct rm_link *l, const struct rm_item *it)
 {
-	return it->waiting && l->state == RM_READY && l->q_n > 1u &&
+	return it->tried && l->state == RM_READY && l->q_n > 1u &&
 	       l->q[(l->q_head + 1u) % RM_QUEUE].kind == RM_ITEM_RI;
 }
 
@@ -681,7 +688,7 @@ static bool command_ready(struct rm_link *l, struct rm_item *it, int64_t now)
 /* Whether a question for page 48 that was not acknowledged is still worth asking. */
 static bool question_ready(const struct rm_link *l, const struct rm_item *it, int64_t now)
 {
-	return it->tries == 0u ||
+	return !it->tried ||
 	       ((l->unheard || !l->ctl.have_session) && now - it->t0 < COMMAND_MAX_MS);
 }
 
@@ -723,6 +730,7 @@ static void pump(struct rm_link *l, int64_t now)
 			    : l->io.send_frame(l->io.user, it->data);
 	if (rc == 0) {
 		l->busy = true;
+		l->no_slot = true;
 		it->tried = true;
 	}
 }
@@ -1429,7 +1437,7 @@ void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
 			pop(l); /* an input of a pairing that goes */
 		} else if (it->settled) {
 			pop(l); /* answered: its acknowledgement alone was lost */
-		} else {
+		} else if (!l->no_slot) {
 			retry_later(l, it);
 		}
 		/* The same counter goes again with its age so far, or
@@ -1452,7 +1460,9 @@ void rm_link_sent(struct rm_link *l, int64_t now, bool ok)
 	case RM_ITEM_FRAME:
 	default:
 		if (!ok && l->p.valid != 0u) {
-			retry_later(l, it);
+			if (!l->no_slot) {
+				retry_later(l, it);
+			}
 			break;
 		}
 		if (!ok && (l->state == RM_PAIRING || l->state == RM_JOINING)) {

@@ -43,6 +43,7 @@ BUILD_ASSERT(CONFIG_REMOTE_DEVICE_TYPE == RADIANT_ACT_SHIFTING_DEVICE_TYPE);
 #define LIST_MAX 4u
 #define REFUSED  0x15u          /* any code that is not 0 */
 #define MISSES   8u             /* then back to search */
+#define GIVES_UP_MS 500         /* no beacon for a frame it holds (radiant_ant.c) */
 
 struct comp {
 	struct radiant_act_core core;
@@ -96,6 +97,7 @@ static struct chan {
 	uint8_t out[24];
 	uint8_t out_n;
 	bool out_whole;
+	int64_t out_t;
 	uint32_t opens;
 	uint32_t most_excluded;
 } chans[CHANS];
@@ -263,13 +265,14 @@ radiant_ant_err_t radiant_ant_acknowledge_message_tx(uint8_t channel, uint8_t si
 {
 	struct chan *c = &chans[channel];
 
-	/* off its master's track the radio has no slot to send in */
-	if (!c->open || c->closing || c->on == NULL || c->out_n != 0u || size != 8u) {
+	/* Also while it searches: the frame then goes with the first beacon heard. */
+	if (!c->open || c->closing || c->out_n != 0u || size != 8u) {
 		return REFUSED;
 	}
 	memcpy(c->out, data, 8u);
 	c->out_n = 8u;
 	c->out_whole = true;
+	c->out_t = k_uptime_get();
 	return 0;
 }
 
@@ -381,10 +384,15 @@ static void chan_slot(uint8_t ch)
 	if (!c->open) {
 		return;
 	}
+	if (c->out_n == 8u && c->out_whole && k_uptime_get() - c->out_t >= GIVES_UP_MS) {
+		c->out_n = 0u;
+		c->out_whole = false;
+		event(ch, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED);
+	}
 	for (size_t i = 0; c->on == NULL && i < ARRAY_SIZE(comps); i++) {
 		struct comp *m = &comps[i];
 
-		if (m->on_air && m->core.device_type == c->type &&
+		if (m->on_air && m->tx.npackets != 0u && m->core.device_type == c->type &&
 		    (c->devnum == 0u || c->devnum == m->cfg.devnum) &&
 		    !excluded(c, m->cfg.devnum)) {
 			c->on = m;
@@ -394,21 +402,22 @@ static void chan_slot(uint8_t ch)
 	if (c->on == NULL) {
 		return;
 	}
-	if (!c->on->on_air) {
+	/* Out of range, or one of the slots a gear changer in standby leaves out. */
+	if (!c->on->on_air || c->on->tx.npackets == 0u) {
 		if (++c->misses >= MISSES) {
+			/* the order of radiant_channel_event_out() */
 			c->on = NULL;
+			event(ch, RADIANT_WIRE_EVENT_RX_FAIL_GO_TO_SEARCH);
 			if (c->out_n != 0u) {
 				c->out_n = 0u;
 				c->out_whole = false;
 				event(ch, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED);
 			}
-			event(ch, RADIANT_WIRE_EVENT_RX_FAIL_GO_TO_SEARCH);
 		}
 		return;
 	}
 	c->misses = 0u;
-	if (c->on->tx.npackets != 0u &&
-	    !(no48 && c->on->tx.npackets == 1u &&
+	if (!(no48 && c->on->tx.npackets == 1u &&
 	      c->on->tx.packets[0][0] == RADIANT_ACT_PAGE_DISCOVERY) &&
 	    (c->on->tx.npackets != 2u ||
 	     ((c->on != &comps[0] || answer_ok) && chan_answers(ch, &c->on->tx)))) {
@@ -1304,4 +1313,39 @@ ZTEST(rm_radio, test_a_press_out_of_range_is_shown)
 	tap();
 	zassert_equal(blinks(1500, &off), 0);
 	zassert_equal(runs[at], 1u);
+}
+
+/* In standby the gear changer sends one slot in 30, and the radio gives a frame back
+ * unsent when it has missed 8. One lever, its channel still open: a press at any moment
+ * between two beacons shifts, once, and at the next beacon, whatever the lever's slot. */
+ZTEST(rm_radio, test_a_press_between_two_standby_beacons)
+{
+	for (uint8_t mine = 0; mine < 2u; mine++) {
+		uint32_t lost = 0u;
+		uint32_t twice = 0u;
+		uint32_t late = 0u;
+
+		two_levers(mine);
+		other.on = false;
+		for (int i = 0; i < 30; i++) {
+			tap();
+			run_ms(300);
+			sleep_now();
+			for (int k = 0; k < i; k++) {
+				slot();
+			}
+			zassert_true(chans[0].open);
+			memset(runs, 0, sizeof(runs));
+			comps[0].gc.gear = 4;
+			tap();
+			run_ms(200);            /* 280 ms, and a beacon every 250 */
+			late += runs[mine] == 0u ? 1u : 0u;
+			run_ms(1300);
+			lost += runs[mine] == 0u ? 1u : 0u;
+			twice += runs[mine] > 1u ? 1u : 0u;
+		}
+		zassert_equal(lost, 0u, "slot %u: %u of 30 presses lost", mine, lost);
+		zassert_equal(twice, 0u, "slot %u: %u of 30 presses ran twice", mine, twice);
+		zassert_equal(late, 0u, "slot %u: %u of 30 presses late", mine, late);
+	}
 }

@@ -1935,6 +1935,12 @@ and *released* too:
    lever *heard*. A tagged answer is not one: it has no reply slot. A try is
    the same frame under the same counter, with its age so far in the age code
    and the tag made again.
+   **A frame that never went is not a try.** The radio sends one only behind a
+   beacon. So when it gives a frame back and the lever has heard no beacon since
+   it handed the frame over, nothing was sent: the lever hands it over again at
+   once, for the same beacon. In standby that is the normal case. The radio
+   gives up a component it has not heard for 8 slots (70 ms), returns what it
+   holds, and takes it again while it searches.
 4. `W` is the lever's controller slot number. **While beacons are slow**, after
    the first three tries, it comes from this table instead (slots 8-14 use the
    row of the slot less 8):
@@ -1966,7 +1972,8 @@ and *released* too:
    is at the component. **`apps/remote` always uses 1 s**, which is right for a
    component at 4 Hz or faster only. At a slower one its *released* of a press
    given up would still be young enough to run as the tap, so a lever for such a
-   component has to read the interval. A try is handed over when the beacon before its own is heard. A
+   component has to read the interval. A try is handed over when the beacon before its own is heard,
+   and again each time it comes back unsent (rule 3), always inside the maximum age. A
    *released* counts from its own making here. Its age code
    still gives the age of its press.
 
@@ -1974,8 +1981,10 @@ and *released* too:
 page 70 question (page 48) it sends, waits by rules 1 and 3 too, with `W` always the slot
 number. After a restart of the gear changer all its levers ask at the same
 beacon. Each try of a command is a retransmission (section 14.1) and ends after
-2.52 s. An
-input does not wait behind such a frame that is waiting: the lever drops that
+2.52 s. A command is a burst, which the radio also sends into slots without a
+beacon, so each of its failures is a try, and none reaches a gear changer in
+standby: after a restart it gets through once a press has woken that one. An
+input does not wait behind such a frame once that came back: the lever drops that
 one and makes it again after the input. The frames of a first pairing and its
 join, and of leaving, do not wait.
 
@@ -1997,7 +2006,17 @@ channel at an awake gear changer.
 | 9 | 1 3 5 | 1 3 5 7 17 | 1 11 21 31 41 | 1 11 21 31 41 |
 
 At 4 Hz, of every two of the slots 0-7 one has beacon 2, 3 or 4 to itself, and
-the other still has a try after that.
+the other still has a try after that. Beacon 5 is not certain: when the press was
+made more than 180 ms before beacon 1, that try comes back unsent after its
+second, and the press is given up and shown (slots 1 and 3, no other loss: 4 of
+800 presses).
+
+**The price for a lever that presses alone.** It cannot know that it is alone. In
+slot 0 it tries at every beacon, as without this rule. In any other slot a frame
+lost on the air costs it the beacons it lets pass, and in standby fewer tries fit
+into the second. With 10 % of all frames lost, 0 of 400 presses out of standby
+were lost in slot 0, 5 in slot 1 and 9 in slot 2, all of them shown. With no frame
+lost there is no difference.
 [`tools/test_lever_retry_text.py`](../tools/test_lever_retry_text.py) works the
 vectors out from this section alone, and `apps/remote/tests/link` checks them
 against the code.

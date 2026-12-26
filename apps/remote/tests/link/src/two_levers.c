@@ -41,6 +41,7 @@
 #define SLOT_NS    8331298LL    /* 273 / 32768 s */
 #define HOLD_MS    80
 #define RADIO_GIVES_UP_MS 500  /* no beacon for a frame it holds (radiant_ant.c) */
+#define RADIO_LOST 8u           /* slots with no beacon: it searches, and gives the frame back */
 #define LINGER_MS  3000         /* CONFIG_REMOTE_LINGER_MS */
 #define PRESSES    400u
 #define LEVERS     4u
@@ -71,6 +72,8 @@ static struct lever {
 	uint8_t out_n;
 	int64_t out_t;
 	bool latched;           /* handed over before the beacon under way */
+	bool tracks;            /* the radio knows when the next beacon is due */
+	uint32_t heard_k;       /* the slot of the last one */
 	int64_t linger;
 	int64_t press_t;        /* 0: none to come */
 	int64_t release_t;
@@ -230,7 +233,9 @@ static void sleep_now(void)
 
 static int lever_send(struct lever *v, const uint8_t *data, uint8_t n)
 {
-	if (v->out_n != 0u) {
+	/* While it searches the radio takes a frame and refuses a burst. So no burst
+	 * reaches a gear changer in standby. */
+	if (v->out_n != 0u || (n == 24u && !v->tracks)) {
 		return -EBUSY;
 	}
 	memcpy(v->out, data, n);
@@ -391,7 +396,10 @@ static void slot(void)
 
 	for (size_t i = 0; i < levers; i++) {
 		buttons(&lev[i], t);
-		if (lev[i].out_n != 0u && t - lev[i].out_t >= RADIO_GIVES_UP_MS) {
+		bool lost = lev[i].tracks && air.k - lev[i].heard_k > RADIO_LOST;
+
+		lev[i].tracks = lev[i].tracks && !lost;
+		if (lev[i].out_n != 0u && (lost || t - lev[i].out_t >= RADIO_GIVES_UP_MS)) {
 			now = t;
 			sent(&lev[i], false);
 		}
@@ -419,6 +427,8 @@ static void slot(void)
 		now = t + 1;
 		for (size_t i = 0; i < levers; i++) {
 			if (heard[i]) {
+				lev[i].tracks = true;
+				lev[i].heard_k = air.k;
 				rm_link_hear(&lev[i].l, now, DEVNUM, buf, 8u);
 			}
 		}
@@ -849,10 +859,13 @@ ZTEST(rm_levers, test_restart_with_presses_under_way)
 			zassert_equal(shown(&lev[i]), 1u, "%zu: %u", i, shown(&lev[i]));
 			zassert_true(rm_link_take_failed(&lev[i].l));
 			zassert_equal(lev[i].l.ctl.session_id, comp.core.session_id);
-			zassert_true(!QUIET || in_session(&lev[i]));
+			/* in standby only once a press has woken it: Request Control is a
+			 * burst */
+			zassert_true(!QUIET || standby != 0 || in_session(&lev[i]));
 		}
 		accounted();
 		press_both(1, 5);
+		zassert_true(!QUIET || (in_session(&lev[0]) && in_session(&lev[1])));
 		zassert_equal(lev[0].runs, 1u);
 		zassert_equal(lev[1].runs, 1u);
 		zassert_true(!QUIET || shown(&lev[0]) + shown(&lev[1]) == 2u);
@@ -1095,9 +1108,9 @@ ZTEST(rm_levers, test_a_lone_released_lets_one_beacon_pass)
 
 #if QUIET
 /* The gear changer restarts, and every two levers get back into its new session, although
- * both ask for page 48 and for control at the same beacons. Slot 7 with slot 3, out of
- * standby: the press of slot 7 may never get through, so that lever cannot know of the
- * restart. It is shown, and the next press does it.
+ * both ask for page 48 and for control at the same beacons. In standby the press, made for
+ * the old session, wakes nothing, and Request Control, a burst, does not get there: the
+ * press is shown, and the next one does it.
  *
  * Only for quiet levers. Two that acknowledge each other's answers do not get there: see
  * test_print_the_rejoin. */
@@ -1130,15 +1143,12 @@ ZTEST(rm_levers, test_every_two_slots_after_a_restart)
 					zassert_true(now - t0 < 4500, "slots %u %u, standby %d", a, b,
 						     standby);
 					slot();
-					if (now - t0 < 1500 ||
-					    (rm_link_busy(&lev[0].l) && rm_link_busy(&lev[1].l))) {
+					if (now - t0 < 1500) {
 						continue;
 					}
 					for (size_t i = 0; i < levers; i++) {
-						if (!rm_link_busy(&lev[i].l) && !in_session(&lev[i])) {
-							zassert_true(standby && a == 3u && b == 7u,
-								     "slots %u %u", a, b);
-							zassert_equal(i, 1u);
+						if (!in_session(&lev[i])) {
+							zassert_true(standby, "slots %u %u", a, b);
 							zassert_true(shown(&lev[i]) != 0u);
 							again++;
 							t0 = now;
@@ -1153,9 +1163,77 @@ ZTEST(rm_levers, test_every_two_slots_after_a_restart)
 			}
 		}
 	}
-	zassert_true(again <= 6u, "%u", again);
+	/* one more press of each, in the half of the runs that is in standby */
+	zassert_true(again <= RADIANT_ACT_SLOTS * (RADIANT_ACT_SLOTS - 1u) * 6u, "%u", again);
 }
 #endif
+
+/* What the radio gives back with no beacon heard since the hand-over never went. It is no
+ * try: it goes again at once, and the waits still count from the tries that did go. */
+ZTEST(rm_levers, test_a_frame_given_back_unsent_is_no_try)
+{
+	struct lever *v = &lev[0];
+	const struct rm_item *it;
+	uint8_t page[8];
+
+	both(2u, 5u);
+	memcpy(page, comp.core.held_frame, 8);
+	page[0] = RADIANT_ACT_PAGE_STATE;
+	rm_link_hear(&v->l, now, DEVNUM, page, 8u);
+	zassert_ok(rm_link_input(&v->l, now, 0u, true));
+	it = &v->l.q[v->l.q_head];
+	for (int i = 0; i < 3; i++) {
+		zassert_equal(v->out_n, 8u);
+		now += 70;
+		sent(v, false);
+		zassert_equal(v->out_n, 8u, "again at once");
+		zassert_equal(it->tries, 0u);
+	}
+	now += 40;
+	rm_link_hear(&v->l, now, DEVNUM, page, 8u);
+	sent(v, false);                 /* behind a beacon: a try */
+	zassert_equal(it->tries, 1u);
+	for (int i = 0; i < 2; i++) {
+		zassert_equal(v->out_n, 0u, "slot 2 lets two beacons pass");
+		now += 250;
+		rm_link_hear(&v->l, now, DEVNUM, page, 8u);
+	}
+	zassert_equal(v->out_n, 8u);
+	now += 70;
+	sent(v, false);
+	zassert_equal(v->out_n, 8u, "not two more");
+	zassert_equal(it->tries, 1u);
+	/* and never past its second */
+	for (int i = 0; i < 10; i++) {
+		now += 70;
+		if (v->out_n != 0u) {
+			sent(v, false);
+		}
+	}
+	zassert_equal(v->out_n, 0u);
+	zassert_equal(v->l.n.given_up, 1u);
+	zassert_equal(v->l.q_n, 0u);
+}
+
+/* The question for page 48 with no gear changer there: it ends too, else the channel would
+ * stay open for good. */
+ZTEST(rm_levers, test_a_question_given_back_unsent_ends)
+{
+	struct lever *v = &lev[0];
+
+	both(1u, 5u);
+	v->l.ctl.have_session = false;
+	zassert_equal(rm_link_input(&v->l, now, 0u, true), -EAGAIN);
+	zassert_equal(v->out[0], RADIANT_ACT_PAGE_REQUEST);
+	for (int i = 0; i < 20; i++) {
+		now += 200;
+		if (v->out_n != 0u) {
+			sent(v, false);
+		}
+	}
+	zassert_equal(v->l.q_n, 0u);
+	zassert_equal(shown(v), 1u);
+}
 
 /* A command that waits does not hold up a press. */
 ZTEST(rm_levers, test_a_press_does_not_wait_behind_a_command)
@@ -1515,7 +1593,8 @@ ZTEST(rm_levers, test_print_the_numbers)
 }
 
 /* How two levers get back into the session of a gear changer that restarted, for every
- * two slots, 30 s for each restart. A lever that is done and not in it presses again.
+ * two slots, 30 s for each restart. A lever that is done and not in it presses again, and
+ * one that still asks does so 2 s after its last press.
  * Nothing is asserted: levers that are not quiet do not get there at equal strength, and
  * keep their radio on meanwhile. */
 ZTEST(rm_levers, test_print_the_rejoin)
@@ -1551,7 +1630,8 @@ ZTEST(rm_levers, test_print_the_rejoin)
 					       now - t0 < 30000) {
 						for (size_t i = 0; i < levers; i++) {
 							if (!in_session(&lev[i]) &&
-							    !rm_link_busy(&lev[i].l)) {
+							    (!rm_link_busy(&lev[i].l) ||
+							     now - lev[i].pressed_t >= 2000)) {
 								lev[i].press_t = now + 1;
 								lev[i].release_t = now + 81;
 							}

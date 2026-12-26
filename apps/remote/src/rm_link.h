@@ -205,7 +205,7 @@ struct rm_counts {
 	uint32_t given_up;      /* never delivered: too old, dropped, or no link */
 	uint32_t not_run;       /* answered: it did not run, and will not */
 	uint32_t frames;        /* sent and acknowledged */
-	uint32_t failed;        /* sent and not acknowledged */
+	uint32_t failed;        /* not acknowledged, or given back by the radio unsent */
 	uint32_t expired;       /* inputs given up past their age */
 	uint32_t commands;      /* each new one */
 	uint32_t repeats;       /* of a step of the join, under its own counter */
@@ -265,6 +265,7 @@ struct rm_link {
 	uint8_t q_head;
 	uint8_t q_n;
 	bool busy;
+	bool no_slot;            /* no beacon since the hand-over: it cannot have gone */
 	int64_t asked_session_t;
 	/* an input went at `unheard_t`, acknowledged by the radio, and neither a
 	 * verified answer nor page 48 has come since */
