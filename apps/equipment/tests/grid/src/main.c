@@ -724,8 +724,7 @@ static void cold(bool standby, int64_t limit_ms, const char *what)
 		who = &DEAF;            /* the lever's channel is closed */
 		run_ms(3000 + 37 * ph);
 		if (standby) {
-			comp.core.awake_until = now;
-			run_ms(500);
+			run_ms(5 * 60 * 1000);  /* nobody shifts: standby */
 		}
 		zassert_equal(radiant_act_standby(&comp.core), standby);
 		zassert_not_equal(l.ctl.session_id, comp.core.session_id);

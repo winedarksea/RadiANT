@@ -1617,6 +1617,104 @@ ZTEST(act_shifting, test_leader_trim_is_the_leaders_own)
 	zassert_equal(l.gear_rear, 4, "the member of a front leader is the rear");
 }
 
+/* ── 5.1: the awake time from power-on ──────────────────────────────────── */
+
+#define POWER_ON_MS (5 * 60 * 1000)
+#define WAKE_MS     (30 * 60 * 1000)
+
+/* Of the next 300 slots of the 273-count grid, how many are sent. */
+static uint32_t sent_of_300(void)
+{
+	uint32_t n = 0;
+
+	for (int i = 0; i < 300; i++) {
+		struct radiant_act_tx tx;
+
+		radiant_act_radiant_slot(&fx.core, fx.now, &tx);
+		n += tx.npackets != 0u ? 1u : 0u;
+		advance(8);
+	}
+	return n;
+}
+
+/* Owner decision 2026-12-26: one that never gets a command, in its box or
+ * unpaired on a parked bike, goes to standby too. */
+ZTEST(act_shifting, test_power_on_without_a_command_ends_in_standby)
+{
+	int64_t t0;
+
+	defaults();
+	begin();
+	t0 = fx.now;
+	zassert_equal(sent_of_300(), 300u);
+	step_to(t0 + POWER_ON_MS - 1);
+	zassert_false(radiant_act_standby(&fx.core));
+	step_to(t0 + POWER_ON_MS);
+	zassert_true(radiant_act_standby(&fx.core));
+	zassert_equal(sent_of_300(), 10u);
+
+	/* another power-on: 5 minutes again */
+	t0 = fx.now;
+	radiant_act_power_loss(&fx.core, fx.now, 1);
+	step_to(t0 + POWER_ON_MS - 1);
+	zassert_false(radiant_act_standby(&fx.core));
+	step_to(t0 + POWER_ON_MS);
+	zassert_true(radiant_act_standby(&fx.core));
+}
+
+/* An accepted command has its 30 minutes, whenever it comes. A power-on after
+ * it does not keep the rest of them. */
+ZTEST(act_shifting, test_a_command_after_power_on_has_its_30_minutes)
+{
+	int64_t t0;
+
+	defaults();
+	begin();
+	advance(60 * 1000);
+	fx.slot = pair(RADIANT_ACT_WINDOW_REMOTE, ADDR);
+	advance(60 * 1000);
+	t0 = fx.now;
+	tap(0, RADIANT_ACT_SHIFTING_FN_HARDER, 1);
+	step_to(t0 + WAKE_MS - 1);
+	zassert_false(radiant_act_standby(&fx.core));
+	step_to(t0 + WAKE_MS);
+	zassert_true(radiant_act_standby(&fx.core));
+
+	tap(0, RADIANT_ACT_SHIFTING_FN_HARDER, 2);
+	zassert_equal(sent_of_300(), 300u);
+	t0 = fx.now;
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	step_to(t0 + POWER_ON_MS);
+	zassert_true(radiant_act_standby(&fx.core));
+}
+
+/* A pairing window across the 5 minutes, opened just before their end, and
+ * one opened in standby: every slot. */
+ZTEST(act_shifting, test_a_window_at_the_end_of_the_power_on_time)
+{
+	static const uint8_t windows[] = {
+		RADIANT_ACT_WINDOW_REMOTE, RADIANT_ACT_WINDOW_APP,
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(windows); i++) {
+		for (int late = 0; late < 2; late++) {
+			defaults();
+			begin();
+			advance(POWER_ON_MS + (late != 0 ? 1000 : -1000));
+			zassert_equal(radiant_act_standby(&fx.core), late != 0);
+			zassert_ok(radiant_act_open_window(&fx.core, fx.now, windows[i],
+							   RADIANT_ACT_LOCAL));
+			for (int s = 0; s < 24; s++) {
+				zassert_equal(sent_of_300(), 300u);
+			}
+			/* its 60 s over, a controller that joins has the rest */
+			advance(5000);
+			zassert_equal(fx.core.window, RADIANT_ACT_WINDOW_CLOSED);
+			zassert_equal(sent_of_300(), 300u);
+		}
+	}
+}
+
 ZTEST(act_shifting, test_leader_from_the_gear_changer_now)
 {
 	struct radiant_act_shifting_leader l;
