@@ -25,9 +25,9 @@ integration manual. The MDBT50Q is `SH6MDBT50Q` ([unofficial copy](https://fccid
 - it is a modular approval, and its notes allow your use, antenna and distance from the body;
 - it covers 2457 MHz, the only frequency this light uses, at your power or more, tested in BLE's 1 Mbit/s mode.
 
-Then **ask the module's maker in writing** whether the grant covers ANT frames in BLE's modulation. New software needs no
-filing only if it [does not affect the radio emissions](https://www.ecfr.gov/current/title-47/section-2.1043), and only the
-grant's holder can file a change. [More on this check](radiant-home-emc-testing.md#check-the-radio-before-designing-the-board).
+Then **ask the module's maker in writing** whether the grant covers ANT frames in BLE's modulation. You may put your
+own software in it only if that [does not affect the radio emissions](https://www.ecfr.gov/current/title-47/section-2.1043).
+Any other change is for the grant's holder to make. [More on this check](radiant-home-emc-testing.md#check-the-radio-before-designing-the-board).
 
 ## 2. Build the light
 
@@ -47,9 +47,9 @@ west build -p always -d C:/radiant/build/light -b adafruit_feather_nrf52840/nrf5
 C:\radiant\scripts\flash_uf2.ps1 -Uf2Path C:\radiant\build\light\bike_light\zephyr\zephyr.uf2 -TimeoutSeconds 30
 ```
 
-When the last command waits, double-tap RESET, the button nearer the USB connector (three taps if the light is off). Ignore its
-last lines about a `VID_0FCF` device: the light has no USB. The red LED is now the light, and the other button, next to the
-module, controls it.
+When the last command waits, double-tap RESET (three taps if the light is off). Ignore its
+last lines about a `VID_0FCF` device: the light has no USB. The red LED is now the light, and the board's other
+button controls it.
 
 - **`module.conf`** keeps the radio to what a certified BLE module may send, and the build stops if another setting breaks that.
   It does **not** read your grant.
@@ -118,8 +118,9 @@ The module's grant covers only the radio. For the rest there are two routes:
 | **Exemption**, [§15.103(a)](https://www.ecfr.gov/current/title-47/section-15.103) | Used *exclusively* in a "transportation vehicle". We think a light sold only for bicycles fits, but **found no FCC ruling that says so** ([our reasoning](radiant-fcc-exemptions.md#the-vehicle-exemption-for-bicycles)). A second use, such as camping or a USB data link, can end it | Write down why it applies, and keep it with your packaging and manual text. No emissions test or declaration for these electronics. It must still cause no harmful interference |
 | **Supplier's Declaration of Conformity** (SDoC), [§2.906](https://www.ecfr.gov/current/title-47/section-2.906) | Any other light, or if you want no doubt | Have it tested against [§15.109](https://www.ecfr.gov/current/title-47/section-15.109), and [§15.107](https://www.ecfr.gov/current/title-47/section-15.107) if it charges from the mains or USB. Unless you know this testing, use a test house. Nothing is filed unless the FCC asks |
 
-- **Charging from the mains, even through a USB adapter, may fall outside the exemption.** Test the light while it charges, or
-  [ask the FCC](https://apps.fcc.gov/kdb/) first ([why](radiant-fcc-exemptions.md#charging)).
+- **Charging from the mains, even through a USB adapter, may end the exemption for the whole light.** We recommend the SDoC
+  route for a light that charges this way, unless [the FCC tells you](https://apps.fcc.gov/kdb/) that the exemption holds
+  ([why](radiant-fcc-exemptions.md#charging)).
 - **The SDoC test site** needs no accreditation, but must not be owned, controlled or directed by a
   [prohibited entity](https://www.ecfr.gov/current/title-47/section-2.902). It needs a written description and, for radiated
   tests, a validated site ([§2.948](https://www.ecfr.gov/current/title-47/section-2.948)).
