@@ -23,6 +23,7 @@ The scripts are kept as they ran: paths are the bench PC's.
 | `trainer_both_60min.txt` | The trainer commanded over FE-C and FTMS for an hour, then its counters; from `scripts/both4.py`. `_small_stack` is the hour on the build before, `trainer_both_3min.txt` the short run after the stack fix |
 | `trainer_acks_15ms.txt` | FE-C acknowledgements with the BLE link off and on, at a 15 ms interval, from `scripts/cmdfast.py`; `cmdtr.py` is the same at 40 ms (its log was not kept) |
 | `trainer_ftms_conformance.json` | The FTMS conformance run on the final build |
+| `trainer_edge_zwift.txt` | The trainer's console while the Edge 1040 and Zwift on Android used it, from `scripts/plog.py` |
 | `scripts/two.py` | What those scripts share |
 | `scripts/both.py` | The 5340 receives the heart rate while the PC holds the BLE link |
 | `scripts/ble1.py`, `swp.py` | The PC as scanner, over a sweep of the answer's delay; alone and beside the sensor |
