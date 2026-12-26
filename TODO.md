@@ -1563,6 +1563,9 @@ so the RadiANT command link matters as much.
   one then runs its 120 Hz beacon beside the BLE link.
 - [ ] **Still to measure for the BLE link**: two pairs side by side, charge with a current meter,
   and the time and success of a pairing (once it is built).
+- [ ] **The gear changer's trim is lost at a restart** (read, 2026-12-26): `TRIM` sets parameter 18 in RAM
+  only, and a stored parameter 18 does not become the trim, so it can differ from page 2. Decide whether
+  a rider's trim should survive a restart, then fix both halves together.
 - [ ] **From 2028-11: keep the lever synced after a press.** Track the gear changer's beacon
   at a low rate for a short while after a shift, so the next shift in a burst skips the
   search (about half a beacon period less per press) and the lever can send on any change

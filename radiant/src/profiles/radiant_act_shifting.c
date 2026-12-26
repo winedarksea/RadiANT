@@ -1465,6 +1465,13 @@ static void on_new_session(struct radiant_act_core *c)
 {
 	struct radiant_act_shifting *s = st(c);
 
+	/* Parameter 26 is the battery threshold of section 6 rule 2, and starts
+	 * at the maker's. The first session runs in radiant_act_core_init(),
+	 * after the table's defaults and before an app restores its values. */
+	if (!s->low_battery_set) {
+		s->low_battery_set = true;
+		put_param(c, SH(P_LOW_BATTERY), c->cfg.low_battery);
+	}
 	s->refused_easier = 0;
 	s->refused_harder = 0;
 	s->failed = 0;
@@ -1955,10 +1962,8 @@ void radiant_act_shifting_start(struct radiant_act_core *c)
 	    !radiant_act_param(c, SH(P_GEAR_COUNT), NULL)) {
 		put_param(c, SH(P_GEAR_COUNT), s->cfg.gear_count);
 	}
-	/* Parameter 26 is the battery threshold of section 6 rule 2. */
-	if (!radiant_act_param(c, SH(P_LOW_BATTERY), NULL)) {
-		put_param(c, SH(P_LOW_BATTERY), c->cfg.low_battery);
-	}
+	/* the guards use the threshold parameter 26 shows, a restored one too */
+	on_parameter(c, SH(P_LOW_BATTERY));
 }
 
 /* ── The stock 0x22 leader beside the kind (section 9) ──────────────────── */

@@ -957,7 +957,8 @@ min_scenarios: 124
 # 2026-12-26 (wip/lr-2master): +19, thirteen radiant.api scenarios and six radiant.gate ones +1 each.
 # 2026-12-26 (wip/ch572-pair-button): +102, radiant.port_ble.button (new).
 # 2026-12-26 (wip/ch572-forget-all): +10, radiant.port_ble.button +9 and radiant.ch572_bond +1.
-min_testcases: 36452
+# 2026-12-26 (cassandra, wip/lr-small-faults): radiant.act_shifting +1.
+min_testcases: 36453
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1986,7 +1987,8 @@ min_cases.radiant.act_suspension: 29
 # 2026-12-26 (cassandra, wip/lr-late-release, review): +4, a newer release over a waiting press, a press's own override,
 # the default action of a press that was lost.
 # 2026-12-26 (cassandra, wip/lr-power-on-standby): +4, five minutes awake from power-on without a command.
-min_cases.radiant.act_shifting: 62
+# 2026-12-26 (cassandra, wip/lr-small-faults): +1, parameter 26 starts at the maker's threshold.
+min_cases.radiant.act_shifting: 63
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,

@@ -601,6 +601,41 @@ ZTEST(act_shifting, test_low_battery_parameter)
 	expect(shift(1), RADIANT_ACT_BLOCKED, RADIANT_ACT_R_BATTERY);
 }
 
+/* Parameter 26 starts at the maker's threshold, not at the table's 10 %. One
+ * restored from storage wins over it, in the parameter and in the guards,
+ * also when a fault started a new session before radiant_act_shifting_start(). */
+ZTEST(act_shifting, test_low_battery_starts_at_the_makers)
+{
+	int64_t v = 0;
+
+	for (int restored = 0; restored < 2; restored++) {
+		int64_t want = restored != 0 ? 30 : 20;
+
+		defaults();
+		zassert_ok(radiant_act_shifting_init(&fx.gc, &fx.sc));
+		radiant_act_config_defaults(&fx.cfg, RADIANT_ACT_KIND_GEAR_CHANGER);
+		radiant_act_shifting_configure(&fx.sc, &fx.cfg);
+		fx.cfg.low_battery = 20;
+		zassert_ok(radiant_act_core_init(&fx.core, &fx.cfg,
+						 &radiant_act_shifting_ops, &fx.gc,
+						 &IO, fx.now));
+		if (restored != 0) {
+			/* as eq_nvm_params_apply(): the core's array, where
+			 * parameter 26 is the gear changer's eleventh */
+			fx.core.params[10 + 10] = 30;
+			radiant_act_new_session(&fx.core, 2);
+		}
+		radiant_act_shifting_start(&fx.core);
+		zassert_true(radiant_act_param(&fx.core,
+					       RADIANT_ACT_SHIFTING_P_LOW_BATTERY, &v));
+		zassert_equal(v, want, "parameter 26 is %d", (int)v);
+		radiant_act_set_battery(&fx.core, (uint8_t)want);
+		zassert_false(radiant_act_battery_low(&fx.core));
+		radiant_act_set_battery(&fx.core, (uint8_t)(want - 1));
+		zassert_true(radiant_act_battery_low(&fx.core));
+	}
+}
+
 /* Owner ruling 45: an explicit critical threshold (the manufacturer's)
  * stays below the low one when parameter 26 lowers it: clamped to low - 1;
  * a low raised again gives the explicit value back. */

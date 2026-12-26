@@ -3184,6 +3184,18 @@ class Review1c41bae2Tests(unittest.TestCase):
         pages = [step(c).page for _ in range(16)]
         self.assertLessEqual(pages.count(33) + pages.count(48), 4, pages)
 
+    def test_stale_window_ends_when_x_auth_comes_on(self):
+        c = make("suspension", section28=S28.ComponentSection28(x_auth=True))
+        r = radiant(c)
+        c.s28.flash_ok = False              # page 1 without X_AUTH
+        r.session_id ^= 1
+        c.radiant_receive(r.command(REQUEST))
+        self.assertEqual(c.radiant_message().page, A.PAGE_DISCOVERY)
+        self.assertTrue(c._stale["on"])
+        c.s28.flash_ok = True               # its state is written after all
+        c.radiant_message()
+        self.assertIsNone(c._stale)
+
     def test_f23_strength_racp_range_and_delete(self):
         c = make("strength")
         app = ble(c)
