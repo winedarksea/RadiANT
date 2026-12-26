@@ -662,9 +662,9 @@ transmit power while pairing, so that only parts within a few metres meet.
   the rider then has to pair the true remote again. So a window opens only by the rider's
   hand, and for a short time. On RadiANT the old
   slot stays until it is removed in an app or by the 15 s hold, since the
-  remote can no longer remove it itself. It never does so because a
-  connection reported a missing key, which anyone could fake to unpair a
-  rider.
+  remote can no longer remove it itself. Outside a window
+  no component removes a key because a connection reported a missing one: anyone
+  could fake that to unpair a rider.
 - **A lost or stolen remote** is removed in an app, or with everything else
   by the 15 s hold.
 
