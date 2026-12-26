@@ -269,7 +269,8 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
     [12-24](docs/evidence/bench/2026-12-24-ecomp-buttons.md)). Open: step 2's time from
     press to acknowledgement at the rear, step 4's 200 presses with the Bluetooth lever
     (it pairs and shifts, 10 of 10), and step 5, two bikes with the timing offset
-    (decided 2026-12-25 to adopt; no app turns it on yet, bench pending).
+    (decided 2026-12-25 to adopt; since 2026-12-26 `apps/equipment` and
+    `apps/remote` turn it on for the standby grid, bench pending).
   - **B1-B7, no record.** Session notes say that B2-B7 ran and B1 in part, on
     2026-12-20 to 12-22. The raw files are untracked, in
     `C:\wt_ecimg\archive\benchmarks\2026-12-20-ecomp\`: **do not delete that worktree.**
@@ -1533,7 +1534,7 @@ so the RadiANT command link matters as much.
   common. The [timing offset](docs/radiant-link-review.md#fast-beacons-that-do-not-collide-for-long)
   ended it on the test rig: 0 of 1529 presses lost against 26 of 1530
   ([record](docs/evidence/bench/2026-12-18-fast-beacon-offset.md)). Decided 2026-12-25 to
-  adopt; no app turns it on yet, and the bench with the real gear changers and lever is pending.
+  adopt; `apps/equipment` and `apps/remote` turn it on since 2026-12-26, and the bench with the real gear changers and lever is pending.
 - [ ] **Still to measure: a RadiANT-only lever with a BLE link between the gear changers.** The rear
   one then runs its 120 Hz beacon beside the BLE link.
 - [ ] **Still to measure for the BLE link**: two pairs side by side, charge with a current meter,

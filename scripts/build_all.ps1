@@ -731,6 +731,10 @@ $matterTargets = @(
 # set is reproducible from any commit: check it out and run
 #   .\scripts\build_all.ps1 -Only "ec_*"
 #
+# The levers and every RadiANT row of apps/equipment have the timing offset
+# (CONFIG_RADIANT_FAST_SLOT_OFFSET): with it on one side only, a follower loses
+# frames.
+#
 # Asserted on every row: the radio HAL (.config read-back, as everywhere in
 # this file), and per radio overlay -
 #   dual:   both radios, the MPSL gate, the SDC, grant extension and the two
@@ -771,10 +775,10 @@ $ecDevices = @(
 $ecDualAsserts = @('CONFIG_EQUIPMENT_ANT=y', 'CONFIG_EQUIPMENT_BLE=y', 'CONFIG_RADIANT_BACKEND_NRF=y',
     'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y', 'CONFIG_BT_LL_SOFTDEVICE=y', 'CONFIG_RADIANT_BLE_ECOMP=y',
     'CONFIG_RADIANT_GATE_MPSL_EXTEND=y', 'CONFIG_RADIANT_SCHED_HELD_RESERVE=y',
-    'CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE=y', 'CONFIG_RADIANT_MASTER_STANDBY=y',
+    'CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE=y', 'CONFIG_RADIANT_MASTER_STANDBY=y', 'CONFIG_RADIANT_FAST_SLOT_OFFSET=y',
     'CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT=y', 'CONFIG_APP_RESTART_WATCHDOG=y', 'CONFIG_HW_STACK_PROTECTION=y')
 $ecAntAsserts = @('CONFIG_EQUIPMENT_ANT=y', 'CONFIG_RADIANT_BACKEND_NRF=y', '# CONFIG_BT is not set',
-    'CONFIG_RADIANT_MASTER_STANDBY=y', 'CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT=y',
+    'CONFIG_RADIANT_MASTER_STANDBY=y', 'CONFIG_RADIANT_FAST_SLOT_OFFSET=y', 'CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT=y',
     'CONFIG_APP_RESTART_WATCHDOG=y', 'CONFIG_HW_STACK_PROTECTION=y')
 $ecAntRefuse = @('CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y', 'CONFIG_RADIANT_GATE_MPSL_EXTEND=y',
     'CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=y')
@@ -845,7 +849,7 @@ foreach ($b in $ecBoards) {
 # 3. The remote: the default lever, the four-button gear lever, and the BLE
 # lever (null RadiANT backend), on both DKs. RadiANT-only rows have no MPSL
 # gate on either set, so they are the same image for both.
-$rmAnt = @('CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_RADIANT_ACT_CONTROLLER=y', '# CONFIG_BT is not set', 'CONFIG_APP_RESTART_WATCHDOG=y')
+$rmAnt = @('CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_RADIANT_ACT_CONTROLLER=y', 'CONFIG_RADIANT_FAST_SLOT_OFFSET=y', '# CONFIG_BT is not set', 'CONFIG_APP_RESTART_WATCHDOG=y')
 $rmBle = @('CONFIG_REMOTE_BLE=y', 'CONFIG_RADIANT_BACKEND_NULL=y', 'CONFIG_BT=y', 'CONFIG_APP_RESTART_WATCHDOG=y')
 foreach ($b in $ecBoards) {
     $ecTargets += @{ dir="ec_rm_default_$($b.tag)";    app='apps\remote'; image='remote'; sysbuild=$true; board=$b.board; conf=$null;                            radiant='nrf';  assert_config=$rmAnt }
