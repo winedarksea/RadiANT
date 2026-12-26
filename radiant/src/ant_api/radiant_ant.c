@@ -470,6 +470,19 @@ void radiant_sec_port_lock_check(const char *who)
 }
 #endif
 
+#if defined(CONFIG_RADIANT_ACT_SEC_LOCK)
+/* See src/profiles/radiant_act_sec_lock.h. */
+void radiant_act_port_sec_lock(void)
+{
+	(void)k_mutex_lock(&api_lock, K_FOREVER);
+}
+
+void radiant_act_port_sec_unlock(void)
+{
+	(void)k_mutex_unlock(&api_lock);
+}
+#endif
+
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 /* See radiant_ant.h. Ported from the phase 0 spike's
  * radiant_ant_prov_spike_locked() (branch wip/prov-spike). */

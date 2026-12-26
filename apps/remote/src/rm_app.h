@@ -58,6 +58,10 @@ struct rm_radio_counts {
 	bool open;
 };
 const struct rm_radio_counts *rm_radio_counts(void);
+#if defined(CONFIG_REMOTE_QUIET_LEVER)
+/* The component's messages left to other levers. */
+uint32_t rm_answers_left(void);
+#endif
 
 #if defined(CONFIG_REMOTE_MULTI)
 /* main_multi.c: the pod's stored routes. */

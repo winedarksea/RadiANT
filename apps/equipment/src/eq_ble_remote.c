@@ -48,6 +48,9 @@ LOG_MODULE_DECLARE(equipment, CONFIG_EQUIPMENT_LOG_LEVEL);
 
 #define TICK_MS        250
 #define MAX_REMOTES    CONFIG_RADIANT_ACT_SLOTS
+/* A bonded remote encrypts in well under a second. Something else with its address
+ * ignores the request, and would hold the link until the controller's 40 s run out. */
+#define SECURE_MS      3000u
 #define SCAN_INTERVAL  800u   /* 500 ms, in 0.625 ms */
 #define SCAN_WINDOW    48u    /* 30 ms */
 
@@ -63,6 +66,9 @@ static atomic_t call_link;       /* the newest link is that one */
 static atomic_t called_no_key;   /* and it does not have its key any more */
 static bt_addr_le_t listed[MAX_REMOTES];
 static uint8_t n_listed;
+/* Reconnected remotes that have not encrypted yet, by connection index, and since when */
+static atomic_t waiting;
+static uint32_t since[CONFIG_BT_MAX_CONN];
 
 static const struct bt_le_conn_param *conn_param(void)
 {
@@ -246,6 +252,18 @@ static void reconnect_step(void)
 
 /* ── The work item and the connection callbacks ─────────────────────────── */
 
+static void insecure_one(struct bt_conn *c, void *user)
+{
+	uint8_t i = bt_conn_index(c);
+
+	ARG_UNUSED(user);
+	if (atomic_test_bit(&waiting, i) && k_uptime_get_32() - since[i] >= SECURE_MS) {
+		atomic_clear_bit(&waiting, i);
+		LOG_WRN("BLE remote: not encrypted in time");
+		(void)bt_conn_disconnect(c, BT_HCI_ERR_AUTH_FAIL);
+	}
+}
+
 static void tick_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(tick, tick_fn);
 
@@ -262,6 +280,7 @@ static void tick_fn(struct k_work *w)
 		LOG_INF("BLE remote: a remote without its key: paired anew");
 		(void)bt_unpair(BT_ID_DEFAULT, &called);
 	}
+	bt_conn_foreach(BT_CONN_TYPE_LE, insecure_one, NULL);
 	(void)eq_lock();
 	window = glue->core.window == RADIANT_ACT_WINDOW_REMOTE &&
 		 glue->core.now < glue->core.window_until;
@@ -297,6 +316,10 @@ static void on_connected(struct bt_conn *c, uint8_t err)
 	auto_on = false; /* the automatic connection ends with its link */
 	n_listed = 0u;
 	atomic_set(&call_link, by_call ? 1 : 0);
+	if (!by_call) { /* a new pairing has the host's own time limit, 30 s */
+		since[bt_conn_index(c)] = k_uptime_get_32();
+		atomic_set_bit(&waiting, bt_conn_index(c));
+	}
 	if (bt_conn_set_security(c, BT_SECURITY_L2) != 0) {
 		(void)bt_conn_disconnect(c, BT_HCI_ERR_AUTH_FAIL);
 	}
@@ -305,8 +328,8 @@ static void on_connected(struct bt_conn *c, uint8_t err)
 
 static void on_disconnected(struct bt_conn *c, uint8_t reason)
 {
-	ARG_UNUSED(c);
 	ARG_UNUSED(reason);
+	atomic_clear_bit(&waiting, bt_conn_index(c));
 	n_listed = 0u;
 	(void)k_work_reschedule(&tick, K_MSEC(10));
 }
@@ -317,7 +340,9 @@ static void on_security(struct bt_conn *c, bt_security_t level, enum bt_security
 {
 	struct bt_conn_info info;
 
-	ARG_UNUSED(level);
+	if (err == BT_SECURITY_ERR_SUCCESS && level >= BT_SECURITY_L2) {
+		atomic_clear_bit(&waiting, bt_conn_index(c));
+	}
 	if (err == BT_SECURITY_ERR_SUCCESS || bt_conn_get_info(c, &info) != 0 ||
 	    info.role != BT_CONN_ROLE_CENTRAL) {
 		return;

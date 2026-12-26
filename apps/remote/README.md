@@ -46,6 +46,43 @@ double-tap.
   acknowledgement sends the same frame again, which the component
   answers without running it twice. `rm press <control> [ms]` drives them
   from the shell.
+- **Two levers at once**: both may answer the same beacon, and then the
+  component hears neither, or only the stronger one. So an input that was not
+  acknowledged goes again after a number of beacons that depends on the lever's
+  slot: at once in slot 0, one beacon later in slot 1. In standby (4 beacons a
+  second) a table gives the waits, so that every two levers of equal signal
+  strength get a beacon to themselves inside the second. The front gear changer
+  can still take it: until it is acknowledged, it repeats its answer to the first
+  lever's press on every second beacon, as the lever in slot 1 does its press. In
+  simulation, with all three equally strong, 139 of 400 presses of slot 1 were
+  lost, and 17 of 400 of slot 0, all shown. When the component hears one lever
+  much better than the other, the weaker one's press can still be lost: in
+  simulation 21 % of the presses made together awake and 43-52 % in standby, and
+  the lever shows them. The first try never waits. A frame that the radio gives
+  back without having sent it, which in standby it does 70 ms after every beacon, is no
+  try and goes again at once. The whole rule is in `src/rm_link.c`,
+  above `retry_slow[]`.
+- **Two levers and the component's answers**: a lever acknowledges every answer it
+  hears, also one for another lever. When both do and their signals are about
+  equally strong, the component hears neither and gives the answer up. The
+  presses still run, but in simulation most of them are then shown as failed
+  (100 % with no frame lost, about 70 % with 10 % lost), also when the second lever
+  presses a second after the first, and after a restart of the component both
+  levers keep asking for their control session, with the radio on. With one
+  signal clearly stronger none of this happens. `CONFIG_REMOTE_QUIET_LEVER` ends
+  it (none shown awake, at most 1.1 % out of standby at 10 % loss, and back in the
+  session in at most 3.2 s, out of standby with a second press), on every lever of the component. It is **off, and only for the
+  bench**: owner ruling 111 allows such a filter for front gear changers only.
+  None of this has been measured on boards.
+- **Every press to its end**: an acknowledgement does not say which lever it is
+  for, so only the component's answer to a press, or to its *released*, confirms it.
+  `rm status` counts the presses *confirmed*, *unconfirmed* (sent, and no
+  answer that must be its own), *given up* (not sent within a second, or the link to the component was
+  not up) and *refused* (the component answered that it does not run it, for
+  example while its motor is busy). After one of the last three the light blinks
+  fast. The press is not sent again: look at the gear, and press again if it did
+  not change. An unconfirmed press may have run. A press with no gear left that
+  way counts as confirmed, without a light.
 - **The channel**: a slave on the component's channel, open only while
   something is queued and `CONFIG_REMOTE_LINGER_MS` after, so a press
   opens it and goes in the reply slot of the first beacon heard (the
@@ -112,7 +149,7 @@ The log has a line for each button going down and up, with the time it was held,
 when nobody looked at the buttons for more than 0.5 s: the hold then counts again.
 
 The light is `led0`: a slow blink while ready to pair, on for 10 s when joined, a fast
-blink for 3 s when failed, on with short gaps for the warning, two long flashes when
+blink for 3 s when a pairing failed or a press was not confirmed, on with short gaps for the warning, two long flashes when
 forgotten.
 
 ## A new pairing over an old one
@@ -162,6 +199,8 @@ changer whose declaration 16 says *front* (else the first gear changer),
 *harder*, *easier* and *adjust* to the first one that is not a front,
 the generic functions (`0x09`–`0x0C`) to the first pairing that is not a
 gear changer, anything else to the first pairing.
+The lever takes that type once for each pairing, because the declaration has no
+tag and anyone could send another. To correct a wrong one, pair again.
 `rm route <control> <pairing|auto|none>` sets one by hand (stored). It names the
 place, so when the pairing there is replaced the control goes to the new one. A
 release and its keep-alives follow their press. `tests/multi` checks the
@@ -176,7 +215,11 @@ GATT client of the component's Control Point; the component
 (`apps/equipment` with `ble_remote.conf`) is the central. `rm pair`
 advertises the pairing call (LE Limited Discoverable, service data under
 alias `0x0007`, one byte: the rider role) for 30 s; the component, in its
-remote window, connects and bonds. The buttons and the light are as above. Over an
+remote window, connects and bonds. The buttons and the light are as above. A
+press blinks as failed when it was refused, got no answer or was never sent.
+The lever subscribes to the component's Status for the reason of a refusal: a press
+with no gear left gives no light. Before that subscription, right after a
+reconnection, a refusal gives none either. Over an
 old pairing (owner ruling 119): the old bond and record stay until the new
 component has answered Request Control, and then the new record is stored and the old
 bond removed. When the record cannot be stored the pairing has failed and the new bond
@@ -192,7 +235,9 @@ description, then Request Control). A press is an INPUT (`0x08`) write
 with a new request sequence. The link stays up across presses and ends
 after `CONFIG_REMOTE_BLE_IDLE_S` (20 minutes) without an input; the next
 press advertises (without the call) and the component reconnects to its
-bond. A write with no Control Point response in `RM_RETRY_MS` (300 ms) is
+bond. Nobody else can hold that one link: outside the call the lever accepts
+connections from its component's address only, and ends a link that is not encrypted
+and subscribed within 3 s. A write with no Control Point response in `RM_RETRY_MS` (300 ms) is
 a miss (owner ruling 28): an INPUT missed is dropped and never written
 again (ruling 23, the rider taps again), and the next input goes at once;
 a join record or Request Control missed goes again unchanged. Two misses

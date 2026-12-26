@@ -261,6 +261,40 @@ static void burst_feed(uint8_t ch)
 	}
 }
 
+#if defined(CONFIG_REMOTE_QUIET_LEVER)
+/* Only for the bench: owner ruling 111 (2026-12-23) allows an answer filter for front gear
+ * changers, not for levers. Off by default, and in every shipped configuration. */
+static atomic_t own_slots[RM_LINKS];   /* rm_link_answers(); 0: everything is answered */
+static volatile uint32_t left_alone;
+
+/* In the radio's interrupt. */
+static bool lever_answers(void *ctx, uint8_t ch, const uint8_t payload[8])
+{
+	ARG_UNUSED(ctx);
+	if (rm_link_answers((uint16_t)atomic_get(&own_slots[ch]), payload)) {
+		return true;
+	}
+	left_alone++;
+	return false;
+}
+
+uint32_t rm_answers_left(void)
+{
+	return left_alone;
+}
+#endif
+
+/* Before each frame goes, so before an answer to it can come: a slot that a pairing has
+ * just given is known by then. Under the link mutex. */
+static void slots_known(uint8_t ch)
+{
+#if defined(CONFIG_REMOTE_QUIET_LEVER)
+	(void)atomic_set(&own_slots[ch], rm_multi_slots(&multi, ch));
+#else
+	ARG_UNUSED(ch);
+#endif
+}
+
 static int io_send_frame(void *user, const uint8_t frame[8])
 {
 	uint8_t ch = ch_of(user);
@@ -273,6 +307,7 @@ static int io_send_frame(void *user, const uint8_t frame[8])
 		return -EBUSY;
 	}
 	memcpy(c->frame_buf, frame, sizeof(c->frame_buf));
+	slots_known(ch);
 	if (radiant_ant_acknowledge_message_tx(ch, 8u, c->frame_buf) != 0) {
 		counts.refused++;
 		return -EBUSY;
@@ -293,6 +328,7 @@ static int io_send_burst(void *user, const uint8_t burst[24])
 		return -EBUSY;
 	}
 	memcpy(c->out_blk, burst, sizeof(c->out_blk));
+	slots_known(ch);
 	if (radiant_ant_burst_tx(ch, 8u, c->out_blk[0], RADIANT_ANT_BURST_SEGMENT_START) != 0) {
 		counts.refused++;
 		return -EBUSY;
@@ -337,6 +373,7 @@ static int channel_open(uint8_t ch)
 {
 	struct chan *c = &chans[ch];
 	const struct rm_pairing *p = &multi.link[ch].p;
+	uint16_t period = rm_channel_period(p, CONFIG_REMOTE_PERIOD);
 	int rc = radiant_ant_channel_assign(ch, RADIANT_WIRE_CHANNEL_TYPE_SLAVE, RM_NET, 0u);
 
 	if (rc == 0) {
@@ -354,9 +391,14 @@ static int channel_open(uint8_t ch)
 		}
 	}
 	if (rc == 0) {
-		rc = radiant_ant_channel_period_set(
-			ch, rm_channel_period(p, CONFIG_REMOTE_PERIOD));
+		rc = radiant_ant_channel_period_set(ch, period);
 	}
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	if (rc == 0 && period == RADIANT_ACT_PERIOD_AWAKE) {
+		/* every slot of a component on the standby grid */
+		rc = radiant_ant_fast_offset_set(ch, true);
+	}
+#endif
 	if (rc == 0) {
 		rc = radiant_ant_channel_radio_freq_set(ch, 57u);
 	}
@@ -633,6 +675,26 @@ static void run_buttons(void)
 	}
 }
 
+/* A press nobody answered, that never went, or that was refused: the rider presses again
+ * if the gear did not change. While a pairing runs the light belongs to it, and the same
+ * blink would say that the pairing failed: then the log and `rm status` have the press
+ * alone. In the rm thread, under the link mutex, before show_pairing(). */
+static void show_presses(void)
+{
+	bool pairing = multi.fresh != RM_LINK_NONE;
+
+	if (!rm_multi_take_failed(&multi)) {
+		return;
+	}
+#if defined(CONFIG_RADIANT_SEC_X25519)
+	pairing = pairing || next_pair.have;
+#endif
+	LOG_WRN("remote: a press was not confirmed (`rm status`)");
+	if (!pairing) {
+		rm_buttons_show(EQ_LIGHT_FAILED);
+	}
+}
+
 /* How the newest pairing went, once, and what the light shows meanwhile. In the rm
  * thread, under the link mutex. */
 static void show_pairing(void)
@@ -862,10 +924,12 @@ static void rm_thread_fn(void *a, void *b, void *c_)
 				}
 			}
 			leave_dropped(ch);
+			slots_known(ch);
 		}
 #if defined(CONFIG_RADIANT_SEC_X25519)
 		pair_next();
 #endif
+		show_presses();
 		show_pairing();
 		for (uint8_t ch = 0; ch < RM_LINKS; ch++) {
 			if (atomic_test_and_clear_bit(&reopen, ch) && chans[ch].open &&
@@ -951,6 +1015,11 @@ int main(void)
 	if (rc == 0) {
 		rc = radiant_ant_network_address_set(RM_NET, ant_plus_key);
 	}
+#if defined(CONFIG_REMOTE_QUIET_LEVER)
+	for (uint8_t ch = 0; ch < RM_LINKS && rc == 0; ch++) {
+		rc = radiant_ant_answer_filter_set(ch, lever_answers, NULL);
+	}
+#endif
 	if (rc != 0) {
 		LOG_ERR("radiant init failed (0x%02x)", rc);
 		app_restart_idle();

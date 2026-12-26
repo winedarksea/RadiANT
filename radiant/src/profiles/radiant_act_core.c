@@ -15,6 +15,8 @@
 
 #include <radiant/radiant_act_core.h>
 
+#include "radiant_act_sec_lock.h"
+
 #define ST(x)  RADIANT_ACT_##x
 #define R(x)   RADIANT_ACT_R_##x
 #define OP(x)  RADIANT_ACT_OP_##x
@@ -1901,10 +1903,12 @@ static struct radiant_act_proc *session_command(struct radiant_act_core *c,
 		memcpy(s->desc[rec], data, 7);
 		s->desc_have |= (uint8_t)(1u << rec);
 		if (rec == 7 && s->transport != RADIANT_ACT_TRANSPORT_RADIANT) {
+			/* self-declared: it may free its own old slot, not another role's */
 			for (uint8_t i = 0; i < c->cfg.table_size; i++) {
 				struct radiant_act_slot *o = &c->slots[i];
 
 				if (o->used && o != s && o->transport == s->transport &&
+				    o->role == s->role &&
 				    id_equal(o, RADIANT_ACT_ID_RECORD7, &data[1])) {
 					(void)remove_slot(c, i, 2);
 				}
@@ -3980,11 +3984,45 @@ static bool double_second(struct radiant_act_core *c,
 	return true;
 }
 
+/* _was_long: the *released* of an open press that still waits for its long
+ * press says that the press was one. The time since its *pressed* came can be
+ * too short: that one may have waited for a standby beacon. Its press age is
+ * not enough either: the *released* of a tap can come late too. So the control
+ * must have been heard down just before (3.5). */
+static bool was_long(struct radiant_act_core *c,
+		     const struct radiant_act_gesture *g,
+		     const struct radiant_act_proc *p)
+{
+	int64_t least = 10 * (int64_t)fp(&p->f, 5, 0);
+	uint32_t keep = keepalive_ms(c);
+	uint32_t t[6];
+
+	if (!g->waiting || !g->w_long || g->has_released || !g->held_fresh ||
+	    c->now - g->last_msg > (int64_t)(keep + keep / 2u)) {
+		return false;
+	}
+	if (p->transport == RADIANT_ACT_TRANSPORT_RADIANT) {
+		least -= 100; /* page 35 rounds the age up to the next 100 ms */
+	}
+	input_timing(c, t);
+	return least >= (int64_t)t[4];
+}
+
 static void gesture_released(struct radiant_act_core *c,
 			     struct radiant_act_gesture *g,
-			     struct radiant_act_proc *p)
+			     struct radiant_act_proc *p, bool long_press)
 {
 	if (g->chord_used) {
+		radiant_act_done(c, p, ST(BASIS_ALREADY));
+		gesture_end(c, g, 1);
+		return;
+	}
+	if (long_press) {
+		struct radiant_act_entry en;
+
+		g->waiting = false;
+		(void)entry_of(g->w_long_e, &en);
+		act(c, g, &c->procs[g->proc], &en, true); /* it is over already */
 		radiant_act_done(c, p, ST(BASIS_ALREADY));
 		gesture_end(c, g, 1);
 		return;
@@ -4021,14 +4059,14 @@ static void gesture_newer(struct radiant_act_core *c,
 	gesture_end(c, g, tap ? 1 : 0);
 }
 
-/* _short_press: a *released* for a press never seen is one short press: the
- * press entry's action, or the default one with no such entry, as
- * gesture_start() resolves a press that was heard. */
-static void short_press(struct radiant_act_core *c, struct radiant_act_gesture *g,
-			struct radiant_act_proc *p)
+/* _short_entry: what one short press of a control does: the press entry's
+ * action, or the default one with no such entry, as gesture_start() resolves a
+ * press that was heard. */
+static struct radiant_act_entry short_entry(struct radiant_act_core *c, uint8_t slot,
+					    uint8_t control, uint8_t function)
 {
 	struct map_hit hits[RADIANT_ACT_MAP_ENTRIES];
-	uint8_t n = map_entries(c, g->slot, g->control, g->function, hits);
+	uint8_t n = map_entries(c, slot, control, function, hits);
 	struct radiant_act_entry en = { 0 };
 
 	for (uint8_t i = 0; i < n; i++) {
@@ -4039,17 +4077,58 @@ static void short_press(struct radiant_act_core *c, struct radiant_act_gesture *
 	if (!en.set) {
 		uint8_t a, v;
 
-		if (default_action(c, g->slot, g->control, g->function, &a, &v)) {
+		if (default_action(c, slot, control, function, &a, &v)) {
 			en.set = true;
 			en.action = a;
 			en.value = v;
 		}
 	}
+	return en;
+}
+
+/* _short_press: a *released* for a press never seen is one short press. */
+static void short_press(struct radiant_act_core *c, struct radiant_act_gesture *g,
+			struct radiant_act_proc *p)
+{
+	struct radiant_act_entry en = short_entry(c, g->slot, g->control, g->function);
+
 	if (en.set && (en.action & 0x0Fu) == RADIANT_ACT_A_MOMENTARY) {
 		radiant_act_done(c, p, ST(BASIS_ALREADY));
 		return;
 	}
 	act(c, g, p, &en, true);
+}
+
+/* _long_or_short: a *released* with no gesture to end, on a control with a
+ * long press entry, whose press age has reached the long press time: a long
+ * press and a short one can no longer be told apart (3.4 rule 5). */
+static bool long_or_short(struct radiant_act_core *c, uint8_t slot,
+			  uint8_t control, uint8_t function, int64_t press_age)
+{
+	struct map_hit hits[RADIANT_ACT_MAP_ENTRIES];
+	uint8_t n = map_entries(c, slot, control, function, hits);
+	uint32_t t[6];
+
+	input_timing(c, t);
+	if (press_age < (int64_t)t[4]) {
+		return false;
+	}
+	for (uint8_t i = 0; i < n; i++) {
+		if (hits[i].pattern == RADIANT_ACT_PAT_LONG) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* _late_stop: the short press stops the motion. That one runs all the same: a
+ * stop that comes late does less harm than one that does not come. */
+static bool late_stop(struct radiant_act_core *c, uint8_t slot, uint8_t control,
+		      uint8_t function)
+{
+	struct radiant_act_entry en = short_entry(c, slot, control, function);
+
+	return en.set && (en.action & 0x0Fu) == RADIANT_ACT_A_STOP;
 }
 
 static void op_input(struct radiant_act_core *c, struct radiant_act_proc *p)
@@ -4087,6 +4166,7 @@ static void op_input(struct radiant_act_core *c, struct radiant_act_proc *p)
 			return;
 		}
 		g->last_msg = c->now;
+		g->held_fresh = proc_age(c, p) == 0;
 		if (g->nhelds == RADIANT_ACT_HELDS) {
 			memmove(&g->helds[0], &g->helds[1],
 				sizeof(g->helds[0]) * (RADIANT_ACT_HELDS - 1u));
@@ -4102,10 +4182,12 @@ static void op_input(struct radiant_act_core *c, struct radiant_act_proc *p)
 	}
 	/* released */
 	if (g != NULL && g->press_id == q) {
+		bool long_press = was_long(c, g, p);
+
 		g->last_msg = c->now;
 		g->has_released = true;
 		g->released = c->now;
-		gesture_released(c, g, p);
+		gesture_released(c, g, p, long_press);
 		return;
 	}
 	{
@@ -4123,6 +4205,15 @@ static void op_input(struct radiant_act_core *c, struct radiant_act_proc *p)
 		}
 		if (fresh && g != NULL) {
 			gesture_newer(c, g);
+		}
+		if ((fresh || unacted) &&
+		    long_or_short(c, p->slot, control, function, press_age) &&
+		    !(press_age <= p->max_age_ms &&
+		      late_stop(c, p->slot, control, function))) {
+			/* nothing runs, now or later: the id is used */
+			newest_put(s, control, q);
+			set_rs(c, p, ST(EXPIRED), R(NONE));
+			return;
 		}
 		if ((fresh || unacted) && press_age <= p->max_age_ms) {
 			struct radiant_act_gesture tmp;

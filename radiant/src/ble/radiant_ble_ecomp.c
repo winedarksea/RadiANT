@@ -413,6 +413,7 @@ static void on_connected(struct bt_conn *conn, uint8_t err)
 	ecomp.links[link].used = false;
 	link_view(conn, link);
 	radiant_ble_ecomp_svc_unlock();
+	radiant_ble_ecomp_svc_kick(); /* its time without encryption starts */
 }
 
 static void on_disconnected(struct bt_conn *conn, uint8_t reason)
@@ -749,6 +750,40 @@ static void conn_params(bool sending)
 	}
 }
 
+/* Lets go of the centrals that hold a link and never encrypt it. The links to
+ * remotes, where this end is the central, are the application's. */
+static void end_stale(void)
+{
+	uint32_t stale;
+
+	radiant_ble_ecomp_svc_lock();
+	stale = ready ? radiant_ble_ecomp_stale_links(&ecomp, now_ms()) : 0u;
+	radiant_ble_ecomp_svc_unlock();
+	for (uint8_t i = 0; i < CONFIG_BT_MAX_CONN && stale != 0u; i++) {
+		struct bt_conn_info info;
+		struct bt_conn *conn = NULL;
+
+		if ((stale & (1u << i)) == 0u) {
+			continue;
+		}
+		radiant_ble_ecomp_svc_lock();
+		if (conns[i] != NULL) {
+			conn = bt_conn_ref(conns[i]);
+		}
+		radiant_ble_ecomp_svc_unlock();
+		if (conn == NULL) {
+			continue;
+		}
+		if (bt_conn_get_info(conn, &info) == 0 &&
+		    info.role == BT_CONN_ROLE_PERIPHERAL &&
+		    info.security.level < BT_SECURITY_L2 &&
+		    bt_conn_disconnect(conn, BT_HCI_ERR_AUTH_FAIL) == 0) {
+			LOG_INF("Equipment Component: a link without encryption ended");
+		}
+		bt_conn_unref(conn);
+	}
+}
+
 static void drain_fn(struct k_work *w)
 {
 	/* the system work queue's only: one drain at a time */
@@ -865,6 +900,7 @@ static void drain_fn(struct k_work *w)
 		adv_changed = true;
 	}
 	radiant_ble_ecomp_svc_unlock();
+	end_stale();
 	if (adv_changed && adv_cb != NULL) {
 		adv_cb(sd);
 	}

@@ -406,7 +406,10 @@ void rm_multi_hear(struct rm_multi *m, uint8_t ch, int64_t now, uint16_t devnum,
 		    (l->p.devnum == 0u || devnum == l->p.devnum)) {
 			if (i == m->fresh) {
 				m->fresh_gc = data[2];
-			} else if (place != RM_LINK_NONE && m->r.gc_type[place] != data[2]) {
+			} else if (place != RM_LINK_NONE && data[2] != RM_GC_UNKNOWN &&
+				   m->r.gc_type[place] == RM_GC_UNKNOWN) {
+				/* once: the page has no tag, so a later one could
+				 * be anyone's. A new pairing starts it anew. */
 				m->n_.learned++;
 				set_gc_type(m, place, data[2]);
 			}
@@ -439,6 +442,26 @@ bool rm_multi_want(const struct rm_multi *m, uint8_t ch)
 	return false;
 }
 
+#if defined(CONFIG_REMOTE_QUIET_LEVER)
+uint16_t rm_multi_slots(const struct rm_multi *m, uint8_t ch)
+{
+	uint16_t slots = 0u;
+
+	for (uint8_t i = 0; i < m->links; i++) {
+		const struct rm_link *l = &m->link[i];
+
+		if (m->via[i] != ch || l->state == RM_UNPAIRED) {
+			continue;
+		}
+		if (!l->ctl_ready || l->ctl.slot >= 15u) {
+			return 0u;
+		}
+		slots |= (uint16_t)(1u << l->ctl.slot);
+	}
+	return slots;
+}
+#endif
+
 int rm_multi_free(const struct rm_multi *m)
 {
 	for (uint8_t k = 0; k < m->n; k++) {
@@ -457,6 +480,16 @@ bool rm_multi_leaving(const struct rm_multi *m)
 		}
 	}
 	return false;
+}
+
+bool rm_multi_take_failed(struct rm_multi *m)
+{
+	bool failed = false;
+
+	for (uint8_t i = 0; i < m->links; i++) {
+		failed = rm_link_take_failed(&m->link[i]) || failed;
+	}
+	return failed;
 }
 
 uint8_t rm_multi_take_left(struct rm_multi *m)

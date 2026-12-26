@@ -333,4 +333,291 @@ ZTEST(api, test_fast_offset_lock_survives_drift_after_misses)
 	(void)radiant_channel_unassign(FCH);
 	k_sched_unlock();
 }
+
+/* ── A master and a slave of it, on one clock ───────────────────────────── */
+
+/* The master (FCH) hands out its slots as it does on a radio; the slave (SCH)
+ * hears a frame that falls into its window, misses it otherwise, and while it
+ * searches finds the next one. */
+#define SCH (RADIANT_CHANNEL_COUNT - 2u)
+
+static struct {
+	uint16_t dev;
+	uint32_t heard;
+	uint32_t missed;
+	uint32_t lost;          /* 8 in a row: it searches */
+	uint32_t found;
+	radiant_time_t at;      /* the master's last frame */
+} pr;
+
+static void pair_open(uint16_t dev, bool master_on, uint16_t slave_period, bool slave_on)
+{
+	memset(&pr, 0, sizeof(pr));
+	pr.dev = dev;
+	zassert_equal(RADIANT_CH_OK, radiant_channel_assign(FCH, RADIANT_CH_TYPE_MASTER_BIT, 0u, 0u));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_id_set(FCH, dev, FTYPE, FTT));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_period_set(FCH, FPER));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_fast_offset_set(FCH, master_on));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_open(FCH, 0u, T0));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_assign(SCH, 0u, 0u, 0u));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_id_set(SCH, dev, FTYPE, 0u));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_period_set(SCH, slave_period));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_fast_offset_set(SCH, slave_on));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_open(SCH, 0u, T0));
+}
+
+static void pair_close(void)
+{
+	(void)radiant_channel_close(SCH, T0);
+	(void)radiant_channel_unassign(SCH);
+	(void)radiant_channel_close(FCH, T0);
+	(void)radiant_channel_unassign(FCH);
+}
+
+/* The slave's windows that end before `t`. */
+static void slave_misses_until(radiant_time_t t)
+{
+	while (radiant_channel_state_get(SCH) == RADIANT_CH_STATE_TRACKING) {
+		radiant_time_t end = radiant_channel_next_slot(SCH) + radiant_channel_guard_us(SCH);
+
+		if (end >= t) {
+			break;
+		}
+		pr.missed++;
+		pr.lost += radiant_channel_on_slot_missed(SCH, end) ? 1u : 0u;
+	}
+}
+
+/* The master's next frame. */
+static void pair_slot(void)
+{
+	struct radiant_channel_id id = {pr.dev, FTYPE, FTT};
+	radiant_time_t t = radiant_channel_next_slot(FCH);
+
+	slave_misses_until(t);
+	if (radiant_channel_state_get(SCH) != RADIANT_CH_STATE_TRACKING) {
+		radiant_channel_on_acquired(SCH, &id, t);
+		pr.found++;
+	} else if (t + radiant_channel_guard_us(SCH) >= radiant_channel_next_slot(SCH)) {
+		radiant_channel_on_slot(SCH, t);
+		pr.heard++;
+	} /* else: before the slave's window, a slot it does not listen to */
+	radiant_channel_on_slot(FCH, t);
+	pr.at = t;
+}
+
+static void pair_slots(uint32_t n)
+{
+	while (n-- != 0u) {
+		pair_slot();
+	}
+}
+
+/* The divisor, as from the app's thread `late` us after the last frame. */
+static void every(uint8_t n, uint32_t late)
+{
+	bool moved;
+
+	zassert_equal(RADIANT_CH_OK, radiant_channel_slot_every_set(FCH, n, pr.at + late, &moved));
+}
+
+/* A member that is commanded on its primary's channel sends one slot in 30
+ * awake too, and goes back to the slots it kept before by a divisor under 30
+ * (apps/equipment, eq_glue.c). A display at 8190 counts that follows it hears
+ * every one of its frames, also when the member sends every slot in between:
+ * the slot it kept is index 0 again, whichever slot it left from. */
+ZTEST(api, test_fast_offset_display_keeps_a_member_that_wakes)
+{
+	uint32_t bad = 0u;
+
+	k_sched_lock();
+	for (uint32_t from = 1u; from < CYCLE; from++) {
+		pair_open(FDEV, true, FPER * CYCLE, false);
+		pr.at = T0;
+		every(CYCLE, 500u);             /* the slot due is the kept one */
+		pair_slots(10u);
+		for (uint32_t round = 0u; round < 6u; round++) {
+			/* a command on its own channel: every slot */
+			radiant_time_t kept, due;
+			uint32_t n;
+
+			every(1u, 3u * (uint32_t)fper_us() + 500u);
+			pair_slots(CYCLE * 2u + from);
+			/* and back to the slot that the display waits for */
+			kept = radiant_channel_grid_slot(SCH);
+			due = radiant_channel_grid_slot(FCH);
+			n = (uint32_t)((kept + fper_us() / 2u - due) / fper_us()) % CYCLE;
+			if (n != 0u) {
+				every((uint8_t)n, 500u);
+				pair_slot();
+			}
+			every(CYCLE, 500u);
+			pair_slots(10u);
+		}
+		if (pr.missed != 0u || pr.found != 1u) {
+			bad++;
+			TC_PRINT("from %u: %u missed, %u found\n", from, pr.missed, pr.found);
+		}
+		pair_close();
+	}
+	k_sched_unlock();
+	zassert_equal(0u, bad, "%u of 29 places cost the display frames", bad);
+}
+
+/* The member steps aside (eq_glue_step_away()): 8 slots on, from one slot in
+ * 30 by divisors of 22 and what is left. The new kept slot is index 0. */
+ZTEST(api, test_fast_offset_a_kept_slot_that_moves)
+{
+	radiant_time_t kept;
+	bool moved;
+
+	k_sched_lock();
+	fch_master_open();
+	zassert_equal(RADIANT_CH_OK, radiant_channel_slot_every_set(FCH, CYCLE, T0, &moved));
+	(void)send_due(0);
+	kept = send_due(0);
+	/* a smaller divisor takes the staged slot back: 2 slots after the last */
+	zassert_equal(RADIANT_CH_OK,
+		      radiant_channel_slot_every_set(FCH, 22u, kept + fper_us() + 500u, &moved));
+	zassert_true(moved);
+	zassert_equal(kept + 2u * fper_us(), send_due(0));
+	/* the staged one is 24 on; the new kept slot is 22 + 30 on */
+	zassert_equal(RADIANT_CH_OK, radiant_channel_slot_every_set(FCH, 28u, T0, &moved));
+	zassert_false(moved);
+	zassert_equal(kept + 24u * fper_us(), send_due(0));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_slot_every_set(FCH, CYCLE, T0, &moved));
+	kept += 52u * fper_us();
+	zassert_equal(kept, send_due(0));
+	zassert_equal(RADIANT_CH_OK,
+		      radiant_channel_slot_every_set(FCH, 1u, kept + fper_us() / 2u, &moved));
+	for (uint32_t k = 1u; k < 2u * CYCLE; k++) {
+		zassert_equal(kept + k * fper_us() + off(k), send_due(0), "slot %u", k);
+	}
+	fch_done();
+}
+
+/* A member that follows every slot of its primary, through standby and back,
+ * at every phase of the wake: it is lost in standby, as without the offset,
+ * and from the first frames after the wake it misses nothing. */
+ZTEST(api, test_fast_offset_follower_through_standby_and_back)
+{
+	k_sched_lock();
+	for (uint32_t phase = 1u; phase < CYCLE; phase++) {
+		uint32_t missed[2], found[2];
+
+		for (int on = 0; on < 2; on++) {
+			pair_open(FDEV, on != 0, FPER, on != 0);
+			pair_slots(200u + phase);
+			zassert_equal(0u, pr.missed, "awake, %u missed", pr.missed);
+			every(CYCLE, 500u);
+			pair_slots(20u);
+			zassert_true(pr.lost != 0u, "standby is not every slot");
+			pr.missed = 0u;
+			pr.found = 0u;
+			every(1u, phase * (uint32_t)fper_us() - 500u);
+			pair_slots(40u);
+			missed[on] = pr.missed;
+			found[on] = pr.found;
+			zassert_equal(RADIANT_CH_STATE_TRACKING, radiant_channel_state_get(SCH));
+			pr.missed = 0u;
+			pair_slots(3000u);
+			zassert_equal(0u, pr.missed, "phase %u: %u missed after the wake", phase,
+				      pr.missed);
+			zassert_true(radiant_channel_guard_us(SCH) <= RADIANT_CHANNEL_GUARD_MAX_US,
+				     "phase %u: not locked", phase);
+			pair_close();
+		}
+		zassert_equal(found[0], found[1], "phase %u", phase);
+		zassert_true(missed[1] <= missed[0], "phase %u: %u missed, %u without", phase,
+			     missed[1], missed[0]);
+	}
+	k_sched_unlock();
+}
+
+/* The primary goes to standby and comes back before its follower has given it
+ * up (under 8 slots). The pattern starts again at the slot that standby kept, so
+ * the follower's place in it is wrong. KNOWN LIMIT, measured here and not
+ * wished for: the follower notices only by a frame further out than its slip
+ * limit, and its window is seldom wider than that, so in about a third of the
+ * runs it stays in the wrong place and goes on losing frames for the 10 s
+ * simulated. The bounds are what it does today. The gear changer goes to standby
+ * after 30 minutes without an input, and an input inside 67 ms of that is rare. */
+ZTEST(api, test_fast_offset_follower_through_a_short_standby)
+{
+	uint32_t stuck = 0u, runs = 0u;
+
+	k_sched_lock();
+	for (uint32_t dev = 1u; dev < 60000u; dev += 6007u) {
+		for (uint32_t i = 0u; i < 210u; i++, runs++) {
+			pair_open((uint16_t)dev, true, FPER, true);
+			pair_slots(100u + i % CYCLE);
+			every(CYCLE, 500u);
+			pair_slot();
+			every(1u, (1u + i / CYCLE) * (uint32_t)fper_us() + 500u);
+			pair_slots(60u);
+			pr.missed = 0u;
+			pair_slots(1200u);
+			stuck += pr.missed != 0u ? 1u : 0u;
+			pair_close();
+		}
+	}
+	k_sched_unlock();
+	TC_PRINT("short standby: %u of %u runs still lose frames after 0.5 s\n", stuck, runs);
+	zassert_true(stuck * 2u < runs, "%u of %u", stuck, runs);
+}
+
+/* A lever opens at any place of the pattern and keeps the channel over several
+ * presses. A press is a burst that covers the next slots of both sides. */
+ZTEST(api, test_fast_offset_lever_opens_anywhere_and_keeps_the_channel)
+{
+	k_sched_lock();
+	for (uint32_t start = 0u; start < CYCLE; start++) {
+		uint16_t dev = (uint16_t)(20011u + start * 977u);
+
+		pair_open(dev, true, FPER, true);
+		for (uint32_t k = 0u; k < start; k++) {
+			radiant_channel_on_slot(FCH, radiant_channel_next_slot(FCH));
+		}
+		pair_slots(3u);                 /* the press that opened it: at once */
+		for (uint32_t press = 0u; press < 40u; press++) {
+			/* 9.9 ms from the beacon answered, or 22 ms with repeats */
+			radiant_time_t busy = pr.at + (press % 3u == 0u ? 22000u : 9900u);
+
+			radiant_channel_catch_up(FCH, busy);
+			radiant_channel_catch_up(SCH, busy);
+			pair_slots(1u + press * 7u % 37u);
+		}
+		zassert_equal(0u, pr.missed, "#%u from slot %u: %u missed", dev, start, pr.missed);
+		zassert_equal(1u, pr.found);
+		zassert_true(radiant_channel_guard_us(SCH) <= RADIANT_CHANNEL_GUARD_MAX_US);
+		pair_close();
+	}
+	k_sched_unlock();
+}
+
+/* A slave with the option on a master without it (a component from before, or
+ * one built without it). KNOWN LIMIT, as above: where offsets of the pattern
+ * happen to be alike the slave takes a place in a pattern that is not there, and
+ * for about one device number in six it stays there and loses a fifth to two
+ * thirds of the frames. The other numbers lose none or few. */
+ZTEST(api, test_fast_offset_slave_on_a_plain_master)
+{
+	uint32_t slots = 0u, missed = 0u, bad = 0u, worst = 0u;
+
+	k_sched_lock();
+	for (uint32_t i = 0u; i < 300u; i++) {
+		pair_open((uint16_t)(1u + i * 218u), false, FPER, true);
+		pair_slots(1200u);              /* 10 s */
+		slots += 1200u;
+		missed += pr.missed;
+		worst = MAX(worst, pr.missed);
+		bad += pr.missed > 120u ? 1u : 0u;
+		pair_close();
+	}
+	k_sched_unlock();
+	TC_PRINT("plain master: %u of %u slots missed, %u of 300 numbers over 10 %%, worst %u of 1200\n",
+		 missed, slots, bad, worst);
+	zassert_true(missed * 10u < slots, "%u of %u", missed, slots);
+	zassert_true(bad <= 60u, "%u of 300 numbers", bad);
+}
 #endif /* CONFIG_RADIANT_FAST_SLOT_OFFSET */

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The slots of a component's own beacon: a kind on the standby grid with the
+# timing offset, one that is not on it, and a build without the option. Reached
+# by the ztest job's `-T app/apps/equipment/tests`.
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - radiant
+    - equipment
+tests:
+  equipment.slots.grid:
+    extra_configs:
+      - CONFIG_EQUIPMENT_STUB_GRID=y
+  equipment.slots.other_kind:
+    extra_configs:
+      - CONFIG_EQUIPMENT_STUB_GRID=n
+  equipment.slots.no_offset:
+    extra_configs:
+      - CONFIG_EQUIPMENT_STUB_GRID=y
+      - CONFIG_RADIANT_FAST_SLOT_OFFSET=n

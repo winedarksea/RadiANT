@@ -835,7 +835,7 @@ ZTEST(aero_kind, test_undecided_press_and_the_lock)
 			}
 			zassert_equal(fx.core.locked, lock != 0);
 			advance(400);
-			input(s, RADIANT_ACT_ACTION_RELEASED, 50);
+			input(s, RADIANT_ACT_ACTION_RELEASED, 45);
 			zassert_equal(fx.core.mode, lock == 0 ? ST(MODE_AUTOMATIC)
 							      : ST(MODE_MANUAL),
 				      "lock %d wait %d", lock, (int)wait);

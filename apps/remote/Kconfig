@@ -126,6 +126,25 @@ config REMOTE_MULTI
 	  not a gear changer), or an explicit one set with `rm route`, kept
 	  in settings (src/main_multi.c, besides src/main.c).
 
+config REMOTE_QUIET_LEVER
+	bool "leave the component's answers to other levers unacknowledged"
+	depends on RADIANT_ANT_API && !REMOTE_BLE
+	default n
+	select RADIANT_ANT_ANSWER_FILTER
+	help
+	  FOR THE BENCH. No shipped configuration may turn this on: owner
+	  ruling 111 (2026-12-23) allowed an answer filter for front gear
+	  changers only, and the owner has not decided about levers.
+
+	  A component answers a command in a burst that every lever on its
+	  channel acknowledges. Two acknowledgements at once collide, and the
+	  component gives the answer up (docs/radiant-actuator.md 14.3). With
+	  this option the lever leaves a page 33 that names the slot of
+	  another controller alone. It acknowledges everything else: its own
+	  answers, the other tagged pages, which name no slot, and everything
+	  while it has no slot yet. Every lever on the component needs it: a
+	  lever without it still acknowledges the answers to the others.
+
 config REMOTE_LINKS
 	int "pairings a multi-component pod holds"
 	depends on REMOTE_MULTI

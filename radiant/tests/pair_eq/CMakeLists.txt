@@ -13,7 +13,8 @@ set(eq ../../../apps/equipment/src)
 set(rm ../../../apps/remote/src)
 target_sources(app PRIVATE src/harness.c ../fake_radio.c)
 if(PAIR_LEVER)
-  target_sources(app PRIVATE src/lever.c ${rm}/main.c ${rm}/rm_link.c)
+  target_sources(app PRIVATE src/lever.c ${rm}/main.c ${rm}/rm_link.c
+    ${rm}/rm_multi.c ${rm}/rm_buttons.c ${rm}/rm_btn.c ../../../apps/common/eq_hold.c)
   set(app_main ${rm}/main.c)
 else()
   target_sources(app PRIVATE src/node.c

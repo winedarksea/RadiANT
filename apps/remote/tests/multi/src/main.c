@@ -294,6 +294,35 @@ ZTEST(rm_multi, test_free_full_forget)
 	zassert_equal(tap(2), 0, "the front functions back to the one left");
 }
 
+/* Declaration 16 has no tag: once a pairing's type is known, a forged one neither
+ * swaps the routes nor wears the flash, also after a restart. */
+ZTEST(rm_multi, test_a_forged_declaration_moves_no_route)
+{
+	const uint8_t types[] = { GC, GC };
+	struct rm_route_record route;
+	int stored;
+
+	start(2, types, 2, NULL);
+	hear_decl16(0, 1u);
+	hear_decl16(1, RM_GC_FRONT);
+	stored = air.route_persists;
+	route = air.route;
+	for (int i = 0; i < 100; i++) {
+		hear_decl16(0, RM_GC_FRONT);
+		hear_decl16(1, 1u);
+		hear_decl16(1, RM_GC_UNKNOWN);
+	}
+	zassert_equal(air.route_persists, stored, "no write for a forged frame");
+	zassert_equal(tap(0), 0, "harder still to the rear");
+	zassert_equal(tap(2), 1, "front harder still to the front");
+	start(2, types, 2, &route);
+	hear_decl16(0, RM_GC_FRONT);
+	hear_decl16(1, 1u);
+	zassert_equal(air.route_persists, 0);
+	zassert_equal(tap(0), 0);
+	zassert_equal(tap(2), 1);
+}
+
 /* A declaration from another device number, or of a component that is no
  * gear changer, teaches nothing. */
 ZTEST(rm_multi, test_declaration_filtered)
@@ -387,4 +416,62 @@ ZTEST(rm_multi, test_leave_one)
 	zassert_equal(rm_multi_pair(&m, now, RADIANT_ACT_WINDOW_REMOTE, 0u, scalar, GC, 8190u),
 		      1);
 	zassert_equal(m.link[0].state, RM_READY);
+}
+
+/* CONFIG_REMOTE_QUIET_LEVER: what a lever leaves to others. Only a page 33 that names the
+ * slot of another controller, and only once the lever has its own. */
+ZTEST(rm_multi, test_what_a_quiet_lever_answers)
+{
+	static const uint8_t others[] = { 32u, 35u, 48u, 50u, 51u, 52u, 53u, 57u, 61u, 70u, 80u };
+	uint8_t p[8] = { RADIANT_ACT_PAGE_STATUS };
+
+	for (uint8_t slot = 0; slot < 16u; slot++) {
+		for (uint8_t state = 0; state < 16u; state++) {
+			p[1] = (uint8_t)(slot << 4 | state);
+			zassert_equal(rm_link_answers(BIT(2), p), slot == 2u || slot == 15u,
+				      "slot %u state %u", slot, state);
+			zassert_equal(rm_link_answers(BIT(0) | BIT(14), p),
+				      slot == 0u || slot >= 14u, "slot %u", slot);
+			zassert_true(rm_link_answers(0u, p), "its own slot not known");
+			for (size_t i = 0; i < ARRAY_SIZE(others); i++) {
+				uint8_t q[8] = { others[i], p[1] };
+
+				zassert_true(rm_link_answers(BIT(2), q), "page %u", others[i]);
+			}
+		}
+	}
+}
+
+/* Its slots by channel: one component's do not count at another, a pairing under way has
+ * none, and one that was forgotten and leaves keeps its slot until it has gone. */
+ZTEST(rm_multi, test_the_slots_a_quiet_lever_knows)
+{
+	const uint8_t types[] = { GC, 0x73u };
+	const uint8_t scalar[32] = { 0x5A, 1u };
+
+	start(3, types, 2, NULL);       /* slots 0 and 1 */
+	zassert_equal(rm_multi_slots(&m, 0), BIT(0));
+	zassert_equal(rm_multi_slots(&m, 1), BIT(1));
+	zassert_equal(rm_multi_slots(&m, 2), 0u, "no pairing there");
+	m.link[0].ctl.have_session = false;
+	zassert_equal(rm_multi_slots(&m, 0), BIT(0), "a new session: the same slot");
+	/* a replaced pairing leaves over the channel of the new one */
+	m.via[1] = 0u;
+	zassert_equal(rm_multi_slots(&m, 0), BIT(0) | BIT(1));
+	zassert_equal(rm_multi_slots(&m, 1), 0u);
+	m.via[1] = 1u;
+	zassert_equal(rm_multi_pair(&m, now, RADIANT_ACT_WINDOW_REMOTE, 0u, scalar, GC, 8190u),
+		      2);
+	zassert_equal(m.link[2].state, RM_PAIRING);
+	zassert_equal(rm_multi_slots(&m, 2), 0u, "no slot yet");
+	m.via[2] = 0u;
+	zassert_equal(rm_multi_slots(&m, 0), 0u, "one of the two has none: answer everything");
+	m.via[2] = 2u;
+	rm_multi_pair_stop(&m, now);
+	rm_multi_leave(&m, 1, now);
+	zassert_equal(m.link[1].state, RM_LEAVING);
+	zassert_equal(rm_multi_slots(&m, 1), BIT(1));
+	now += RM_LEAVE_MS;
+	rm_multi_tick(&m, now);
+	zassert_equal(rm_multi_slots(&m, 1), 0u);
 }

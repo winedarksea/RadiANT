@@ -187,6 +187,8 @@ struct radiant_ble_ecomp_link {
 	uint16_t mtu;         /* the ATT_MTU, RADIANT_BLE_ECOMP_MTU_MIN at first */
 	uint16_t interval;    /* connection interval, 1.25 ms units; 0 unknown */
 	uint8_t asked;        /* the last RADIANT_BLE_ECOMP_ASK_* of the central */
+	bool open_seen;       /* `open_since` is set */
+	radiant_act_ms_t open_since;
 	radiant_act_ms_t fast_until;
 	radiant_act_ms_t ask_next;
 };
@@ -349,6 +351,14 @@ uint32_t radiant_ble_ecomp_send_wait_ms(const struct radiant_ble_ecomp *e);
 /* True when a value of `len` bytes fits one notification on the link. */
 bool radiant_ble_ecomp_fits(const struct radiant_ble_ecomp *e, uint8_t link,
 			    size_t len);
+/* The links to end, bit 1 << link: not encrypted for RADIANT_BLE_ECOMP_OPEN_MS
+ * while nothing could pair on them. Such a link gets no more than Feature (10.2),
+ * and advertising stops when the links run out. A pairing window starts the time
+ * again, so a phone that shows its pairing dialog is not cut off. Call it about
+ * once a second. */
+#define RADIANT_BLE_ECOMP_OPEN_MS 10000
+uint32_t radiant_ble_ecomp_stale_links(struct radiant_ble_ecomp *e,
+				       radiant_act_ms_t now);
 void radiant_ble_ecomp_disconnected(struct radiant_ble_ecomp *e,
 				    radiant_act_ms_t now, uint8_t link);
 /* The BLE slot of a link (a bonded link whose identity holds one), or -1. */

@@ -623,7 +623,10 @@ transmit power while pairing, so that only parts within a few metres meet.
 **Keeping and losing a pairing:**
 
 - **Reconnecting is not pairing.** A bonded remote advertises without *ready
-  to pair*, and the component connects only to remotes it knows.
+  to pair*, and the component connects only to remotes it knows. A remote
+  **should** accept only its component then, and end a link that does not get
+  encrypted within a few seconds: a stranger could else hold its only link, and no
+  press would arrive.
 - **A full component refuses.** It never drops a controller to make room.
 - **A full lever replaces its oldest pairing** (owner ruling 120, 2026-12-23; levers
   only). Until then it refused too.

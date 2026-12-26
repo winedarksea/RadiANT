@@ -29,12 +29,34 @@ uint16_t act_link_period_for(uint8_t device_type, uint16_t fallback)
 	}
 }
 
+/* The main record. */
+static int write_main(struct act_link *l, const struct act_pairing *p)
+{
+	int rc = l->io.persist != NULL ? l->io.persist(l->io.user, p) : 0;
+
+	l->unsaved = rc != 0;
+	if (rc == 0) {
+		l->stored_have = p->have_session;
+		l->stored_session = p->session_id;
+	}
+	return rc;
+}
+
 static int persist(struct act_link *l)
 {
 	if (!l->p.valid && l->old.valid) {
 		return 0; /* the record is the old pairing's until this one is confirmed */
 	}
-	return l->io.persist != NULL ? l->io.persist(l->io.user, &l->p) : 0;
+	return write_main(l, &l->p);
+}
+
+/* After a tagged answer: a flash write only when something changed. */
+static void persist_changed(struct act_link *l)
+{
+	if (l->p.valid && (l->unsaved || l->stored_have != l->p.have_session ||
+			   l->stored_session != l->p.session_id)) {
+		(void)persist(l);
+	}
 }
 
 /* The join is at the old slot: `ctl` is that slot's. */
@@ -47,10 +69,10 @@ static bool on_old(const struct act_link *l)
  * there, its own after that. */
 static int persist_old(struct act_link *l)
 {
-	int (*store)(void *user, const struct act_pairing *p) =
-		l->p.valid ? l->io.persist_old : l->io.persist;
-
-	return store != NULL ? store(l->io.user, &l->old) : 0;
+	if (!l->p.valid) {
+		return write_main(l, &l->old);
+	}
+	return l->io.persist_old != NULL ? l->io.persist_old(l->io.user, &l->old) : 0;
 }
 
 static void unqueue(struct act_link *l, uint32_t counter);
@@ -356,6 +378,8 @@ void act_link_init(struct act_link *l, const struct act_link_io *io,
 	l->p.version = ACT_PAIRING_VERSION;
 	if (restored != NULL && restored->version == ACT_PAIRING_VERSION && restored->valid) {
 		l->p = *restored;
+		l->stored_have = l->p.have_session;
+		l->stored_session = l->p.session_id;
 		ctl_start(l, &l->p);
 		l->state = ACT_READY;
 		l->step = ACT_STEP_DONE;
@@ -709,8 +733,9 @@ static void joined(struct act_link *l, int64_t now)
 	l->step = ACT_STEP_DONE;
 	l->state = ACT_READY;
 	l->p.version = ACT_PAIRING_VERSION;
+	l->unsaved = l->unsaved || l->p.valid == 0u;
 	l->p.valid = 1u;
-	(void)persist(l);
+	persist_changed(l);
 	send_waiting(l, now);
 }
 
@@ -754,6 +779,7 @@ static void join_result(struct act_link *l, int64_t now, uint8_t state, uint8_t 
 	}
 	/* Set Controller Role: done either way; a refusal keeps the window's
 	 * role (configuration app), which is said in the result count. */
+	l->unsaved = true;
 	if (state == RADIANT_ACT_COMPLETED) {
 		l->p.role_set = 1u;
 	} else {
@@ -1008,11 +1034,10 @@ void act_link_ctl_shared(struct act_link *l, bool shared)
 
 static void new_session(struct act_link *l, uint32_t sid)
 {
+	/* Stored once an answer has confirmed it (act_link_hear()): page 48 has
+	 * no tag, and each forged one would cost a flash write. */
 	l->p.have_session = 1u;
 	l->p.session_id = sid;
-	if (l->p.valid) {
-		(void)persist(l);
-	}
 	if (l->state == ACT_READY) {
 		/* A new session has no control session for this slot: Request
 		 * Control again before any command (the core refuses one
@@ -1068,6 +1093,9 @@ void act_link_hear(struct act_link *l, int64_t now, uint16_t devnum, const uint8
 		uint8_t reason = 0u;
 
 		(void)radiant_act_ctl_result(&l->ctl, counter, &state, &reason);
+		if (!on_old(l)) {
+			persist_changed(l);
+		}
 		l->n.results++;
 		l->last_state = state;
 		l->last_reason = reason;

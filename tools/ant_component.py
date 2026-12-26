@@ -3117,6 +3117,7 @@ class Gesture:
         self.released = None
         self.chord_used = False
         self.void = False          # a stop or a gate came: never run it late
+        self.held_fresh = False    # last_msg is a *held* of age 0
         self.momentary = None      # the momentary procedure it keeps alive
         self.modifier = False      # an adjust modifier is held
 
@@ -3989,6 +3990,7 @@ class Component:
                 ident = from_le(data[1:5])
                 for other in self.used_slots():
                     if other is not slot and other.transport == slot.transport \
+                            and other.role == slot.role \
                             and other.identity == ident and \
                             slot.transport != TRANSPORT_RADIANT:
                         self._remove_slot(other.index, cause=2)
@@ -4698,15 +4700,17 @@ class Component:
             if g is None or g.press_id != q or g.released is not None:
                 return self._done(proc, BASIS_ALREADY)       # rule 3
             g.last_msg = self.now
+            g.held_fresh = proc.age(self.now) == 0
             g.helds.append(self.now)
             if g.momentary is not None:
                 self.keep_momentary(g.momentary)
             return self._done(proc, BASIS_ALREADY)
         # released
         if g is not None and g.press_id == q:
+            long_press = self._was_long(g, proc)
             g.last_msg = self.now
             g.released = self.now
-            self._gesture_released(g, proc)
+            self._gesture_released(g, proc, long_press)
             return
         press_age = 10.0 * f.get("press_age_10ms", 0)
         # P, when its gesture ended undecided (_tick_gestures), is as good as
@@ -4717,6 +4721,16 @@ class Component:
         fresh = press_is_new(q, newest)
         if fresh and g is not None:
             self._gesture_newer(g)
+        if (fresh or unacted) and press_age >= self.input_timing()[4] and \
+                any(p == PAT_LONG for _i, p, _e in
+                    self.map_entries(slot, control, function)) and \
+                not (press_age <= proc.max_age_ms and
+                     self._late_stop(slot, control, function)):
+            # long or short can no longer be told: nothing runs, now or
+            # later, and the lever is told (rule 5)
+            s.undecided.discard(control)
+            s.newest_press[control] = q
+            return self._set(proc, EXPIRED, R_NONE)
         if (fresh or unacted) and press_age <= proc.max_age_ms:
             s.undecided.discard(control)
             s.newest_press[control] = q                      # rule 5
@@ -4846,8 +4860,31 @@ class Component:
                 return e
         return None
 
-    def _gesture_released(self, g, proc):
+    def _was_long(self, g, proc):
+        """The *released* of an open press that still waits for its long
+        press says that the press was one. The time since its *pressed* came
+        can be too short: that one may have waited for a standby beacon. Its
+        press age is not enough either: the *released* of a tap can come late
+        too. So the control must have been heard down just before (3.5)."""
+        if g.waiting is None or not g.waiting["long"] or \
+                g.released is not None or not g.held_fresh or \
+                self.now - g.last_msg > 1.5 * self.keepalive_ms():
+            return False
+        least = 10.0 * proc.fields.get("press_age_10ms", 0)
+        if proc.transport == TRANSPORT_RADIANT:
+            least -= 100.0      # page 35 rounds the age up to the next 100 ms
+        return least >= self.input_timing()[4]
+
+    def _gesture_released(self, g, proc, long_press=False):
         if g.chord_used:
+            self._done(proc, BASIS_ALREADY)
+            self._gesture_end(g, cause=1)
+            return
+        if long_press:
+            e = next(e for _i, p, e in g.waiting["entries"] if p == PAT_LONG)
+            g.waiting = None
+            # it is over already
+            self._act(g, g.proc, (e[3], e[4], e[3] >> 4), short=True)
             self._done(proc, BASIS_ALREADY)
             self._gesture_end(g, cause=1)
             return
@@ -4865,16 +4902,26 @@ class Component:
         self._done(proc, BASIS_ALREADY)
         self._gesture_end(g, cause=1)
 
-    def _short_press(self, g, proc):
-        """Rule 5: a *released* for a press never seen is one short press:
-        the press entry's action, or the default one with no such entry, as
-        _gesture_start resolves a press that was heard."""
-        entries = self._patterns_for(g)
+    def _short_entry(self, slot, control, function):
+        """What one short press of a control does: the press entry's action,
+        or the default one with no such entry, as _gesture_start resolves a
+        press that was heard."""
+        entries = self.map_entries(slot, control, function)
         press = next((e for _i, p, e in entries if p == PAT_PRESS), None)
-        entry = (press[3], press[4], press[3] >> 4) if press else None
-        if press is None:
-            d = self.default_action(g.slot, g.control, g.function)
-            entry = (d[0], d[1], 0) if d else None
+        if press is not None:
+            return (press[3], press[4], press[3] >> 4)
+        d = self.default_action(slot, control, function)
+        return (d[0], d[1], 0) if d else None
+
+    def _late_stop(self, slot, control, function):
+        """The short press stops the motion. That one runs all the same: a
+        stop that comes late does less harm than one that does not come."""
+        entry = self._short_entry(slot, control, function)
+        return entry is not None and entry[0] & 0x0F == A_STOP
+
+    def _short_press(self, g, proc):
+        """Rule 5: a *released* for a press never seen is one short press."""
+        entry = self._short_entry(g.slot, g.control, g.function)
         if entry and entry[0] & 0x0F == A_MOMENTARY:
             return self._done(proc, BASIS_ALREADY)
         self._act(g, proc, entry, short=True)

@@ -674,6 +674,37 @@ ZTEST(ecomp_flow, test_same_identity_keeps_its_new_bond)
 	zassert_true(radiant_ble_ecomp_protected(&fx.e, a1));
 }
 
+/* 16.4: record 7 is only declared. It frees the old slot of a controller that bonded
+ * anew, and no slot of another role. */
+ZTEST(ecomp_flow, test_record_7_replaces_its_own_role_only)
+{
+	static const uint8_t ident[] = { RADIANT_ACT_OP_DESCRIBE, 7, 0x11, 0x22, 0x33, 0x44,
+					 0xFF, 0xFF };
+	uint8_t lever[6], app[6], anew[6];
+
+	fx_init(NULL);
+	fx_addr(1, lever);
+	fx_addr(2, app);
+	fx_addr(3, anew);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 0);
+	zassert_equal(fx_write(0, CHR(CP), ident, sizeof(ident)), ATT(OK));
+	(void)fx_drain();
+	zassert_true(fx_pair(1, 2, RADIANT_ACT_WINDOW_APP) >= 0);
+	zassert_equal(fx_write(1, CHR(CP), ident, sizeof(ident)), ATT(OK));
+	(void)fx_drain();
+	zassert_true(radiant_act_ble_slot(&fx.core, lever) >= 0, "the rider's lever stays");
+	zassert_true(radiant_act_ble_slot(&fx.core, app) >= 0);
+
+	/* the lever, its keys and address lost, in a remote window */
+	radiant_ble_ecomp_disconnected(&fx.e, fx.now, 0);
+	zassert_true(fx_pair(0, 3, RADIANT_ACT_WINDOW_REMOTE) >= 0);
+	zassert_equal(fx_write(0, CHR(CP), ident, sizeof(ident)), ATT(OK));
+	(void)fx_drain();
+	zassert_true(radiant_act_ble_slot(&fx.core, lever) < 0, "its old slot goes");
+	zassert_true(radiant_act_ble_slot(&fx.core, anew) >= 0);
+	zassert_true(radiant_act_ble_slot(&fx.core, app) >= 0);
+}
+
 static void small_table(struct radiant_act_config *cfg)
 {
 	cfg->table_size = 3;
@@ -891,6 +922,43 @@ ZTEST(ecomp_flow, test_repeat_by_request_sequence)
 	again_id = first_proc_id(0, RADIANT_ACT_OP_INPUT);
 	zassert_true(again_id == -1 || again_id == first_id,
 		     "the repeat made procedure %d (first %d)", again_id, first_id);
+}
+
+/* 10.2: a central that never encrypts gets nothing but Feature, and holds a link: it is
+ * ended after RADIANT_BLE_ECOMP_OPEN_MS. One that can still pair is not. */
+ZTEST(ecomp_flow, test_a_link_never_encrypted_is_ended)
+{
+	uint8_t a[6];
+
+	fx_init(NULL);
+	fx_addr(1, a);
+	fx_link(0, 9, false, 1);
+	fx_link(1, 1, true, 2);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
+	fx_advance(RADIANT_BLE_ECOMP_OPEN_MS - 100);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
+	fx_advance(100);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 1u,
+		      "the open link, never the encrypted one");
+	radiant_ble_ecomp_disconnected(&fx.e, fx.now, 0);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
+
+	/* its time starts at the end of the pairing window */
+	fx_link(0, 9, false, 1);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u, "a new link");
+	zassert_ok(radiant_act_open_window(&fx.core, fx.now, RADIANT_ACT_WINDOW_APP,
+					   RADIANT_ACT_LOCAL));
+	fx_addr(9, a);
+	while (radiant_ble_ecomp_may_pair(&fx.e, fx.now, a) == 0) {
+		zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
+		fx_advance(1000);
+	}
+	fx_advance(RADIANT_BLE_ECOMP_OPEN_MS - 2000);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
+	fx_advance(2000);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 1u);
+	radiant_ble_ecomp_security(&fx.e, 0, 2, true, true);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
 }
 
 /* A disconnect is not a revocation: the link is unbound once, the slot

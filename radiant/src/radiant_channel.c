@@ -1716,6 +1716,23 @@ radiant_time_t radiant_channel_slot_step_us(uint8_t channel)
 	return ch_valid(channel) ? step_us(&channels[channel]) : 0u;
 }
 
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+/* A new divisor of a thinned master: the slot due goes out, and the one
+ * `every` slots after it is the first of those it keeps, so that one is index 0
+ * of the cycle. With 30 the slot due is index 0 too. A smaller divisor leads a
+ * master back to the slots it kept before (apps/equipment, eq_glue.c), and its
+ * 4 Hz listeners must find them without an offset when it sends every slot
+ * again. A slot already staged at its old offset still goes out there; the
+ * grid does not move with it. */
+static void fo_thin(uint8_t channel, uint8_t every, uint8_t old)
+{
+	if (every > 1u && every != old) {
+		fo_cand[channel] = fo_rot(1u, RADIANT_FAST_OFFSET_SLOTS -
+						      every % RADIANT_FAST_OFFSET_SLOTS);
+	}
+}
+#endif
+
 radiant_channel_err_t radiant_channel_slot_every_set(uint8_t channel, uint8_t every,
 						     radiant_time_t earliest,
 						     bool *moved)
@@ -1740,12 +1757,7 @@ radiant_channel_err_t radiant_channel_slot_every_set(uint8_t channel, uint8_t ev
 	old = slot_every[channel];
 	slot_every[channel] = every;
 #if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
-	/* Into standby: the slot already due is the one kept, so it becomes
-	 * index 0 of the cycle, whose offset is 0. A slot already staged at its
-	 * old offset still goes out there; the grid does not move with it. */
-	if (every > 1u && old <= 1u) {
-		fo_cand[channel] = 1u;
-	}
+	fo_thin(channel, every, old);
 #endif
 
 	/* Thinning needs nothing more: the slot already due goes out and the
@@ -1766,6 +1778,7 @@ radiant_channel_err_t radiant_channel_slot_every_set(uint8_t channel, uint8_t ev
 		fo_cand[channel] = fo_rot(fo_cand[channel],
 					  RADIANT_FAST_OFFSET_SLOTS -
 						  (uint32_t)(back % RADIANT_FAST_OFFSET_SLOTS));
+		fo_thin(channel, every, old);
 #endif
 		*moved = true;
 	}

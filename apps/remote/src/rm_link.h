@@ -29,6 +29,20 @@
  *     acknowledged goes again that way until its maximum age. A press
  *     dropped before it ever went takes its keep-alives and release with
  *     it; one that went keeps its release.
+ *   - Two levers of one component: both may answer one beacon, and then neither
+ *     frame is heard, or one of them (capture), whose acknowledgement both take
+ *     for their own. So a page 35 frame that was not acknowledged goes again only
+ *     after a number of beacons that depends on the lever's slot, which puts the two
+ *     on different beacons; slot 0 does not wait. The rule is above retry_slow[] in
+ *     rm_link.c. A command of a paired lever waits the same way: after a restart of the
+ *     component both levers ask for control again. And every press is followed to its own
+ *     answer, by its counter: one the radio delivered and nobody answered in time
+ *     is *unconfirmed*, and so is one whose *released* alone was answered, *already*,
+ *     four presses or more after the last one known to be accepted (own_answer()). It
+ *     is not sent again (owner, 2026-12-25), only counted and shown
+ *     (rm_link_take_failed()). So is a press the component answered and did not
+ *     run (*busy*, *protection*, *rejected*, ...), as *refused*; not one with no gear
+ *     left that way.
  *   - The session: page 48 sets it (radiant_act_ctl_hear). Without one, the
  *     remote asks for page 48 with page 70 before it sends an input. An
  *     input the radio delivered that no verified answer follows in time
@@ -67,7 +81,14 @@ extern "C" {
 
 #define RM_CONTROLS_MAX   16u
 #define RM_QUEUE          6u
-#define RM_INPUT_MAX_AGE_MS 1000  /* the larger of 1 s and 4 standby beacons */
+#define RM_AWAIT          8u      /* presses delivered whose answers are still out.
+				   * Each stays 0.4 s after its release: 10 taps a
+				   * second with no answer at all need 5. With more
+				   * the oldest is shown as unconfirmed early */
+#define RM_KNOWN_FAR      64u     /* press ids: any 4 to 127 would do */
+#define RM_INPUT_MAX_AGE_MS 1000  /* 1 s, or 4 standby beacons where that is longer: it is not
+				   * at 4 Hz or faster, as every component of ours is. For a
+				   * slower one this must follow its declaration 17 */
 #define RM_RETRY_MS       300     /* a command with no answer goes again */
 #define RM_JOIN_STEPS     10u
 #define RM_LEAVE_MS       3000    /* rm_link_leave(): then without an answer */
@@ -154,6 +175,10 @@ struct rm_item {
 	uint8_t action;
 	uint8_t press;      /* RM_ITEM_RI: the full press id */
 	bool tried;         /* handed to the radio at least once */
+	bool waiting;       /* not acknowledged, and lets beacons pass */
+	uint8_t passed;     /* ... so many so far */
+	uint8_t tries;      /* not acknowledged so often */
+	bool settled;       /* RM_ITEM_RI: answered, or its press is counted already */
 	uint8_t data[24];
 	uint32_t counter;
 	uint32_t age_ms;    /* RM_ITEM_RI: its age when queued */
@@ -161,10 +186,26 @@ struct rm_item {
 	int64_t t0;
 };
 
+/* A press the radio delivered. The answer to its *released* does as well: a gear
+ * changer that missed the press takes a *released* for it as the tap (shifting 3.4
+ * rule 5). */
+struct rm_await {
+	uint32_t counter;
+	uint32_t t;         /* the last of the two was delivered: the low bits of `now` */
+	uint16_t released;  /* that *released* has the counter `counter` + this, or 0 */
+	uint8_t control;
+	uint8_t press;
+};
+
+/* Every press ends as one of `confirmed`, `unconfirmed`, `given_up` and `not_run`. */
 struct rm_counts {
 	uint32_t presses;
+	uint32_t confirmed;     /* answered under its own counter */
+	uint32_t unconfirmed;   /* delivered, and not answered in time */
+	uint32_t given_up;      /* never delivered: too old, dropped, or no link */
+	uint32_t not_run;       /* answered: it did not run, and will not */
 	uint32_t frames;        /* sent and acknowledged */
-	uint32_t failed;        /* sent and not acknowledged */
+	uint32_t failed;        /* not acknowledged, or given back by the radio unsent */
 	uint32_t expired;       /* inputs given up past their age */
 	uint32_t commands;      /* each new one */
 	uint32_t repeats;       /* of a step of the join, under its own counter */
@@ -179,6 +220,8 @@ struct rm_counts {
 struct rm_link {
 	enum rm_state state;
 	struct rm_pairing p;
+	uint8_t stored_have;     /* have_session and session_id, as last stored */
+	uint32_t stored_session;
 	struct radiant_act_ctl ctl;
 	bool ctl_ready;
 #if defined(CONFIG_RADIANT_SEC_X25519)
@@ -224,17 +267,27 @@ struct rm_link {
 	uint8_t q_head;
 	uint8_t q_n;
 	bool busy;
+	bool no_slot;            /* no beacon since the hand-over: it cannot have gone */
 	int64_t asked_session_t;
 	/* an input went at `unheard_t`, acknowledged by the radio, and neither a
 	 * verified answer nor page 48 has come since */
 	bool unheard;
 	uint8_t unheard_asks;
 	int64_t unheard_t;
+	struct rm_await await[RM_AWAIT];
+	uint8_t await_n;
+	bool slow;               /* the last two messages were RETRY_SLOW_MS apart or more */
+	bool press_failed;       /* rm_link_take_failed() */
 	int64_t hear_t;          /* `now` of the hear the controller's resends
 				  * come from (their queue age starts there) */
 
 	/* inputs */
 	uint8_t press_id[RM_CONTROLS_MAX];
+	/* the newest press the component is known to have accepted, at most
+	 * RM_KNOWN_FAR behind press_id: so far back, it says nothing (own_answer()) */
+	uint8_t known[RM_CONTROLS_MAX];
+	bool confirmed[RM_CONTROLS_MAX];     /* the newest press is */
+	uint32_t release_n[RM_CONTROLS_MAX]; /* the counter of its *released*, or 0 */
 	bool down[RM_CONTROLS_MAX];
 	int64_t press_t0[RM_CONTROLS_MAX];
 	int64_t held_t[RM_CONTROLS_MAX];
@@ -294,6 +347,24 @@ void rm_link_sent(struct rm_link *l, int64_t now, bool ok);
 int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed);
 /* Run what is due: the pairer, the join, keep-alives, resends, the queue. */
 void rm_link_tick(struct rm_link *l, int64_t now);
+
+/* Once for each time presses ended unconfirmed, given up or refused: the rider is to see it.
+ * Those that go with their pairing (rm_link_forget(), rm_link_leave()) are counted
+ * and not told: the light has the end of the pairing to show. */
+bool rm_link_take_failed(struct rm_link *l);
+
+/* CONFIG_REMOTE_QUIET_LEVER: whether a lever acknowledges a message of its component.
+ * `payload` is the first packet, `slots` the lever's own controller slots there, a bit
+ * each; 0: not known, and then it acknowledges everything. Only a page 33 that names the
+ * slot of another controller is not for it: the other tagged pages name none. Called
+ * from the radio's interrupt. */
+static inline bool rm_link_answers(uint16_t slots, const uint8_t payload[8])
+{
+	uint8_t slot = payload[1] >> 4;
+
+	return slots == 0u || payload[0] != RADIANT_ACT_PAGE_STATUS || slot == 15u ||
+	       (slots & (1u << slot)) != 0u;
+}
 
 /* True while the channel should stay open: a window, the join, a queued
  * frame, a control held, or an input whose answer is still out (at most

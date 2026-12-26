@@ -225,6 +225,90 @@ static void flight_clear(struct rm_ble *b)
 	b->gated = false;
 }
 
+/* ── A press that failed ────────────────────────────────────────────────── */
+
+enum press_end {
+	PRESS_OPEN = 0,
+	PRESS_TAKEN,            /* answered, and not refused */
+	PRESS_SHOWN,
+};
+
+/* Press `press` of `control` did not run, or nobody knows. Shown once. */
+static void press_fails(struct rm_ble *b, uint8_t control, uint8_t press)
+{
+	if (b->press_id[control] == press) {
+		if (b->press_state[control] == PRESS_SHOWN) {
+			return;
+		}
+		b->press_state[control] = PRESS_SHOWN;
+	}
+	b->press_failed = true;
+}
+
+static void item_fails(struct rm_ble *b, const struct rm_ble_item *it)
+{
+	if (it->input && it->action == RADIANT_ACT_ACTION_PRESSED) {
+		press_fails(b, it->control, it->press);
+	}
+}
+
+/* An input was refused. Its *released* counts if the *pressed* was not taken, and
+ * *expired* always: the component took the press, waited, and ran nothing (shifting 3.4
+ * rule 5). */
+static void refused(struct rm_ble *b, uint8_t control, uint8_t action, uint8_t press,
+		    bool expired)
+{
+	bool taken = b->press_id[control] == press && b->press_state[control] == PRESS_TAKEN;
+
+	if (action == RADIANT_ACT_ACTION_PRESSED ||
+	    (action == RADIANT_ACT_ACTION_RELEASED && (expired || !taken))) {
+		press_fails(b, control, press);
+	}
+}
+
+static void input_answered(struct rm_ble *b, const struct rm_ble_item *it, uint8_t result)
+{
+	b->why = false;
+	if (result == RADIANT_ACT_CP_FAILED) {
+		b->why = true;
+		b->why_control = it->control;
+		b->why_action = it->action;
+		b->why_press = it->press;
+	} else if (result != RADIANT_ACT_CP_SUCCESS) {
+		refused(b, it->control, it->action, it->press, false);
+	} else if (it->action == RADIANT_ACT_ACTION_PRESSED &&
+		   it->press == b->press_id[it->control]) {
+		b->press_state[it->control] = PRESS_TAKEN;
+	}
+}
+
+void rm_ble_status(struct rm_ble *b, const uint8_t *v, size_t len)
+{
+	uint8_t state;
+
+	/* a procedure record: 1, slot, id (2), opcode, state, reason, ... */
+	if (v == NULL || len < 7u || v[0] != 1u || v[4] != RADIANT_ACT_OP_INPUT || !b->why) {
+		return;
+	}
+	state = v[5];
+	if (state <= RADIANT_ACT_COMPLETED) {
+		return;
+	}
+	b->why = false;
+	if (state == RADIANT_ACT_BLOCKED && v[6] == RADIANT_ACT_R_AT_LIMIT) {
+		return;
+	}
+	refused(b, b->why_control, b->why_action, b->why_press, state == RADIANT_ACT_EXPIRED);
+}
+
+bool rm_ble_take_failed(struct rm_ble *b)
+{
+	bool failed = b->press_failed;
+
+	b->press_failed = false;
+	return failed;
+}
+
 /* The head input gives up past its age. A press never written cannot have
  * been seen, so nothing of it may follow (a lone *released* would run as a
  * short press, late); a press that was written keeps its release. */
@@ -235,6 +319,7 @@ static void expire_head(struct rm_ble *b)
 	uint8_t press = it->press;
 	bool unseen_press = !it->sent && it->action == 1u;
 
+	item_fails(b, it);
 	b->n.expired++;
 	flight_retire_head(b);
 	pop(b);
@@ -262,6 +347,7 @@ static void drop_unknown(struct rm_ble *b)
 	uint8_t press = it->press;
 	bool pressed = it->action == 1u;
 
+	item_fails(b, it);
 	b->n.unknown++;
 	flight_retire_head(b);
 	pop(b);
@@ -405,6 +491,9 @@ static void join_next(struct rm_ble *b, int64_t now)
 	/* put it at the head: the inputs queued wait for the join */
 	for (uint8_t k = 0; k < n; k++) {
 		save[k] = b->q[(b->q_head + k) % RM_BLE_QUEUE];
+	}
+	if (n == RM_BLE_QUEUE) {
+		item_fails(b, &save[0]);
 	}
 	b->q_head = 0u;
 	b->q_n = 0u;
@@ -581,7 +670,11 @@ static void link_ended(struct rm_ble *b)
 	filter(b, is_held, 0u);
 	(void)filter(b, is_orphan, 0u);
 	memset(b->down, 0, sizeof(b->down));
+	b->why = false;
 	if (b->state == RM_BLE_FAILED) {
+		for (uint8_t k = 0; k < b->q_n; k++) {
+			item_fails(b, &b->q[(b->q_head + k) % RM_BLE_QUEUE]);
+		}
 		b->q_n = 0u;
 	}
 }
@@ -647,6 +740,7 @@ void rm_ble_forget(struct rm_ble *b)
 void rm_ble_connected(struct rm_ble *b, int64_t now)
 {
 	b->state = RM_BLE_CONNECTED;
+	b->link_t = now;
 	b->n.connects++;
 	/* the idle time counts from the link too: a new pairing is not ended
 	 * at once for want of an input before it */
@@ -749,6 +843,9 @@ void rm_ble_cp_response(struct rm_ble *b, int64_t now, const uint8_t *v, size_t 
 	if (result != RADIANT_ACT_CP_SUCCESS) {
 		b->n.refused++;
 	}
+	if (it->input) {
+		input_answered(b, it, result);
+	}
 	flight_retire_head(b); /* its other copies' answers are still to come */
 	pop(b);
 	if (b->state == RM_BLE_JOINING && opcode != RADIANT_ACT_OP_INPUT) {
@@ -759,7 +856,8 @@ void rm_ble_cp_response(struct rm_ble *b, int64_t now, const uint8_t *v, size_t 
 
 void rm_ble_disconnected(struct rm_ble *b, int64_t now)
 {
-	bool joining = b->state == RM_BLE_JOINING || b->state == RM_BLE_CONNECTED;
+	bool insecure = b->state == RM_BLE_CONNECTED;
+	bool joining = b->state == RM_BLE_JOINING || insecure;
 
 	if (b->state == RM_BLE_IDLE) {
 		return;
@@ -782,8 +880,10 @@ void rm_ble_disconnected(struct rm_ble *b, int64_t now)
 		return;
 	}
 	call_ended(b, RM_BLE_PAIR_FAILED);
-	if (b->q_n != 0u && b->r.joined) {
-		b->adv_until = now + RM_BLE_RECONNECT_MS;
+	if (b->r.joined && (b->q_n != 0u || (insecure && now < b->adv_until))) {
+		if (b->q_n != 0u) {
+			b->adv_until = now + RM_BLE_RECONNECT_MS;
+		} /* else what is left of the last press's time: this may have been a stranger */
 		b->state = RM_BLE_ADVERTISING;
 		(void)b->io.advertise(b->io.user, false);
 	}
@@ -800,10 +900,12 @@ int rm_ble_input(struct rm_ble *b, int64_t now, uint8_t index, bool pressed)
 		return -EINVAL;
 	}
 	if (!b->r.joined || b->pairing) {
+		b->press_failed = b->press_failed || (pressed && b->r.joined);
 		return -ENOTCONN;
 	}
 	if (pressed) {
 		next_press(b, index);
+		b->press_state[index] = PRESS_OPEN;
 		b->down[index] = true;
 		b->press_t0[index] = now;
 		b->held_t[index] = now;
@@ -823,6 +925,7 @@ int rm_ble_input(struct rm_ble *b, int64_t now, uint8_t index, bool pressed)
 	if (it == NULL) {
 		if (pressed) {
 			b->down[index] = false; /* not sent: no held or release follows */
+			press_fails(b, index, b->press_id[index]);
 		}
 		return -ENOMEM;
 	}
@@ -834,7 +937,7 @@ int rm_ble_input(struct rm_ble *b, int64_t now, uint8_t index, bool pressed)
 		b->adv_until = now + RM_BLE_RECONNECT_MS;
 		b->state = RM_BLE_ADVERTISING;
 		(void)b->io.advertise(b->io.user, false);
-	} else if (b->state == RM_BLE_ADVERTISING) {
+	} else if (b->state == RM_BLE_ADVERTISING || b->state == RM_BLE_CONNECTED) {
 		b->adv_until = now + RM_BLE_RECONNECT_MS;
 	}
 	pump(b, now);
@@ -890,6 +993,11 @@ void rm_ble_tick(struct rm_ble *b, int64_t now)
 				}
 			}
 		}
+	}
+	/* connected, and never encrypted (the call has its own end, above) */
+	if (b->state == RM_BLE_CONNECTED && !b->pairing && !b->resetting &&
+	    now - b->link_t >= RM_BLE_SECURE_MS) {
+		reset_link(b, now);
 	}
 	/* a reset asked for and the link not yet down: ask again */
 	if (b->resetting && now - b->reset_t >= RM_RETRY_MS) {

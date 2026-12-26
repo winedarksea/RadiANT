@@ -1036,6 +1036,27 @@ int radiant_ble_ecomp_may_pair(struct radiant_ble_ecomp *e,
 	return 0;
 }
 
+uint32_t radiant_ble_ecomp_stale_links(struct radiant_ble_ecomp *e,
+				       radiant_act_ms_t now)
+{
+	uint32_t stale = 0u;
+
+	for (uint8_t i = 0; i < RADIANT_BLE_ECOMP_LINKS; i++) {
+		struct radiant_ble_ecomp_link *l = &e->links[i];
+
+		if (!l->used || l->level >= 2u) {
+			l->open_seen = false;
+		} else if (!l->open_seen ||
+			   radiant_ble_ecomp_may_pair(e, now, l->address) == 0) {
+			l->open_seen = true;
+			l->open_since = now;
+		} else if (now - l->open_since >= RADIANT_BLE_ECOMP_OPEN_MS) {
+			stale |= 1u << i;
+		}
+	}
+	return stale;
+}
+
 static void refused(struct radiant_ble_ecomp *e)
 {
 	uint8_t d[3] = { 0xFF, RADIANT_ACT_R_NOT_PERMITTED,

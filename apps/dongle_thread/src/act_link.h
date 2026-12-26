@@ -238,6 +238,10 @@ struct act_link {
 	/* pairing again: the pairing before it, `valid` while a failure goes
 	 * back to it or its slot is still to be removed */
 	struct act_pairing old;
+	/* the main record's session, and `p` changed in more than that */
+	uint8_t stored_have;
+	bool unsaved;
+	uint32_t stored_session;
 	int64_t old_t;           /* its removal began */
 	bool old_tried;          /* removal tried ahead of the pairing (room 0) */
 	bool pair_failed;        /* the last act_link_pair() failed (the state is
