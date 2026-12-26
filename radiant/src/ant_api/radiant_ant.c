@@ -4590,6 +4590,25 @@ static bool api_xfer_awaits_radio(uint8_t ch)
 }
 
 /*
+ * A search is about to time out: end the channel's transfer first, as
+ * radiant_ant_channel_close() does, so its one terminal event (and the host's
+ * blocks with it) comes before CHANNEL_CLOSED. A host reopens on that, and the
+ * open re-initialises the engine. Under api_lock.
+ */
+static void api_xfer_timeout_end(uint8_t ch)
+{
+	(void)radiant_transfer_abort(&api_xfer[ch]);
+	if (radiant_transfer_state(&api_xfer[ch]) == RADIANT_TRANSFER_STATE_ABORTING) {
+		/* Its request is posted but not on the air. The cancel is
+		 * silent, so the binding goes too, or the close would wait for
+		 * a terminal. */
+		(void)radiant_sched_cancel(ch);
+		api_bind_rejected(ch);
+		api_feed_xfer_terminal(ch, RADIANT_RADIO_STATUS_ABORTED);
+	}
+}
+
+/*
  * Recovery watchdogs, run under api_lock. They should never fire on a healthy link.
  * They cover silent, permanent failures: a transfer with no completion coming, or an
  * acknowledgement that never got its opener.
@@ -4868,11 +4887,13 @@ static k_timeout_t api_housekeep(enum api_wait *mode)
 	k_mutex_lock(&api_lock, K_FOREVER);
 	now = radiant_radio_now();
 
-	/* A pending slave command fails before a timed-out search closes its
-	 * channel, or unassign would wipe it with no outcome. */
+	/* A pending slave command or a transfer fails before a timed-out search
+	 * closes its channel, or a reopen or unassign would wipe it with no
+	 * outcome. */
 	for (uint8_t ch = 0u; ch < API_CHANNELS; ch++) {
 		if (radiant_channel_search_deadline(ch) <= now) {
 			api_ack_pending_fail(ch);
+			api_xfer_timeout_end(ch);
 		}
 	}
 
@@ -6207,7 +6228,8 @@ radiant_ant_err_t radiant_ant_broadcast_message_tx(uint8_t channel, uint8_t size
  * (RADIANT_TRANSFER_AT_SLOT; ADR 0021 decision 14), as Rev 5.1 sec 9.5.5.2 has it: sent
  * "immediately after a message is received from the master".
  *
- * False when the grid has no slot left to reach: the clock is more than
+ * False on a channel that is closing or closed, and when the grid has no slot
+ * left to reach: the clock is more than
  * API_XFER_SLIP_MAX steps behind. Only a searching channel gets there, since
  * nothing moves its clock, and past that the phase is a guess. *at is then in
  * the past and must not be posted: it was, and the scheduler refused it at once
@@ -6226,11 +6248,13 @@ static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t after, radiant_time_t
 	uint16_t                         period_counts = 0u;
 	uint32_t                         lead;
 
-	/* No grid to sit on (not on air, or a master that has not transmitted
-	 * yet): send as soon as the backend can. */
+	/* No grid to sit on (a slave that has not heard its master, or a master
+	 * that has not transmitted yet): send as soon as the backend can. A
+	 * channel leaving the air has none either, and starts nothing. */
 	if (slot == RADIANT_TIME_NEVER) {
 		*at = RADIANT_TIME_NEVER;
-		return true;
+		return radiant_channel_state_get(ch) == RADIANT_CH_STATE_SEARCHING ||
+		       radiant_channel_state_get(ch) == RADIANT_CH_STATE_TRACKING;
 	}
 
 	/* A slave replies in its master's reply window: the master's expected

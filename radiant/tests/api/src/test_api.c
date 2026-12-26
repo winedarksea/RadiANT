@@ -5497,6 +5497,94 @@ ZTEST(api, test_a_bursts_next_block_on_the_sweep_carrier_does_not_strand_the_swe
 	(void)armed_search_window();
 	end_of_test();
 }
+
+/* The search's 2.5 s run out: to `before_us` short of its deadline. */
+static void run_to_search_deadline(uint32_t before_us)
+{
+	const radiant_time_t end = radiant_channel_search_deadline(CH) - before_us;
+
+	run_virtual_us(end - radiant_radio_now() - 50000u);
+	fake_radio_advance_to(end);
+	drain();
+	zassert_equal(RADIANT_CH_STATE_SEARCHING, radiant_channel_state_get(CH),
+		      "setup: the search ended early");
+}
+
+/* TX_FAILED, then RX_SEARCH_TIMEOUT, then CHANNEL_CLOSED, once each: a host
+ * reopens or unassigns on the last. */
+static void expect_transfer_ended_before_the_close(uint8_t blocks)
+{
+	int32_t failed = index_of_channel_event(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED);
+	int32_t timeout = index_of_channel_event(CH, RADIANT_WIRE_EVENT_RX_SEARCH_TIMEOUT);
+	int32_t closed = index_of_channel_event(CH, RADIANT_WIRE_EVENT_CHANNEL_CLOSED);
+
+	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED),
+		      "the search timeout closed the channel over a live transfer");
+	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_RX_SEARCH_TIMEOUT));
+	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_CHANNEL_CLOSED));
+	zassert_true(failed >= 0 && failed < timeout && timeout < closed,
+		     "order: failed %d, timeout %d, closed %d", failed, timeout, closed);
+	zassert_equal(blocks,
+		      channel_event_blocks(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED));
+	zassert_equal(2u, bridge_burst_free(), "%u of 2 buffers free",
+		      bridge_burst_free());
+}
+
+/*
+ * A SEARCH THAT TIMES OUT ENDS THE CHANNEL'S TRANSFER FIRST.
+ *
+ * The engine still held the block when the channel closed; a host that reopened
+ * on CHANNEL_CLOSED, as most do, re-initialised the engine over it, and the
+ * bridge lost one of its two buffers until a stack reset (security review
+ * 2026-12-26).
+ */
+ZTEST(api, test_a_search_timeout_ends_a_burst_with_a_block_in_hand)
+{
+	static const uint8_t blk[8] = { 0xD1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u };
+	int                  idx;
+
+	searching_burst_awaits_its_next_block(1u); /* 2.5 s */
+	run_to_search_deadline(1u);
+	/* The second block, packet 1 armed but not yet on the air. */
+	zassert_ok(bridge_burst_packet(CH, blk, RADIANT_ANT_BURST_SEGMENT_END, &idx));
+	fake_radio_advance(2u);
+	api_housekeep_passes();
+	fake_radio_advance(1000u);
+	drain();
+
+	expect_transfer_ended_before_the_close(1u);
+	zassert_ok(radiant_ant_channel_open(CH), "the reopen was refused");
+	fake_radio_advance(1000u);
+	drain();
+	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED));
+	end_of_test();
+}
+
+/* The same with the engine waiting for the host's next block, which no
+ * watchdog ends. The scan chunk still in the slot holds the close back for a
+ * moment; a burst offered then is refused, since the channel is leaving. */
+ZTEST(api, test_a_search_timeout_ends_a_burst_that_waits_for_a_block)
+{
+	static const uint8_t blk[8] = { 0xE1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u };
+	int                  idx;
+
+	searching_burst_awaits_its_next_block(1u); /* 2.5 s */
+	run_to_search_deadline(1u);
+	(void)armed_search_window();
+	fake_radio_advance(2u);
+	api_housekeep_passes();
+	drain();
+	zassert_equal(RADIANT_CH_STATE_CLOSING, radiant_channel_state_get(CH),
+		      "setup: no chunk held the close back");
+	zassert_not_equal(RADIANT_WIRE_RESPONSE_NO_ERROR,
+			  bridge_burst_packet(CH, blk, RADIANT_ANT_BURST_SEGMENT_START,
+					      &idx),
+			  "a closing channel took a burst");
+	run_virtual_us(1000000u);
+
+	expect_transfer_ended_before_the_close(0u);
+	end_of_test();
+}
 #endif /* RADIANT_TESTS_HAVE_BRIDGE */
 
 #if defined(CONFIG_RADIANT_CRC_REPAIR)

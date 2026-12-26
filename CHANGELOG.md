@@ -280,6 +280,11 @@ reads.
   by earlier firmware is freed at boot, and its controller pairs again. A remote
   sends its description again when the component has lost it.
 
+- A burst sent while its channel searches can no longer stop reception on every
+  channel until a restart. It happened when the second block followed late, and a
+  forged acknowledgement could cause it. A search that times out during a transfer
+  now reports `EVENT_TRANSFER_TX_FAILED` before the channel closes; the dongle
+  could lose a burst buffer.
 - A slave with a burst queued acknowledges an exchange its master opens in the
   same slot, and sends its own packet 0 in a later one. It sent packet 0 where
   the acknowledgement was due, and both transfers were lost: 83 of 180 answers
