@@ -949,7 +949,9 @@ min_scenarios: 123
 # 2026-12-25 (wip/ch572): +52, radiant.port_ble (new).
 # 2026-12-25 (wip/trainer-erg): +19, trainer.model and .integer 17 -> 26, smart_trainer.glue 37 -> 38.
 # 2026-12-25 (wip/ch572-enc): +101, radiant.port_ble.security 93 and radiant.ch572_bond 8 (new).
-min_testcases: 36287
+# 2026-12-26 (cassandra, wip/lr-late-release): a late page 35 release is no second tap.
+# radiant.act +1 in both scenarios, radiant.act_shifting +4: 36287 + 6.
+min_testcases: 36293
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1797,7 +1799,8 @@ min_cases.radiant.ftms: 34
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +3, nothing moves with no controller to lose.
 # 2026-12-24 (wip/ec-11o): +1, key frames heard before the window's frame 0 count.
 # 2026-12-24 (wip/ec-12a, review): +2, a late answer of a removal ends with the next one; held windows refuse an app.
-min_cases.radiant.act: 78
+# 2026-12-26 (cassandra, wip/lr-late-release): +1, how a page 35 frame's 2 press-id bits are read.
+min_cases.radiant.act: 79
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
@@ -1815,7 +1818,8 @@ min_cases.radiant.act: 78
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +3, as radiant.act.
 # 2026-12-24 (wip/ec-11o): +1, as radiant.act.
 # 2026-12-24 (wip/ec-12a, review): +2, as radiant.act.
-min_cases.radiant.act.production_queues: 77
+# 2026-12-26 (cassandra, wip/lr-late-release): +1, as radiant.act.
+min_cases.radiant.act.production_queues: 78
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
@@ -1956,7 +1960,8 @@ min_cases.radiant.act_suspension: 29
 # 2026-12-19 (bluefin gcx1): +6, the 0x22 leader's fields and events (section 9).
 # 2026-12-19 (bluefin v6v, wip/ec-6v): +1, RECOVER keeps an unrelated fault (review 01).
 # 2026-12-19 (bluefin l7l, wip/ec-7l): +2, owner rulings 44 and 45 (an explicit critical under parameter 26; a shift in flight finishes at CRITICAL).
-min_cases.radiant.act_shifting: 45
+# 2026-12-26 (cassandra, wip/lr-late-release): +4, page 35: a late release, a double, a chord, a lost press.
+min_cases.radiant.act_shifting: 49
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,
