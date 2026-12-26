@@ -20,5 +20,9 @@ bool ch572_usb_configured(void);
 bool ch572_usb_touched(void);
 void ch572_usb_putc(char c);
 int ch572_usb_getc(void);
+#ifdef BLE_SECURITY
+/* The console's 512 bytes of output, for a while; NULL: they are out. */
+void *ch572_usb_lend(bool take);
+#endif
 
 #endif /* CH572_USB_H_ */

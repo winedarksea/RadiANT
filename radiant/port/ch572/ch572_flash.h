@@ -21,4 +21,10 @@ bool ch572_flash_erase(uint32_t addr);
  * `data` in SRAM. */
 bool ch572_flash_write(uint32_t addr, const uint32_t *data, uint32_t len);
 
+#ifdef CH572_FLASH_LENT
+/* First: the 400 bytes of SRAM that the two above run from. */
+#define CH572_FLASH_ROOM 400u
+void ch572_flash_lend(uint32_t *room);
+#endif
+
 #endif /* CH572_FLASH_H_ */

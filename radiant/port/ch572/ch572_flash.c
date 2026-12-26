@@ -18,7 +18,13 @@
 
 #include "ch572_flash.h"
 
+#ifdef CH572_FLASH_LENT
+/* Kept in flash, and run from memory that ch572_flash_lend() is given. The
+ * functions call each other relative to themselves, so they can move together. */
+#define RAMCODE __attribute__((noinline, section(".flashcode")))
+#else
 #define RAMCODE __attribute__((noinline, section(".highcode.flash")))
+#endif
 
 #define CTRL_BUSY 0x80u
 #define CTRL_ON 0x05u /* port on, and shift at each access of the data */
@@ -114,6 +120,21 @@ static RAMCODE bool run(uint8_t cmd, uint32_t addr, const uint32_t *data, uint32
 	__risc_v_enable_irq(key);
 	return polls != 0u;
 }
+
+#ifdef CH572_FLASH_LENT
+extern const uint32_t _flashcode_start[], _flashcode_end[];
+static uint32_t moved;
+
+void ch572_flash_lend(uint32_t *room)
+{
+	for (uint32_t i = 0u; &_flashcode_start[i] < _flashcode_end; i++) {
+		room[i] = _flashcode_start[i];
+	}
+	moved = (uint32_t)room - (uint32_t)_flashcode_start;
+	__asm volatile("fence.i" : : : "memory");
+}
+#define run(...) ((__typeof__(run) *)((uint32_t)run + moved))(__VA_ARGS__)
+#endif
 
 bool ch572_flash_erase(uint32_t addr)
 {

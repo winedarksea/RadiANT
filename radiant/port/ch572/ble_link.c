@@ -16,6 +16,11 @@
 #include "CH572rf.h"
 #include "ble_conn.h"
 #include "ble_link.h"
+#ifdef BLE_SECURITY
+#include "ble_smp.h"
+#include "ch572_bond.h"
+#include "ch572_usb.h"
+#endif
 #include "radiant_ch572.h"
 
 #define CYC(us) ((us) * CH572_HCLK_MHZ)
@@ -237,6 +242,10 @@ static BLE_FAST void on_radio(uint32_t sta, uint32_t t)
 			if (type == PDU_CONNECT_IND && rx_pdu[1] == 34u) {
 				connect_end = t - CYC(RX_END_US);
 				memcpy(connect_data, &rx_pdu[14], sizeof(connect_data));
+#ifdef BLE_SECURITY
+				memcpy(ble_smp_central.v, &rx_pdu[2], 6u);
+				ble_smp_central.v[6] = (rx_pdu[0] >> 6) & 1u;
+#endif
 				got_connect = true;
 				stats.conn++;
 			}
@@ -291,6 +300,53 @@ static void to_advertising(void)
 	chan = 0u;
 	adv_due = SysTick->CNT;
 }
+
+#ifdef BLE_SECURITY
+static struct {
+	uint32_t slowest; /* us, of what ble_chip_quiet_us() allowed */
+	uint32_t unknown;
+} sec;
+
+/* Until RadiANT's next operation or our next event, whichever comes first. With
+ * nothing of RadiANT's planned its main loop may owe an answer: not now. */
+uint32_t ble_chip_quiet_us(void)
+{
+	uint32_t left = rs_quiet_us();
+	int32_t ours;
+
+	if (state != IDLE || ended) {
+		return 0u;
+	}
+	if (left == UINT32_MAX) {
+		sec.unknown++;
+		return 0u;
+	}
+	ours = (int32_t)(ble_conn.anchor -
+			 CYC(ble_conn_wide_us() + RX_SETTLE_US + LOOP_US) - SysTick->CNT) /
+	       (int32_t)CH572_HCLK_MHZ;
+	if (ours <= 0) {
+		return 0u;
+	}
+	return (uint32_t)ours < left ? (uint32_t)ours : left;
+}
+
+/* The low-speed RC oscillator's next edge on the crystal's clock: 1.7 % of
+ * jitter (docs/ch572-ble-encryption.md). At most 62 us. */
+uint32_t ble_chip_noise(void)
+{
+	uint32_t t = SysTick->CNT;
+	uint8_t was = R8_LSI_CONFIG & RB_LSI_CLK_PIN;
+
+	while ((R8_LSI_CONFIG & RB_LSI_CLK_PIN) == was && SysTick->CNT - t < CYC(100u)) {
+	}
+	return SysTick->CNT;
+}
+
+void *ble_chip_pool(bool take)
+{
+	return ch572_usb_lend(take);
+}
+#endif
 
 static void event_poll(void)
 {
@@ -402,7 +458,17 @@ void ble_link_poll(void)
 		ble_conn_close(BLE_REASON_TIMEOUT);
 	}
 	if (ble_conn.on) {
+#ifdef BLE_SECURITY
+		uint32_t t = SysTick->CNT;
+
 		ble_conn_poll();
+		t = (SysTick->CNT - t) / CH572_HCLK_MHZ;
+		if (t > sec.slowest) {
+			sec.slowest = t;
+		}
+#else
+		ble_conn_poll();
+#endif
 	}
 	if (ble_conn.on) {
 		connected = true;
@@ -430,6 +496,10 @@ void ble_link_init(const uint8_t addr[6], const uint8_t *adv, uint8_t adv_len,
 		   const uint8_t *scan, uint8_t scan_len)
 {
 	memcpy(adv_addr, addr, sizeof(adv_addr));
+#ifdef BLE_SECURITY
+	memcpy(ble_smp_own.v, addr, 6u);
+	ble_smp_own.v[6] = 1u;
+#endif
 	pdu_init(adv_pdu, PDU_ADV_IND, adv, adv_len);
 	pdu_init(rsp_pdu, PDU_SCAN_RSP, scan, scan_len);
 	tx.crcPoly = rx.crcPoly = CRC_POLY;
@@ -437,6 +507,9 @@ void ble_link_init(const uint8_t addr[6], const uint8_t *adv, uint8_t adv_len,
 	tx.txPowerVal = LL_TX_PWR_0_DBM;
 	rx.rxDMA = (uint32_t)rx_pdu;
 	rx.rxMaxLen = 40u;
+#ifdef BLE_SECURITY
+	ch572_bond_begin();
+#endif
 	to_advertising();
 }
 
@@ -456,6 +529,18 @@ int ch572_ble_command(const char *line)
 #ifdef BLE_TRACE
 	case 'T':
 		ble_trace_print();
+		return 1;
+#endif
+#ifdef BLE_SECURITY
+	case 'K': /* K: the link's key; K 0: forget the bond */
+		if (line[1] != '\0' && line[2] == '0') {
+			ch572_bond_forget();
+		}
+		ch572_printf("ch572 ble: encrypted %u, bond %u, slowest poll %u us, no plan %u, "
+			     "why %u, saved in %u us\r\n",
+			     ble_conn_encrypted(), ble_chip_bond() != NULL,
+			     (unsigned int)sec.slowest, (unsigned int)sec.unknown, c->reason, ch572_bond_us);
+		sec.slowest = 0u;
 		return 1;
 #endif
 	case 'B':

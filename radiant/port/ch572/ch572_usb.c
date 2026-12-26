@@ -21,7 +21,10 @@
 #define EP0_SIZE 64u
 #define BULK_SIZE 64u
 #define TX_RING 512u /* powers of two */
-#define RX_RING 128u
+#ifndef CH572_USB_RX_RING
+#define CH572_USB_RX_RING 128u /* 64, one packet, is the least */
+#endif
+#define RX_RING CH572_USB_RX_RING
 
 /* pid.codes' test identity: for our own benches, never for a product. */
 #define USB_VID 0x1209u
@@ -60,7 +63,7 @@ static uint8_t ep0[EP0_SIZE] __attribute__((aligned(4)));
 static uint8_t ep1[2u * BULK_SIZE] __attribute__((aligned(4)));
 static uint8_t ep2[8] __attribute__((aligned(4)));
 
-static char tx_ring[TX_RING];
+static char tx_ring[TX_RING] __attribute__((aligned(4)));
 static uint8_t rx_ring[RX_RING];
 static uint32_t tx_head, tx_tail;             /* main loop only */
 static volatile uint32_t rx_head, rx_tail;    /* interrupt, main loop */
@@ -436,8 +439,29 @@ bool ch572_usb_touched(void)
 	return touched;
 }
 
+#ifdef BLE_SECURITY
+/* Lent to a pairing (port/ble/ble_smp.h): the console is mute meanwhile. */
+static bool lent;
+
+void *ch572_usb_lend(bool take)
+{
+	_Static_assert(TX_RING >= 512u, "less than BLE_SMP_POOL");
+	if (take && lent) {
+		return NULL;
+	}
+	lent = take;
+	tx_head = tx_tail;
+	return tx_ring;
+}
+#endif
+
 void ch572_usb_putc(char c)
 {
+#ifdef BLE_SECURITY
+	if (lent) {
+		return;
+	}
+#endif
 	if (tx_head - tx_tail < TX_RING) {
 		tx_ring[tx_head++ % TX_RING] = c;
 	}

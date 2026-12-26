@@ -43,12 +43,19 @@ if(TRAINER_BLE)
 	target_include_directories(ch572_trainer PRIVATE ${RADIANT_ROOT}/port/ble)
 	# RadiANT's replies can wait for flash, BLE's cannot.
 	target_compile_definitions(ch572_trainer PRIVATE TRAINER_BLE=1 CH572_RADIO_GUEST=1 RS_FAST=)
+	option(BLE_SECURITY "Pairing and encryption, a spike (docs/ch572-ble-encryption.md)" OFF)
+	if(BLE_SECURITY)
+		target_sources(ch572_trainer PRIVATE ../../ble/ble_crypto.c ../../ble/ble_smp.c
+			../ch572_bond.c ../ch572_flash.c)
+		target_compile_definitions(ch572_trainer PRIVATE BLE_SECURITY=1 CH572_FLASH_LENT=1
+			CH572_USB_RX_RING=64u)
+	endif()
 	option(BLE_TRACE "Keep the last radio events, and stop at a misplaced packet" OFF)
 	if(BLE_TRACE)
 		target_compile_definitions(ch572_trainer PRIVATE BLE_TRACE=1)
 		target_link_options(ch572_trainer PRIVATE -Wl,--defsym=CH572_STACK_MIN=1400)
 	else()
-		target_link_options(ch572_trainer PRIVATE -Wl,--defsym=CH572_STACK_MIN=1600)
+		target_link_options(ch572_trainer PRIVATE -Wl,--defsym=CH572_STACK_MIN=1500)
 	endif()
 endif()
 radiant_baremetal_add(ch572_trainer NO_NOISE_LOG PROFILES fec
