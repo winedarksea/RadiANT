@@ -289,6 +289,39 @@ ZTEST(radiant_gate_d2, test_d2_a_transmit_with_a_refused_booking_rides_the_held_
 				   RADIANT_GATE_PRIO_HIGH), NULL);
 }
 
+/* The same for a receive, and where the held air ends: a frame has to end 250 us
+ * (TAIL_MARGIN_US) before the grant does. tests/fake_radio.c's fbk_in_grant(). */
+ZTEST(radiant_gate_d2, test_d2_held_air_is_asked_first_and_to_the_frames_end)
+{
+	const uint32_t air = 96u, follow = 4550u;
+	radiant_time_t t = radiant_radio_now() + TRACK_AFTER_US;
+
+	zassert_equal(GATE_BOOK_OK, gate_book(t, t + air, (uint16_t)follow), NULL);
+	zassert_equal(GATE_BOOK_OK, gate_book(t + 2000u, t + 5000u, 0u), NULL);
+	k_msleep(WORK_MS);
+	(void)fake_mpsl_signal_s(1u, MPSL_TIMESLOT_SIGNAL_BLOCKED);
+	k_msleep(WORK_MS);
+	gate_probe_read(&p);
+	zassert_true(p.book_failed[1], NULL);
+	zassert_equal(GATE_PENDING,
+		      gate_acquire(GATE_OP_TX, t, t + air, (uint16_t)follow,
+				   RADIANT_GATE_PRIO_HIGH), NULL);
+	k_msleep(WORK_MS);
+	fake_radio_advance_to(t - 250u);
+	zassert_equal(MPSL_TIMESLOT_SIGNAL_ACTION_NONE,
+		      fake_mpsl_signal_s(0u, MPSL_TIMESLOT_SIGNAL_START), NULL);
+	fake_radio_advance_to(t + air + 100u);
+	zassert_equal(t + air + follow, gate_held_until(), NULL);
+	zassert_equal(GATE_GRANTED,
+		      gate_acquire(GATE_OP_RX, t + 2000u, t + air + follow, 0u,
+				   RADIANT_GATE_PRIO_HIGH), "a receive ending where the air does");
+	gate_probe_read(&p);
+	zassert_equal(0u, p.book_denied, "the refused booking was asked first");
+	zassert_not_equal(GATE_GRANTED,
+			  gate_acquire(GATE_OP_RX, t + 2000u, t + air + follow + 1u, 0u,
+				       RADIANT_GATE_PRIO_HIGH), "one ending 1 us later");
+}
+
 ZTEST(radiant_gate_d2, test_d2_a_refused_booking_refuses_only_its_own_arm)
 {
 	radiant_time_t t = radiant_radio_now() + SCAN_LEAD_US;

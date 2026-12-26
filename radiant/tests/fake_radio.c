@@ -261,10 +261,10 @@ struct fake_state {
 	struct {
 		bool           used;
 		bool           refused;
-		uint8_t        kind;
 		radiant_time_t open;
 		radiant_time_t close;
 		uint16_t       follow_on_us;
+		uint8_t        tail_us; /* the longest frame past close */
 	} bk[FBK_N];
 	uint32_t book_sessions;
 	bool     count_chunks; /* fake_radio_book_count_chunks() */
@@ -273,9 +273,16 @@ struct fake_state {
 	uint32_t book_refuse_long_left;
 	uint32_t book_refuse_long_us;
 	int32_t  cur_bk;  /* the booking the armed op is inside, or -1 */
-	/* The end of the air a completed booked operation still holds, or 0.
-	 * ADR 0021 decision 5: a scan chunk may be armed into it. */
-	radiant_time_t held_tail_end;
+	/*
+	 * The grant, as the MPSL gate keeps it (g.granted, g.grant_end): from the
+	 * start of the timeslot the last request or booking got, to the end of its
+	 * frame, its follow-on and FBK_TAIL_US. An operation armed from a completion
+	 * whose frame ends FBK_TAIL_US before that is served from it (fbk_in_grant());
+	 * a completion that arms nothing into it gives it back. grant_end 0: none.
+	 */
+	radiant_time_t grant_lo;
+	radiant_time_t grant_end;
+	bool     arm_in_grant; /* the arm call in progress is served from it */
 	bool     cur_elastic;
 	/*
 	 * The strict arbiter (fake_radio_book_arbiter()), off while arb_tail_us
@@ -812,6 +819,18 @@ static bool cb_enter(void)
 	return outer;
 }
 
+static void cb_leave(bool outer)
+{
+	g.in_cb = outer;
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+	/* radiant_radio_nrf.c grant_release_settle(): the grant goes back when the
+	 * outermost callback returns with nothing armed into it. */
+	if (!outer && g.cur.kind == FAKE_RADIO_ARM_NONE) {
+		g.grant_end = 0u;
+	}
+#endif
+}
+
 static bool has_frame_fields(enum radiant_radio_status st)
 {
 	return st == RADIANT_RADIO_STATUS_OK || st == RADIANT_RADIO_STATUS_CRC_FAIL;
@@ -910,7 +929,7 @@ static void deliver_rx(uint32_t op, enum radiant_radio_status status, bool termi
 	if (g.cbs.rx != NULL) {
 		g.cbs.rx(&evt, g.user);
 	}
-	g.in_cb = outer;
+	cb_leave(outer);
 	if (!outer) {
 		memset(g.body_buf, FAKE_RADIO_BODY_POISON, sizeof(g.body_buf));
 	}
@@ -960,7 +979,7 @@ static void deliver_tx(uint32_t op, enum radiant_radio_status status,
 	if (g.cbs.tx != NULL) {
 		g.cbs.tx(&evt, g.user);
 	}
-	g.in_cb = outer;
+	cb_leave(outer);
 }
 
 /* One energy-detect event. `terminal` selects the HAL's two shapes: an OK
@@ -1011,7 +1030,7 @@ static void deliver_ed(uint32_t op, enum radiant_radio_status status,
 	if (g.cbs.ed != NULL) {
 		g.cbs.ed(&evt, g.user);
 	}
-	g.in_cb = outer;
+	cb_leave(outer);
 }
 
 /* ---------------------------------------------------------------------------
@@ -1046,8 +1065,6 @@ static void clear_cur(void)
 	 * free again. */
 	if (g.cur_bk >= 0 && g.cur_bk < (int32_t)FBK_N) {
 		g.bk[g.cur_bk].used = false;
-		g.held_tail_end = g.bk[g.cur_bk].close +
-				  (radiant_time_t)g.bk[g.cur_bk].follow_on_us;
 	}
 	g.cur_bk = -1;
 	g.cur_elastic = false;
@@ -2029,32 +2046,18 @@ static bool fbk_other_has(radiant_time_t open, radiant_time_t close, uint32_t fo
 	       lo / g.other_every_us != fbk_hi(close, fo) / g.other_every_us;
 }
 
-/* The booking an arm lies inside, or -1. */
-static int32_t fbk_match(uint8_t kind, radiant_time_t open, radiant_time_t close,
-			 uint16_t follow_on_us)
+/* The booking whose air holds a fixed operation's, or -1. Of either kind:
+ * gate_acquire() asks only that both are of the fixed class, and a booking always
+ * is (radiant.gate, test_d2_a_transmit_takes_a_tracked_windows_booking). */
+static int32_t fbk_match(radiant_time_t open, radiant_time_t close, uint16_t follow_on_us)
 {
 	if (!g.caps.booking) {
 		return -1;
 	}
 	fbk_prune();
 	for (uint32_t i = 0u; i < FBK_N; i++) {
-		if (g.bk[i].used && g.bk[i].kind == kind && open >= g.bk[i].open &&
-		    close <= g.bk[i].close && follow_on_us <= g.bk[i].follow_on_us) {
-			return (int32_t)i;
-		}
-	}
-	return -1;
-}
-
-/* The booking whose air holds a transmit and its reply window, or -1. Of either
- * kind: gate_acquire() asks only that both are of the fixed class, and a booking
- * always is (radiant.gate, test_d2_a_transmit_takes_a_tracked_windows_booking). */
-static int32_t fbk_match_air(radiant_time_t t, uint16_t follow_on_us)
-{
-	fbk_prune();
-	for (uint32_t i = 0u; i < FBK_N; i++) {
-		if (g.bk[i].used && t >= g.bk[i].open &&
-		    t + (radiant_time_t)follow_on_us <=
+		if (g.bk[i].used && open >= g.bk[i].open &&
+		    close + (radiant_time_t)follow_on_us <=
 			    g.bk[i].close + (radiant_time_t)g.bk[i].follow_on_us) {
 			return (int32_t)i;
 		}
@@ -2062,11 +2065,57 @@ static int32_t fbk_match_air(radiant_time_t t, uint16_t follow_on_us)
 	return -1;
 }
 
+/* radiant_radio_nrf_gate_mpsl.c's HEAD_MARGIN_US and TAIL_MARGIN_US. */
+#define FBK_HEAD_US 250u
+#define FBK_TAIL_US 250u
+
+/* radiant_radio_nrf.c: preamble and address in front of a t_sync, with the ramp's
+ * 40 us, and body and CRC behind it. */
+static uint32_t fbk_frame_head(uint8_t addr_len)
+{
+	return 40u + (1u + (uint32_t)addr_len) * 8u;
+}
+
+static uint32_t fbk_frame_tail(uint8_t body_len)
+{
+	return ((uint32_t)body_len + 2u) * 8u;
+}
+
+/* gate_acquire()'s first question, before any booking: does the grant that is
+ * running now hold this frame to its end? Or does the test say that air is held
+ * up to `end`, the operation's last instant (fake_radio_set_held_until(): a grant
+ * MPSL has extended, which this file does not model)? */
+static bool fbk_in_grant(radiant_time_t from, radiant_time_t to, radiant_time_t end)
+{
+	if (g.caps.booking && g.held_until != 0u && end <= g.held_until) {
+		return true;
+	}
+	return g.caps.booking && g.grant_end != 0u && g.now >= g.grant_lo &&
+	       from >= g.now && to + FBK_TAIL_US <= g.grant_end;
+}
+
+/* An accepted operation that is not served from the running grant gets one of its
+ * own: its booking's air, or its frame and follow-on. */
+static void fbk_grant(int32_t bk, radiant_time_t from, radiant_time_t to,
+		      uint16_t follow_on_us)
+{
+	if (g.arm_in_grant) {
+		return;
+	}
+	if (bk >= 0) {
+		from = (from < g.bk[bk].open) ? from : g.bk[bk].open;
+		to = g.bk[bk].close + g.bk[bk].tail_us;
+		follow_on_us = g.bk[bk].follow_on_us;
+	}
+	g.grant_lo = (from > FBK_HEAD_US) ? from - FBK_HEAD_US : 0u;
+	g.grant_end = to + (radiant_time_t)follow_on_us + FBK_TAIL_US;
+}
+
 /* The lead an arm needs on a booking backend: the in-grant lead inside a
  * booking, the elastic lead for an elastic window, otherwise the ordinary
  * test. Sets *denied for an arm into a booking the arbiter refused. */
-static bool fbk_too_late(uint8_t kind, radiant_time_t t, radiant_time_t open,
-			 radiant_time_t close, uint16_t follow_on_us, bool elastic,
+static bool fbk_too_late(radiant_time_t open, radiant_time_t close,
+			 uint16_t follow_on_us, bool elastic,
 			 bool *denied, int32_t *bk_out);
 #endif
 
@@ -2075,7 +2124,16 @@ static bool fbk_too_late(uint8_t kind, radiant_time_t t, radiant_time_t open,
  * Unchanged wherever min_arm_lead_in_grant_us is 0 (every preset). */
 static uint32_t lead_for(radiant_time_t end)
 {
-	if (g.caps.min_arm_lead_in_grant_us != 0u && g.reserve_end != 0u &&
+	bool reserve = true;
+
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+	/* This backend's reserve is a grant, which does not move with each arm. */
+	if (g.arm_in_grant && g.caps.min_arm_lead_in_grant_us != 0u) {
+		return g.caps.min_arm_lead_in_grant_us;
+	}
+	reserve = !g.caps.booking;
+#endif
+	if (reserve && g.caps.min_arm_lead_in_grant_us != 0u && g.reserve_end != 0u &&
 	    end <= g.reserve_end) {
 		return g.caps.min_arm_lead_in_grant_us;
 	}
@@ -2219,17 +2277,34 @@ static void tune_credit(enum radiant_radio_status status)
 }
 
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
-static bool fbk_too_late(uint8_t kind, radiant_time_t t, radiant_time_t open,
-			 radiant_time_t close, uint16_t follow_on_us, bool elastic,
+static bool fbk_too_late(radiant_time_t open, radiant_time_t close,
+			 uint16_t follow_on_us, bool elastic,
 			 bool *denied, int32_t *bk_out)
 {
-	int32_t i = fbk_match(kind, open, close, follow_on_us);
 	uint32_t ig = (g.caps.min_arm_lead_in_grant_us != 0u)
 			      ? g.caps.min_arm_lead_in_grant_us
 			      : g.caps.min_arm_lead_us;
+	int32_t  i;
 
 	*denied = false;
 	*bk_out = -1;
+	/* The running grant first, as gate_acquire(): a reply window, an R1
+	 * neighbour joined to the booking in front of it, or a scan chunk in a
+	 * booked tail (ADR 0021 decision 5), whatever became of a booking over
+	 * the same air. */
+	if (g.arm_in_grant) {
+		if (refuse_late_lead(open, ig)) {
+			return true;
+		}
+		if (elastic) {
+			g.bstats.tail_arms++;
+		} else {
+			g.bstats.rides++;
+		}
+		return false;
+	}
+	/* The gate never serves a scan chunk from a booking: another class. */
+	i = elastic ? -1 : fbk_match(open, close, follow_on_us);
 	if (i >= 0) {
 		if (g.bk[i].refused) {
 			g.bk[i].used = false;
@@ -2238,21 +2313,7 @@ static bool fbk_too_late(uint8_t kind, radiant_time_t t, radiant_time_t open,
 			return false;
 		}
 		*bk_out = i;
-		return t < g.now + (radiant_time_t)ig;
-	}
-	/* A fixed operation inside the air a completed booked operation still
-	 * holds rides that grant, as the gate's in-grant test serves it: an R1
-	 * neighbour joined to the booking in front of it. */
-	if (!elastic && g.caps.booking && g.held_tail_end != 0u &&
-	    close + (radiant_time_t)follow_on_us <= g.held_tail_end &&
-	    t >= g.now + (radiant_time_t)ig) {
-		g.bstats.rides++;
-		return false;
-	}
-	if (elastic && g.caps.booking && g.held_tail_end != 0u &&
-	    close <= g.held_tail_end && t >= g.now + (radiant_time_t)ig) {
-		g.bstats.tail_arms++;
-		return false;
+		return open < g.now + (radiant_time_t)ig;
 	}
 	if (elastic && g.count_chunks &&
 	    fbk_sessions_used() >= ((g.book_sessions != 0u) ? g.book_sessions : 2u)) {
@@ -2261,19 +2322,33 @@ static bool fbk_too_late(uint8_t kind, radiant_time_t t, radiant_time_t open,
 		return false;
 	}
 	if (elastic && g.caps.booking && g.caps.min_arm_lead_elastic_us != 0u) {
-		return t < g.now + (radiant_time_t)g.caps.min_arm_lead_elastic_us;
+		return open < g.now + (radiant_time_t)g.caps.min_arm_lead_elastic_us;
 	}
 	/* Strict arbiter: a fixed arm at the in-grant lead that no held air
 	 * covers (a joiner whose cover was refused) is the gate's too-near
 	 * refusal, DENIED rather than ETIME: the instant is reachable, the air
 	 * is not. */
 	if (!elastic && g.caps.booking && g.arb_tail_us != 0u &&
-	    t >= g.now + (radiant_time_t)ig &&
-	    t < g.now + (radiant_time_t)lead_for_rx(close)) {
+	    open >= g.now + (radiant_time_t)ig &&
+	    open < g.now + (radiant_time_t)lead_for_rx(close)) {
 		*denied = true;
 		return false;
 	}
-	return refuse_late(t, close);
+	return refuse_late(open, close);
+}
+
+/* The gate's too-near floor for a transmit of its own: three quarters of the
+ * lead it advertises for one (PLACE_MIN_US, SHORT_MIN_US). */
+static bool fbk_too_near_tx(radiant_time_t t)
+{
+	uint32_t lead = g.caps.min_arm_lead_us;
+
+#if defined(CONFIG_RADIANT_SCHED_TX_SHORT_LEAD)
+	if (g.caps.min_arm_lead_tx_us != 0u && g.caps.min_arm_lead_tx_us < lead) {
+		lead = g.caps.min_arm_lead_tx_us;
+	}
+#endif
+	return t < g.now + (radiant_time_t)((lead * 3u) / 4u);
 }
 
 int radiant_radio_book(const struct radiant_rx_req *rx,
@@ -2282,8 +2357,8 @@ int radiant_radio_book(const struct radiant_rx_req *rx,
 	radiant_time_t open;
 	radiant_time_t close;
 	uint16_t       fo;
-	uint8_t        kind;
 	uint32_t       i;
+	int32_t        have;
 
 	isr_tick();
 	g.bstats.calls++;
@@ -2301,17 +2376,16 @@ int radiant_radio_book(const struct radiant_rx_req *rx,
 		    (rx->flags & RADIANT_RX_ELASTIC) != 0u) {
 			return RADIANT_RADIO_EINVAL;
 		}
-		kind = (uint8_t)FAKE_RADIO_ARM_RX;
 		open = rx->t_open;
 		close = rx->t_close;
 		fo = (uint16_t)(rx->follow_on_us + rx->book_tail_us);
 	} else {
-		kind = (uint8_t)FAKE_RADIO_ARM_TX;
 		open = tx->t_sync_at;
 		close = tx->t_sync_at;
 		fo = (uint16_t)(tx->follow_on_us + tx->book_tail_us);
 	}
-	if (fbk_match(kind, open, close, fo) >= 0) {
+	have = fbk_match(open, close, fo);
+	if (have >= 0 && !g.bk[have].refused) {
 		return RADIANT_RADIO_OK_RC; /* already booked */
 	}
 	if (fbk_sessions_used() >= ((g.book_sessions != 0u) ? g.book_sessions : 2u)) {
@@ -2334,10 +2408,11 @@ int radiant_radio_book(const struct radiant_rx_req *rx,
 		return RADIANT_RADIO_EBUSY;
 	}
 	g.bk[i].used = true;
-	g.bk[i].kind = kind;
 	g.bk[i].open = open;
 	g.bk[i].close = close;
 	g.bk[i].follow_on_us = fo;
+	g.bk[i].tail_us = (uint8_t)fbk_frame_tail((rx != NULL) ? rx->fmt->body_len
+							       : tx->body_len);
 	g.bk[i].refused = false;
 	if (g.bstats.placed == 0u || fo < g.bstats.fo_min) {
 		g.bstats.fo_min = fo;
@@ -2529,6 +2604,13 @@ radiant_time_t radiant_radio_now(void)
 radiant_time_t radiant_radio_held_until(void)
 {
 	isr_tick();
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+	/* gate_held_until(), unless a test says what is held. */
+	if (g.held_until == 0u && g.caps.booking && g.now >= g.grant_lo &&
+	    g.grant_end > (radiant_time_t)FBK_TAIL_US) {
+		return g.grant_end - (radiant_time_t)FBK_TAIL_US;
+	}
+#endif
 	return g.held_until;
 }
 
@@ -2559,6 +2641,9 @@ static int arm_preflight(void)
 {
 	g.arm_inside_lead = false;
 	g.arm_floor_us = UINT32_MAX;
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+	g.arm_in_grant = false;
+#endif
 	if (g.lc != LC_ENABLED) {
 		return RADIANT_RADIO_ESTATE;
 	}
@@ -2605,6 +2690,10 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 	struct fake_radio_arm *rec;
 	int32_t rec_idx;
 	int rc;
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+	radiant_time_t tx_from = 0u; /* the frame's air, as the gate is asked for it */
+	radiant_time_t tx_to = 0u;
+#endif
 
 	isr_tick();
 
@@ -2681,6 +2770,12 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 	if (rc == RADIANT_RADIO_OK_RC) {
 		g.arm_floor_us = floor_raw(FAKE_RADIO_ARM_TX, req->fmt,
 					   req->addr_len, req->rf_index);
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+		/* T_SYNC_CAL_TX_US is the 1. */
+		tx_from = req->t_sync_at - (fbk_frame_head(req->addr_len) + 1u);
+		tx_to = req->t_sync_at + fbk_frame_tail(req->body_len);
+		g.arm_in_grant = fbk_in_grant(tx_from, tx_to, req->t_sync_at);
+#endif
 		if (req->t_sync_at == RADIANT_TIME_NEVER) {
 			rc = RADIANT_RADIO_EINVAL;
 		} else if (refuse_late_tx(req->t_sync_at)) {
@@ -2691,17 +2786,16 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 		}
 	}
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
-	/* The strict arbiter with fake_radio_book_arbiter_tx(), in
-	 * gate_acquire()'s order: a transmit that fits the air a grant still
+	/* In gate_acquire()'s order: a transmit that fits the air a grant still
 	 * holds rides it, whatever became of a booking of its own; else one
 	 * inside a booking's air is served by that booking or refused with it;
-	 * else it is a fresh request. */
-	const bool rides = lead_for(req->t_sync_at) != g.caps.min_arm_lead_us ||
-			   (g.held_tail_end != 0u && req->t_sync_at <= g.held_tail_end);
+	 * else it is a fresh request, which only the strict arbiter with
+	 * fake_radio_book_arbiter_tx() judges. */
+	const bool rides = g.arm_in_grant;
 	int32_t tx_bk = -1;
 
-	if (rc == RADIANT_RADIO_OK_RC && !rides && g.arb_tx && g.arb_tail_us != 0u) {
-		tx_bk = fbk_match_air(req->t_sync_at, req->follow_on_us);
+	if (rc == RADIANT_RADIO_OK_RC && !rides) {
+		tx_bk = fbk_match(req->t_sync_at, req->t_sync_at, req->follow_on_us);
 	}
 	if (tx_bk >= 0) {
 		if (g.bk[tx_bk].refused) {
@@ -2723,7 +2817,10 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 						 req->follow_on_us, g.bk[k].open,
 						 g.bk[k].close, g.bk[k].follow_on_us);
 		}
-		if (taken) {
+		if (fbk_too_near_tx(req->t_sync_at)) {
+			rc = RADIANT_RADIO_EDENIED;
+			g.bstats.near++;
+		} else if (taken) {
 			rc = RADIANT_RADIO_EDENIED;
 			g.bstats.fresh_refused++;
 		} else {
@@ -2748,6 +2845,8 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 	clear_cur();
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
 	g.cur_bk = tx_bk;
+	g.cur_rides = rides;
+	fbk_grant(tx_bk, tx_from, tx_to, req->follow_on_us);
 #endif
 	g.cur.kind = FAKE_RADIO_ARM_TX;
 	g.cur.op = alloc_op();
@@ -2932,13 +3031,17 @@ int radiant_radio_rx(const struct radiant_rx_req *req, uint32_t *op)
 		}
 	}
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
-	/* Decided before this arm moves the reserve: does it ride air a grant
-	 * already holds (a follow-on, or a neighbour joined to a booking)? */
-	const bool in_held =
-		req != NULL &&
-		((g.reserve_end != 0u && req->t_close <= g.reserve_end) ||
-		 (g.held_tail_end != 0u &&
-		  req->t_close + (radiant_time_t)req->follow_on_us <= g.held_tail_end));
+	/* Served from the running grant (a follow-on, a joined neighbour, a scan
+	 * chunk in a booked tail)? */
+	const radiant_time_t rx_from =
+		(rc == RADIANT_RADIO_OK_RC)
+			? req->t_open - fbk_frame_head(req->fmt->addr_len) : 0u;
+	const radiant_time_t rx_to =
+		(rc == RADIANT_RADIO_OK_RC)
+			? req->t_close + fbk_frame_tail(req->fmt->body_len) : 0u;
+
+	g.arm_in_grant = rc == RADIANT_RADIO_OK_RC &&
+			 fbk_in_grant(rx_from, rx_to, req->t_close);
 #endif
 	if (rc == RADIANT_RADIO_OK_RC) {
 		g.arm_floor_us = floor_raw(FAKE_RADIO_ARM_RX, req->fmt,
@@ -2962,8 +3065,7 @@ int radiant_radio_rx(const struct radiant_rx_req *req, uint32_t *op)
 			 */
 			rc = RADIANT_RADIO_ENOTSUP;
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
-		} else if (fbk_too_late((uint8_t)FAKE_RADIO_ARM_RX, req->t_open,
-					req->t_open, req->t_close,
+		} else if (fbk_too_late(req->t_open, req->t_close,
 					req->follow_on_us,
 					(req->flags & RADIANT_RX_ELASTIC) != 0u,
 					&bk_denied, &bk_idx) || bk_denied) {
@@ -2987,7 +3089,7 @@ int radiant_radio_rx(const struct radiant_rx_req *req, uint32_t *op)
 		if (bk_idx >= 0) {
 			g.held_lo = fbk_lo(g.bk[bk_idx].open);
 			g.held_hi = fbk_hi(g.bk[bk_idx].close, g.bk[bk_idx].follow_on_us);
-		} else if (!in_held) {
+		} else if (!g.arm_in_grant) {
 			if (fbk_refuse_long_fresh(req->t_open, req->t_close,
 						  req->follow_on_us) ||
 			    fbk_other_has(req->t_open, req->t_close,
@@ -3062,17 +3164,19 @@ int radiant_radio_rx(const struct radiant_rx_req *req, uint32_t *op)
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
 	g.cur_bk = bk_idx;
 	g.cur_elastic = (req->flags & RADIANT_RX_ELASTIC) != 0u;
-	g.cur_rides = bk_idx < 0 && in_held;
-	/* An arm riding the held grant leaves it held, so another can ride
-	 * behind it: gate_acquire() serves any arm whose air ends inside. */
-	if (!g.cur_rides) {
-		g.held_tail_end = 0u;
+	g.cur_rides = g.arm_in_grant;
+	/* A scan chunk's grant only runs about a millisecond ahead of it, unless
+	 * it asked for a follow-on, and then that far. */
+	if (!g.cur_elastic || req->follow_on_us != 0u) {
+		fbk_grant(bk_idx, rx_from, rx_to, req->follow_on_us);
+	} else if (!g.arm_in_grant) {
+		g.grant_end = 0u;
 	}
 	if (bk_idx >= 0) {
 		g.bstats.hits++;
 	} else if (g.caps.booking && !g.cur_elastic) {
 		g.bstats.unbooked_fixed++;
-		if (!in_held) {
+		if (!g.arm_in_grant) {
 			g.bstats.fresh_fixed++;
 		}
 	}

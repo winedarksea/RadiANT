@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * test_two_masters.c - two of our own masters of one period under the MPSL
- * gate's shape, and a slave that sends the first one acknowledged data (bench
+ * test_two_masters.c - two of our own masters of one period, under the MPSL gate's
+ * shape where the scheduler books (CONFIG_RADIANT_SCHED_BOOKING, as an image with
+ * Bluetooth does) and on the direct backend elsewhere, and a slave that sends the first one acknowledged data (bench
  * 2026-12-11: a heart-rate strap with its running dynamics channel open beside
  * Bluetooth heard none of ten). Joins the api suite.
  *
@@ -31,8 +32,6 @@
 #include <radiant/radiant_transfer.h>
 #include <radiant/radiant_wire.h>
 
-#if defined(CONFIG_RADIANT_SCHED_BOOKING)
-
 #define TM_COUNTS   8070u
 #define TM_DEV      5795u
 #define TM_TT       5u
@@ -50,6 +49,7 @@ struct tm_result {
 static const uint8_t tm_type[2] = {0x78u, 0x1Eu};
 static const uint8_t tm_rf[2] = {57u, 39u};
 
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
 static void tm_gate(void)
 {
 	/* The MPSL gate's leads and its arbiter, as radiant/tests/pair_eq has
@@ -62,9 +62,13 @@ static void tm_gate(void)
 	c->min_arm_lead_elastic_us = 3578u;
 	c->max_window_us = 93000u;
 	c->booking = true;
-	fake_radio_book_arbiter(250u, 1000u);
+	/* A request's air around t_sync: 89 us of ramp, preamble and address and 250
+	 * of head margin; 96 us of body and CRC, 250 of tail and 750 of end margin.
+	 * MPSL's own gap between timeslots, 0.4 ms at most, is left out. */
+	fake_radio_book_arbiter(339u, 1096u);
 	fake_radio_book_arbiter_tx(true);
 }
+#endif
 
 static uint32_t tm_seen;
 static radiant_time_t tm_ack_at;
@@ -125,9 +129,11 @@ static void tm_run_to(radiant_time_t t, struct tm_result *r, bool count)
 		fake_radio_advance_to(MAX(MIN(due, radiant_radio_now() + 500u),
 					  radiant_radio_now() + 1u));
 		/* The gate's timer before a booking nothing is armed into. */
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
 		if (fake_radio_is_idle() && fake_radio_book_due_within(2000u)) {
 			fake_radio_fire_book_due();
 		}
+#endif
 		tm_events(r, count);
 		k_sched_unlock();
 		(void)radiant_event_drain(0u);
@@ -179,7 +185,9 @@ static void tm_run(uint32_t off_us, struct tm_result *r)
 	fake_radio_reset();
 	fake_radio_caps_mut()->min_arm_lead_us = 328u;
 	fake_radio_caps_mut()->min_arm_lead_in_grant_us = 328u;
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
 	tm_gate();
+#endif
 	fake_radio_set_tx_terminal_delay_us(TM_LATE_US);
 	fake_radio_set_rx_frame_delay_us(TM_LATE_US);
 	fake_radio_set_rx_terminal_delay_us(37u);
@@ -215,6 +223,65 @@ static void tm_run(uint32_t off_us, struct tm_result *r)
 	tm_forget();
 }
 
+/*
+ * What is sent and heard, by how far the second master is behind: the edges of every
+ * band a sweep in steps of 50 us found, both sides of each. The bench's predictions
+ * (docs/evidence/bench/2026-12-26-two-masters-ble-runbook.md, section 2) are this
+ * table. KNOWN DEFECT wherever a number is short of 24, 24 and 12; a fix moves them.
+ */
+struct tm_row {
+	uint32_t off_us;
+	uint8_t  first;
+	uint8_t  second;
+	uint8_t  acked;
+};
+
+static const struct tm_row tm_rows[] = {
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+	{50u, 24u, 0u, 12u},      {700u, 24u, 0u, 12u},     {1400u, 24u, 0u, 12u},
+	{1450u, 24u, 24u, 0u},    {4000u, 24u, 24u, 0u},
+	{4050u, 24u, 12u, 12u},   {4550u, 24u, 12u, 12u},
+	{4600u, 24u, 0u, 12u},    {5950u, 24u, 0u, 12u},
+	{6000u, 24u, 24u, 12u},   {26550u, 24u, 24u, 12u},
+	/* The first one's reply window is cut short for the lead of the second. */
+	{26600u, 24u, 24u, 0u},   {27050u, 24u, 24u, 0u},
+	{27100u, 24u, 24u, 12u},  {240250u, 24u, 24u, 12u},
+	{240300u, 0u, 24u, 0u},   {241700u, 0u, 24u, 0u},
+	{241750u, 24u, 24u, 0u},  {244800u, 24u, 24u, 0u},
+	{244850u, 0u, 24u, 0u},   {246250u, 0u, 24u, 0u},
+#else
+	{50u, 24u, 0u, 12u},      {400u, 24u, 0u, 12u},
+	{450u, 24u, 24u, 12u},    {1750u, 24u, 24u, 12u},
+	{1800u, 24u, 24u, 0u},    {2800u, 24u, 24u, 0u},
+	{2850u, 24u, 24u, 12u},   {3300u, 24u, 24u, 12u},
+	{3350u, 24u, 24u, 0u},    {3750u, 24u, 24u, 0u},
+	{3800u, 24u, 12u, 12u},   {4150u, 24u, 12u, 12u},
+	{4200u, 24u, 24u, 12u},   {245650u, 24u, 24u, 12u},
+#if CONFIG_RADIANT_MASTER_REPLY_EARLY_US != 120
+	/* Gone with radiant.api.reply_window's shorter reply window. */
+	{245700u, 24u, 24u, 0u},  {245800u, 24u, 24u, 0u},
+#endif
+	{245850u, 0u, 24u, 0u},   {246250u, 0u, 24u, 0u},
+#endif
+};
+
+ZTEST(api, test_two_masters_by_phase)
+{
+	struct tm_result r;
+
+	for (size_t i = 0u; i < ARRAY_SIZE(tm_rows); i++) {
+		const struct tm_row *w = &tm_rows[i];
+
+		tm_run(w->off_us, &r);
+		zassert_true(r.slots[0] == w->first && r.slots[1] == w->second &&
+				     r.acked == w->acked,
+			     "%u us: first sent %u, second %u, acknowledged %u; want %u, %u, %u",
+			     w->off_us, r.slots[0], r.slots[1], r.acked, w->first, w->second,
+			     w->acked);
+	}
+}
+
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
 /* The control: where the slots are clear of each other, one master costs the
  * other nothing. At 6 and 12 ms the second one's slot lies inside one lead of
  * the first's, so it is only ever sent from a booking. */
@@ -235,7 +302,7 @@ ZTEST(api, test_two_masters_apart_are_both_served)
 }
 
 /*
- * KNOWN DEFECT (TODO.md, MPSL), as it is today. The second master 1.5 to 4.0 ms
+ * KNOWN DEFECT (TODO.md, MPSL), as it is today. The second master 1.45 to 4.0 ms
  * behind: its transmit fits the air the first one's grant still holds, so it is
  * sent, and the first one's reply window, due 1940 us after its beacon, never
  * opens or closes before the peer's frame at 2190 us. Both masters send every
@@ -259,7 +326,7 @@ ZTEST(api, test_two_masters_close_the_first_is_deaf)
 }
 
 /*
- * KNOWN DEFECT, as it is today. 4.5 to 5.7 ms behind, the second one's air is
+ * KNOWN DEFECT, as it is today. 4.6 to 5.95 ms behind, the second one's air is
  * past what the first one's grant can serve and still inside what it asked for:
  * MPSL refuses its request every period, and it is never sent.
  *
