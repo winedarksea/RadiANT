@@ -1256,8 +1256,8 @@ rate is the press latency (section 8):
   every listener. The first accepted input brings every slot back, and its
   own acknowledgement goes out as usual.
 - **Awake slots may go out 0 to 1 ms late**, by a pattern from the device number
-  meant to keep two gear changers from colliding slot after slot (optional, and
-  proposed until the bench passes: [actuator section
+  meant to keep two gear changers from colliding slot after slot
+  (proposed until the bench passes: [actuator section
   13.1.1](radiant-actuator.md#1311-the-timing-offset-of-the-awake-grid)). The slot
   that standby keeps is never late.
 - **Observers use 8190 counts**: displays, and a group member that only
