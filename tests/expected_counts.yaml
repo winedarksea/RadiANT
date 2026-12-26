@@ -1982,7 +1982,8 @@ min_cases.radiant.act_suspension: 29
 # 2026-12-26 (cassandra, wip/lr-late-release): +5, a waiting press whose keep-alives were lost.
 # 2026-12-26 (cassandra, wip/lr-late-release, review): +4, a newer release over a waiting press, a press's own override,
 # the default action of a press that was lost.
-min_cases.radiant.act_shifting: 58
+# 2026-12-26 (cassandra, wip/lr-power-on-standby): +4, five minutes awake from power-on without a command.
+min_cases.radiant.act_shifting: 62
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,
@@ -2396,7 +2397,8 @@ min_cases.radiant.gate.slrun: 123
 # 2026-12-23 (cassandra e11ifull1, wip/ec-11i): +1, a removal leaves another controller its time; the
 # floor is the count of both branches (45).
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +1, that a slot was heard is stored.
-min_cases.equipment.glue: 46
+# 2026-12-26 (wip/lr-power-on-standby): +1, the radio's rate after a power-on without a command.
+min_cases.equipment.glue: 47
 # equipment.glue.l4_all (2026-12-19, m6m1, wip/ec-6m): the same suite built with
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL (review finding 14: the app declares level 4).
 # +1 (2026-12-21, wip/ec-8c): the same ruling 66 case.
@@ -2410,7 +2412,8 @@ min_cases.equipment.glue: 46
 # 2026-12-23 (wip/ec-11d): +7, the same cases; the floor is the count again (43).
 # 2026-12-23 (cassandra e11ifull1, wip/ec-11i): as equipment.glue, whose 45 cases it runs.
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +1, as equipment.glue.
-min_cases.equipment.glue.l4_all: 46
+# 2026-12-26 (wip/lr-power-on-standby): +1, as equipment.glue.
+min_cases.equipment.glue.l4_all: 47
 # equipment.fwd (2026-12-19, bluefin gcx1, wip/ec-gcx): the gear changer's forwarding link
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run

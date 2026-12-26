@@ -1619,7 +1619,7 @@ ZTEST(act_shifting, test_leader_trim_is_the_leaders_own)
 
 /* ── 5.1: the awake time from power-on ──────────────────────────────────── */
 
-#define POWER_ON_MS (5 * 60 * 1000)
+#define POWER_ON_MS RADIANT_ACT_POWER_ON_AWAKE_MS
 #define WAKE_MS     (30 * 60 * 1000)
 
 /* Of the next 300 slots of the 273-count grid, how many are sent. */
@@ -1646,6 +1646,7 @@ ZTEST(act_shifting, test_power_on_without_a_command_ends_in_standby)
 	defaults();
 	begin();
 	t0 = fx.now;
+	zassert_equal(POWER_ON_MS, 300000);
 	zassert_equal(sent_of_300(), 300u);
 	step_to(t0 + POWER_ON_MS - 1);
 	zassert_false(radiant_act_standby(&fx.core));
@@ -1659,6 +1660,30 @@ ZTEST(act_shifting, test_power_on_without_a_command_ends_in_standby)
 	step_to(t0 + POWER_ON_MS - 1);
 	zassert_false(radiant_act_standby(&fx.core));
 	step_to(t0 + POWER_ON_MS);
+	zassert_true(radiant_act_standby(&fx.core));
+}
+
+/* A maker's own time, apart from the one after a command. */
+ZTEST(act_shifting, test_the_power_on_time_is_configurable)
+{
+	int64_t t0;
+
+	defaults();
+	begin();
+	fx.cfg.power_on_awake_ms = 20000;
+	fx.cfg.awake_ms = 40000;
+	zassert_ok(radiant_act_core_init(&fx.core, &fx.cfg,
+					 &radiant_act_shifting_ops, &fx.gc, &IO,
+					 fx.now));
+	t0 = fx.now;
+	step_to(t0 + 19999);
+	zassert_false(radiant_act_standby(&fx.core));
+	step_to(t0 + 20000);
+	zassert_true(radiant_act_standby(&fx.core));
+	radiant_act_wake(&fx.core, fx.now, true);
+	step_to(t0 + 59999);
+	zassert_false(radiant_act_standby(&fx.core));
+	step_to(t0 + 60000);
 	zassert_true(radiant_act_standby(&fx.core));
 }
 
