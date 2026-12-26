@@ -1460,7 +1460,9 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      common divisor of 8 ms or more with its own, sends its first slot in the
      middle of the widest gap they leave, up to one period later than it would
      alone (`place_master()`, radiant_channel.c). All our masters run from one
-     clock, so such a pair keeps for good the phase it starts with. A few
+     clock, so a pair of one period keeps for good the phase it starts with (periods
+     that are only related can drift, by the rounding of a slot to whole microseconds:
+     8190 beside 273 counts, 9 us every quarter of a second). A few
      milliseconds apart, one of the two lost its reply window or its slot in
      every period. An offset the application gives is kept to the count.
      Alternating the loser, as in 1, would still cost each of them half its
@@ -1471,7 +1473,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      Not covered: periods with no such divisor drift through each other and
      share the loss while they cross (8182 beside 8192 on MPSL: about 40 slots in
      every 820 cost one of the two its slot or its reply window); periods one
-     count apart cross for a minute and a half, about once in two hours; slaves,
+     count apart cross for a minute and a half, about every half hour; slaves,
      whose phase is their master's.
 - **Why:** When two windows can neither merge nor both be armed, the earliest
   always won, so the later channel lost every period until drift parted them,
