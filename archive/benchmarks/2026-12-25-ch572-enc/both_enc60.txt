@@ -1,0 +1,90 @@
+23:03:59 paired
+23:04:57 fec acked 28 of 31, pages 266 missed 0, values 58
+23:05:56 fec acked 27 of 30, pages 231 missed 3, values 59
+23:06:54 fec acked 29 of 30, pages 232 missed 0, values 58
+23:07:52 fec acked 27 of 29, pages 231 missed 2, values 58
+23:08:50 fec acked 25 of 25, pages 225 missed 7, values 58
+23:09:49 fec acked 31 of 31, pages 233 missed 0, values 58
+23:10:47 fec acked 28 of 29, pages 230 missed 3, values 58
+23:11:45 fec acked 29 of 30, pages 229 missed 3, values 59
+!! 23:11:55 page 25 says 24, BLE set 100
+23:12:43 fec acked 29 of 30, pages 231 missed 1, values 58
+!! 23:12:48 page 25 says 82, BLE set 135
+23:13:41 fec acked 27 of 29, pages 230 missed 2, values 58
+23:14:39 fec acked 27 of 27, pages 231 missed 1, values 57
+23:15:37 fec acked 28 of 28, pages 229 missed 3, values 58
+23:16:35 fec acked 30 of 30, pages 231 missed 1, values 59
+23:17:33 fec acked 27 of 29, pages 230 missed 2, values 58
+23:18:31 fec acked 28 of 29, pages 231 missed 2, values 58
+23:19:29 fec acked 28 of 30, pages 230 missed 2, values 58
+23:20:27 fec acked 28 of 30, pages 230 missed 2, values 58
+!! 23:20:58 page 25 says 41, BLE set 106
+23:21:25 fec acked 28 of 29, pages 231 missed 1, values 58
+!! 23:21:30 page 25 says 57, BLE set 113
+23:22:24 fec acked 28 of 29, pages 231 missed 3, values 58
+23:23:21 fec acked 28 of 28, pages 230 missed 2, values 58
+!! 23:23:27 page 25 says 144, BLE set 197
+23:24:20 fec acked 27 of 28, pages 228 missed 4, values 58
+23:25:18 fec acked 29 of 31, pages 231 missed 2, values 58
+23:26:16 fec acked 28 of 29, pages 232 missed 0, values 59
+23:27:14 fec acked 28 of 29, pages 229 missed 3, values 58
+23:28:12 fec acked 26 of 29, pages 230 missed 2, values 58
+23:29:10 fec acked 27 of 30, pages 229 missed 4, values 58
+23:30:08 fec acked 29 of 29, pages 231 missed 1, values 58
+!! 23:30:24 page 25 says 39, BLE set 105
+23:31:06 fec acked 28 of 28, pages 231 missed 2, values 58
+!! 23:31:11 page 25 says 59, BLE set 133
+23:32:04 fec acked 30 of 30, pages 232 missed 0, values 58
+!! 23:32:09 page 25 says 114, BLE set 175
+23:33:02 fec acked 28 of 30, pages 229 missed 3, values 58
+!! 23:33:07 page 25 says 157, BLE set 217
+23:34:00 fec acked 28 of 29, pages 231 missed 1, values 58
+!! 23:34:06 page 25 says 194, BLE set 259
+23:34:58 fec acked 28 of 29, pages 231 missed 2, values 58
+23:35:57 fec acked 28 of 28, pages 233 missed 2, values 59
+23:36:55 fec acked 29 of 29, pages 229 missed 3, values 58
+23:37:53 fec acked 29 of 29, pages 230 missed 3, values 58
+23:38:51 fec acked 30 of 30, pages 231 missed 1, values 58
+!! 23:39:22 page 25 says 28, BLE set 104
+23:39:49 fec acked 29 of 30, pages 232 missed 0, values 58
+!! 23:39:55 page 25 says 31, BLE set 111
+23:40:47 fec acked 28 of 29, pages 229 missed 3, values 58
+!! 23:40:53 page 25 says 70, BLE set 153
+23:41:46 fec acked 26 of 29, pages 231 missed 2, values 58
+23:42:44 fec acked 26 of 27, pages 229 missed 3, values 59
+23:43:42 fec acked 27 of 29, pages 231 missed 1, values 58
+23:44:40 fec acked 29 of 29, pages 229 missed 3, values 58
+23:45:38 fec acked 30 of 30, pages 231 missed 1, values 58
+23:46:36 fec acked 30 of 30, pages 231 missed 2, values 58
+23:47:34 fec acked 28 of 29, pages 225 missed 7, values 58
+23:48:32 fec acked 27 of 30, pages 231 missed 2, values 58
+!! 23:48:37 page 25 says 365, BLE set 489
+!! 23:48:48 page 25 says 42, BLE set 103
+23:49:30 fec acked 27 of 28, pages 228 missed 3, values 58
+23:50:28 fec acked 27 of 27, pages 229 missed 3, values 58
+23:51:26 fec acked 26 of 27, pages 231 missed 2, values 58
+23:52:24 fec acked 29 of 29, pages 231 missed 2, values 58
+23:53:22 fec acked 29 of 29, pages 230 missed 2, values 58
+23:54:20 fec acked 28 of 29, pages 230 missed 2, values 58
+23:55:18 fec acked 27 of 30, pages 230 missed 2, values 58
+23:56:16 fec acked 25 of 28, pages 230 missed 2, values 58
+23:57:14 fec acked 26 of 28, pages 232 missed 0, values 58
+!! 23:57:45 page 25 says 26, BLE set 102
+23:58:12 fec acked 29 of 29, pages 229 missed 3, values 58
+23:59:11 fec acked 29 of 29, pages 231 missed 2, values 58
+00:00:09 fec acked 29 of 29, pages 231 missed 1, values 59
+00:01:07 fec acked 28 of 28, pages 230 missed 2, values 58
+00:02:05 fec acked 28 of 30, pages 230 missed 2, values 58
+00:03:03 fec acked 26 of 28, pages 231 missed 2, values 58
+00:04:01 fec acked 26 of 29, pages 230 missed 2, values 58
+00:04:01 3601 s held
+{'pages': 14311, 'cp': 496, 'cp ms': 62018, 'fec ble': 1321, 'miss': 129, 'lost': 0, 'fec acked ble': 1268, 'right ble': 1229, 'ble targets': 372, 'seen in page 25': 356, 'fec ant': 478, 'fec acked ant': 463, 'right ant': 425, 'ant turns': 62, 'seen over BLE': 62}
+values 3602, longest gap 1.16 s, statuses, problems 16
+ch572 app: up 4012280 ms, start 0, bad starts 0, stack never used 460 B, rf tx 19554 rx 3517 crcerr 0 timeout 12542 other 0 unasked 299 (0xd), tx took 276 us, call 5 us
+ch572 ble: on 1 age 3609 s interval 40000 us | adv 0 req 0 conn 0 | events 90134 heard 88015 crcerr 20 missed 69 skipped 2030 late 335 off -24..26 | dropped 0 ended 0 why 0 ctrl 1 upd 4 map 2375 att 539 ntf 5068 refused 0 stolen 0 unasked 0 think 421 cyc stale 0
+trainer #40278: running, mode power, power 278 W cadence 89 speed 8650 mm/s, target 278 W, resistance 0/1000, grade 0/10000, epoch 63
+tx 16051 commands 3506 dropped 0 other 0 collisions 0 skipped 0, poll 1298 us loop 4627 us model 224 us
+radio: tx 19557 failed 0 rx 3506 crc 8 outside 3 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 3506 replies 3506 time left min 392 mean 392 us
+windows 16051 of 500 us, frames at min 232 mean 233 max 251 us
+unpair None
+power minus target: mean -3.6 sd 18.2 min -124 max 39 of 496

@@ -11,6 +11,8 @@ The scripts are kept as they ran: paths are the bench PC's.
 | `during.py`, `during.txt` | Pairings while the nRF5340 sends FE-C commands. With `cut` the board drops the link in the middle; that needs a console command `X` that calls `ble_conn_close()`, which is not in the repository |
 | `both_plain.txt`, `both_enc.txt` | `both5.py 4 tol`, without and with `enc` |
 | `conformance_*.json` | `ble_central.ps1 -Mode ftms-conformance`: not paired, paired by the script, already paired |
+| `both_enc60.txt`, `both_enc60_series.txt` | `both5.py 60 tol enc`, before the review's fixes, and the power that page 25 reported (seconds, watts, event count) |
+| `reads.py`, `reads.txt` | Pairings while the PC reads. This and the `*_fixed` files are from after the review's fixes |
 | `load2.txt` | `load.py 25 1` three times each way |
 | `su.py` | The deepest chain of calls, from GCC's `-fcallgraph-info=su`; it does not see WCH's library or interrupts |
 | `stk.py`, `stk.txt` | The functions in a copy of the stack at its deepest; needs a console command that prints it, also not in the repository |

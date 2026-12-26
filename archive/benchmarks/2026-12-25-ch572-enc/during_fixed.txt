@@ -1,0 +1,9 @@
+pairings 8 ok, cut 0, seconds 5.3 5.3 5.3 5.4 5.3 5.3 5.4 5.4
+{'pages': 179, 'missed': 3, 'sent': 34, 'acked': 33, 'answered right': 32, 'pages in pairing': 171, 'missed in pairing': 0, 'sent in pairing': 34, 'acked in pairing': 31, 'answered right in pairing': 31}
+ch572 app: up 196122 ms, start 0, bad starts 0, stack never used 492 B, rf tx 911 rx 129 crcerr 0 timeout 655 other 0 unasked 130 (0x4), tx took 276 us, call 5 us
+ch572 ble: on 0 age 0 s interval 0 us | adv 1699 req 403 conn 16 | events 5630 heard 5480 crcerr 2 missed 7 skipped 141 late 23 off -2..4 | dropped 0 ended 16 why 19 ctrl 2 upd 3 map 5 att 40 ntf 0 refused 0 stolen 0 unasked 0 think 534 cyc stale 0
+ch572 ble: encrypted 0, bonds 1 of 8, room 1, random 1, slowest poll 2361 us, no plan 0, why 19
+trainer #40278: running, mode power, power 385 W cadence 89 speed 8893 mm/s, target 383 W, resistance 0/1000, grade 0/10000, epoch 0
+tx 787 commands 130 dropped 0 other 0 collisions 0 skipped 0, poll 1301 us loop 3857 us model 222 us
+radio: tx 917 failed 0 rx 130 crc 0 outside 1 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 130 replies 130 time left min 392 mean 392 us
+windows 787 of 500 us, frames at min 232 mean 233 max 238 us

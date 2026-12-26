@@ -1,0 +1,17 @@
+00:08:04 paired
+00:09:02 fec acked 31 of 31, pages 272 missed 1, values 58
+00:10:01 fec acked 26 of 30, pages 230 missed 4, values 58
+00:10:59 fec acked 29 of 31, pages 231 missed 2, values 59
+00:11:57 fec acked 27 of 28, pages 232 missed 1, values 58
+00:12:55 fec acked 28 of 29, pages 231 missed 1, values 58
+00:12:55 291 s held
+{'pages': 1196, 'cp': 40, 'cp ms': 5273, 'fec ble': 110, 'miss': 9, 'lost': 0, 'fec acked ble': 103, 'right ble': 99, 'ble targets': 30, 'seen in page 25': 30, 'fec ant': 39, 'fec acked ant': 38, 'right ant': 35, 'ant turns': 5, 'seen over BLE': 5}
+values 291, longest gap 1.12 s, statuses, problems 0
+ch572 app: up 522293 ms, start 0, bad starts 0, stack never used 492 B, rf tx 2507 rx 420 crcerr 0 timeout 1669 other 0 unasked 142 (0x5), tx took 275 us, call 5 us
+ch572 ble: on 1 age 298 s interval 40000 us | adv 0 req 0 conn 0 | events 7353 heard 7198 crcerr 0 missed 10 skipped 145 late 20 off -2..6 | dropped 0 ended 0 why 0 ctrl 1 upd 4 map 189 att 83 ntf 409 refused 0 stolen 0 unasked 0 think 421 cyc stale 0
+trainer #40278: running, mode power, power 338 W cadence 90 speed 8867 mm/s, target 339 W, resistance 0/1000, grade 0/10000, epoch 6
+tx 2091 commands 419 dropped 0 other 0 collisions 0 skipped 0, poll 1301 us loop 4214 us model 222 us
+radio: tx 2510 failed 0 rx 419 crc 0 outside 1 late 0/0 us arm late 0 busy 0 lost 0 spurious 0 aborts 419 replies 419 time left min 392 mean 392 us
+windows 2091 of 500 us, frames at min 232 mean 233 max 243 us
+unpair None
+power minus target: mean -0.1 sd 10.6 min -30 max 24 of 40

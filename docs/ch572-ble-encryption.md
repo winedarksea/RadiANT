@@ -151,9 +151,22 @@ whether that can be used from outside. P-256 took the same number of cycles for 
 | The board drops the link in the middle of a pairing, 6 moments | The next connection and the next pairing work, the old bond is kept |
 | FTMS conformance (`ble_central.ps1`) | Not paired: 20 pass, 0 fail. Paired: 21 pass, 0 fail. The check that an unencrypted command is refused fails, as intended |
 | Commands from both sides, 4.8 minutes each | Both links held. All 40 Control Point commands worked, each way every target arrived. ANT+ commands acknowledged at the first try: 136 of 147 encrypted, 117 of 145 not |
+| Commands from both sides for an hour, encrypted | Link held for 3601 s, longest gap 1.16 s. All 496 Control Point commands worked and 1731 of 1799 ANT+ commands were acknowledged at the first try. 460 B of stack never used. In 16 of 372 checks the power was not yet near its target 5 s after a large step; it was 2 to 3 s later |
 | Bluetooth commands back to back at 15 ms, 3 x 25 s each | 1196 encrypted and 1202 not, none wrong, median 60 ms both |
 
 The longest pass of the main loop was 2.5 to 5.0 ms, paired or not. RadiANT lost no slot in any of these runs.
+
+**After an independent review** three faults were fixed: a rare carry lost in the P-256 arithmetic, an answer
+sent between the pieces of our public key, which a phone that reads while it pairs would have met as a
+30 s hang, and a pairing message accepted although it claimed to be longer. The table above is
+from before that. Repeated with the fixes, on 2026-12-26:
+
+| Test | Result |
+|---|---|
+| Pairing while the PC reads a value again and again | 8 of 8, 6.1 to 6.4 s; 697 reads during pairings, none wrong |
+| Pairing with ANT+ commands | 8 of 8; 31 of 34 acknowledged at the first try, all 31 answered right |
+| FTMS conformance, not paired | 20 pass, 0 fail |
+| Commands from both sides, encrypted, 4.8 minutes | Link held, all 40 Control Point commands worked, 141 of 149 ANT+ commands acknowledged at the first try, 492 B of stack never used |
 
 One link was once lost right after a pairing, with the prototype. We did not find out why, and have not seen it
 again. The review found faults in the prototype that could do it: it took a request for encryption in any state, and could
@@ -164,7 +177,7 @@ the pairing functions; each pairing message missing, repeated, cut, too long, ch
 out of order; a disconnect at every event; lost packets both ways; the start and the pause of encryption
 out of order; random packets at any point. All run with address and undefined-behaviour checks.
 
-**Not tested:** Zwift or the Garmin Edge with this image, a phone or tablet that pairs, range, an hour's run, attacks by anyone but us, and the bonds
+**Not tested:** Zwift or the Garmin Edge with this image, a phone or tablet that pairs, range, attacks by anyone but us, and the bonds
 over years of use.
 
 ## Alternatives
