@@ -403,13 +403,18 @@ other one on this PC.
 
    ```powershell
    $a = '--images',$img,'--lever-port',$lever,'--near-port',$near,'--lock',$lock
-   & $py tools\offset_bench.py run @a --blocks 2 --out build\offset_bench\trial_$day.jsonl
+   & $py tools\offset_bench.py run @a --trial --out build\offset_bench\trial_$day.jsonl
    ```
 
-   About 15 minutes: one block with the old code, one with the new. Look for: two lines `on the
-   air`, twenty lines without INVALID or RESTART, few lost in the segments marked `alone`, and in
+   About 25 minutes: one block with the old code, one with the new, and one with the new beside
+   Bluetooth. Look for: three lines `on the air`, thirty lines without INVALID or RESTART, few lost in the segments marked `alone`, and in
    those marked `near` a press that met it: lost or over 200 ms with the old code. If it is not,
-   the neighbour is too weak: move it now. The trial never counts. Then:
+   the neighbour is too weak: move it now. The trial never counts.
+
+   It stops when the two slide past each other by under 8 us a second with the old code: they
+   would hardly ever meet, and the run would end as NOT MEASURED after two hours. Then the two
+   boards' crystals are too alike. Do not start the run: another nRF52840 as the rear, or a
+   warmer or colder neighbour, is needed first. Otherwise:
 
    ```powershell
    & $py tools\offset_bench.py run @a --out $out

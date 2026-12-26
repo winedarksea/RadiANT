@@ -122,7 +122,7 @@ arm 1, 17 in arm 2 and 224 in arm 3. The rate changes how long a collision lasts
 (2.8, 17 and 1.3 s), not its share of the time, 3.5 %.
 
 - *Arm 3 stands.* The rate alone would have left about 14 of its 36 segments with a
-  collision of over a second, and a press begun in one takes over 50 ms. None did.
+  collision, 11 or 12 of them of a second or more, and a press begun in one takes over 50 ms. None did.
 - *Arm 2 is weaker than it looks.* At 17 µs a second only about 2 of 36 segments
   would have met at all, and none by chance about once in ten. That it helps rests
   on arm 3 and on the pattern seen on the air.

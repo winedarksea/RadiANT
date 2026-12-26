@@ -660,6 +660,32 @@ class Files(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(sum("stopped before block 1 began" in x for x in lines), 3)
 
+    def test_two_that_hardly_slide_stop_the_run(self):
+        """5 us a second with the old code: found in the first block, not after two hours."""
+        with self.assertRaisesRegex(B.Stop, "hardly meet"):
+            B.fake_rows(blocks=[0], ppm=5.0, plain=B.PLAIN_PPM)
+        B.fake_rows(blocks=[1], ppm=5.0)        # with the new code it is no reason to stop
+
+    def test_a_trial(self):
+        """Old and new, and new beside Bluetooth; in a file of its own, which never counts."""
+        class Rig(B.FakeRig):
+            def __init__(self, args):
+                super().__init__()
+                self.sha = SHA
+        with tempfile.TemporaryDirectory() as d, \
+                unittest.mock.patch.object(B, "Rig", Rig), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            f = str(Path(d) / "t.jsonl")
+            argv = ["run", "--images", ".", "--lever-port", "a", "--near-port", "b",
+                    "--trial", "--out", f]
+            self.assertEqual(B.main(argv), 0)
+            ran = [(r["radio"], r["code"]) for r in B.load(f) if r["row"] == "block"]
+            self.assertEqual(ran, [B.ORDER[k] for k in B.TRIAL])
+            self.assertEqual(B.judge(B.load(f))[0], 2)
+            self.assertEqual(B.main(argv), 2)
+            self.assertIn("a trial needs a new file", err.getvalue())
+
     def test_the_runbook_says_what_a_pass_misses(self):
         page = " ".join((REPO / "docs/evidence/bench/2026-12-26-timing-offset-runbook.md").read_text(
             encoding="utf-8").replace("\n> ", " ").split())

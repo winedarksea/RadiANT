@@ -68,6 +68,8 @@ VERSION = 2
 RADIOS = {"d": "direct", "m": "mpsl"}
 CODES = ("off", "on")
 ORDER = [(r, c) for r in RADIOS for c in ("off", "on", "on", "off", "off", "on", "on", "off")]
+TRIAL = (0, 1, 9)      # `run --trial`: old and new without Bluetooth, new beside it
+LEAST_SLIDE = 8.0      # us a second. Slower than this, the two hardly ever meet with the old code
 SEGMENTS = {"near": 4, "alone": 6}      # of each block
 PRESSES = {"rear": 8, "front": 6}      # of each segment
 GAP_S = (1.30, 1.50)                    # from press to press
@@ -332,6 +334,9 @@ class Runner:
             raise Stop("no proof on the air: " + "; ".join(bad))
         self.say(f"  on the air: {row['boards']['rear']['said']}; the neighbour slides by "
                  f"{row['slide']} us a second")
+        if not want and abs(row["slide"]) < LEAST_SLIDE:
+            raise Stop(f"the two slide by {row['slide']} us a second with the old code, under "
+                       f"{LEAST_SLIDE:.0f}: they would hardly meet, and nothing would be measured")
 
     def both(self):
         return self.grids["rear"], self.grids["near"]
@@ -1791,6 +1796,9 @@ def run(args):
     path = Path(args.out)
     rows = load(path) if path.exists() else []
     n = next_block(rows)
+    if args.trial and rows:
+        raise Stop(f"a trial needs a new file, and {path} exists")
+    todo = TRIAL if args.trial else range(n, min(len(ORDER), n + (args.blocks or len(ORDER))))
     # A run that stopped before its first block left a row that has neither.
     head = next((r for r in rows if r["row"] == "block"), None)
     seed = head["seed"] if head else (args.seed or int(time.time()) % 1000000)
@@ -1806,7 +1814,7 @@ def run(args):
 
         runner = Runner(rig, put)
         try:
-            for k in range(n, min(len(ORDER), n + (args.blocks or len(ORDER)))):
+            for k in todo:
                 runner.block(k, seed)
         except (Stop, OSError, KeyboardInterrupt, subprocess.TimeoutExpired) as exc:
             put(stopped(exc, k, runner))
@@ -1816,6 +1824,9 @@ def run(args):
                 rig.neighbour(False)            # nothing stays on the air behind us
             except (Stop, OSError, KeyError):
                 pass
+    if args.trial:
+        print("the trial is over, and never counts: start the run in another file")
+        return 0
     left = len(ORDER) - next_block(load(path))
     print(f"{left} blocks left" if left else "all blocks are there: judge the file")
     return 2 if left else 0
@@ -1879,7 +1890,10 @@ def main(argv=None):
     r.add_argument("--lever-jlink", default="1057737173")
     r.add_argument("--stick", default="006", help="the USB serial number of the Garmin stick")
     r.add_argument("--lock", help="the bench lock, which has to be there")
-    r.add_argument("--blocks", type=int, help="stop after so many")
+    some = r.add_mutually_exclusive_group()
+    some.add_argument("--blocks", type=int, help="stop after so many")
+    some.add_argument("--trial", action="store_true",
+                      help="three blocks that never count: old, new, and new beside Bluetooth")
     r.add_argument("--seed", type=int)
     r.add_argument("--out", required=True)
     n = sub.add_parser("near", help="the neighbour's board alone: does it obey?")
