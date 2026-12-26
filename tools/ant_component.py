@@ -5288,7 +5288,7 @@ class Component:
             # one whole clear window of page 48 and this answer (14.1
             # check 3, 28.2.6): see _stale_pick
             self._stale = {"page": page, "on": False, "left": STALE_MESSAGES,
-                           "end": None, "i": 0}
+                           "end": 0, "i": 0}
             return None
         if not self._rate_ok():
             return None
@@ -5600,7 +5600,8 @@ class Component:
         """A stale-session answer's whole clear window (14.1 check 3,
         28.2.6): page 48 and the answer alternate, nothing else, for W
         message periods starting at a window boundary with X_AUTH, else
-        for 4 consecutive messages."""
+        for 4 consecutive messages. X_AUTH that comes on inside those 4
+        ends them ("end" is still 0), as in the C core."""
         st = self._stale
         if st is None:
             return None

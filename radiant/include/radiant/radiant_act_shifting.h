@@ -234,6 +234,7 @@ struct radiant_act_shifting {
 	uint8_t refused_harder;
 	uint8_t failed;
 	bool position_lost;
+	bool low_battery_set;    /* parameter 26 has had the maker's value */
 	uint8_t gear_source;
 	/* the group */
 	struct radiant_act_shifting_member members[RADIANT_ACT_SHIFTING_MEMBERS];
@@ -271,9 +272,10 @@ int radiant_act_shifting_init(struct radiant_act_shifting *s,
  * remotes and a configuration app (4). */
 void radiant_act_shifting_configure(const struct radiant_act_shifting_config *gc,
 				    struct radiant_act_config *cfg);
-/* After radiant_act_core_init(): the starting gear count (parameter 16)
- * and the low-battery threshold (parameter 26) as the core's values, each
- * unless it was restored already (the app's stored parameters). */
+/* After radiant_act_core_init() and the app's stored parameters: the
+ * starting gear count (parameter 16) unless one was restored, and the
+ * low-battery threshold in use from parameter 26 (the maker's
+ * cfg.low_battery, or the restored one). */
 void radiant_act_shifting_start(struct radiant_act_core *c);
 
 /* The gear count, or -1 when not configured. */
