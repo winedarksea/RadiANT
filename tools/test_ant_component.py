@@ -1202,6 +1202,33 @@ class InputTests(unittest.TestCase):
         c.advance(1500)
         self.assertEqual(c.gear, 7)
 
+    def test_lost_press_takes_the_default_action(self):
+        """A control with a pattern but no press entry keeps its default
+        action (3.5), whether its *pressed* was heard or lost. An entry
+        that says *nothing* moves nothing."""
+        def entry(pattern, action=A.A_GOTO, value=9):
+            second = 0xF1 if pattern == A.PAT_CHORD else 0xFF
+            return bytes([pattern << 6, 0, second, action, value])
+
+        cases = [("no entry", (), 1)]
+        cases += [(p, (entry(p),), 1)
+                  for p in (A.PAT_LONG, A.PAT_DOUBLE, A.PAT_CHORD)]
+        cases += [("nothing", (entry(A.PAT_PRESS, A.A_NOTHING, 0xFF),), 0),
+                  ("nothing, long", (entry(A.PAT_LONG),
+                                     entry(A.PAT_PRESS, A.A_NOTHING, 0xFF)), 0)]
+        for name, entries, moved in cases:
+            for heard in (True, False):
+                with self.subTest(entries=name, heard=heard):
+                    c, ctl = self.gc()
+                    for i, e in enumerate(entries):
+                        c.input_map[i] = bytes([e[0] | ctl.slot]) + e[1:]
+                    if heard:
+                        press(ctl, 0, A.ACT_PRESSED, 1)
+                    c.advance(80)
+                    press(ctl, 0, A.ACT_RELEASED, 1, age_10ms=8)
+                    c.advance(1000)
+                    self.assertEqual(c.gear, 4 + moved)
+
     def test_undecided_press_in_automatic_mode(self):
         """A press starts the rider's override itself: that one does not
         clear it. An override that ended before the press does not either,

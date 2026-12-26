@@ -1176,6 +1176,52 @@ ZTEST(act_shifting, test_newer_release_after_a_tap_that_waits)
 	zassert_equal(fx.gc.gear, 7, "gear %u", fx.gc.gear);
 }
 
+/* A control with a pattern but no press entry keeps its default action (3.5),
+ * whether its *pressed* was heard or lost. An entry that says *nothing* moves
+ * nothing. */
+ZTEST(act_shifting, test_lost_press_takes_the_default_action)
+{
+	static const uint8_t P[] = { RADIANT_ACT_PAT_PRESS, RADIANT_ACT_PAT_LONG,
+				     RADIANT_ACT_PAT_DOUBLE, RADIANT_ACT_PAT_CHORD };
+
+	for (int k = 0; k < 6; k++) {
+		for (int heard = 0; heard < 2; heard++) {
+			uint8_t b[7];
+			uint8_t s, want = k < 4 ? 5 : 4;
+
+			defaults();
+			start();
+			s = (uint8_t)fx.slot;
+			/* 0 no entry, 1-3 one pattern, 4 *nothing*, 5 long and
+			 * *nothing* */
+			if (k >= 1 && k <= 3) {
+				memcpy(fx.core.input_map[0],
+				       ((const uint8_t[5]){
+					       (uint8_t)(s | P[k] << 6), 0,
+					       k == 3 ? 0xF1 : 0xFF,
+					       RADIANT_ACT_A_GOTO, 9 }), 5);
+				fx.core.map_used = 1u;
+			} else if (k >= 4) {
+				wait_map(s, RADIANT_ACT_PAT_LONG, false);
+				fx.core.input_map[0][3] = RADIANT_ACT_A_NOTHING;
+				fx.core.map_used = k == 4 ? 1u : 3u;
+			}
+			if (heard != 0) {
+				(void)input(0, RADIANT_ACT_SHIFTING_FN_HARDER,
+					    RADIANT_ACT_ACTION_PRESSED, 1);
+			}
+			advance(80);
+			(void)cmd(b, radiant_act_shifting_input_body(
+					     ++fx.seq, 0,
+					     RADIANT_ACT_SHIFTING_FN_HARDER,
+					     RADIANT_ACT_ACTION_RELEASED, 1, 8, b));
+			advance(1000);
+			zassert_equal(fx.gc.gear, want, "case %d heard %d gear %u",
+				      k, heard, fx.gc.gear);
+		}
+	}
+}
+
 /* A press starts the rider's override itself: that one does not clear it. An
  * override that ended before the press does not either, although the press is
  * what notices the end. */
