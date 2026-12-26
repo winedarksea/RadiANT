@@ -3,8 +3,8 @@
  * Replaces the CH572's resident loader from an app, so a new loader does not
  * need the DOWNLOAD button either (port/ch572/README.md, "No button").
  *
- * It first writes and checks a trial copy at the end of the flash, and touches
- * the loader only if that came out right.
+ * It first writes and checks a trial copy near the end of the flash, below the
+ * Bluetooth bonds, and touches the loader only if that came out right.
  *
  * For about a tenth of a second the chip has no loader. A power cut just then
  * is the one case that needs the button again. If the write does not verify,
