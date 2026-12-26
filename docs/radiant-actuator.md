@@ -1568,14 +1568,20 @@ In simulation a press was answered after 34 ms on average at 273 counts and
 #### 13.1.1 The timing offset of the awake grid
 
 *(Proposed, 2026-12-26. The owner decided on 2026-12-25 to adopt it. It stays
-a proposal until the bench with real gear changers and levers passes.)*
+a proposal until the bench with real gear changers and levers passes: nothing
+in this section, neither the pattern nor the slave's steps, has been tried on
+air.)*
 
 Two awake components on one RF channel can start side by side and then collide
 slot after slot. So a component on the standby grid may send each awake slot 0
 to 1 ms late, by a pattern that differs from one component to the next.
 
-**Level: optional**, for either side, and only on a channel of 273 counts. No
-page announces it. A master that delays its slots MUST use this pattern.
+**Level** (proposed, the owner decides after the bench). Only on a channel of 273
+counts. No page announces the offset, so a slave cannot know beforehand:
+
+- a slave that listens at 273 counts for longer than its first reply MUST follow
+  the pattern, and MUST also track a master that delays nothing;
+- a master SHOULD delay its slots, and if it does it MUST use this pattern.
 
 **The pattern.** It has 30 slots, numbered 0 to 29. The delay `d(k)` of slot `k`
 is in whole microseconds, 0 to 1000. `d(0)` is 0. For `k` from 1 to 29:
@@ -1607,6 +1613,10 @@ from this section alone and checks the table and that file.
 - It keeps an exact grid of one slot every 273 counts. Slot `k` goes out `d(k)`
   after its place on the grid. The next place counts from the grid, never from
   the delayed frame, so delays do not add up.
+- A frame should leave within 25 us of its time: the slave below allows 50 us for
+  the two frames of a gap.
+- The reference counts 273 counts as 8331 us, which is 36 ppm short. A slave that
+  goes on without frames has to allow for that beside the clocks' own error.
 - Everything that belongs to a frame moves with it: its reply slot, and the
   later packets of a burst.
 - The first slot after the channel opens is slot 0. Each place on the grid
@@ -1642,13 +1652,15 @@ that listens at 273 counts for longer finds the number from the gaps:
    at the grid plus its `d`, in its normal window.
 6. **It can be wrong later**, because a master that was in standby for a moment
    began again at slot 0. A frame further from its expected time than drift
-   explains (reference: 100 us, and 25 us for each place since the last frame)
+   explains (reference: 100 us, and 25 us for each place without a frame since
+   the last one)
    means that the place is wrong: it starts again from that frame. To hear such
    a frame at all, the reference listens 1 ms longer on both sides once, after
    two misses in a row. A slave that lost its master and searches again knows
    nothing.
 
-**A master that delays nothing** never gives the proof. The slave then stays at
+**A master that delays nothing** gives no proof, as long as its timing keeps
+within the tolerance of step 3. The slave then stays at
 step 2: it hears the master, and pays with the longer window.
 
 **A receiver without the pattern**, such as a stock ANT receiver:
