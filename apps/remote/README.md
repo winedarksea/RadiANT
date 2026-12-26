@@ -199,6 +199,8 @@ changer whose declaration 16 says *front* (else the first gear changer),
 *harder*, *easier* and *adjust* to the first one that is not a front,
 the generic functions (`0x09`–`0x0C`) to the first pairing that is not a
 gear changer, anything else to the first pairing.
+The lever takes that type once for each pairing, because the declaration has no
+tag and anyone could send another. To correct a wrong one, pair again.
 `rm route <control> <pairing|auto|none>` sets one by hand (stored). It names the
 place, so when the pairing there is replaced the control goes to the new one. A
 release and its keep-alives follow their press. `tests/multi` checks the

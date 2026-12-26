@@ -513,6 +513,24 @@ ZTEST(rm_replace, test_a_join_that_gets_no_further_ends)
 	SHIFTS(0);
 }
 
+/* A gear changer type learned wrongly is put right by pairing again. */
+ZTEST(rm_replace, test_pairing_again_learns_the_type_anew)
+{
+	uint8_t d[8] = { 57u, 16u, RM_GC_FRONT, 0x01, 12, 3, 0x2C, 0x01 };
+
+	start(1);
+	pair_with(0);
+	m.r.gc_type[0] = RM_GC_UNKNOWN;
+	rm_multi_hear(&m, m.at[0], now, 100u, d, sizeof(d)); /* a stranger's, first */
+	zassert_equal(m.r.gc_type[0], RM_GC_FRONT);
+	pair_with(0);
+	zassert_not_equal(m.r.gc_type[0], RM_GC_FRONT);
+	d[2] = 1u;                                           /* the component's own */
+	rm_multi_hear(&m, m.at[0], now, 100u, d, sizeof(d));
+	zassert_true(m.r.gc_type[0] <= 1u);
+	SHIFTS(0);
+}
+
 /* Again with the component it is paired with: one slot afterwards, a new key, and
  * never two channels on it. */
 ZTEST(rm_replace, test_the_same_component_again)

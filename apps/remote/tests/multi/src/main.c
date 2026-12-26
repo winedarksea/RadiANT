@@ -294,6 +294,35 @@ ZTEST(rm_multi, test_free_full_forget)
 	zassert_equal(tap(2), 0, "the front functions back to the one left");
 }
 
+/* Declaration 16 has no tag: once a pairing's type is known, a forged one neither
+ * swaps the routes nor wears the flash, also after a restart. */
+ZTEST(rm_multi, test_a_forged_declaration_moves_no_route)
+{
+	const uint8_t types[] = { GC, GC };
+	struct rm_route_record route;
+	int stored;
+
+	start(2, types, 2, NULL);
+	hear_decl16(0, 1u);
+	hear_decl16(1, RM_GC_FRONT);
+	stored = air.route_persists;
+	route = air.route;
+	for (int i = 0; i < 100; i++) {
+		hear_decl16(0, RM_GC_FRONT);
+		hear_decl16(1, 1u);
+		hear_decl16(1, RM_GC_UNKNOWN);
+	}
+	zassert_equal(air.route_persists, stored, "no write for a forged frame");
+	zassert_equal(tap(0), 0, "harder still to the rear");
+	zassert_equal(tap(2), 1, "front harder still to the front");
+	start(2, types, 2, &route);
+	hear_decl16(0, RM_GC_FRONT);
+	hear_decl16(1, 1u);
+	zassert_equal(air.route_persists, 0);
+	zassert_equal(tap(0), 0);
+	zassert_equal(tap(2), 1);
+}
+
 /* A declaration from another device number, or of a component that is no
  * gear changer, teaches nothing. */
 ZTEST(rm_multi, test_declaration_filtered)

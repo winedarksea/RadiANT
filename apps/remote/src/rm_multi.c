@@ -406,7 +406,10 @@ void rm_multi_hear(struct rm_multi *m, uint8_t ch, int64_t now, uint16_t devnum,
 		    (l->p.devnum == 0u || devnum == l->p.devnum)) {
 			if (i == m->fresh) {
 				m->fresh_gc = data[2];
-			} else if (place != RM_LINK_NONE && m->r.gc_type[place] != data[2]) {
+			} else if (place != RM_LINK_NONE && data[2] != RM_GC_UNKNOWN &&
+				   m->r.gc_type[place] == RM_GC_UNKNOWN) {
+				/* once: the page has no tag, so a later one could
+				 * be anyone's. A new pairing starts it anew. */
 				m->n_.learned++;
 				set_gc_type(m, place, data[2]);
 			}
