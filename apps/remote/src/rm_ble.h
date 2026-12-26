@@ -101,6 +101,10 @@ extern "C" {
  * the component has not connected. 10 s covers a component scanning every
  * 2 s several times over; the press itself is dropped at its maximum age. */
 #define RM_BLE_RECONNECT_MS  10000
+/* Outside the call, a link not encrypted and subscribed by then is ended: a stranger
+ * could else hold the lever's only link. An input is given up at 1 s, so a later link
+ * is of no use to it. */
+#define RM_BLE_SECURE_MS     3000
 #define RM_BLE_QUEUE         8u
 #define RM_BLE_BODY          8u
 #define RM_BLE_CALL_ALIAS    0x0007u
@@ -198,7 +202,8 @@ struct rm_ble_counts {
 	uint32_t lost;         /* links ended by the other side or the air */
 	uint32_t drained;      /* late responses to writes no longer the head's */
 	uint32_t resets;       /* links reset: RM_BLE_MISSES_RESET misses in a
-				* row, or the writes in flight full */
+				* row, the writes in flight full, or not secure in
+				* RM_BLE_SECURE_MS */
 	uint32_t missed;       /* writes with no response in RM_RETRY_MS */
 	uint32_t unknown;      /* INPUTs written, unanswered and dropped, never
 				* written again (fate unknown, ruling 23) */
@@ -223,6 +228,7 @@ struct rm_ble {
 	uint8_t peer[RM_BLE_PEER_LEN]; /* of this link */
 	int64_t pair_until;
 	int64_t adv_until;
+	int64_t link_t;          /* this link began */
 	int64_t last_input;
 
 	/* the join: steps of 0xFF Request Control, or a record number */

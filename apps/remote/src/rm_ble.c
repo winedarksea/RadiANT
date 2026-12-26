@@ -740,6 +740,7 @@ void rm_ble_forget(struct rm_ble *b)
 void rm_ble_connected(struct rm_ble *b, int64_t now)
 {
 	b->state = RM_BLE_CONNECTED;
+	b->link_t = now;
 	b->n.connects++;
 	/* the idle time counts from the link too: a new pairing is not ended
 	 * at once for want of an input before it */
@@ -855,7 +856,8 @@ void rm_ble_cp_response(struct rm_ble *b, int64_t now, const uint8_t *v, size_t 
 
 void rm_ble_disconnected(struct rm_ble *b, int64_t now)
 {
-	bool joining = b->state == RM_BLE_JOINING || b->state == RM_BLE_CONNECTED;
+	bool insecure = b->state == RM_BLE_CONNECTED;
+	bool joining = b->state == RM_BLE_JOINING || insecure;
 
 	if (b->state == RM_BLE_IDLE) {
 		return;
@@ -878,8 +880,10 @@ void rm_ble_disconnected(struct rm_ble *b, int64_t now)
 		return;
 	}
 	call_ended(b, RM_BLE_PAIR_FAILED);
-	if (b->q_n != 0u && b->r.joined) {
-		b->adv_until = now + RM_BLE_RECONNECT_MS;
+	if (b->r.joined && (b->q_n != 0u || (insecure && now < b->adv_until))) {
+		if (b->q_n != 0u) {
+			b->adv_until = now + RM_BLE_RECONNECT_MS;
+		} /* else what is left of the last press's time: this may have been a stranger */
 		b->state = RM_BLE_ADVERTISING;
 		(void)b->io.advertise(b->io.user, false);
 	}
@@ -933,7 +937,7 @@ int rm_ble_input(struct rm_ble *b, int64_t now, uint8_t index, bool pressed)
 		b->adv_until = now + RM_BLE_RECONNECT_MS;
 		b->state = RM_BLE_ADVERTISING;
 		(void)b->io.advertise(b->io.user, false);
-	} else if (b->state == RM_BLE_ADVERTISING) {
+	} else if (b->state == RM_BLE_ADVERTISING || b->state == RM_BLE_CONNECTED) {
 		b->adv_until = now + RM_BLE_RECONNECT_MS;
 	}
 	pump(b, now);
@@ -989,6 +993,11 @@ void rm_ble_tick(struct rm_ble *b, int64_t now)
 				}
 			}
 		}
+	}
+	/* connected, and never encrypted (the call has its own end, above) */
+	if (b->state == RM_BLE_CONNECTED && !b->pairing && !b->resetting &&
+	    now - b->link_t >= RM_BLE_SECURE_MS) {
+		reset_link(b, now);
 	}
 	/* a reset asked for and the link not yet down: ask again */
 	if (b->resetting && now - b->reset_t >= RM_RETRY_MS) {

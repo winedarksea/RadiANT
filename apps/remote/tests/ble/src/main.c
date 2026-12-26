@@ -331,6 +331,67 @@ ZTEST(rm_ble, test_pair_and_join)
 	zassert_false(b.pairing, "the call ends with the join");
 }
 
+/* Somebody else's central takes the lever's only link and never encrypts. */
+static void stranger(void)
+{
+	zassert_true(air.advertising);
+	air.advertising = false;
+	air.connected = true;
+	rm_ble_connected(&b, now);
+}
+
+ZTEST(rm_ble, test_a_stranger_cannot_hold_the_link)
+{
+	pair();
+	air.want_disconnect = true;
+	step();
+	zassert_equal(b.state, RM_BLE_IDLE);
+
+	(void)tap(0);
+	stranger();
+	run(RM_BLE_SECURE_MS - 100);
+	zassert_true(air.connected, "a slow component has this long");
+	run(200);
+	zassert_false(air.connected);
+	zassert_equal(b.state, RM_BLE_ADVERTISING, "for the rest of the press's time");
+	zassert_true(air.advertising && !air.call);
+
+	/* it comes again, and a press meets it */
+	stranger();
+	run(2000);
+	(void)tap(0);
+	run(1000);
+	zassert_false(air.connected);
+	zassert_ok(connect());
+	run(300);
+	zassert_equal(b.state, RM_BLE_READY);
+	air.inputs = 0;
+	zassert_ok(tap(0));
+	zassert_equal(air.inputs, 2, "pressed and released arrive");
+
+	/* no press: the lever sleeps, whatever the stranger does */
+	air.want_disconnect = true;
+	step();
+	(void)tap(0);
+	for (int i = 0; i < 100 && b.state != RM_BLE_IDLE; i++) {
+		if (air.advertising) {
+			stranger();
+		}
+		run(1000);
+	}
+	zassert_equal(b.state, RM_BLE_IDLE);
+	zassert_false(air.connected || air.advertising);
+}
+
+/* In the call the limit is the call's: a pairing may wait for its rider. */
+ZTEST(rm_ble, test_the_call_keeps_a_slow_link)
+{
+	zassert_ok(rm_ble_pair(&b, now));
+	stranger();
+	run(RM_BLE_SECURE_MS + 1000);
+	zassert_true(air.connected);
+}
+
 /* Inputs move the stub, one write each way. */
 ZTEST(rm_ble, test_inputs_move_the_stub)
 {

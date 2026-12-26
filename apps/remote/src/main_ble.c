@@ -414,6 +414,21 @@ static void bonds_tidy(void)
 	}
 }
 
+/* Only the component joined may connect, outside the call. False: open to all, when the
+ * record names no component, or one without a bond, and its rider would be locked out.
+ * The address is the bond's (the controller resolves a private one). Advertising is
+ * stopped: the list may not change under it. */
+static bool only_component(void)
+{
+	bt_addr_le_t peer = { .type = ble.r.peer[0] };
+
+	memcpy(peer.a.val, &ble.r.peer[1], sizeof(peer.a.val));
+	return IS_ENABLED(CONFIG_BT_CTLR_PRIVACY) && ble.r.have_peer != 0u &&
+	       bt_le_bond_exists(BT_ID_DEFAULT, &peer) &&
+	       bt_le_filter_accept_list_clear() == 0 &&
+	       bt_le_filter_accept_list_add(&peer) == 0;
+}
+
 static void on_written(struct bt_conn *c, uint8_t err, struct bt_gatt_write_params *p)
 {
 	ARG_UNUSED(c);
@@ -442,6 +457,7 @@ static int io_advertise(void *user, bool pairing)
 	const struct bt_data ad_bonded[] = {
 		BT_DATA(BT_DATA_FLAGS, &flags_bonded, 1),
 	};
+	uint32_t opt = BT_LE_ADV_OPT_CONN;
 	int rc;
 
 	ARG_UNUSED(user);
@@ -450,7 +466,10 @@ static int io_advertise(void *user, bool pairing)
 	}
 	atomic_set(&pairing_open, pairing ? 1 : 0);
 	(void)bt_le_adv_stop();
-	rc = bt_le_adv_start(BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONN, BT_GAP_ADV_FAST_INT_MIN_1,
+	if (!pairing && only_component()) {
+		opt |= BT_LE_ADV_OPT_FILTER_CONN;
+	}
+	rc = bt_le_adv_start(BT_LE_ADV_PARAM(opt, BT_GAP_ADV_FAST_INT_MIN_1,
 					     BT_GAP_ADV_FAST_INT_MAX_1, NULL),
 			     pairing ? ad_call : ad_bonded,
 			     pairing ? ARRAY_SIZE(ad_call) : ARRAY_SIZE(ad_bonded), NULL, 0);
