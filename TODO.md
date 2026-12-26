@@ -285,6 +285,27 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
 
 # MPSL
 
+- [ ] **A second master starves the first one's back channel beside Bluetooth.**
+  Bench 2026-12-11 (`docs/evidence/device-profiles/rd-bench-2026-12-11.md`,
+  section 1): the `apps/hrm_ble` strap with `ble.conf;rd.conf` heard **0 of 10**
+  acknowledged page 70s on heart rate with its running dynamics channel open,
+  and 3 of 3 with it closed; without Bluetooth, 7 of 10 with it open. Asking for
+  page 80 gave the same, and the strap counted `missed=0 collided=0`. Small
+  counts, and not reproduced since. Do not ship `rd.conf` with `ble.conf`.
+  - Simulated (2026-12-26, `radiant/tests/api/src/test_two_masters.c`): under
+    the MPSL gate's shape, a second master 3.8 to 4.0 ms behind the first cuts
+    the first one's reply window to end before the peer's frame (0 of 12
+    heard). Closer than about 5.8 ms, whichever master is behind sends nothing.
+    Two cases are marked as expected failures; take the marks off with the fix.
+  - The strap always opens running dynamics a few ms behind heart rate, and
+    equal periods keep it there. Opening it at a clear phase
+    (`radiant_ant_channel_open_with_offset()`) may be enough for the strap; the
+    scheduler fault would stay for other pairs of masters.
+  - Next: the bench run, about 20 minutes, no hands once the nRF54L15 DK is
+    plugged in. Limits and steps:
+    `docs/evidence/bench/2026-12-26-two-masters-ble-runbook.md`; tool:
+    `tools/ant_two_master.py`.
+
 - [ ] **Multi-packet bursts on MPSL builds.** IMPLEMENTED on master (EC plan
   3a), PENDING BENCH B0; leave open until B0 passes, then remove this item
   and record the result in the CHANGELOG. `apps/equipment/dual.conf` and
