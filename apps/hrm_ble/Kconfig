@@ -580,6 +580,27 @@ config HRM_RD_BENCH_OPEN_DELAY
 
 endif # HRM_RUNNING_DYNAMICS
 
+config HRM_BENCH_SHELL
+	bool "bench only: shell command `hrm status`"
+	default n
+	depends on SHELL
+	help
+	  The device number and whether Bluetooth advertises, for a host that
+	  opens the console after the boot log has gone by. Read by
+	  tools/ant_two_master.py. src/hrm_bench.c.
+
+config HRM_UF2_REBOOT
+	bool "Shell command `hrm uf2`: reboot into the UF2 bootloader"
+	depends on SOC_NRF52840 && HRM_BENCH_SHELL && !RESET_ON_FATAL_ERROR
+	select REBOOT
+	select UART_LINE_CTRL
+	help
+	  Writes 0x57 (DFU_MAGIC_UF2_RESET) to GPREGRET and reboots, so the
+	  Adafruit nRF52 bootloader mounts its drive without a RESET button.
+	  So do opening the USB console at 1200 baud and closing it, which
+	  works with no thread running, and a fatal error. Bench boards only:
+	  a crashed product must not sit in its bootloader.
+
 module = HRM
 module-str = hrm
 source "subsys/logging/Kconfig.template.log_config"

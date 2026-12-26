@@ -96,6 +96,17 @@ endif()
 # SOC_COMPATIBLE_* symbol exists for the part.
 radiant_assert_backend("hrm_ble")
 
+# An image that cannot reboot itself into the UF2 bootloader strands the board
+# until somebody presses its button.
+if(BOARD MATCHES "^adafruit_feather" AND NOT CONFIG_HRM_UF2_REBOOT)
+  message(FATAL_ERROR "hrm_ble: a Feather image needs CONFIG_HRM_UF2_REBOOT=y "
+    "(boards/adafruit_feather_nrf52840_nrf52840_uf2.conf sets it).")
+endif()
+if(BOARD MATCHES "^adafruit_feather" AND CONFIG_RADIANT_BACKEND_NULL)
+  message(FATAL_ERROR "hrm_ble: no null radio on a Feather. Its scheduler thread "
+    "never sleeps, so the shell and `hrm uf2` never run.")
+endif()
+
 target_sources(app PRIVATE
   src/main.c
   src/hrm_sensor.c
@@ -189,6 +200,8 @@ target_sources(app PRIVATE
 if(CONFIG_HRM_BLE_HRS)
   target_sources(app PRIVATE src/hrm_ble.c)
 endif()
+
+target_sources_ifdef(CONFIG_HRM_BENCH_SHELL app PRIVATE src/hrm_bench.c)
 
 # ── Running dynamics (CONFIG_HRM_RUNNING_DYNAMICS, rd.conf) ────────────────
 #
