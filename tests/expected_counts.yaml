@@ -949,7 +949,9 @@ min_scenarios: 123
 # 2026-12-25 (wip/ch572): +52, radiant.port_ble (new).
 # 2026-12-25 (wip/trainer-erg): +19, trainer.model and .integer 17 -> 26, smart_trainer.glue 37 -> 38.
 # 2026-12-25 (wip/ch572-enc): +101, radiant.port_ble.security 93 and radiant.ch572_bond 8 (new).
-min_testcases: 36287
+# 2026-12-26 (wip/lr-offset): the timing offset through standby and back, a lever that opens anywhere,
+# a slave on a plain master. radiant.api.fast_offset +6: 36287 + 6.
+min_testcases: 36293
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2282,7 +2284,8 @@ min_cases.radiant.api.ch4: 216
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
-min_cases.radiant.api.fast_offset: 232
+# 2026-12-26 (wip/lr-offset): +6, as above min_testcases.
+min_cases.radiant.api.fast_offset: 238
 
 # radiant.unit.mpsl_ext (2026-12-19, bluefin ec3a, EC plan 3a): every radiant.unit
 # case with CONFIG_RADIANT_SCHED_HELD_RESERVE, _SCHED_TX_SHORT_LEAD and
