@@ -1,12 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # port/ble: the bare-metal BLE peripheral, above the radio.
+common:
+  tags:
+    - radiant
+    - radiant_ble
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
 tests:
-  radiant.port_ble:
-    tags:
-      - radiant
-      - radiant_ble
-    platform_allow:
-      - native_sim
-    integration_platforms:
-      - native_sim
+  radiant.port_ble: {}
+  # The same suites with BLE_SECURITY, and those for it.
+  radiant.port_ble.security:
+    extra_args: SECURITY=1
+    # Hundreds of pairings with P-256 under ASAN: 8 s alone, 60 s on a busy server.
+    timeout: 300

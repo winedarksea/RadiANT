@@ -20,8 +20,10 @@ reads.
 - The same chip runs a smart trainer (`radiant/port/trainer`) that ANT+ FE-C and
   Bluetooth FTMS control at once, on one radio, from `apps/smart_trainer`'s own
   files, with a simulated brake and rider. Its small BLE peripheral
-  (`radiant/port/ble`) has no encryption: a demonstrator, not a product.
-- `ble_central.ps1 -Mode ftms-conformance -NoEncryption` tests such a device.
+  (`radiant/port/ble`) is a demonstrator, not a product. An app may pair with it for
+  an encrypted link and does not have to, so a stranger can still take control
+  ([docs](docs/ch572-ble-encryption.md)).
+- `ble_central.ps1 -Mode ftms-conformance -NoEncryption` tests a device that is not paired.
 - A small controller that holds a target power with a brake
   (`apps/trainer/src/trainer_erg.h`), for real smart-trainer drivers too. It eases
   off when the rider slows instead of stalling them. Tried in simulation only.

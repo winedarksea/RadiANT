@@ -398,9 +398,17 @@ ZTEST(ble_conn, test_control_packets_answered)
 	idle();
 	idle();
 	zassert_equal(peer.n_got, 4u);
+#ifdef BLE_SECURITY
+	expect_got(0u, (const uint8_t[]){9, 0x09, 1, 0, 0, 0, 0, 0, 0, 0}, 10u);
+#else
 	expect_got(0u, (const uint8_t[]){9, 0x09, 0, 0, 0, 0, 0, 0, 0, 0}, 10u);
+#endif
 	expect_got(1u, (const uint8_t[]){6, 0x0C, 0x09, 0xFF, 0xFF}, 5u);
+#ifdef BLE_SECURITY
+	expect_got(2u, (const uint8_t[]){2, 0x0D, 0x06}, 3u); /* it has no key of ours */
+#else
 	expect_got(2u, (const uint8_t[]){2, 0x0D, 0x1A}, 3u);
+#endif
 	expect_got(3u, (const uint8_t[]){2, 0x07, 0x16}, 3u);
 }
 
@@ -513,7 +521,11 @@ ZTEST(ble_conn, test_an_oversized_packet_is_not_taken)
 	p[0] = 2u;
 	p[1] = 255u;
 	(void)ble_conn_exchange(p, true);
+#ifdef BLE_SECURITY
+	p[1] = 32u; /* a sealed one has 4 bytes more */
+#else
 	p[1] = 28u;
+#endif
 	(void)ble_conn_exchange(p, true);
 	missed();
 	(void)event(2u, read_name, sizeof(read_name), 0, false);
@@ -535,7 +547,12 @@ ZTEST(ble_conn, test_other_channels)
 	idle();
 	zassert_equal(peer.n_got, 2u);
 	expect_got(0u, (const uint8_t[]){10, 6, 0, 5, 0, 1, 7, 2, 0, 0, 0}, 11u);
+#ifdef BLE_SECURITY
+	/* This one asks for legacy pairing: authentication requirements. */
+	expect_got(1u, (const uint8_t[]){6, 2, 0, 6, 0, 5, 3}, 7u);
+#else
 	expect_got(1u, (const uint8_t[]){6, 2, 0, 6, 0, 5, 5}, 7u);
+#endif
 }
 
 ZTEST(ble_conn, test_values_one_an_event_and_behind_answers)

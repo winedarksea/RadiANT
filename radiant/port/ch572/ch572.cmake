@@ -27,7 +27,12 @@ function(ch572_image target)
 		set(_layout -Wl,--defsym=CH572_FLASH_BASE=0 -Wl,--defsym=CH572_FLASH_LEN=0x2000)
 		target_compile_definitions(${target} PRIVATE CH572_IS_LOADER)
 	else()
-		set(_layout -Wl,--defsym=CH572_FLASH_BASE=0x2000 -Wl,--defsym=CH572_FLASH_LEN=0x39000)
+		# CH572_BONDS: two sectors less, for ch572_bond.c.
+		set(_len 0x39000)
+		if(CH572_BONDS)
+			set(_len 0x37000)
+		endif()
+		set(_layout -Wl,--defsym=CH572_FLASH_BASE=0x2000 -Wl,--defsym=CH572_FLASH_LEN=${_len})
 	endif()
 	target_sources(${target} PRIVATE
 		${CH572_PORT_DIR}/ch572_start.S

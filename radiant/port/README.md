@@ -13,7 +13,7 @@ that core in a plain main loop, for chips whose vendor offers no Zephyr port.
 | [`light/`](light/) | The bike light itself, for every chip here. A chip's own `light/` folder supplies the board (`light_board.h`) |
 | [`hr/`](hr/) | A heart-rate sensor with simulated beats, the same way |
 | [`trainer/`](trainer/) | A smart trainer (FE-C) with a simulated brake and rider, from [`apps/smart_trainer`](../../apps/smart_trainer/)'s own files |
-| [`ble/`](ble/) | A small BLE peripheral for a chip whose radio RadiANT also uses: one connection, an attribute server, the Fitness Machine Service. No encryption; not a qualified stack. A chip supplies `ble_link.h` and `ble_chip.h` |
+| [`ble/`](ble/) | A small BLE peripheral for a chip whose radio RadiANT also uses: one connection, an attribute server, the Fitness Machine Service. Pairing and encryption for clients that want them (`BLE_SECURITY`); not a qualified stack. A chip supplies `ble_link.h` and `ble_chip.h` |
 | [`app/`](app/) | What the sensor and the trainer need of a board (`app_board.h`), and their console |
 
 ## How the core runs

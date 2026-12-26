@@ -14,7 +14,7 @@ option(ENC_SRAM "AES and P-256's multiplication from SRAM" OFF)
 option(ENC_TABLE_SRAM "AES's table in SRAM too" OFF)
 set(P256M_DIR "" CACHE PATH "p256-m.c and p256-m.h, with stubs for the headers it includes")
 
-add_executable(ch572_enc_bench main.c ../../ble/ble_crypto.c ../ch572_mem.c
+add_executable(ch572_enc_bench main.c ../../ble/ble_crypto.c ../ch572_mem.c ../ch572_noise.c
 	../../../src/radiant_sec_aes.c)
 target_include_directories(ch572_enc_bench PRIVATE ../../ble ../../../include)
 target_compile_options(ch572_enc_bench PRIVATE -Wall -Wextra)

@@ -20,5 +20,17 @@ target_sources(app PRIVATE
   ../../src/ble/radiant_ble_ftms_core.c
   ../../src/ble/radiant_ctrl_arbiter.c
 )
+# SECURITY=1: with pairing and encryption, against a central played by the test.
+if(SECURITY)
+  target_sources(app PRIVATE
+    src/fake_chip.c
+    src/test_crypto.c
+    src/test_secure.c
+    ../../port/ble/ble_crypto.c
+    ../../port/ble/ble_rand.c
+    ../../port/ble/ble_smp.c
+  )
+  target_compile_definitions(app PRIVATE BLE_SECURITY=1)
+endif()
 # src holds the fake chip's ble_chip.h.
 target_include_directories(app PRIVATE src ../../port/ble ../../include)

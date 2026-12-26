@@ -4,9 +4,8 @@
  * chip with little SRAM and no crypto unit: AES-128 with its keys made on the
  * way, CCM for one link packet, CMAC, and P-256 cut into short steps.
  *
- * Feasibility spike (docs/ch572-ble-encryption.md): not reviewed for a product.
- * AES reads a table by secret values. P-256 has no branch and no address that
- * depends on the private key.
+ * AES reads a table by secret values, so its time can depend on the key. P-256
+ * has no branch and no address that depends on the private key.
  */
 
 #ifndef BLE_CRYPTO_H_
@@ -39,6 +38,22 @@ struct ble_ccm {
 };
 void ble_ccm_seal(const struct ble_ccm *k, uint32_t count, bool from_central, uint8_t *pdu);
 bool ble_ccm_open(const struct ble_ccm *k, uint32_t count, bool from_central, uint8_t *pdu);
+
+/* The pairing's functions (Core, Vol 3, Part H, 2.2). Values are as they travel,
+ * the lowest byte first, but for keys to AES and CMAC, highest first: t, mackey
+ * and what ble_f5() gives. An address is 6 bytes and its type. */
+void ble_f4(const uint8_t u[32], const uint8_t v[32], const uint8_t x[16], uint8_t out[16]);
+void ble_f5_t(const uint8_t secret[32], uint8_t t[16]);
+void ble_f5(const uint8_t t[16], uint8_t counter, const uint8_t n1[16], const uint8_t n2[16],
+	    const uint8_t a1[7], const uint8_t a2[7], uint8_t out[16]);
+void ble_f6(const uint8_t mackey[16], const uint8_t n1[16], const uint8_t n2[16],
+	    const uint8_t r[16], const uint8_t io[3], const uint8_t a1[7], const uint8_t a2[7],
+	    uint8_t out[16]);
+/* The hash in a resolvable private address: irk and r lowest first. */
+void ble_ah(const uint8_t irk[16], const uint8_t r[3], uint8_t out[3]);
+
+/* Memory that the compiler may not find unused. */
+void ble_wipe(void *p, uint16_t n);
 
 /* k times a point of P-256. Numbers are eight words, the lowest first, which on
  * this chip is also how pairing sends them. */

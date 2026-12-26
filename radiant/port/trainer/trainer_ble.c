@@ -138,7 +138,34 @@ static void reset_done(void *ctx)
 	trainer_node_ftms_reset_done();
 }
 
-static struct radiant_ble_ftms_machine machine = {
+#ifdef BLE_SECURITY
+/* 112 bytes of SRAM saved: in flash, with what trainer_cmd_ftms_caps() says
+ * written out. trainer_ble_start() refuses if the two differ. */
+#ifndef TRAINER_MIN_POWER_W /* as in trainer_main.c */
+#define TRAINER_MIN_POWER_W 0u
+#endif
+#ifndef TRAINER_MAX_POWER_W
+#define TRAINER_MAX_POWER_W 2000u
+#endif
+#define MACHINE static const struct radiant_ble_ftms_machine
+#else
+#define MACHINE static struct radiant_ble_ftms_machine
+#endif
+
+MACHINE machine = {
+#ifdef BLE_SECURITY
+	.caps = {
+		.features = RADIANT_BLE_FTMS_FMF_CADENCE | RADIANT_BLE_FTMS_FMF_TOTAL_DISTANCE |
+			    RADIANT_BLE_FTMS_FMF_RESISTANCE_LEVEL | RADIANT_BLE_FTMS_FMF_POWER |
+			    RADIANT_BLE_FTMS_FMF_ELAPSED_TIME,
+		.targets = RADIANT_BLE_FTMS_TSF_POWER | RADIANT_BLE_FTMS_TSF_RESISTANCE |
+			   RADIANT_BLE_FTMS_TSF_BIKE_SIM | RADIANT_BLE_FTMS_TSF_WHEEL_CIRC,
+		.resistance = {.max = TRAINER_RESISTANCE_LEVEL_MAX_DECI, .step = 1u, .valid = true},
+		.power = {.min = TRAINER_MIN_POWER_W, .max = TRAINER_MAX_POWER_W, .step = 1u,
+			  .valid = true},
+		.passive = true,
+	},
+#endif
 	.machine_type = RADIANT_BLE_FTMS_TYPE_INDOOR_BIKE,
 	.ops = {
 		.set_target = trainer_cmd_ftms_set_target,
@@ -173,14 +200,52 @@ void trainer_ble_tick(void)
 	ble_link_poll();
 }
 
+#ifdef BLE_SECURITY
+static bool same_range(const struct radiant_ble_ftms_range *a,
+		       const struct radiant_ble_ftms_range *b)
+{
+	return a->min == b->min && a->max == b->max && a->step == b->step && a->valid == b->valid;
+}
+
+static bool same_caps(const struct radiant_ble_ftms_caps *a, const struct radiant_ble_ftms_caps *b)
+{
+	return a->features == b->features && a->targets == b->targets && a->passive == b->passive &&
+	       same_range(&a->speed, &b->speed) && same_range(&a->incline, &b->incline) &&
+	       same_range(&a->resistance, &b->resistance) && same_range(&a->power, &b->power);
+}
+
+/* The advertisement is made anew each time (ble_link.h). */
+static const uint8_t svc[RADIANT_BLE_FTMS_SVC_DATA_LEN] = TRAINER_FTMS_SVC_DATA_INIT;
+
+uint8_t ble_link_adv(uint8_t *out)
+{
+	static const uint8_t head[] = {2, 0x01, 0x06, 3, 0x03, 0x26, 0x18, 1 + sizeof(svc), 0x16};
+
+	_Static_assert(sizeof(head) + sizeof(svc) <= BLE_LINK_AD_MAX, "too long");
+	memcpy(out, head, sizeof(head));
+	memcpy(&out[sizeof(head)], svc, sizeof(svc));
+	return sizeof(head) + sizeof(svc);
+}
+
+uint8_t ble_link_scan(uint8_t *out)
+{
+	_Static_assert(2u + sizeof(name) - 1u <= BLE_LINK_AD_MAX, "too long");
+	out[0] = 1u + text(name, &out[2]);
+	out[1] = 0x09; /* complete local name */
+	return 1u + out[0];
+}
+#endif
+
 int trainer_ble_start(uint16_t devnum, uint32_t serial, const struct radiant_ble_ftms_caps *caps)
 {
 	/* A random static address (the top two bits), one for each number. */
 	const uint8_t addr[6] = {(uint8_t)devnum, (uint8_t)(devnum >> 8), 0x52, 0x44, 0x41, 0xD2};
+#ifndef BLE_SECURITY
 	static const uint8_t svc[RADIANT_BLE_FTMS_SVC_DATA_LEN] = TRAINER_FTMS_SVC_DATA_INIT;
 	uint8_t adv[3 + 4 + 2 + sizeof(svc)] = {2, 0x01, 0x06, 3, 0x03, 0x26, 0x18,
 						1 + sizeof(svc), 0x16};
 	uint8_t scan[2 + sizeof(name)];
+#endif
 	char *p = name;
 	int rc;
 
@@ -193,11 +258,17 @@ int trainer_ble_start(uint16_t devnum, uint32_t serial, const struct radiant_ble
 		}
 	}
 	*p = '\0';
+#ifdef BLE_SECURITY
+	if (!same_caps(caps, &machine.caps)) {
+		return -1;
+	}
+#else
 	memcpy(&adv[9], svc, sizeof(svc));
 	scan[0] = 1u + text(name, &scan[2]);
 	scan[1] = 0x09; /* complete local name */
 
 	machine.caps = *caps;
+#endif
 	rc = radiant_ble_ftms_register(&machine);
 	if (rc != 0) {
 		return rc;
@@ -205,6 +276,10 @@ int trainer_ble_start(uint16_t devnum, uint32_t serial, const struct radiant_ble
 	if (!ble_att_init(&server)) {
 		return -1;
 	}
+#ifdef BLE_SECURITY
+	ble_link_init(addr);
+#else
 	ble_link_init(addr, adv, sizeof(adv), scan, 1u + scan[0]);
+#endif
 	return 0;
 }

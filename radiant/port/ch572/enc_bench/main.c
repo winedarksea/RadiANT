@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
  * What Bluetooth's cryptography costs on the CH572: k known answers, t time and
- * stack of each operation, l the low-speed oscillator's jitter as a source of
- * random bits.
+ * stack of each operation, n a million raw samples of the noise source, p the
+ * 7000 taken right after the start, r restart.
  *
  * Provenance of the answers: FIPS-197 appendix B, RFC 4493 section 4, Core Vol 6
  * Part C 1 (the encrypted packets), Vol 3 Part H appendix D (f4; P-256 data set).
@@ -18,6 +18,7 @@
 #include "CH57x_common.h"
 
 #include "ble_crypto.h"
+#include "ble_rand.h"
 #include "ch572_board.h"
 #include "ch572_usb.h"
 #ifdef ENC_P256M
@@ -364,45 +365,69 @@ static void answers(void)
 	drain();
 }
 
-/* ── The low-speed RC oscillator against the crystal ──────────────────── */
+/* ── The noise source (ch572_noise.c), raw ────────────────────────────── */
 
-/* The time of the next rising edge of the clock's pin status. In SRAM, for a
- * short loop. */
-static uint32_t __attribute__((noinline, section(".highcode.edge"))) edge(void)
+#define FRAME 60u /* samples, behind two bytes that count */
+#define FRAMES 16700u
+
+static uint8_t first[7000]; /* right after the start, before USB says anything */
+
+/* Interrupts off: USB's would disturb it, and that must not count as noise. Its
+ * traffic still does (docs/ch572-ble-encryption.md): p's samples have none. */
+static bool noise(uint8_t *out, uint32_t n)
 {
-	while ((R8_LSI_CONFIG & RB_LSI_CLK_PIN) != 0u) {
+	bool ok = true;
+
+	while (n != 0u && ok) {
+		uint8_t k = n < 20u ? (uint8_t)n : 20u;
+		uint32_t irq = __risc_v_disable_irq();
+
+		ok = ble_chip_noise(out, k);
+		__risc_v_enable_irq(irq);
+		out += k;
+		n -= k;
+		ch572_board_poll();
 	}
-	while ((R8_LSI_CONFIG & RB_LSI_CLK_PIN) == 0u) {
-	}
-	return SysTick->CNT;
+	return ok;
 }
 
-static void jitter(void)
+static void put(const uint8_t *p, uint32_t n)
 {
-	/* Cycles from one edge to the next, 16 in a row. */
-	for (uint32_t i = 0u; i < 128u; i++) {
-		uint32_t t[17], irq = __risc_v_disable_irq();
+	while (n-- != 0u) {
+		ch572_usb_putc((char)*p++);
+	}
+}
 
-		(void)edge();
-		for (uint8_t j = 0u; j < 17u; j++) {
-			t[j] = edge();
+static void stream(void)
+{
+	uint8_t f[2u + FRAME];
+
+	for (uint32_t i = 0u; i < FRAMES; i++) {
+		f[0] = (uint8_t)i;
+		f[1] = (uint8_t)(i >> 8);
+		if (!noise(&f[2], FRAME)) {
+			ch572_printf("the source has stopped");
+			return;
 		}
-		__risc_v_enable_irq(irq);
-		for (uint8_t j = 1u; j < 17u; j++) {
-			ch572_printf("%x ", (unsigned int)(t[j] - t[j - 1u]));
-		}
-		ch572_printf("\r\n");
+		put(f, sizeof(f));
+	}
+}
+
+static void restarted(void)
+{
+	for (uint32_t i = 0u; i < sizeof(first); i += 50u) {
+		put(&first[i], 50u);
 		for (uint8_t j = 0u; j < 3u; j++) {
 			ch572_wait_us(1000u);
 			ch572_board_poll();
 		}
 	}
-	ch572_printf("lsi config 0x%02x\r\n", R8_LSI_CONFIG);
 }
 
 int main(void)
 {
 	ch572_board_init();
+	(void)noise(first, sizeof(first));
 	for (;;) {
 		int c = ch572_getc();
 
@@ -411,8 +436,12 @@ int main(void)
 			answers();
 		} else if (c == 't') {
 			times();
-		} else if (c == 'l') {
-			jitter();
+		} else if (c == 'n') {
+			stream();
+		} else if (c == 'p') {
+			restarted();
+		} else if (c == 'r') {
+			ch572_reset();
 		} else if (c == 's') { /* flash.py asks */
 			ch572_printf("ch572 enc bench: up %u ms, stack never used %u B\r\n",
 				     (unsigned int)ch572_uptime_ms(),

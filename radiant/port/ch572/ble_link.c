@@ -4,7 +4,7 @@
  * Section numbers: Bluetooth Core, Vol 6, Part B.
  *
  * Console: B status, Z its counters to zero, A <0|1> advertise. With BLE_TRACE,
- * T the last radio events.
+ * T the last radio events. With BLE_SECURITY, K its state, K 0 forget the bonds.
  */
 
 #include <stddef.h>
@@ -17,6 +17,7 @@
 #include "ble_conn.h"
 #include "ble_link.h"
 #ifdef BLE_SECURITY
+#include "ble_rand.h"
 #include "ble_smp.h"
 #include "ch572_bond.h"
 #include "ch572_usb.h"
@@ -49,8 +50,16 @@ enum { PDU_ADV_IND = 0, PDU_SCAN_REQ = 3, PDU_SCAN_RSP = 4, PDU_CONNECT_IND = 5 
 static const uint8_t adv_ch[3] = {37u, 38u, 39u};
 static const uint32_t adv_khz[3] = {2402000u, 2426000u, 2480000u};
 
-static uint8_t adv_pdu[2 + 6 + BLE_LINK_AD_MAX] __attribute__((aligned(4)));
-static uint8_t rsp_pdu[2 + 6 + BLE_LINK_AD_MAX] __attribute__((aligned(4)));
+#define ADV_PDU_MAX (2u + 6u + BLE_LINK_AD_MAX)
+#ifdef BLE_SECURITY
+/* In the connection's queue: there is one or the other. */
+#define adv_pdu ble_conn_outq[0]
+#define rsp_pdu ble_conn_outq[1]
+_Static_assert(ADV_PDU_MAX <= sizeof(ble_conn_outq[0]), "too long");
+#else
+static uint8_t adv_pdu[ADV_PDU_MAX] __attribute__((aligned(4)));
+static uint8_t rsp_pdu[ADV_PDU_MAX] __attribute__((aligned(4)));
+#endif
 static uint8_t adv_addr[6] __attribute__((aligned(4)));
 /* WCH's guide asks for its longest frame, and means it: rxMaxLen does not stop a
  * packet whose length byte arrived wrong. With 64 bytes the radio wrote 128,
@@ -293,8 +302,21 @@ static void irq_back(uint32_t s)
 	__asm volatile("csrs mstatus, %0" : : "r"(s) : "memory");
 }
 
+#ifdef BLE_SECURITY
+static uint8_t *pdu_head(uint8_t *pdu, uint8_t type)
+{
+	pdu[0] = type | TX_ADD;
+	memcpy(&pdu[2], adv_addr, sizeof(adv_addr));
+	return &pdu[8];
+}
+#endif
+
 static void to_advertising(void)
 {
+#ifdef BLE_SECURITY
+	adv_pdu[1] = 6u + ble_link_adv(pdu_head(adv_pdu, PDU_ADV_IND));
+	rsp_pdu[1] = 6u + ble_link_scan(pdu_head(rsp_pdu, PDU_SCAN_RSP));
+#endif
 	tx.accessAddress = rx.accessAddress = ADV_AA;
 	tx.crcInit = rx.crcInit = ADV_CRC_INIT;
 	chan = 0u;
@@ -305,6 +327,7 @@ static void to_advertising(void)
 static struct {
 	uint32_t slowest; /* us, of what ble_chip_quiet_us() allowed */
 	uint32_t unknown;
+	bool forget;      /* the bonds, when there is time */
 } sec;
 
 /* Until RadiANT's next operation or our next event, whichever comes first. With
@@ -321,6 +344,9 @@ uint32_t ble_chip_quiet_us(void)
 		sec.unknown++;
 		return 0u;
 	}
+	if (!ble_conn.on) {
+		return left;
+	}
 	ours = (int32_t)(ble_conn.anchor -
 			 CYC(ble_conn_wide_us() + RX_SETTLE_US + LOOP_US) - SysTick->CNT) /
 	       (int32_t)CH572_HCLK_MHZ;
@@ -330,21 +356,25 @@ uint32_t ble_chip_quiet_us(void)
 	return (uint32_t)ours < left ? (uint32_t)ours : left;
 }
 
-/* The low-speed RC oscillator's next edge on the crystal's clock: 1.7 % of
- * jitter (docs/ch572-ble-encryption.md). At most 62 us. */
-uint32_t ble_chip_noise(void)
-{
-	uint32_t t = SysTick->CNT;
-	uint8_t was = R8_LSI_CONFIG & RB_LSI_CLK_PIN;
-
-	while ((R8_LSI_CONFIG & RB_LSI_CLK_PIN) == was && SysTick->CNT - t < CYC(100u)) {
-	}
-	return SysTick->CNT;
-}
-
 void *ble_chip_pool(bool take)
 {
 	return ch572_usb_lend(take);
+}
+
+/* Not in the middle of a pairing, which has the room for it. */
+static void forget_poll(void)
+{
+	uint32_t *room;
+
+	if (!sec.forget || ble_chip_quiet_us() < 3000u) {
+		return;
+	}
+	room = ch572_usb_lend(true);
+	if (room != NULL) {
+		sec.forget = !ch572_bond_forget(room);
+		(void)ch572_usb_lend(false);
+		ble_smp_forgotten();
+	}
 }
 #endif
 
@@ -453,6 +483,9 @@ void ble_link_poll(void)
 	if (ended) {
 		ended_poll();
 	}
+#ifdef BLE_SECURITY
+	forget_poll();
+#endif
 	if (ble_conn.on && ble_conn_timed_out(ch572_uptime_ms())) {
 		stats.timeouts++;
 		ble_conn_close(BLE_REASON_TIMEOUT);
@@ -483,6 +516,7 @@ void ble_link_poll(void)
 	advertise_poll();
 }
 
+#ifndef BLE_SECURITY
 static void pdu_init(uint8_t *pdu, uint8_t type, const uint8_t *data, uint8_t len)
 {
 	len = len < BLE_LINK_AD_MAX ? len : BLE_LINK_AD_MAX;
@@ -491,24 +525,33 @@ static void pdu_init(uint8_t *pdu, uint8_t type, const uint8_t *data, uint8_t le
 	memcpy(&pdu[2], adv_addr, sizeof(adv_addr));
 	memcpy(&pdu[8], data, len);
 }
+#endif
 
+#ifdef BLE_SECURITY
+void ble_link_init(const uint8_t addr[6])
+#else
 void ble_link_init(const uint8_t addr[6], const uint8_t *adv, uint8_t adv_len,
 		   const uint8_t *scan, uint8_t scan_len)
+#endif
 {
 	memcpy(adv_addr, addr, sizeof(adv_addr));
 #ifdef BLE_SECURITY
 	memcpy(ble_smp_own.v, addr, 6u);
 	ble_smp_own.v[6] = 1u;
-#endif
+#else
 	pdu_init(adv_pdu, PDU_ADV_IND, adv, adv_len);
 	pdu_init(rsp_pdu, PDU_SCAN_RSP, scan, scan_len);
+#endif
 	tx.crcPoly = rx.crcPoly = CRC_POLY;
 	tx.properties = rx.properties = PHY_MODE_PHY_1M | BB_WHITENING_CH;
 	tx.txPowerVal = LL_TX_PWR_0_DBM;
 	rx.rxDMA = (uint32_t)rx_pdu;
 	rx.rxMaxLen = 40u;
 #ifdef BLE_SECURITY
-	ch572_bond_begin();
+	/* Before the radio is on: both take their time. */
+	ch572_bond_begin(ch572_usb_lend(true));
+	(void)ch572_usb_lend(false);
+	(void)ble_rand_begin();
 #endif
 	to_advertising();
 }
@@ -532,18 +575,23 @@ int ch572_ble_command(const char *line)
 		return 1;
 #endif
 #ifdef BLE_SECURITY
-	case 'K': /* K: the link's key; K 0: forget the bond */
+	case 'K': { /* K: encryption; K 0: forget the bonds */
+		uint8_t n = 0u;
+
 		if (line[1] != '\0' && line[2] == '0') {
-			ch572_bond_forget();
+			sec.forget = true;
+			return 1;
 		}
-		ch572_printf("ch572 ble: encrypted %u, bond %u, slowest poll %u us, no plan %u, "
-			     "why %u, saved in %u us, client %02x%02x%02x..%02x\r\n",
-			     ble_conn_encrypted(), ble_chip_bond() != NULL,
-			     (unsigned int)sec.slowest, (unsigned int)sec.unknown, c->reason, ch572_bond_us,
-			     ble_smp_central.v[5], ble_smp_central.v[4], ble_smp_central.v[3],
-			     ble_smp_central.v[0]);
+		for (uint8_t i = 0u; i < BLE_BONDS; i++) {
+			n += ble_chip_bond(i) != NULL;
+		}
+		ch572_printf("ch572 ble: encrypted %u, bonds %u of %u, room %u, random %u, slowest "
+			     "poll %u us, no plan %u, why %u\r\n",
+			     ble_conn_encrypted(), n, BLE_BONDS, ble_chip_bond_room(), ble_rand_ok(),
+			     (unsigned int)sec.slowest, (unsigned int)sec.unknown, c->reason);
 		sec.slowest = 0u;
 		return 1;
+	}
 #endif
 	case 'B':
 		break;

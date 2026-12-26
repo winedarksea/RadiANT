@@ -8,6 +8,7 @@
 #include "ble_conn.h"
 #ifdef BLE_SECURITY
 #include "ble_crypto.h"
+#include "ble_rand.h"
 #include "ble_smp.h"
 #define DATA_MAX 31u /* with the 4 bytes that prove it */
 #else
@@ -40,7 +41,12 @@ static struct {
 /* Acknowledgement (4.5.9), and one packet queue each way. The interrupt moves
  * out_out and in_in, the main loop the other two. */
 static volatile uint8_t sn, nesn;
-static uint8_t outq[Q][DATA_MAX == 27u ? 32 : 36] __attribute__((aligned(4))); /* the radio reads them */
+#ifdef BLE_SECURITY
+uint8_t ble_conn_outq[Q][36] __attribute__((aligned(4)));
+#define outq ble_conn_outq
+#else
+static uint8_t outq[Q][32] __attribute__((aligned(4))); /* the radio reads them */
+#endif
 static uint8_t empty_pdu[2] __attribute__((aligned(4)));
 static uint8_t inq[Q][2 + DATA_MAX];
 static volatile uint8_t out_in, out_out, in_in, in_out;
@@ -49,15 +55,29 @@ static uint8_t *flight; /* sent and not acknowledged */
 #ifdef BLE_SECURITY
 /* A packet is sealed when it enters the queue and opened when it is taken out,
  * so one sent again is the same bytes under the same count, and a missed event
- * changes nothing. Both take 2 to 3 ms: only when the chip has the time. */
+ * changes nothing. Both take 2 to 3 ms: only when the chip has the time.
+ *
+ * The state says what may come in, and anything else ends the connection
+ * (5.1.3): from the central's request on, nothing in the clear is taken but the
+ * packets that a pause for a new key needs. */
+enum {
+	CLEAR,
+	STARTING, /* theirs are sealed, ours not yet */
+	SEALED,
+	PAUSING,  /* theirs are clear again, ours not yet */
+	PAUSED,   /* and it must start again */
+};
 #define QUIET_SEAL_US 3500u
 #define QUIET_OPEN_US 4500u /* and what the packet asks for */
+#define QUIET_START_US 3000u
+#define PROCEDURE_MS 40000u /* 5.2 */
 static struct {
 	struct ble_ccm k;
-	uint32_t in, out; /* packets with data so far */
-	bool open, seal;  /* the central's are sealed, ours are */
-	bool starting;    /* no data of ours meanwhile (5.1.3.1) */
-	bool unsealed;    /* the packet at out_in waits to be sealed */
+	uint32_t in, out;  /* packets with data so far, each with its own nonce */
+	uint32_t since;    /* the last time it was CLEAR or SEALED */
+	uint8_t state;
+	bool unsealed;     /* the packet at out_in waits to be sealed */
+	bool joining;      /* what goes on with the next piece is pairing's */
 } enc;
 #endif
 
@@ -146,6 +166,7 @@ bool ble_conn_open(const uint8_t *d, uint32_t end, uint32_t now_ms)
 	flight = NULL;
 #ifdef BLE_SECURITY
 	memset(&enc, 0, sizeof(enc));
+	enc.since = now_ms;
 #endif
 	update.on = false;
 	new_map.on = false;
@@ -161,6 +182,7 @@ void ble_conn_close(uint8_t reason)
 		C.reason = reason;
 		ble_att_closed();
 #ifdef BLE_SECURITY
+		ble_wipe(&enc, sizeof(enc));
 		ble_smp_closed();
 #endif
 	}
@@ -181,6 +203,14 @@ bool ble_conn_timed_out(uint32_t now_ms)
 	} else if (now_ms - C.confirmed_ms > 30000u) {
 		return true; /* Vol 3, Part F, 3.3.3 */
 	}
+#ifdef BLE_SECURITY
+	ble_smp_tick(now_ms);
+	if (enc.state == CLEAR || enc.state == SEALED) {
+		enc.since = now_ms;
+	} else if (now_ms - enc.since > PROCEDURE_MS) {
+		return true;
+	}
+#endif
 	/* Until the first packet, six intervals are all it gets (4.5.2). */
 	return C.heard_ever ? now_ms - C.heard_ms > C.timeout_us / 1000u : C.event >= 6u;
 }
@@ -280,7 +310,7 @@ static void queue(uint8_t llid, uint8_t len)
 	o[0] = llid;
 	o[1] = len;
 #ifdef BLE_SECURITY
-	if (enc.seal) {
+	if (enc.state == SEALED || enc.state == PAUSING) {
 		enc.unsealed = true;
 		return;
 	}
@@ -311,7 +341,7 @@ static bool instant_passed(uint16_t instant)
 #ifdef BLE_SECURITY
 bool ble_conn_encrypted(void)
 {
-	return enc.open && enc.seal && !enc.starting;
+	return enc.state == SEALED;
 }
 
 /* False while a packet of ours waits to be sealed, and in the pass that seals
@@ -324,85 +354,135 @@ static bool sealed(void)
 	if (ble_chip_quiet_us() < QUIET_SEAL_US) {
 		return false;
 	}
+	if (enc.out == UINT32_MAX) { /* no nonce twice: over a year of packets */
+		ble_conn_close(BLE_REASON_MIC);
+		return false;
+	}
 	ble_ccm_seal(&enc.k, enc.out++, false, outq[out_in]);
 	enc.unsealed = false;
 	out_in = (out_in + 1u) % Q;
 	return false;
 }
 
-/* False: not now. A wrong one ends the connection. */
-static bool open_next(uint8_t *in)
+/* What may come now, with its opcode in p[2] once it is open. */
+static bool expected(const uint8_t *p)
 {
-	if (!enc.open) {
+	uint8_t op = p[2];
+
+	if (enc.state == CLEAR) {
 		return true;
 	}
-	if (ble_chip_quiet_us() < QUIET_OPEN_US) {
+	if ((p[0] & 3u) != LLID_CTRL) {
+		return enc.state == SEALED;
+	}
+	switch (op) {
+	case 0x02u: /* LL_TERMINATE_IND */
+		return true;
+	case 0x03u: /* LL_ENC_REQ */
+		return enc.state == PAUSED;
+	case 0x06u: /* LL_START_ENC_RSP */
+		return enc.state == STARTING && p[1] == 1u;
+	case 0x0Bu: /* LL_PAUSE_ENC_RSP: it has ours */
+		return enc.state == PAUSING && p[1] == 1u && waiting() == 0u;
+	default:
+		return enc.state == SEALED;
+	}
+}
+
+/* Is this packet's turn now? If so it is open and may be taken; a wrong one has
+ * ended the connection. */
+static bool open_next(uint8_t *in)
+{
+	if (enc.state == STARTING || enc.state == SEALED) {
+		if (ble_chip_quiet_us() < QUIET_OPEN_US) {
+			return false;
+		}
+		if (enc.in == UINT32_MAX || !ble_ccm_open(&enc.k, enc.in++, true, in)) {
+			ble_conn_close(BLE_REASON_MIC);
+			return false;
+		}
+	} else if ((in[0] & 3u) == LLID_CTRL && in[2] == 0x03u &&
+		   (!ble_smp_ready() || ble_chip_quiet_us() < QUIET_START_US)) {
+		return false;
+	} else if ((in[0] & 3u) == LLID_START && in[1] > 4u && get16(&in[4]) == CID_PAIRING &&
+		   !ble_smp_ready()) {
 		return false;
 	}
-	if (!ble_ccm_open(&enc.k, enc.in++, true, in)) {
+	if (!expected(in)) {
 		ble_conn_close(BLE_REASON_MIC);
 		return false;
 	}
 	return true;
 }
 
-/* The link's own packets for encryption (5.1.3). */
-static bool control_enc(const uint8_t *p, uint8_t len, uint8_t *o)
+/* LL_ENC_REQ: Rand and EDIV, both 0 with Secure Connections, SKDm, IVm. */
+static void start(const uint8_t *p, uint8_t len, uint8_t *o)
 {
 	const uint8_t *ltk = ble_smp_ltk();
+	uint8_t mine[16];
+	uint8_t any = 0u;
 
-	switch (p[0]) {
-	case 0x03u: { /* LL_ENC_REQ: Rand, EDIV (both 0 here), SKDm, IVm */
-		uint32_t mine[4];
-		uint8_t skd[16];
-
-		if (len != 23u || ltk == NULL) {
-			o[0] = 0x0D; /* LL_REJECT_IND: key missing */
-			o[1] = 0x06;
-			queue(LLID_CTRL, 2u);
-			return true;
-		}
-		/* They need not be secret, only new each time. */
-		mine[0] = ble_chip_noise();
-		mine[1] = ble_chip_noise();
-		mine[2] = C.anchor;
-		mine[3] = C.open_ms;
-		ble_aes(ltk, (uint8_t *)mine);
-		o[0] = 0x04; /* LL_ENC_RSP: SKDs, IVs */
-		memcpy(&o[1], mine, 12u);
-		for (uint8_t i = 0u; i < 8u; i++) {
-			skd[i] = o[8u - i];
-			skd[8u + i] = p[18u - i];
-		}
-		memcpy(enc.k.key, skd, 16u);
-		memcpy(&enc.k.iv[0], &p[19], 4u);
-		memcpy(&enc.k.iv[4], &o[9], 4u);
-		queue(LLID_CTRL, 13u);
-		ble_aes(ltk, enc.k.key);
-		enc.in = enc.out = 0u;
-		enc.starting = true;
-		o = &outq[out_in][2];
-		o[0] = 0x05; /* LL_START_ENC_REQ, and from here theirs are sealed */
-		queue(LLID_CTRL, 1u);
-		enc.open = true;
-		return true;
+	for (uint8_t i = 1u; i < 11u && len == 23u; i++) {
+		any |= p[i];
 	}
-	case 0x06u: /* LL_START_ENC_RSP, sealed: and so is ours */
-		if (enc.open && enc.starting) {
-			enc.seal = true;
-			enc.starting = false;
-			o[0] = 0x06;
-			queue(LLID_CTRL, 1u);
+	/* Fresh ones of ours in each, or a request sent again would make the same
+	 * key, and with it the same nonces. */
+	if (len != 23u || any != 0u || ltk == NULL || !ble_rand(mine, 1u)) {
+		if (enc.state == PAUSED) {
+			ble_conn_close(BLE_REASON_NO_KEY);
+			return;
 		}
+		o[0] = 0x0D; /* LL_REJECT_IND */
+		o[1] = BLE_REASON_NO_KEY;
+		queue(LLID_CTRL, 2u);
+		return;
+	}
+	o[0] = 0x04; /* LL_ENC_RSP: SKDs, IVs */
+	memcpy(&o[1], mine, 12u);
+	for (uint8_t i = 0u; i < 8u; i++) {
+		enc.k.key[i] = mine[7u - i];
+		enc.k.key[8u + i] = p[18u - i];
+	}
+	memcpy(&enc.k.iv[0], &p[19], 4u);
+	memcpy(&enc.k.iv[4], &mine[8], 4u);
+	ble_aes(ltk, enc.k.key);
+	enc.in = 0u;
+	enc.out = 0u;
+	queue(LLID_CTRL, 13u);
+	outq[out_in][2] = 0x05; /* LL_START_ENC_REQ */
+	queue(LLID_CTRL, 1u);
+	enc.state = STARTING;
+}
+
+/* The link's own packets for encryption (5.1.3), each in its state. */
+static bool control_enc(const uint8_t *p, uint8_t len, uint8_t *o)
+{
+	switch (p[0]) {
+	case 0x03u:
+		start(p, len, o);
 		return true;
-	case 0x0Au: /* LL_PAUSE_ENC_REQ */
+	case 0x06u: /* LL_START_ENC_RSP: ours is the first one sealed */
+		if (enc.state != STARTING) {
+			return false;
+		}
+		enc.state = SEALED;
+		o[0] = 0x06;
+		queue(LLID_CTRL, 1u);
+		ble_smp_encrypted();
+		return true;
+	case 0x0Au: /* LL_PAUSE_ENC_REQ: our answer is still sealed */
+		if (enc.state != SEALED || len != 1u) {
+			return false;
+		}
+		enc.state = PAUSING;
 		o[0] = 0x0B;
 		queue(LLID_CTRL, 1u);
-		enc.open = false;
-		enc.starting = true;
 		return true;
 	case 0x0Bu: /* LL_PAUSE_ENC_RSP */
-		enc.seal = false;
+		if (enc.state != PAUSING) {
+			return false;
+		}
+		enc.state = PAUSED;
 		return true;
 	default:
 		return false;
@@ -480,9 +560,11 @@ static void l2cap(const uint8_t *p, uint8_t len)
 
 #ifdef BLE_SECURITY
 	/* A public key is the one thing longer than a packet. */
+	enc.joining = false;
 	if (len >= 5u && get16(&p[2]) == CID_PAIRING &&
-	    (get16(p) + 4u == len || (get16(p) == 65u && len < 69u))) {
-		ble_smp_rx(&p[4], len - 4u, true);
+	    (get16(p) + 4u == len || get16(p) == 65u)) {
+		enc.joining = get16(p) + 4u != len;
+		ble_smp_rx(&p[4], len - 4u, (uint8_t)get16(p));
 		return;
 	}
 #endif
@@ -531,8 +613,11 @@ static void packets(void)
 		if (!open_next(p)) {
 			break;
 		}
-		if ((p[0] & 3u) == LLID_CONT) {
-			ble_smp_rx(&p[2], p[1], false);
+		if (p[1] > 27u) {
+			p[0] = 0u; /* room for a proof, but there is none: not taken */
+		}
+		if ((p[0] & 3u) == LLID_CONT && enc.joining) {
+			ble_smp_rx(&p[2], p[1], 0u);
 		}
 #else
 	while (C.on && in_out != in_in && waiting() < Q - 1u) {
@@ -546,7 +631,7 @@ static void packets(void)
 		}
 		in_out = (in_out + 1u) % Q;
 #ifdef BLE_SECURITY
-		if (enc.open) {
+		if (enc.state != CLEAR) {
 			break; /* one each pass: it took 2 to 3 ms */
 		}
 #endif
@@ -571,7 +656,8 @@ void ble_conn_poll(void)
 	if (C.on) {
 		ble_smp_work();
 	}
-	if (!C.on || enc.unsealed || enc.starting || waiting() > 1u) {
+	if (!C.on || enc.unsealed ||
+	    (enc.state != CLEAR && enc.state != SEALED) || waiting() > 1u) {
 		return;
 	}
 	{

@@ -27,7 +27,9 @@ at once, on the [same radio](#bluetooth-beside-radiant).
 | [`light/`](light/) | The bike light ([`port/light`](../light/)) |
 | [`rf_bench/`](rf_bench/) | ANT frames in and out, one console command each |
 | `ble_link.c`, `ble_chip.h` | The radio's side of [`port/ble`](../ble/), a small BLE peripheral |
-| `ch572_bond.{h,c}`, [`enc_bench/`](enc_bench/) | For the encryption spike: one stored key, and what the cryptography costs |
+| `ch572_bond.{h,c}` | The keys of up to 8 paired clients, in two flash sectors of their own |
+| `ch572_noise.c` | Random numbers' raw material: the slow oscillator's jitter |
+| [`enc_bench/`](enc_bench/) | What the cryptography costs, and raw samples of that jitter |
 | `ch572_profile.c`, `profile.py` | Where the time goes between a request and its answer (`CH572_PROFILE`) |
 | [`loader/`](loader/) | The resident loader: the first 8 KB of flash |
 | [`loader_update/`](loader_update/) | An app that replaces that loader |
@@ -169,9 +171,10 @@ RadiANT's slots, and gives way to them
 ([results](../../../docs/evidence/bench/2026-12-25-ch572.md#ble)).
 
 **It is for demonstration, not for a product.** It is not a qualified Bluetooth stack, and
-it has no pairing or encryption, which FTMS requires for the Control Point: anyone
-near can take control. `-DBLE_SECURITY=ON` adds both as a spike
-([study](../../../docs/ch572-ble-encryption.md)).
+anyone near can take control. An app may pair, which encrypts its link, but it does not
+have to, though FTMS requires it for the Control Point
+([how, and what it does not protect](../../../docs/ch572-ble-encryption.md)).
+`-DBLE_SECURITY=OFF` leaves encryption out.
 
 What sharing the radio takes:
 
@@ -183,13 +186,13 @@ What sharing the radio takes:
   due 150 us after a packet.
 - Watch the stack: it is what SRAM is left, 1.6 KB. The deepest case is a radio
   interrupt while the main loop plans a message. With both radios commanded at
-  once 460 bytes were never used. `C`
-  on the console prints the figure.
+  once 444 to 492 bytes were never used. `C` on the console prints the figure.
 - Stop the radio at the end of an event, and accept a packet only near its
   planned time. Noise can arrive as a packet, and the schedule would follow it.
 
 Console: `B` status of the link, `Z` its counters to zero, `A <0|1>` advertise, and
-with `-DBLE_TRACE=ON`, `T` the last radio events.
+`K` encryption and bonds, `K 0` forget all bonds, and with `-DBLE_TRACE=ON`, `T` the
+last radio events. While a client pairs, about 5 s, the console prints nothing.
 
 ## The light
 

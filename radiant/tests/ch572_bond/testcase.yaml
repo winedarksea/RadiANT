@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The CH572 port's stored Bluetooth bonds.
+tests:
+  radiant.ch572_bond:
+    tags:
+      - radiant
+      - radiant_ble
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim

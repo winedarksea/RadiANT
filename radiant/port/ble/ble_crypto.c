@@ -239,6 +239,101 @@ bool ble_ccm_open(const struct ble_ccm *k, uint32_t count, bool from_central, ui
 	return bad == 0u;
 }
 
+/* ── Pairing's functions ──────────────────────────────────────────────── */
+
+static void reversed(uint8_t *to, const uint8_t *from)
+{
+	for (uint8_t i = 0u; i < 16u; i++) {
+		to[i] = from[15u - i];
+	}
+}
+
+void ble_f4(const uint8_t u[32], const uint8_t v[32], const uint8_t x[16], uint8_t out[16])
+{
+	static const uint8_t zero; /* Just Works: no digit */
+	struct ble_cmac c;
+	uint8_t key[16];
+
+	reversed(key, x);
+	ble_cmac_begin(&c, key);
+	ble_cmac_add_rev(&c, u, 32u);
+	ble_cmac_add_rev(&c, v, 32u);
+	ble_cmac_add(&c, &zero, 1u);
+	ble_cmac_end(&c);
+	reversed(out, c.x);
+}
+
+void ble_f5_t(const uint8_t secret[32], uint8_t t[16])
+{
+	static const uint8_t salt[16] = {0x6C, 0x88, 0x83, 0x91, 0xAA, 0xF5, 0xA5, 0x38,
+					 0x60, 0x37, 0x0B, 0xDB, 0x5A, 0x60, 0x83, 0xBE};
+	struct ble_cmac c;
+
+	ble_cmac_begin(&c, salt);
+	ble_cmac_add_rev(&c, secret, 32u);
+	ble_cmac_end(&c);
+	memcpy(t, c.x, 16u);
+}
+
+void ble_f5(const uint8_t t[16], uint8_t counter, const uint8_t n1[16], const uint8_t n2[16],
+	    const uint8_t a1[7], const uint8_t a2[7], uint8_t out[16])
+{
+	static const uint8_t id[4] = {0x62, 0x74, 0x6C, 0x65}; /* "btle" */
+	static const uint8_t bits[2] = {0x01, 0x00};
+	struct ble_cmac c;
+
+	ble_cmac_begin(&c, t);
+	ble_cmac_add(&c, &counter, 1u);
+	ble_cmac_add(&c, id, 4u);
+	ble_cmac_add_rev(&c, n1, 16u);
+	ble_cmac_add_rev(&c, n2, 16u);
+	ble_cmac_add_rev(&c, a1, 7u);
+	ble_cmac_add_rev(&c, a2, 7u);
+	ble_cmac_add(&c, bits, 2u);
+	ble_cmac_end(&c);
+	memcpy(out, c.x, 16u);
+}
+
+void ble_f6(const uint8_t mackey[16], const uint8_t n1[16], const uint8_t n2[16],
+	    const uint8_t r[16], const uint8_t io[3], const uint8_t a1[7], const uint8_t a2[7],
+	    uint8_t out[16])
+{
+	struct ble_cmac c;
+
+	ble_cmac_begin(&c, mackey);
+	ble_cmac_add_rev(&c, n1, 16u);
+	ble_cmac_add_rev(&c, n2, 16u);
+	ble_cmac_add_rev(&c, r, 16u);
+	ble_cmac_add_rev(&c, io, 3u);
+	ble_cmac_add_rev(&c, a1, 7u);
+	ble_cmac_add_rev(&c, a2, 7u);
+	ble_cmac_end(&c);
+	reversed(out, c.x);
+}
+
+void ble_ah(const uint8_t irk[16], const uint8_t r[3], uint8_t out[3])
+{
+	uint8_t key[16], b[16] = {0};
+
+	reversed(key, irk);
+	for (uint8_t i = 0u; i < 3u; i++) {
+		b[15u - i] = r[i];
+	}
+	ble_aes(key, b);
+	for (uint8_t i = 0u; i < 3u; i++) {
+		out[i] = b[15u - i];
+	}
+}
+
+void ble_wipe(void *p, uint16_t n)
+{
+	volatile uint8_t *v = p;
+
+	while (n-- != 0u) {
+		*v++ = 0u;
+	}
+}
+
 /* ── P-256, a field operation at a time ───────────────────────────────── */
 
 enum { X, Y, Z, T1, T2, T3, PX, PY, R2, B, GX, GY, ONE, ONE_M }; /* from R2: constants */

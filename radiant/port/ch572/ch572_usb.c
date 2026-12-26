@@ -17,6 +17,9 @@
 
 #include "ch572_board.h"
 #include "ch572_usb.h"
+#ifdef BLE_SECURITY
+#include "ble_smp.h"
+#endif
 
 #define EP0_SIZE 64u
 #define BULK_SIZE 64u
@@ -445,12 +448,12 @@ static bool lent;
 
 void *ch572_usb_lend(bool take)
 {
-	_Static_assert(TX_RING >= 512u, "less than BLE_SMP_POOL");
+	_Static_assert(sizeof(tx_ring) >= BLE_SMP_POOL, "too small to lend");
 	if (take && lent) {
 		return NULL;
 	}
 	lent = take;
-	tx_head = tx_tail;
+	tx_head = tx_tail; /* nothing of a borrower's goes out, nor of ours over it */
 	return tx_ring;
 }
 #endif

@@ -6,7 +6,7 @@
  * the Bluetooth Core specification. No clock and no radio in it: the chip's
  * link (ble_link.h) tells it what was heard and when.
  *
- * BLE_SECURITY adds pairing and encryption, as a spike (ble_smp.h).
+ * BLE_SECURITY adds pairing and encryption, which a client may use (ble_smp.h).
  *
  * It is not a qualified Bluetooth stack: no encryption else, no PHY or length
  * change, no reassembly, one exchange an event, one client.
@@ -50,6 +50,10 @@ extern struct ble_conn ble_conn;
 
 #ifdef BLE_SECURITY
 bool ble_conn_encrypted(void);
+/* While there is no connection its queue is free for the chip's link, which
+ * makes its advertisements there. */
+extern uint8_t ble_conn_outq[BLE_CONN_QUEUE][36] __attribute__((aligned(4)));
+#define BLE_REASON_NO_KEY 0x06u
 #define BLE_REASON_MIC 0x3Du
 #else
 static inline bool ble_conn_encrypted(void)
