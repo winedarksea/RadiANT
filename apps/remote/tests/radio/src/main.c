@@ -1315,6 +1315,40 @@ ZTEST(rm_radio, test_a_press_out_of_range_is_shown)
 	zassert_equal(runs[at], 1u);
 }
 
+/* A long press entry, a button held for 700 ms, and nothing heard of it from 100 ms on: the
+ * gear changer ends the press with nothing run and answers its *released* with *expired*.
+ * The *pressed* had been answered, and the light says all the same that it failed. */
+ZTEST(rm_radio, test_an_expired_long_press_is_shown)
+{
+	uint8_t at;
+	bool off;
+
+	comps[1].on_air = false;
+	window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
+	zassert_true(pair_ms() >= 0);
+	radiant_act_close_window(&comps[0].core, k_uptime_get());
+	run_ms(12000);
+	(void)app_counts(&at);
+	memcpy(comps[0].core.input_map[0],
+	       ((const uint8_t[5]){ (uint8_t)(at | RADIANT_ACT_PAT_LONG << 6), 0u, 0xFF,
+				    RADIANT_ACT_A_STEP, 0xFF }), 5);
+	comps[0].core.map_used = 1u;
+	memset(runs, 0, sizeof(runs));
+	rm_post_input(0u, true);
+	run_ms(100);
+	comps[0].on_air = false;
+	run_ms(600);
+	rm_post_input(0u, false);
+	comps[0].on_air = true;
+	zassert_true(blinks(3000, &off) >= 5, "a fast blink");
+	zassert_equal(runs[at], 0u);
+	zassert_equal(app_counts(&at).not_run, 1u);
+	run_ms(1000);
+	tap();
+	zassert_equal(blinks(1500, &off), 0);
+	zassert_equal(runs[at], 1u);
+}
+
 /* In standby the gear changer sends one slot in 30, and the radio gives a frame back
  * unsent when it has missed 8. One lever, its channel still open: a press at any moment
  * between two beacons shifts, once, and at the next beacon, whatever the lever's slot. */

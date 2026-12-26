@@ -290,6 +290,21 @@ static void press_known(struct rm_link *l, uint8_t control, uint8_t press, enum 
 {
 	if (end == PRESS_CONFIRMED) {
 		l->known[control] = press;
+		l->confirmed[control] = press == l->press_id[control];
+	}
+}
+
+/* *Expired* to the *released* of a confirmed press: the component took the press, waited
+ * for a long or a double one, lost its keep-alives, and runs nothing (shifting 3.4 rule 5).
+ * So the press is refused after all. */
+static void released_expired(struct rm_link *l, uint32_t counter)
+{
+	for (uint8_t i = 0; i < l->ncontrols; i++) {
+		if (l->release_n[i] == counter && l->confirmed[i]) {
+			l->confirmed[i] = false;
+			l->n.confirmed--;
+			press_ends(l, PRESS_REFUSED, true);
+		}
 	}
 }
 
@@ -316,6 +331,9 @@ static void answer(struct rm_link *l, uint32_t counter, uint8_t state, uint8_t r
 	enum press_end end = end_of(state, reason);
 	struct rm_item *it = NULL;
 
+	if (state == RADIANT_ACT_EXPIRED) {
+		released_expired(l, counter);
+	}
 	for (uint8_t k = 0; k < l->await_n; k++) {
 		const struct rm_await *a = &l->await[k];
 
@@ -1499,6 +1517,9 @@ static int send_ri(struct rm_link *l, int64_t now, uint8_t i, uint8_t action, ui
 		it->press = press;
 		it->age_ms = age_ms;
 		it->session = l->ctl.session_id;
+		if (action == RADIANT_ACT_ACTION_RELEASED && press == l->press_id[i]) {
+			l->release_n[i] = counter;
+		}
 	}
 	return rc;
 }
@@ -1567,6 +1588,8 @@ int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
 	}
 	if (pressed) {
 		l->press_id[index]++;
+		l->confirmed[index] = false;
+		l->release_n[index] = 0u;
 		if ((uint8_t)(l->press_id[index] - l->known[index]) > RM_KNOWN_FAR) {
 			l->known[index] = (uint8_t)(l->press_id[index] - RM_KNOWN_FAR);
 		}

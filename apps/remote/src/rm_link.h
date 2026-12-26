@@ -284,6 +284,8 @@ struct rm_link {
 	/* the newest press the component is known to have accepted, at most
 	 * RM_KNOWN_FAR behind press_id: so far back, it says nothing (own_answer()) */
 	uint8_t known[RM_CONTROLS_MAX];
+	bool confirmed[RM_CONTROLS_MAX];     /* the newest press is */
+	uint32_t release_n[RM_CONTROLS_MAX]; /* the counter of its *released*, or 0 */
 	bool down[RM_CONTROLS_MAX];
 	int64_t press_t0[RM_CONTROLS_MAX];
 	int64_t held_t[RM_CONTROLS_MAX];

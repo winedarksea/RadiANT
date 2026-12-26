@@ -366,19 +366,54 @@ ZTEST(rm_link, test_inputs_move_the_stub)
 	zassert_true(l.n.results >= 3);
 }
 
-/* A long press whose keep-alives and *released* came late: the component runs
- * nothing and says *expired*, and this remote counts it as refused. */
-ZTEST(rm_link, test_late_long_press_is_refused)
+static void long_press_entry(void)
 {
-	uint32_t refused;
-	uint8_t state = RADIANT_ACT_STATE_NONE;
-
-	pair();
 	memcpy(g.core.input_map[0],
 	       ((const uint8_t[5]){ (uint8_t)(l.p.slot | RADIANT_ACT_PAT_LONG << 6),
 				    CONTROLS[0].id, 0xFF, RADIANT_ACT_A_STEP, 0xFF }), 5);
 	g.core.map_used = 1u;
+}
+
+/* The *pressed* never arrives, though a radio acknowledged it, and the *released* comes
+ * past the long press time. *Expired* is no success: the rider is told, once. */
+ZTEST(rm_link, test_a_lost_long_press_is_shown)
+{
+	uint32_t confirmed;
+
+	pair();
+	long_press_entry();
+	confirmed = l.n.confirmed;
+	air.captured = 1;
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	periods(1);
+	air.refuse = true;      /* no *held* gets away */
+	periods(1);
+	air.refuse = false;
+	/* two of its periods, and then some */
+	now += 60;
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	periods(10);
+	zassert_equal(stub_state()->position, 0, "nothing ran");
+	zassert_equal(l.last_state, RADIANT_ACT_EXPIRED, "state %u", l.last_state);
+	zassert_equal(l.n.confirmed, confirmed);
+	zassert_equal(l.n.unconfirmed, 1u);
+	zassert_true(rm_link_take_failed(&l));
+	zassert_false(rm_link_take_failed(&l));
+}
+
+/* A long press whose keep-alives and *released* came late: the component runs
+ * nothing and says *expired*, and this remote counts it as refused and tells the rider,
+ * though the *pressed* had been answered (it waited). */
+ZTEST(rm_link, test_late_long_press_is_refused)
+{
+	uint32_t refused;
+	uint32_t confirmed;
+	uint8_t state = RADIANT_ACT_STATE_NONE;
+
+	pair();
+	long_press_entry();
 	refused = l.n.refused;
+	confirmed = l.n.confirmed;
 	zassert_ok(rm_link_input(&l, now, 0, true));
 	periods(1);
 	air.refuse = true;
@@ -394,7 +429,12 @@ ZTEST(rm_link, test_late_long_press_is_refused)
 	zassert_true(radiant_act_ctl_result(&l.ctl, air.last_counter_lo, &state, NULL));
 	zassert_equal(state, RADIANT_ACT_EXPIRED, "state %u", state);
 	zassert_true(l.n.refused > refused);
+	zassert_equal(l.n.confirmed, confirmed);
+	zassert_equal(l.n.not_run, 1u);
+	zassert_equal(l.n.presses, l.n.confirmed + l.n.unconfirmed + l.n.given_up + l.n.not_run);
+	zassert_true(rm_link_take_failed(&l), "the rider is told");
 	zassert_ok(press(0, 0));
+	zassert_false(rm_link_take_failed(&l));
 	zassert_equal(stub_state()->position, 1, "pressed again, it runs");
 }
 
