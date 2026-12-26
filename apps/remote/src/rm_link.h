@@ -38,8 +38,9 @@
  *     component both levers ask for control again. And every press is followed to its own
  *     answer, by its counter: one the radio delivered and nobody answered in time
  *     is *unconfirmed*, and so is one whose *released* alone was answered, *already*,
- *     four presses or more after the last one known to be accepted (own_answer()). It is not sent again (owner, 2026-12-25), only counted and
- *     shown (rm_link_take_failed()). So is a press the component answered and did not
+ *     four presses or more after the last one known to be accepted (own_answer()). It
+ *     is not sent again (owner, 2026-12-25), only counted and shown
+ *     (rm_link_take_failed()). So is a press the component answered and did not
  *     run (*busy*, *protection*, *rejected*, ...), as *refused*; not one with no gear
  *     left that way.
  *   - The session: page 48 sets it (radiant_act_ctl_hear). Without one, the

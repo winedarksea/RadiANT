@@ -275,8 +275,8 @@ struct rm_remake {
  * press, nor the three before it, those are the bits of the newest press it did accept:
  * it takes the *released* for that one's, answers *already*, and runs nothing (actuator
  * 14.4). So *already* proves something only within three presses of the newest one known
- * to be accepted. Every other answer names an action, which only the *released* of a
- * press never run gets. */
+ * to be accepted. Every other answer is a refusal or names an action, which only the
+ * *released* of a press that has not run gets. */
 static bool own_answer(const struct rm_link *l, uint8_t control, uint8_t press, uint8_t state,
 		       uint8_t reason)
 {
@@ -379,7 +379,7 @@ static void drop_queue(struct rm_link *l)
 /* ── The retry, when two levers may have spoilt each other's frame ──────── */
 
 /*
- * THE RULE, in full. It holds for every frame of a lever that is paired: an input (page
+ * THE RULE, in full (docs/radiant-actuator.md 14.4.1 has it for other makers). It holds for every frame of a lever that is paired: an input (page
  * 35), a command (page 32) and the question for page 48 (page 70). Pairing, the join of a
  * new pairing and the leave do not wait.
  *

@@ -1875,9 +1875,9 @@ is one 8-byte frame in a beacon's reply slot.
   tap whose *pressed* was lost is lost too when exactly 3 presses (or 7, 11,
   ...) of that control before it were not accepted either: nothing of them
   was heard, or only messages past their maximum age. The lever is answered
-  *already there*, so it does not learn of it. That count holds while the
-  lever counts on. A lever that restarts within the same session (a battery
-  change) starts its ids anew, and they no longer line up with P: the first
+  *already there*: section 14.4.1 says when that confirms nothing. That count
+  holds while the lever counts on. A lever that restarts within the same
+  session (a battery change) starts its ids anew, and they no longer line up with P: the first
   tap of a control after that, if its *pressed* was lost, is lost in one of
   the four alignments of its 2 bits with P's. In a simulation of 59,879 presses at 0-20 % loss
   the old reading ran 758 of them twice, this one none, and 9 *released*
@@ -1910,6 +1910,140 @@ is one 8-byte frame in a beacon's reply slot.
   On the bench a lever without this stayed dead after a battery change:
   more than 10 presses acknowledged by the radio, none run.
 - **The answer** is the tagged page 33 in the component's next message.
+
+#### 14.4.1 What a lever does until a press has ended
+
+*(Proposed, 2026-12-26: `apps/remote` does this, and it stays a proposal until
+the bench with two real levers passes. Every figure here is simulated.)*
+
+Two levers of one gear changer may answer the same beacon. Then it hears
+neither, or only the stronger one, and its acknowledgement does not say whose
+frame it was: both levers take it for theirs. So a lever needs a rule for when
+to send again, and another for when a press has arrived.
+
+**When a frame goes again.** For every page 35 frame of a paired lever, *held*
+and *released* too:
+
+1. The lever sends its frames in the order they were made, one at a time. **The
+   first try never waits**: it goes in the reply slot of the next beacon. (One
+   exception: rule 5.)
+2. A frame that the radio reports **acknowledged is never sent again**,
+   whatever is answered or not (owner decision 2026-12-25, after ruling 23).
+3. After try `n` was not acknowledged, the lever lets `W` beacons pass and
+   tries on the one after them. A beacon here is a one-frame message that the
+   lever *heard*. A tagged answer is not one: it has no reply slot. A try is
+   the same frame under the same counter, with its age so far in the age code
+   and the tag made again.
+4. `W` is the lever's controller slot number. **While beacons are slow**, after
+   the first three tries, it comes from this table instead (slots 8-14 use the
+   row of the slot less 8):
+
+   | Slot | W after try 1 | W after try 2 | W after try 3 |
+   |---|---|---|---|
+   | 0 | 0 | 0 | 0 |
+   | 1 | 1 | 1 | 1 |
+   | 2 | 2 | 2 | 2 |
+   | 3 | 1 | 0 | 3 |
+   | 4 | 0 | 1 | 3 |
+   | 5 | 0 | 2 | 3 |
+   | 6 | 0 | 0 | 1 |
+   | 7 | 3 | 3 | 3 |
+
+   Beacons are slow when the last two messages the lever heard, of any kind,
+   were 60 ms or more apart. The pause before the first beacon of a newly
+   opened channel counts, so that beacon is a slow one also when the gear
+   changer is awake. The lever looks `W` up when the try fails, and again at
+   each beacon it lets pass, with that beacon's gap: it goes on the next beacon
+   as soon as `W` is 0 when the try fails, or no more than the beacons passed.
+5. When a *pressed* got through while beacons were slow, on the standby grid,
+   and not at its first try, the input already queued behind it (its
+   *released*) lets one beacon pass before its first try. The other lever's
+   press is due there.
+6. **The maximum age** ends it: a frame is not handed to the radio 1 s or more
+   after it was made, and a try is handed over when the beacon before its own
+   is heard (a gear changer whose four standby beacons take longer than 1 s
+   allows as much). A *released* counts from its own making here. Its age code
+   still gives the age of its press.
+
+**`Request Control`** of a paired lever, and every other page 32 command and
+page 70 question it sends, waits by rules 1 and 3 too, with `W` always the slot
+number. After a restart of the gear changer all its levers ask at the same
+beacon. Each try is a retransmission (section 14.1) and ends after 2.52 s. An
+input does not wait behind such a frame that is waiting: the lever drops that
+one and makes it again after the input. The frames of a first pairing and its
+join, and of leaving, do not wait.
+
+**Vectors.** The input is made 1 ms before beacon 1 and never acknowledged. The
+numbers are the beacons it is tried on, at most the first five. The first
+column has the beacons of standby at 4 Hz, the last a lever that opens its
+channel at an awake gear changer.
+
+| Slot | 250 ms apart | 60 ms apart | 8 ms apart | 8 ms apart, 250 ms before beacon 1 |
+|---|---|---|---|---|
+| 0 | 1 2 3 4 5 | 1 2 3 4 5 | 1 2 3 4 5 | 1 2 3 4 5 |
+| 1 | 1 3 5 | 1 3 5 7 9 | 1 3 5 7 9 | 1 3 5 7 9 |
+| 2 | 1 4 | 1 4 7 10 13 | 1 4 7 10 13 | 1 4 7 10 13 |
+| 3 | 1 3 4 | 1 3 4 8 12 | 1 5 9 13 17 | 1 5 9 13 17 |
+| 4 | 1 2 4 | 1 2 4 8 13 | 1 6 11 16 21 | 1 2 7 12 17 |
+| 5 | 1 2 5 | 1 2 5 9 15 | 1 7 13 19 25 | 1 2 8 14 20 |
+| 6 | 1 2 3 5 | 1 2 3 5 12 | 1 8 15 22 29 | 1 2 9 16 23 |
+| 7 | 1 5 | 1 5 9 13 | 1 9 17 25 33 | 1 9 17 25 33 |
+| 9 | 1 3 5 | 1 3 5 7 17 | 1 11 21 31 41 | 1 11 21 31 41 |
+
+At 4 Hz, of every two of the slots 0-7 one has beacon 2, 3 or 4 to itself, and
+the other still has a try after that.
+[`tools/test_lever_retry_text.py`](../tools/test_lever_retry_text.py) works the
+vectors out from this section alone, and `apps/remote/tests/link` checks them
+against the code.
+
+**How a lever knows its own answer.** Only by the tag: a tagged page 33 that
+verifies under the lever's session key and the counter of a frame it sent
+(section 14.2) answers that frame. Not the acknowledgement, and not an answer
+to another counter.
+
+**How a press ends.** In exactly one of four ways, and **the last three are
+shown to the rider**, who looks at the gear and presses again if it did not
+change:
+
+| End | When |
+|---|---|
+| Confirmed | Its *pressed* or its *released* was answered, and the answer is none of the cases below. *Blocked: at limit* is one of these: nothing is wrong. A later cancel does not change it |
+| Refused | One of the two was answered *rejected*, *failed*, *cancelled* or *blocked* for another reason than *at limit*, or the *pressed* was answered *expired* |
+| Unconfirmed | A frame of it was acknowledged, and no answer that counts came within 400 ms (or two messages and 100 ms, where that is longer) of the last acknowledged one of the two, with no *released* of it still waiting to go. Also when the session changes first. It may have run |
+| Given up | Its *pressed* was not acknowledged within the maximum age, or could not be sent at all: no session, no room in the queue. Also when it was tried, not acknowledged, and the session changed |
+
+- **An answer to a *released* counts** only if its age code was at most the
+  maximum age, because only then has the gear changer taken it for the tap when
+  the press was lost. *Expired* does not count. For a dropper seatpost no
+  answer to a *released* counts (section 16.1).
+- **Answered *already there*.** With 2 bits of the press id, a *released* can
+  be taken for another press's (P itself, above). *Completed: already there* to
+  a *released* counts only if its press is at most 3 ahead, modulo 256, of the
+  newest press of that control known to be accepted. If it is not, or none is
+  known, the press ends unconfirmed. Any other answer counts as it stands. A
+  press is known to be accepted when it ends confirmed by an answer. After the
+  lever itself has started, none is known. When it hears a new session, the
+  first press it makes or makes again under that session counts as known, since
+  the gear changer has no P then. A lever forgets a known press before its own
+  ids are 128 ahead.
+  - *Example.* Press 7 was confirmed; 8, 9 and 10 were lost. Press 11 has the
+    bits of 7. Its *pressed* is lost and its *released* is answered *already
+    there*: 11 - 7 is 4, so it is shown. After only 8 and 9 it would be press
+    10, 3 ahead, and the same answer confirms it.
+  - In a simulation of 59,879 presses at 0-20 % loss, 7 were lost with no sign
+    without this rule and none with it. Its price: 63 more presses that ran
+    were shown as unconfirmed (11,015 in place of 10,952).
+- **A refused press can pass for a confirmed one.** When the refusal was lost,
+  its *released* is answered *already there*, as after a press that ran.
+- **The *released* of a press that was given up never runs as the tap.** If the
+  *pressed* was never handed to the radio, nothing of the press is sent. If it
+  was, the gear changer may hold it: the *released* goes, but with an age code
+  past the maximum age, which only ends the gesture (section 16.2). When the
+  session changed after the *pressed* went, no *released* goes.
+
+**Open owner question:** may a lever leave the tagged answers to other
+controllers unacknowledged, as section 14.3 has it for a device that only
+follows, given that ruling 111 allows that filter for front gear changers only?
 
 ## 15. Opcodes, results and reasons
 

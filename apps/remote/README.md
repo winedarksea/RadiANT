@@ -71,7 +71,7 @@ double-tap.
 - **Every press to its end**: an acknowledgement does not say which lever it is
   for, so only the component's answer to a press, or to its *released*, confirms it.
   `rm status` counts the presses *confirmed*, *unconfirmed* (sent, and no
-  answer), *given up* (not sent within a second, or the link to the component was
+  answer that must be its own), *given up* (not sent within a second, or the link to the component was
   not up) and *refused* (the component answered that it does not run it, for
   example while its motor is busy). After one of the last three the light blinks
   fast. The press is not sent again: look at the gear, and press again if it did
