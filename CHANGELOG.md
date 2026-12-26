@@ -266,6 +266,13 @@ reads.
 
 ### Fixed
 
+- **A second master channel no longer starves the first.** Two masters of one
+  period keep the phase they open with. Opened a few milliseconds behind heart
+  rate, running dynamics made a strap with Bluetooth deaf: 0 of 200 requests
+  answered on the bench. A master opened with no start offset now takes the
+  middle of the gap between our other masters' slots, up to one period later. An
+  offset you give is kept. Simulated; the bench run with the fix is still to do
+  (ADR 0024 decision 6, ADR 0021 decision 19).
 - **One-bit CRC repair no longer trusts a frame it cannot compare.** Three
   wrong bits look like one 1 time in 138 (not 1 in 341, as the docs said), and
   the repair then handed the host wrong data. A repaired frame must now agree

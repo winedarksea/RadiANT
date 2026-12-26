@@ -1,7 +1,9 @@
 # Two masters beside Bluetooth: limits and bench steps
 
-Checked by: nothing automated for the bench steps. **No run has been made**, not
-even the smoke test: section 3 says what stopped it.
+Checked by: nothing automated for the bench steps. **Run once, on 2026-12-26, with
+the nRF54L15 DK as the strap: FAIL, the fault is reproduced**
+([result](2026-12-26-two-masters-ble.md)). Sections 1 to 7 are as they were for that
+run. Section 8 says what differs for the run with the fix.
 `tools/test_ant_two_master.py` checks the counting and the limits on made-up
 data; `radiant/tests/api/src/test_two_masters.c` is the simulation.
 
@@ -9,11 +11,11 @@ A heart-rate strap with running dynamics (RD) is two ANT+ masters on one radio:
 heart rate always, RD once a display opens it. On 2026-12-11 a strap image with
 Bluetooth answered 0 of 10 acknowledged requests on its heart-rate channel with
 RD open, 3 of 3 with RD closed, and 7 of 10 with RD open but no Bluetooth
-([record](../device-profiles/rd-bench-2026-12-11.md)). It has not been
-reproduced since. This page says how to do that with enough requests to trust.
+([record](../device-profiles/rd-bench-2026-12-11.md)). This page says how to
+reproduce that with enough requests to trust.
 
-**The chip is another one.** The fault was seen on an nRF54L15. The strap here is
-an nRF52840 (section 3). The scheduler and the MPSL gate are the same source, but
+**With the Feather as the strap the chip is another one.** The fault was seen on an
+nRF54L15, and the Feather is an nRF52840 (section 3). The scheduler and the MPSL gate are the same source, but
 the timers, the interrupt load and MPSL's own library are not. So "reproduced" on
 this board is good evidence of a fault in the shared code. "Not reproduced" is
 weaker: it does not clear the nRF54L15, and that run would still be needed.
@@ -101,7 +103,8 @@ almost never land there.
 
 The simulation, two masters, 24 slots each, in steps of 0.05 ms up to 40 ms
 (7.5 ms on the direct backend) and above 238 ms, and 1 ms between. `radiant.api`, `test_two_masters_by_phase`, holds
-both sides of every edge of the two tables:
+both sides of every edge of the two tables, for a phase the application asks for
+(section 8 has the one row that has changed since):
 
 | RD slot behind the heart-rate slot, MPSL gate's shape | Requests acknowledged | RD broadcasts sent |
 |---|---|---|
@@ -315,6 +318,35 @@ Never put those options in a product.
 ## 7. If it is reproduced
 
 Compare the `shipped` arm and the list of blocks by delay with section 2.
-`test_two_masters_close_the_first_is_deaf` and
-`test_two_masters_close_the_second_is_never_sent` then stand for the real defect.
-They assert today's behaviour; their comments say what a fix has to change.
+It was: the `shipped` arm is in the second row of the first table.
+
+## 8. The run with the fix
+
+The strap's radio core now chooses the phase itself
+([ADR 0024](../../decisions.md#adr-0024) decision 6). RD opens half a period behind
+heart rate, whatever the moment of its open.
+
+**The six arms still test it.** `delay_ms` still says when the strap opens RD, and
+`shipped` still means 0, no bench wait. Neither says where the RD slots land any more.
+
+| | Before the fix | With it |
+|---|---|---|
+| Phase measured, `shipped` | 1.4 to 4.9 ms | about 123 ms |
+| Phase measured, `random` | the delay and 2 to 5 ms | about 123 ms, at every delay |
+| Requests acknowledged, `shipped` with Bluetooth | 0 of 200 | as with RD closed |
+
+- **Smoke test:** in place of "100 ms further on in `random`", every block with RD open
+  must show a phase of 115 to 131 ms: half of the 246.3 ms period, 2 ms for the
+  steps the core chooses in, and the few milliseconds the tool's stamps are off.
+- **The limits of section 1 stay as they are.** Proposed, not decided, one more, which
+  makes them stricter: a block with RD open and a measured phase outside 115 to 131 ms
+  is a FAIL. The tool does not check it, so read the `phase` column.
+- **The last limit of the result may fail again** ("RD broadcasts lost, against the same
+  arm without Bluetooth", +1.2 points). The likely cause is the advertising, not the
+  phase. A decision on it belongs before the run, not after it.
+- **The rehearsal** (`--dry-run`) simulates the strap before the fix, so its FAIL
+  still only shows that the tool finds the fault.
+- The two tables of section 2 hold for a phase the application asks for, but for one
+  row: at 26.6 to 27.05 ms 12 of 12 requests are now acknowledged
+  ([ADR 0021](../../decisions.md#adr-0021) decision 19). No arm goes there any more,
+  so this run says nothing about it.
