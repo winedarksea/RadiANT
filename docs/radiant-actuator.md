@@ -1057,7 +1057,7 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | # | Ruling |
 |---|---|
 | 1 | The `ri` one-frame tag stays **32 bits** (decision 6) |
-| 2 | **One RF channel for every drivetrain** (RF 57 in v1). Two 120 Hz grids on one channel are separated by the 0-1 ms per-slot timing offset of the link review, tested at bench block B8; the announced-move plan is the fallback only if that fails. No channel is chosen at pairing |
+| 2 | **One RF channel for every drivetrain** (RF 57 in v1). Two 120 Hz grids on one channel are separated by the 0-1 ms per-slot timing offset of the link review, tested at bench block B8; the announced-move plan is the fallback only if that fails. No channel is chosen at pairing. *2026-12-25:* the owner decided to adopt the offset. Its rule is section 13.1.1, proposed until the bench passes |
 | 3 | **Strength page 1 is exempt** from the mode field and the last-procedure byte in v1 ([radiant-strength.md](radiant-strength.md)); resistance control (v2) adds both on page 14 |
 | 4 | **RadiANT history replies are tagged, not encrypted**, in v1: anyone in range can read them, as with the live pages they repeat. Earlier-session history stays BLE only |
 | 5 | Three gaps are settled in Phase 2 of the build plan, with research and bench tests as needed: the RadiANT pairing channel and beacon bytes, the `X_AUTH` counter scheme on a component's page 1, and how app-route commands reach a remote |
@@ -1564,6 +1564,99 @@ SHOULD listen at 273 counts for as long as its link is open (owner ruling 95,
 2026-12-22), since it opens the link only for a press, a join or a pairing.
 In simulation a press was answered after 34 ms on average at 273 counts and
 592 ms at 8190. This has not been measured on the air yet.
+
+#### 13.1.1 The timing offset of the awake grid
+
+*(Proposed, 2026-12-26. The owner decided on 2026-12-25 to adopt it. It stays
+a proposal until the bench with real gear changers and levers passes.)*
+
+Two awake components on one RF channel can start side by side and then collide
+slot after slot. So a component on the standby grid may send each awake slot 0
+to 1 ms late, by a pattern that differs from one component to the next.
+
+**Level: optional**, for either side, and only on a channel of 273 counts. No
+page announces it. A master that delays its slots MUST use this pattern.
+
+**The pattern.** It has 30 slots, numbered 0 to 29. The delay `d(k)` of slot `k`
+is in whole microseconds, 0 to 1000. `d(0)` is 0. For `k` from 1 to 29:
+
+```
+x = device number + 65536 * (transmission type >> 4) + 16777216 * k
+x = x XOR (x >> 16);  x = x * 0x85EBCA6B mod 2^32
+x = x XOR (x >> 13);  x = x * 0xC2B2AE35 mod 2^32
+x = x XOR (x >> 16)
+d(k) = x mod 1001
+```
+
+The device number (16 bits) and the transmission type are those of the master's
+channel ID. The type's low four bits and the device type are not used.
+
+| Device number, transmission type | d(0) | d(1) | d(2) | d(3) | d(4) | d(5) | d(6) | d(7) | d(8) | d(9) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 30001, `0x05` | 0 | 872 | 190 | 557 | 267 | 596 | 219 | 501 | 344 | 982 |
+| 30002, `0x05` | 0 | 122 | 105 | 290 | 475 | 491 | 408 | 166 | 647 | 92 |
+| 65535, `0xF5` | 0 | 725 | 437 | 319 | 379 | 119 | 336 | 305 | 91 | 842 |
+
+All 30 slots of these and more are in
+[`fast_offset_vectors.h`](../radiant/tests/api/src/fast_offset_vectors.h).
+[`tools/test_fast_offset_text.py`](../tools/test_fast_offset_text.py) is written
+from this section alone and checks the table and that file.
+
+**The master.**
+
+- It keeps an exact grid of one slot every 273 counts. Slot `k` goes out `d(k)`
+  after its place on the grid. The next place counts from the grid, never from
+  the delayed frame, so delays do not add up.
+- Everything that belongs to a frame moves with it: its reply slot, and the
+  later packets of a burst.
+- The first slot after the channel opens is slot 0. Each place on the grid
+  counts one, also when nothing was sent there or a burst ran over it. After 29
+  comes 0.
+- **While it leaves slots out** (standby, or awake at the standby rate) it
+  delays nothing. Each slot it keeps, every 30th, is slot 0. If it starts to
+  keep another slot than before, that one is slot 0 from then on.
+- **When it sends every slot again** it counts on from the last slot it kept:
+  the next place on the grid is slot 1. One frame that was already prepared at
+  either change may still go out with its old delay.
+
+**The slave.** No frame carries the slot number. A lever that answers the first
+beacon it hears does not need it: the reply is timed from the frame. A slave
+that listens at 273 counts for longer finds the number from the gaps:
+
+1. It computes `d` from the channel ID it *received*, not from a wildcard it
+   searched with. Every `k` is possible at first.
+2. Until it knows its place, it expects each frame a whole number of periods
+   after the last one it heard, and listens 1 ms longer on both sides.
+3. When it hears a frame `n` places after the last one (`n` under 30), it takes
+   the gap less `n` periods. It keeps each `k` for which this is
+   `d(k) - d(k - n)`, with `k - n` counted modulo 30 and within what clocks and
+   timestamps can be wrong by (reference: 50 us and 2 us for each place). For
+   30001, slot 2 comes 682 us early after slot 1. At each further place on the
+   grid the possible `k` move on by one. If none is left, or `n` is 30 or more,
+   it starts again from this frame.
+4. **Proof.** It has its place when one `k` is left **and** at least one of the
+   gaps used was not a whole number of periods, within the same tolerance. The
+   second condition is needed because some delays are nearly alike: a master
+   that delays nothing can also leave one `k`.
+5. From then on the grid is the frame's time less `d(k)`. It expects each frame
+   at the grid plus its `d`, in its normal window.
+6. **It can be wrong later**, because a master that was in standby for a moment
+   began again at slot 0. A frame further from its expected time than drift
+   explains (reference: 100 us, and 25 us for each place since the last frame)
+   means that the place is wrong: it starts again from that frame. To hear such
+   a frame at all, the reference listens 1 ms longer on both sides once, after
+   two misses in a row. A slave that lost its master and searches again knows
+   nothing.
+
+**A master that delays nothing** never gives the proof. The slave then stays at
+step 2: it hears the master, and pays with the longer window.
+
+**A receiver without the pattern**, such as a stock ANT receiver:
+
+- at 8190 counts it hears the same slot each time, so the period is exact. On a
+  slot that standby keeps, that also holds through standby and back;
+- at 273 counts each frame comes up to 1 ms earlier or later than one period
+  after the last. It loses the frames that fall outside its window.
 
 ### 13.2 Page map
 
