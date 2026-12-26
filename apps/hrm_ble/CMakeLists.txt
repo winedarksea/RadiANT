@@ -202,6 +202,10 @@ if(CONFIG_HRM_BLE_HRS)
 endif()
 
 target_sources_ifdef(CONFIG_HRM_BENCH_SHELL app PRIVATE src/hrm_bench.c)
+if(CONFIG_HRM_BENCH_SHELL AND CONFIG_HRM_BLE_HRS)
+  # hrm_bench.c counts the times advertising begins.
+  zephyr_link_libraries(-Wl,--wrap=bt_le_adv_start)
+endif()
 
 # ── Running dynamics (CONFIG_HRM_RUNNING_DYNAMICS, rd.conf) ────────────────
 #

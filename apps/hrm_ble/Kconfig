@@ -585,9 +585,9 @@ config HRM_BENCH_SHELL
 	default n
 	depends on SHELL
 	help
-	  The device number and whether Bluetooth advertises, for a host that
-	  opens the console after the boot log has gone by. Read by
-	  tools/ant_two_master.py. src/hrm_bench.c.
+	  The device number, whether Bluetooth advertises, how often it began
+	  to and the uptime, for a host that opens the console after the boot
+	  log has gone by. Read by tools/ant_two_master.py. src/hrm_bench.c.
 
 config HRM_UF2_REBOOT
 	bool "Shell command `hrm uf2`: reboot into the UF2 bootloader"

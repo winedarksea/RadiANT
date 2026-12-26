@@ -23,6 +23,31 @@ void hrm_bench_set_device(uint16_t devnum)
 	bench_devnum = devnum;
 }
 
+/*
+ * How often advertising has begun. radiant_ble_adv.c calls bt_le_adv_start() for
+ * every start, and again and again as a watchdog; it answers 0 only if
+ * advertising was not running. So a count that has moved between two `hrm status`
+ * means a stop in between, which the state on its own does not show. The linker
+ * sends the calls here (CMakeLists.txt).
+ */
+static atomic_t adv_starts;
+
+#if defined(CONFIG_HRM_BLE_HRS)
+int __real_bt_le_adv_start(const struct bt_le_adv_param *param, const struct bt_data *ad,
+			   size_t ad_len, const struct bt_data *sd, size_t sd_len);
+
+int __wrap_bt_le_adv_start(const struct bt_le_adv_param *param, const struct bt_data *ad,
+			   size_t ad_len, const struct bt_data *sd, size_t sd_len)
+{
+	const int err = __real_bt_le_adv_start(param, ad, ad_len, sd, sd_len);
+
+	if (err == 0) {
+		atomic_inc(&adv_starts);
+	}
+	return err;
+}
+#endif
+
 /* tools/ant_two_master.py reads this line. */
 static const char *bluetooth(void)
 {
@@ -40,13 +65,13 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
-	shell_print(sh, "hrm: device #%u bluetooth %s up %u ms", bench_devnum, bluetooth(),
-		    (unsigned)k_uptime_get_32());
+	shell_print(sh, "hrm: device #%u bluetooth %s starts %u up %u ms", bench_devnum,
+		    bluetooth(), (unsigned)atomic_get(&adv_starts), (unsigned)k_uptime_get_32());
 	return 0;
 }
 
 SHELL_SUBCMD_SET_CREATE(hrm_cmds, (hrm));
-SHELL_SUBCMD_ADD((hrm), status, NULL, "device number (0: not on the air), Bluetooth, uptime",
+SHELL_SUBCMD_ADD((hrm), status, NULL, "device number (0: not on the air), Bluetooth, advertising starts, uptime",
 		 cmd_status, 1, 0);
 SHELL_CMD_REGISTER(hrm, &hrm_cmds, "Heart-rate node", NULL);
 
