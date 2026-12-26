@@ -561,6 +561,23 @@ config HRM_RD_SENSOR_CUSTOM
 
 endchoice
 
+config HRM_RD_BENCH_OPEN_DELAY
+	bool "bench only: the display chooses when the RD channel opens"
+	default n
+	help
+	  The RD master opens as soon as page 0x4A arrives in the reply window
+	  of a heart-rate slot, and its first slot is one period later. Both
+	  masters have the same period and the same clock, so its slots always
+	  follow the heart-rate slots by the same few milliseconds.
+
+	  With this on, the open waits as many milliseconds as the low byte of
+	  the leader id in page 0x4A says (0 to 255; one period is 246). A
+	  bench script can then put the two masters at any phase, and at the
+	  same phases with two images. 0 is the normal behaviour.
+
+	  The wait blocks the system workqueue. Never in a product. Used by
+	  tools/ant_two_master.py through rd_bench.conf.
+
 endif # HRM_RUNNING_DYNAMICS
 
 module = HRM
