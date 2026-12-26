@@ -1795,9 +1795,9 @@ def dry():
 def run(args):
     path = Path(args.out)
     rows = load(path) if path.exists() else []
-    n = next_block(rows)
     if args.trial and rows:
         raise Stop(f"a trial needs a new file, and {path} exists")
+    n = next_block(rows)
     todo = TRIAL if args.trial else range(n, min(len(ORDER), n + (args.blocks or len(ORDER))))
     # A run that stopped before its first block left a row that has neither.
     head = next((r for r in rows if r["row"] == "block"), None)
