@@ -981,7 +981,7 @@ class InputTests(unittest.TestCase):
             c.input_map[2] = bytes([slot | A.PAT_CHORD << 6, 0, 0xF1,
                                     A.A_GOTO, 8])
 
-    def late(self, c, ctl, age_ms=500, press_id=5):
+    def late(self, c, ctl, age_ms=400, press_id=5):
         """The late *released*, twice (two counters): the gears it moved."""
         gear = c.gear
         self.assertFalse(c.gestures)
@@ -1037,7 +1037,7 @@ class InputTests(unittest.TestCase):
         c.advance(300)
         self.assertEqual(self.late(c, ctl, age_ms=1100), 0)
         # that *released* was its last word
-        self.assertEqual(self.late(c, ctl, age_ms=500), 0)
+        self.assertEqual(self.late(c, ctl), 0)
 
     def test_undecided_press_and_a_stop_or_a_gate(self):
         """Whatever ends or refuses motion between the press and its late
@@ -1126,7 +1126,7 @@ class InputTests(unittest.TestCase):
                 self.ri(c, ctl, 1, A.ACT_RELEASED, 1, age_ms=20)
                 c.advance(300)
                 self.assertEqual(c.gear, 3)
-                self.assertEqual(self.late(c, ctl, age_ms=700), 1)
+                self.assertEqual(self.late(c, ctl), 1)
 
     def test_expired_wait_never_runs(self):
         """The press was answered *expired* while it waited."""
@@ -1152,6 +1152,96 @@ class InputTests(unittest.TestCase):
         press(ctl, 0, A.ACT_RELEASED, 6, age_10ms=30)
         c.advance(300)
         self.assertEqual(c.gear, 5)
+
+    # A late *released* of a control with a long press entry, from the long
+    # press time on: long and short can no longer be told apart, so nothing
+    # runs and the lever is told *expired* (shifting 3.4 rule 5).
+
+    def test_late_release_past_the_long_press(self):
+        for path in ("undecided", "lost", "older one open"):
+            for age in (400, 500, 900, 1100):
+                with self.subTest(path=path, age=age):
+                    c, ctl = self.gc()
+                    self.wait_map(c, ctl.slot, A.PAT_LONG)
+                    if path != "lost":
+                        self.ri(c, ctl, 0, A.ACT_PRESSED,
+                                5 if path == "undecided" else 4)
+                        c.advance(400 if path == "undecided" else 100)
+                    p = self.ri(c, ctl, 0, A.ACT_RELEASED, 5, age_ms=age)
+                    gear = 5 if age == 400 else 4
+                    if gear == 4:
+                        self.assertEqual((p.state, p.reason),
+                                         (A.EXPIRED, A.R_NONE))
+                    c.advance(1000)
+                    self.assertEqual(c.gear, gear)
+                    # nothing of that press runs later
+                    for again in (100, 350, 600):
+                        self.ri(c, ctl, 0, A.ACT_RELEASED, 5, age_ms=again)
+                        c.advance(500)
+                    self.ri(c, ctl, 0, A.ACT_HELD, 5)
+                    c.advance(1000)
+                    self.assertEqual(c.gear, gear)
+                    self.ri(c, ctl, 0, A.ACT_PRESSED, 6)   # pressed again
+                    c.advance(80)
+                    self.ri(c, ctl, 0, A.ACT_RELEASED, 6, age_ms=80)
+                    c.advance(300)
+                    self.assertEqual(c.gear, gear + 1)
+
+    def test_late_release_frame_repeated(self):
+        """The same frame again (its acknowledgement was lost): the same
+        answer, and nothing runs."""
+        c, ctl = self.undecided()
+        c.advance(300)
+        frame = ctl.ri(0, A.ACT_RELEASED, 5, 600)
+        for _ in range(3):
+            p = c.radiant_receive(frame)
+            self.assertEqual((p.state, p.reason), (A.EXPIRED, A.R_NONE))
+            c.advance(300)
+        self.assertEqual(c.gear, 4)
+
+    def test_late_release_and_the_long_press_time(self):
+        """The whole press id and the 10 ms age: the limit is parameter 24,
+        and the late *pressed* of that press is used."""
+        for long_10ms, age, runs in ((50, 49, 1), (50, 50, 0), (80, 79, 1),
+                                     (80, 80, 0), (20, 20, 0)):
+            with self.subTest(long=long_10ms, age=age):
+                c, ctl = self.gc()
+                self.wait_map(c, ctl.slot, A.PAT_LONG)
+                c.params[24] = long_10ms
+                n = press(ctl, 0, A.ACT_RELEASED, 200, age_10ms=age)
+                if not runs:
+                    self.assertEqual(ctl.results[n], (A.EXPIRED, A.R_NONE))
+                c.advance(300)
+                self.assertEqual(c.gear, 4 + runs)
+                press(ctl, 0, A.ACT_PRESSED, 200)
+                c.advance(1500)
+                self.assertEqual(c.gear, 4 + runs)
+
+    def test_late_release_without_a_long_press(self):
+        """No long press entry applies to the control: as before. And a
+        press that was heard is timed here, not by the age it states: a tap
+        that page 35 rounds up to 500 ms is one."""
+        for case in ("no pattern", "double", "another control's", "heard"):
+            with self.subTest(case=case):
+                c, ctl = self.gc()
+                if case != "no pattern":
+                    self.wait_map(c, ctl.slot, A.PAT_DOUBLE if case == "double"
+                                  else A.PAT_LONG)
+                if case == "another control's":
+                    e = bytearray(c.input_map[1])
+                    e[1] = 1
+                    c.input_map[1] = bytes(e)
+                age = 900
+                if case == "heard":
+                    self.ri(c, ctl, 0, A.ACT_PRESSED, 5)
+                    for _ in range(4):
+                        c.advance(100)
+                        self.ri(c, ctl, 0, A.ACT_HELD, 5)
+                    c.advance(20)
+                    age = 420
+                self.ri(c, ctl, 0, A.ACT_RELEASED, 5, age_ms=age)
+                c.advance(1000)
+                self.assertEqual(c.gear, 5)
 
     # A *released* whose *pressed* was lost is a newer press: it ends the
     # gesture still open on its control (rule 4), so nothing of the older
@@ -1550,7 +1640,7 @@ class AeroTests(unittest.TestCase):
                     self.assertEqual(c.locked, name != "none")
                     c.advance(400)
                     self.assertFalse(c.gestures)
-                    press(ctl, 0, A.ACT_RELEASED, 5, age_10ms=50)
+                    press(ctl, 0, A.ACT_RELEASED, 5, age_10ms=45)
                     self.assertEqual(c.mode, A.MODE_AUTOMATIC if name == "none"
                                      else A.MODE_MANUAL)
 

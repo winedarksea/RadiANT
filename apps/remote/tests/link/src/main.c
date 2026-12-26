@@ -353,6 +353,34 @@ ZTEST(rm_link, test_inputs_move_the_stub)
 	zassert_true(l.n.results >= 3);
 }
 
+/* A long press whose keep-alives and *released* came late: the component runs
+ * nothing and says *expired*, and this remote counts it as refused. */
+ZTEST(rm_link, test_late_long_press_is_refused)
+{
+	uint32_t refused;
+
+	pair();
+	memcpy(g.core.input_map[0],
+	       ((const uint8_t[5]){ (uint8_t)(l.p.slot | RADIANT_ACT_PAT_LONG << 6),
+				    CONTROLS[0].id, 0xFF, RADIANT_ACT_A_STEP, 0xFF }), 5);
+	g.core.map_used = 1u;
+	refused = l.n.refused;
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	periods(1);
+	air.refuse = true;
+	now += 60; /* past 3 keep-alive intervals, before the long press time */
+	radiant_act_advance(&g.core, now);
+	periods(2);
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	air.refuse = false;
+	periods(6);
+	zassert_equal(stub_state()->position, 0, "nothing ran");
+	zassert_equal(l.n.refused, refused + 1u);
+	zassert_equal(l.last_state, RADIANT_ACT_EXPIRED, "state %u", l.last_state);
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 1, "pressed again, it runs");
+}
+
 /* A lost acknowledgement: the same frame again, run once. */
 ZTEST(rm_link, test_lost_ack_runs_once)
 {
