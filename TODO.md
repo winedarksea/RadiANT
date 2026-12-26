@@ -271,6 +271,18 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
     (it pairs and shifts, 10 of 10), and step 5, two bikes with the timing offset
     (decided 2026-12-25 to adopt; since 2026-12-26 `apps/equipment` and
     `apps/remote` turn it on for the standby grid, bench pending).
+  - **A press out of standby can be lost behind the rear's own Shifting beacon** (seen
+    in simulation, 2026-12-26, not yet on a board; with and without the timing offset,
+    beside Bluetooth and without it). The rear with `shifting_leader.conf` sends its `0x22`
+    beacon every 250.00 ms, and the front, until it follows every slot, listens every
+    249.94 ms. When the front finds the rear by a beacon 0.5 to 5.5 ms after a `0x22` frame,
+    each later one it waits for meets the next `0x22` frame, which has the radio: it hears
+    nothing for 2 s, and most of those presses are gone after 1 s. Beside
+    Bluetooth 1.5 % of the presses from standby were lost without the offset and 1.9 % with
+    it (79 and 99 of 5233): with it the front found the rear in such a place more often. To
+    try: the front follows every slot as soon as it finds the rear awake, or the rear moves
+    its `0x22` slot away from the beacon it keeps. On the bench: 200 presses from standby
+    with and without `shifting_leader.conf`.
   - **B1-B7, no record.** Session notes say that B2-B7 ran and B1 in part, on
     2026-12-20 to 12-22. The raw files are untracked, in
     `C:\wt_ecimg\archive\benchmarks\2026-12-20-ecomp\`: **do not delete that worktree.**

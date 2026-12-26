@@ -28,6 +28,12 @@ PRESS2=<us> presses it again so long after each press. "press" and "got" lines
 give the command's counter at the rear and at the front.
 R_KEEP=1: of two frames at once the rear hears the front's, =2 the lever's.
 
+Presses at fixed times meet the same few phases of Bluetooth (R_BLE_EVERY) and of
+the rear's own beacons in every run, whatever the SEED: a P95 is then one phase. To
+compare two builds, give each run its own PRESS and PRESS_EVERY. And count a press as
+lost by "got", not by "shift": the press after a lost one asks for the gear that is
+in, so no shift follows it either.
+
 LATE=<ms> checks that no forwarded shift begins to run at the front more than
 that after the rear took its press, prints the longest time and exits 1 when
 one did.
