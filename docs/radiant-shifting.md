@@ -1457,7 +1457,8 @@ hears nothing for 2 s. So the primary does two things:
 - *It wakes with the command.* The first slot after the press has a part of it
   (page 62), not the page prepared in standby. Only a kept slot due within one slot
   of the press may still have the old page.
-- *It keeps the same slots in every standby*, as a member does. A member that
+- *It keeps the same slots in every standby*, as a member does, unless Bluetooth
+  refuses them (next paragraph). A member that
   follows them need not search when a standby begins, and the `0x22` beacon seldom has
   to move. Until then each standby kept the slot that was due as it began.
 
@@ -1467,6 +1468,27 @@ the presses lost out of standby fell from 89 to 0 of 11394 beside Bluetooth, and
 from 51 to 5 of 3452. Presses soon after standby begins are also faster: beside
 Bluetooth 95 % arrive in 176 ms, not 655 ms. From 30 s into a standby the receivers
 are on for the same time as before.
+
+**Standby slots that Bluetooth refuses** (2026-12-26, for the owner to confirm;
+simulation only). On a shared (MPSL) radio a slot beside a Bluetooth connection event is
+refused, and the app is not told. 30 slots are 249.94 ms, 61 µs less than 250 ms. Beside
+a connection interval that divides 250 ms (12.5, 25, 31.25, 50, 62.5 or 125 ms) a kept slot
+that is refused once is therefore refused again and again, until the two have drifted
+apart: up to 20 s without a beacon. So a gear changer keeps its place only while it can
+be heard there. When five kept slots in a row did not go out, the first slot that does
+is the kept one from then on, and its observers search once. Fewer than five would move it
+beside 22.5 ms too, where four in a row are refused and the fifth goes out: with three, more
+presses were lost there. The way back to the kept slot
+must not depend on a slot that goes out either. Both hold for the primary's standby beacon
+and for the own beacon of a member.
+
+Presses every 2.5 s, 138 per interval, connection events of 3 ms. For 20 intervals from 15
+to 500 ms, before and after: the longest silence of the rear was 2.41 and 1.42 s, and 56
+and 29 of 2760 presses were lost. With a press every 20 s the longest silence at the
+intervals from 25 ms that divide 250 ms was 19.6 and 1.32 s. Not cured: at 7.5, 10, 11.25 and
+12.5 ms the shared radio has little or no room for the beacon, awake as well. There the rear can be
+silent for seconds, and at 7.5 and 10 ms nearly every press is lost. 22.5 ms loses about
+15 % of the presses, before and after.
 
 **A press with a Bluetooth connection on the primary.** On the bench
 (2026-12-23, a lever on BLE) 300 of 300 presses reached the front with both gear

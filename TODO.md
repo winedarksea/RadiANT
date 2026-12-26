@@ -279,6 +279,8 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
     31 to 0 without it, with and without the timing offset. Two things not examined: a
     front without Bluetooth listened 0.5 s longer in all as it first joined, and the
     `0x22` beacon now moves once at the start of a run in which nothing sleeps.
+    Beside Bluetooth the kept slot could be refused for up to 20 s; it now moves after
+    five refusals in a row. Open: connection intervals of 12.5 ms and less.
     Seen in simulation only, before and after. On the bench: 200 presses from standby
     with and without `shifting_leader.conf`, and a display on each `0x22` beacon.
   - **B1-B7, no record.** Session notes say that B2-B7 ran and B1 in part, on
