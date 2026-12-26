@@ -37,7 +37,8 @@
  *     rm_link.c. A command of a paired lever waits the same way: after a restart of the
  *     component both levers ask for control again. And every press is followed to its own
  *     answer, by its counter: one the radio delivered and nobody answered in time
- *     is *unconfirmed*. It is not sent again (owner, 2026-12-25), only counted and
+ *     is *unconfirmed*, and so is one whose *released* alone was answered, *already*,
+ *     four presses or more after the last one known to be accepted (own_answer()). It is not sent again (owner, 2026-12-25), only counted and
  *     shown (rm_link_take_failed()). So is a press the component answered and did not
  *     run (*busy*, *protection*, *rejected*, ...), as *refused*; not one with no gear
  *     left that way.
@@ -83,6 +84,7 @@ extern "C" {
 				   * Each stays 0.4 s after its release: 10 taps a
 				   * second with no answer at all need 5. With more
 				   * the oldest is shown as unconfirmed early */
+#define RM_KNOWN_FAR      64u     /* press ids: any 4 to 127 would do */
 #define RM_INPUT_MAX_AGE_MS 1000  /* the larger of 1 s and 4 standby beacons */
 #define RM_RETRY_MS       300     /* a command with no answer goes again */
 #define RM_JOIN_STEPS     10u
@@ -275,6 +277,9 @@ struct rm_link {
 
 	/* inputs */
 	uint8_t press_id[RM_CONTROLS_MAX];
+	/* the newest press the component is known to have accepted, at most
+	 * RM_KNOWN_FAR behind press_id: so far back, it says nothing (own_answer()) */
+	uint8_t known[RM_CONTROLS_MAX];
 	bool down[RM_CONTROLS_MAX];
 	int64_t press_t0[RM_CONTROLS_MAX];
 	int64_t held_t[RM_CONTROLS_MAX];

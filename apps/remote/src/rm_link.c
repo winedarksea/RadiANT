@@ -260,6 +260,53 @@ static void delivered(struct rm_link *l, struct rm_item *it, int64_t now)
 	}
 }
 
+/* An input made again under a new session: drop_old_session(). */
+struct rm_remake {
+	uint8_t control;
+	uint8_t action;
+	uint8_t press;
+	bool skip;
+	uint32_t age_ms;
+	int64_t t0;
+};
+
+/* Whether an answer to a *released*, whose *pressed* was not answered, is about its own
+ * press. Page 35 carries 2 bits of the press id. When the component did not accept the
+ * press, nor the three before it, those are the bits of the newest press it did accept:
+ * it takes the *released* for that one's, answers *already*, and runs nothing (actuator
+ * 14.4). So *already* proves something only within three presses of the newest one known
+ * to be accepted. Every other answer names an action, which only the *released* of a
+ * press never run gets. */
+static bool own_answer(const struct rm_link *l, uint8_t control, uint8_t press, uint8_t state,
+		       uint8_t reason)
+{
+	return state != RADIANT_ACT_COMPLETED || reason != RADIANT_ACT_BASIS_ALREADY ||
+	       (uint8_t)(press - l->known[control]) <= 3u;
+}
+
+/* The component answered press `press`. Refused, it may not have taken the id: the check
+ * that refused it may come first. */
+static void press_known(struct rm_link *l, uint8_t control, uint8_t press, enum press_end end)
+{
+	if (end == PRESS_CONFIRMED) {
+		l->known[control] = press;
+	}
+}
+
+/* A new session: the component has accepted nothing. The first press that goes to it is as
+ * good as a known one: none before it can be meant. */
+static void known_from_here(struct rm_link *l, const struct rm_remake *remake, uint8_t n)
+{
+	for (uint8_t i = 0; i < l->ncontrols; i++) {
+		l->known[i] = (uint8_t)(l->press_id[i] + 1u);
+	}
+	while (n-- > 0u) {
+		if (remake[n].action == RADIANT_ACT_ACTION_PRESSED) {
+			l->known[remake[n].control] = remake[n].press;
+		}
+	}
+}
+
 /* A verified answer to `counter`. The answer to a *released* stands for its press. When
  * the press was refused and that answer was lost, its *released* is answered *already*, as
  * it is when the press ran: the lever cannot tell the two apart, and counts the press as
@@ -273,12 +320,16 @@ static void answer(struct rm_link *l, uint32_t counter, uint8_t state, uint8_t r
 		const struct rm_await *a = &l->await[k];
 
 		if (a->counter == counter) {
+			press_known(l, a->control, a->press, end);
 			await_end(l, k, end, true);
 			return;
 		}
 		if (a->released != 0u && a->counter + a->released == counter) {
-			/* a *released* that came too late says nothing of the press */
-			if (state != RADIANT_ACT_EXPIRED) {
+			/* a *released* that came too late says nothing of the press, nor
+			 * does one that may be another's: the press ends unconfirmed */
+			if (state != RADIANT_ACT_EXPIRED &&
+			    own_answer(l, a->control, a->press, state, reason)) {
+				press_known(l, a->control, a->press, end);
 				await_end(l, k, end, true);
 			}
 			return;
@@ -296,11 +347,14 @@ static void answer(struct rm_link *l, uint32_t counter, uint8_t state, uint8_t r
 		return;
 	}
 	if (it->action == RADIANT_ACT_ACTION_PRESSED) {
+		press_known(l, it->control, it->press, end);
 		press_ends(l, end, true);
-	} else if (stands_for_press(l, it) && state != RADIANT_ACT_EXPIRED) {
+	} else if (stands_for_press(l, it) && state != RADIANT_ACT_EXPIRED &&
+		   own_answer(l, it->control, it->press, state, reason)) {
 		struct rm_await *a = await_of(l, it);
 
 		if (a != NULL) {
+			press_known(l, it->control, it->press, end);
 			await_end(l, (uint8_t)(a - l->await), end, true);
 		}
 	}
@@ -468,15 +522,6 @@ static void drop_held(struct rm_link *l, uint8_t control)
  * a *released* goes with the *pressed* of its control and press id, however
  * other controls' inputs fall between them (A down, B down, A up), and two
  * quick taps of one control stay two (review d55671e7 finding 06). */
-struct rm_remake {
-	uint8_t control;
-	uint8_t action;
-	uint8_t press;
-	bool skip;
-	uint32_t age_ms;
-	int64_t t0;
-};
-
 static void remake_after(struct rm_link *l, struct rm_remake *remake, uint8_t n);
 
 static uint8_t drop_old_session(struct rm_link *l, struct rm_remake remake[RM_QUEUE])
@@ -740,6 +785,7 @@ void rm_link_init(struct rm_link *l, const struct rm_io *io,
 	l->manufacturer = 255u; /* the development id, as page 80's */
 	l->model = 0u;
 	l->keepalive_ms = 100u;
+	memset(l->known, (uint8_t)-RM_KNOWN_FAR, sizeof(l->known)); /* nothing, yet */
 	if (restored != NULL && restored->version == RM_PAIRING_VERSION && restored->valid) {
 		l->p = *restored;
 		ctl_start(l);
@@ -1254,6 +1300,7 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 				(void)persist(l);
 			}
 			n_remake = drop_old_session(l, remake);
+			known_from_here(l, remake, n_remake);
 			if (l->state == RM_JOINING) {
 				/* It started again, or this is its first page 48:
 				 * from the beginning, the description too. */
@@ -1510,6 +1557,9 @@ int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
 	}
 	if (pressed) {
 		l->press_id[index]++;
+		if ((uint8_t)(l->press_id[index] - l->known[index]) > RM_KNOWN_FAR) {
+			l->known[index] = (uint8_t)(l->press_id[index] - RM_KNOWN_FAR);
+		}
 		l->down[index] = true;
 		l->press_t0[index] = now;
 		l->held_t[index] = now;

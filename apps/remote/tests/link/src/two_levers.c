@@ -1009,6 +1009,62 @@ ZTEST(rm_levers, test_a_lone_lever)
 	}
 }
 
+/* The table of docs/radiant-actuator.md 14.4.1: on which beacons an input goes that nobody
+ * acknowledges, handed over 1 ms before beacon 1. tools/test_lever_retry_text.py works the
+ * same rows out from the text alone. */
+ZTEST(rm_levers, test_the_waits_of_the_text)
+{
+	/* the time before beacon 1, and between two of the others */
+	static const uint8_t gap_ms[4][2] = { { 250, 250 }, { 60, 60 }, { 8, 8 }, { 250, 8 } };
+	static const struct {
+		uint8_t slot;
+		uint8_t on[4][5];
+	} rows[] = {
+		{ 0, { { 1, 2, 3, 4, 5 }, { 1, 2, 3, 4, 5 }, { 1, 2, 3, 4, 5 }, { 1, 2, 3, 4, 5 } } },
+		{ 1, { { 1, 3, 5 }, { 1, 3, 5, 7, 9 }, { 1, 3, 5, 7, 9 }, { 1, 3, 5, 7, 9 } } },
+		{ 2, { { 1, 4 }, { 1, 4, 7, 10, 13 }, { 1, 4, 7, 10, 13 }, { 1, 4, 7, 10, 13 } } },
+		{ 3, { { 1, 3, 4 }, { 1, 3, 4, 8, 12 }, { 1, 5, 9, 13, 17 }, { 1, 5, 9, 13, 17 } } },
+		{ 4, { { 1, 2, 4 }, { 1, 2, 4, 8, 13 }, { 1, 6, 11, 16, 21 }, { 1, 2, 7, 12, 17 } } },
+		{ 5, { { 1, 2, 5 }, { 1, 2, 5, 9, 15 }, { 1, 7, 13, 19, 25 }, { 1, 2, 8, 14, 20 } } },
+		{ 6, { { 1, 2, 3, 5 }, { 1, 2, 3, 5, 12 }, { 1, 8, 15, 22, 29 }, { 1, 2, 9, 16, 23 } } },
+		{ 7, { { 1, 5 }, { 1, 5, 9, 13 }, { 1, 9, 17, 25, 33 }, { 1, 9, 17, 25, 33 } } },
+		{ 9, { { 1, 3, 5 }, { 1, 3, 5, 7, 17 }, { 1, 11, 21, 31, 41 }, { 1, 11, 21, 31, 41 } } },
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(rows); i++) {
+		for (size_t g = 0; g < ARRAY_SIZE(gap_ms); g++) {
+			struct lever *v = &lev[0];
+			uint8_t page[8];
+			uint8_t n = 0u;
+
+			both(0u, 5u);
+			v->l.ctl.slot = rows[i].slot; /* nobody checks the frames */
+			memcpy(page, comp.core.held_frame, 8);
+			page[0] = RADIANT_ACT_PAGE_STATE;
+			rm_link_hear(&v->l, now, DEVNUM, page, 8u);
+			now += gap_ms[g][0] - 1;
+			zassert_ok(rm_link_input(&v->l, now, 0u, true));
+			now += 1;
+			for (uint8_t b = 1; b < 45u; b++, now += gap_ms[g][1]) {
+				bool goes = v->out_n != 0u;
+
+				rm_link_hear(&v->l, now, DEVNUM, page, 8u);
+				if (goes) {
+					if (n < 5u) {
+						zassert_equal(b, rows[i].on[g][n],
+							      "slot %u, gaps %zu, try %u: %u",
+							      rows[i].slot, g, n + 1u, b);
+					}
+					n++;
+					sent(v, false);
+				}
+			}
+			zassert_true(n >= 5u || rows[i].on[g][n] == 0u, "slot %u, gaps %zu: %u tries",
+				     rows[i].slot, g, n);
+		}
+	}
+}
+
 /* Rule 4 for a lever that is alone and cannot know it: its press got through out of standby
  * at the second try, and the *released* behind it lets one beacon pass. The gear changer is
  * awake by then, so that costs 8 ms of a frame that only ends the press: it has run. */

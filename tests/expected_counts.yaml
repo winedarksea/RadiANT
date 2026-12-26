@@ -968,7 +968,8 @@ min_scenarios: 129
 # 2026-12-26 (wip/lr-2master): +18, radiant.api.booking and .held_past +3 each, six radiant.gate scenarios +2 each.
 # 2026-12-26 (wip/lr-2master): +19, thirteen radiant.api scenarios and six radiant.gate ones +1 each.
 # Merged with wip/lr-levers and what it carries of wip/lr-offset: 36340 + 149.
-min_testcases: 36489
+# 2026-12-26 (wip/lr-levers): whose *released* an answer is about, remote.link +5 in both: 36489 + 10.
+min_testcases: 36499
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2546,8 +2547,9 @@ min_cases.equipment.slots.no_offset: 1
 # 2026-12-26 (wip/lr-levers): +8, every two slots, three and four levers, refused presses, given up, no link.
 # 2026-12-26 (wip/lr-levers): +2 (the rejoin's numbers, a lone *released*), and the one that needs
 # quiet levers only in .quiet.
-min_cases.remote.link: 63
-min_cases.remote.link.quiet: 64
+# 2026-12-26 (wip/lr-levers): +5, a *released* taken for another press (4), the waits of the text.
+min_cases.remote.link: 68
+min_cases.remote.link.quiet: 69
 # remote.radio, remote.radio.multi (2026-12-22, wip/ec-9r): src/main.c and src/main_multi.c on a
 # simulated radio with two gear changers: one without a window, or with an app's, is left (channel
 # closed, its number on the radio's list) and the right one paired in the 30 s; a candidate that
