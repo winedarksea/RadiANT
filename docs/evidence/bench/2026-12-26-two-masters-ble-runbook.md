@@ -272,12 +272,14 @@ Never put those options in a product.
    and find the cause before the next run. Never repeat runs until one happens to
    finish. Keep every file, also of runs not used.
 7. **With the nRF54L15 DK as the strap** instead: save what it carries, use
-   `--strap-jlink`, and put it back at the end.
+   `--strap-jlink`, and put it back at the end. The script does not write over a file
+   that exists. On a second attempt keep the first one's file, and leave out the read.
 
    ```powershell
-   .\scripts\flash_sim_jlink.ps1 -ReadbackPath build\img\l15_before.bin -Serial 1057737173
+   $l15 = "build\img\l15_before_$(Get-Date -Format yyyyMMdd_HHmm).bin"
+   .\scripts\flash_sim_jlink.ps1 -ReadbackPath $l15 -Serial 1057737173
    python tools\ant_two_master.py --strap-jlink 1057737173 --log-port COM11 --ant-image build\img\strap_ant.hex --ble-image build\img\strap_ble.hex --rd-port COM5 --out "$out-1.json"
-   .\scripts\flash_sim_jlink.ps1 -HexPath build\img\l15_before.bin -Serial 1057737173
+   .\scripts\flash_sim_jlink.ps1 -HexPath $l15 -Serial 1057737173
    ```
 8. **Leave the Feather on `feather_ble.uf2`.** It can reboot itself. Going back to
    the gear changer image is the coordinating session's to ask for.
