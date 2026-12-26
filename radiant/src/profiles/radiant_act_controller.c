@@ -13,6 +13,8 @@
 #include <radiant/radiant_act_controller.h>
 #include <radiant/radiant_profile_actuator.h>
 
+#include "radiant_act_sec_lock.h"
+
 /* ── Procedures ─────────────────────────────────────────────────────────── */
 
 static struct radiant_act_ctl_proc *find(struct radiant_act_ctl *c,

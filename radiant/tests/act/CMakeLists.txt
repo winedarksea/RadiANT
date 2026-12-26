@@ -44,6 +44,11 @@ target_compile_definitions(app PRIVATE
   CONFIG_RADIANT_ACT_PAIRING=1
   CONFIG_RADIANT_ACT_SLOTS=8
 )
+# radiant.act.sec_lock: as in an image that also has channel security.
+if(RADIANT_ACT_SEC_LOCK)
+  target_sources(app PRIVATE src/test_act_sec_lock.c)
+  target_compile_definitions(app PRIVATE CONFIG_RADIANT_ACT_SEC_LOCK=1)
+endif()
 # The reference model's queues are unbounded; the parity replay needs
 # room for what the model holds (the core counts any overflow, and
 # test_act_parity.c asserts there was none). RADIANT_ACT_PRODUCTION_QUEUES

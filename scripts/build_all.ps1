@@ -868,6 +868,10 @@ foreach ($b in $ecBoards) {
     $ecTargets += @{ dir="ec_dt_ecomp_$($b.tag)";  app='apps\dongle_thread'; image='dongle_thread'; sysbuild=$false; dongle=$true; board=$b.board; conf="$dtBridge;ecomp.conf"; radiant='nrf'; assert_config=$dtBase + $dtEcomp + @('CONFIG_ANT_DONGLE_SELF_CHANNELS=4') }
 }
 
+# ecomp.conf's opt-in for host security: both use one AES key schedule, so the lock must be in.
+$ecTargets += @{ dir='ec_dt_ecomp_sec_l15'; app='apps\dongle_thread'; image='dongle_thread'; sysbuild=$false; dongle=$true; board='nrf54l15dk/nrf54l15/cpuapp'; conf="$dtBridge;ecomp.conf;../dongle/security.conf"; radiant='nrf'
+    assert_config=$dtBase + $dtEcomp + @('CONFIG_RADIANT_SEC=y', 'CONFIG_RADIANT_ACT_SEC_LOCK=y') }
+
 # The bench's controller dongle: the ecomp image plus bench_ecomp.conf (the
 # pairing window at boot, five self channels and four slots, the bike-light
 # control the brake relay needs, and the fan sink with its rule outputs).

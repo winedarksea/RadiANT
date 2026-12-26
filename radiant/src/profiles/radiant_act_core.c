@@ -15,6 +15,8 @@
 
 #include <radiant/radiant_act_core.h>
 
+#include "radiant_act_sec_lock.h"
+
 #define ST(x)  RADIANT_ACT_##x
 #define R(x)   RADIANT_ACT_R_##x
 #define OP(x)  RADIANT_ACT_OP_##x

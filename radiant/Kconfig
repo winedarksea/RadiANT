@@ -2421,7 +2421,8 @@ config RADIANT_SEC_CRYPTO
 	  has_x25519 follows RADIANT_SEC_X25519, has_rng the entropy
 	  backends, which stay RADIANT_SEC's. The lock check
 	  (RADIANT_SEC_LOCK_CHECK) stays RADIANT_SEC's too: ACT callers
-	  serialise on their own lock, not api_lock.
+	  serialise on their own lock, and take api_lock as well only in an
+	  image with both (RADIANT_ACT_SEC_LOCK).
 
 config RADIANT_SEC_X25519
 	bool
