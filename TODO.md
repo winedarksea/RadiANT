@@ -1571,7 +1571,9 @@ so the RadiANT command link matters as much.
   common. The [timing offset](docs/radiant-link-review.md#fast-beacons-that-do-not-collide-for-long)
   ended it on the test rig: 0 of 1529 presses lost against 26 of 1530
   ([record](docs/evidence/bench/2026-12-18-fast-beacon-offset.md)). Decided 2026-12-25 to
-  adopt; `apps/equipment` and `apps/remote` turn it on since 2026-12-26, and the bench with the real gear changers and lever is pending.
+  adopt; `apps/equipment` and `apps/remote` turn it on since 2026-12-26. The bench with the real gear
+  changers and lever is pending: limits and steps in the
+  [runbook](docs/evidence/bench/2026-12-26-timing-offset-runbook.md), tool `tools/offset_bench.py`.
 - [ ] **A master without the timing offset runs its grid 251 ppm short** at 273 counts, about 2 us a
   slot, on a stick's receive clock
   ([record](docs/evidence/bench/2026-12-18-fast-beacon-offset.md)). 36 ppm of that is arithmetic: the
