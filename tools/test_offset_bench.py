@@ -13,6 +13,7 @@ import re
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -60,7 +61,7 @@ class Reading(unittest.TestCase):
         eq = src("apps/equipment/src/kind_shifting.c", "apps/equipment/src/eq_shell.c")
         for text in ('gear %u of %u, requested %u%s, mode %u%s%s, shifts %u, last state %u',
                      "refused easier %u harder %u,", "%u broadcasts, %u bursts begun,",
-                     "member #%u slot %u: %s,", "period %u%s, every %u%s", "device type 0x%02x #%u"):
+                     "member #%u slot %u: %s,", "BLE %s%s; period %u%s, every %u%s", ", advertising", "device type 0x%02x #%u"):
             self.assertIn(text, eq)
         self.assertIn("inputs: presses %u ", src("apps/remote/src/rm_shell.c"))
         near = src("archive/spikes/act_latency/src/component.c")
@@ -73,10 +74,18 @@ class Reading(unittest.TestCase):
                           "tx=77 rx=0 closed=1 exec=0 line=0 devnum=30003 freq=57 asleep=0")
         self.assertEqual(m.groups(), ("273", "77", "57", "0"))
 
+    def test_advertising(self):
+        for ble, want in (("on, advertising", ("on", ", advertising")), ("on", ("on", None)),
+                          ("off", ("off", None))):
+            m = B.ADVERTISES.search(f"radios: RadiANT on, BLE {ble}; period 273 (standby grid), "
+                                    "every 1")
+            self.assertEqual(m.groups(), want)
+
     def test_the_build_script_names_the_images_so(self):
         ps = (REPO / "scripts" / "build_offset_bench.ps1").read_text(encoding="utf-8")
         self.assertIn('$t.label = "$code.$($s.radio).$sha"', ps)
         self.assertIn('label = "near.x.$sha"', ps)
+        self.assertEqual(ps.count("status --porcelain --untracked-files=all"), 2)
         for name in ("rear_direct", "rear_mpsl", "front_direct", "front_mpsl", "lever"):
             self.assertIn(f"n = '{name}'", ps)
 
@@ -209,6 +218,46 @@ class Boards(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertTrue(says(lines, "look: the console of the lever went away with the on code"))
 
+    def test_the_neighbours_offset_stays_off(self):
+        """The real shell refuses `act offset` while the channel is closed (rc 21), and then
+        keeps the setting for the next start."""
+        rig = B.FakeRig()
+        rig.prepare("on", "d")
+        self.assertFalse(rig.near_offset(True))
+        self.assertFalse(rig.neighbour(True))       # it runs, with its offset on: told
+        self.assertTrue(rig.near_offset(False))
+        self.assertTrue(rig.neighbour(True))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(B.near(None, rig), 0)
+        self.assertNotIn("WRONG", out.getvalue())
+        rs = B.fake_rows(blocks=[0, 1])
+        self.assertEqual({r["invalid"] for r in rs if r["row"] == "segment"}, {None})
+        self.assertFalse(rig.spike.offset)
+
+    def test_an_offset_that_does_nothing_is_not_passed(self):
+        dud = {"dud": True}
+        code, lines = B.judge(B.fake_rows(on=dud))
+        self.assertEqual(code, 3)
+        self.assertEqual(sum(x.startswith("NOT SHOWN: beside") for x in lines), 2)
+
+        def both(rig, on):      # as it was: the neighbour's offset on in the "on" blocks too
+            if on:
+                rig.spike.offset = rig.code == "on"
+            return rig.near_took(f"act master {'on' if on else 'off'}", "rc 0")
+        with unittest.mock.patch.object(B.FakeRig, "neighbour", both):
+            self.assertEqual(B.judge(B.fake_rows(on=dud))[0], 0)    # the same dud passed
+
+    def test_the_two_never_meet(self):
+        code, lines = B.judge(B.fake_rows(off={"hit": 0}, on={"hit": 0}))
+        self.assertEqual(code, 2)
+        self.assertTrue(says(lines, "NOT MEASURED: the two gear changers hardly ever met"))
+        code, lines = B.judge(B.fake_rows(off={"hit": 0}, on={"hit": 0, "lose": 0.1}))
+        self.assertEqual(code, 1)       # harm that needs no neighbour is a FAIL all the same
+
+    def test_bluetooth_that_does_not_advertise(self):
+        with self.assertRaisesRegex(B.Stop, "the rear does not advertise"):
+            B.fake_rows(on={"silent": True})
+
     def test_a_neighbour_that_ignores_its_command(self):
         rs = B.fake_rows(blocks=[0], off={"stuck": True})
         self.assertEqual({r["invalid"] for r in segments(rs, "off")},
@@ -220,6 +269,90 @@ class Boards(unittest.TestCase):
         code, lines = B.judge(rs)
         self.assertEqual(code, 2)
         self.assertTrue(says(lines, "presses, the gear could not be read"))
+
+
+class Port(unittest.TestCase):
+    """What a port that does not open means, with the real rig and no board."""
+
+    def rig(self, exc):
+        rig = B.Rig.__new__(B.Rig)
+        rig.shell, rig.ran, rig.log = {}, {}, io.BytesIO()
+        rig.port = lambda board: "COM5"
+
+        def shell(*_):
+            raise OSError(exc)
+        return rig, unittest.mock.patch.object(B, "Shell", shell)
+
+    def stop(self, exc, seen):
+        rig, shell = self.rig(exc)
+        rig.ran = {"rear": "off"} if seen else {}
+        with shell, self.assertRaises(B.Stop) as got:
+            rig.open("rear", 0.01)
+        return B.stopped(got.exception, 1, B.Runner(rig, None))
+
+    # As COM5 answered on 2026-12-26 while another program had it.
+    BUSY = "could not open port 'COM5': PermissionError(13, 'Access is denied.', None, 5)"
+    AWAY = "could not open port 'COM5': FileNotFoundError(2, 'No such file.', None, 2)"
+
+    def test_held_by_another_program_is_no_restart(self):
+        for busy in (self.BUSY, "[Errno 16] could not open port /dev/ttyACM0: [Errno 16] busy"):
+            row = self.stop(busy, True)
+            self.assertEqual((row["restart"], row["silent"]), ([], None))
+            self.assertIn("held by another program", row["why"])
+            self.assertEqual(B.judge([row])[0], 2)
+
+    def test_gone_is_the_fault_of_the_code_it_ran(self):
+        row = self.stop(self.AWAY, True)        # block 2 is the new code's, not yet flashed
+        self.assertEqual((row["restart"], row["code"]), (["rear"], "off"))
+        self.assertEqual(B.judge([row])[0], 2)
+        self.assertEqual(B.judge([{**row, "code": "on"}])[0], 1)
+
+    def test_never_there_is_no_restart(self):
+        self.assertEqual(self.stop(self.AWAY, False)["restart"], [])
+
+
+class WayBack(unittest.TestCase):
+    def rig(self, folder, stuck=None):
+        rig = B.Rig.__new__(B.Rig)
+        rig.images, rig.sha, rig.ran, rig.flashed = Path(folder), SHA, {}, []
+        rig.files = {(b, c, r): f"{b}_{B.RADIOS[r]}_{c}.uf2"
+                     for b in B.USB for c in B.CODES for r in B.RADIOS}
+        rig.sums = {f: "sum of " + f for f in rig.files.values()}
+
+        def flash(board, file):
+            if stuck and rig.flashed and rig.flashed[-1] == stuck:
+                raise B.Stop("the drive did not come")
+            rig.flashed.append(file)
+
+        def shell(board, wait=0):
+            key = next(k for k, f in rig.files.items() if f == rig.flashed[-1])
+            return unittest.mock.Mock(label=(*key[1:], SHA)) if rig.flashed else None
+        rig.flash, rig.open = flash, shell
+        return rig
+
+    def test_every_image_is_left_once(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            rig = self.rig(d)
+            for b in B.USB:
+                rig.prove(b)
+            self.assertEqual(set(rig.proven()), set(rig.sums.values()))
+            self.assertEqual(rig.flashed[-1], "front_direct_off.uf2")
+
+    def test_an_image_that_holds_the_board_is_not_proven(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            rig = self.rig(d, "rear_mpsl_off.uf2")
+            with self.assertRaises(B.Stop):
+                rig.prove("rear")
+            self.assertEqual(rig.proven(), ["sum of rear_direct_off.uf2",
+                                            "sum of rear_direct_on.uf2"])
+
+    def test_a_run_refuses_an_image_that_was_never_left(self):
+        with tempfile.TemporaryDirectory() as d:
+            rig = self.rig(d)
+            rig.flashed = ["rear_direct_on.uf2"]
+            with self.assertRaisesRegex(B.Stop, "rear_direct_off.uf2 was never flashed away"):
+                rig.prepare("off", "d")
+            self.assertEqual(rig.flashed, ["rear_direct_on.uf2"])
 
 
 class Judging(unittest.TestCase):
@@ -394,6 +527,34 @@ class Files(unittest.TestCase):
             B.next_block([r for r in rs if r.get("block") == 1])
         with self.assertRaises(ValueError):
             B.next_block(rs[:3] * 4)
+
+    def test_goes_on_after_a_stop_before_the_first_block(self):
+        class NoRig:
+            def __init__(self, args):
+                self.sha = SHA
+
+            def prepare(self, code, radio):
+                raise B.Stop("the lever was not flashed")
+
+            def neighbour(self, on):
+                return True
+        with tempfile.TemporaryDirectory() as d, \
+                unittest.mock.patch.object(B, "Rig", NoRig), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            f = str(Path(d) / "r.jsonl")
+            for _ in range(3):
+                self.assertEqual(B.main(["run", "--images", ".", "--lever-port", "a",
+                                         "--near-port", "b", "--out", f]), 2)
+            self.assertEqual(err.getvalue().count("the lever was not flashed"), 3)
+            code, lines = B.judge(B.load(f))
+        self.assertEqual(code, 2)
+        self.assertEqual(sum("stopped before block 1 began" in x for x in lines), 3)
+
+    def test_the_runbook_says_what_a_pass_misses(self):
+        page = " ".join((REPO / "docs/evidence/bench/2026-12-26-timing-offset-runbook.md").read_text(
+            encoding="utf-8").replace("\n> ", " ").split())
+        self.assertIn(B.PASS_MISSES, page)
+        self.assertTrue(says(B.judge(rows())[1], "RESULT: PASS. " + B.PASS_MISSES))
 
     def test_the_runbook_has_these_limits(self):
         page = (REPO / "docs/evidence/bench/2026-12-26-timing-offset-runbook.md").read_text(

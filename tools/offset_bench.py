@@ -4,14 +4,17 @@
 bench: off against on, with a neighbour's gear changer on the same frequency and without.
 
     offset_bench.py dry                      # invented boards, good and bad; no port opened
+    offset_bench.py near --near-port COM5    # the neighbour alone: does it obey?
+    offset_bench.py prove --images DIR       # every image a gear changer gets, once, with a
+                                             # person there: can it be flashed away again?
     offset_bench.py run --images DIR --lever-port COM11 --near-port COM5 --out r.jsonl
     offset_bench.py judge r.jsonl            # the limits
     offset_bench.py simulate                 # how often good and bad codes fail
 
 The boards: a rear gear changer (Feather), a front one that follows it (Pro Micro), a
 lever (nRF54L15 DK), a neighbour's gear changer (nRF5340 DK, network core: a bare 120 Hz
-master with the same rule, archive/spikes/act_latency) and a Garmin stick as a 4 Hz
-display on the rear and on the front. DIR is what scripts/build_offset_bench.ps1 made.
+master, archive/spikes/act_latency, whose own offset stays off with both codes) and a
+Garmin stick as a 4 Hz display on the rear and on the front. DIR is what scripts/build_offset_bench.ps1 made.
 
 `run` flashes the boards itself, in the order of ORDER, and goes on where the file ends:
 after a stop, start it again with the same --out. Every block of 10 segments restarts the
@@ -20,8 +23,8 @@ they start with: the segment is the sample, not the press. The two blocks of a p
 of each code, get the same presses at the same times beside the same neighbour.
 
 Exit code of `judge`: 0 when all limits are met, 1 when one is not, 2 when too little was
-measured to say, 3 when no limit is broken but one was not shown to hold: the offset was
-not seen to help, or it doubled a shift or two. `run` ends with 0 when all blocks are
+measured to say or the two gear changers never met, 3 when no limit is broken but one was
+not shown to hold: the offset was not seen to help, or it doubled a shift or two. `run` ends with 0 when all blocks are
 there, 2 when it stopped early.
 
 The limits, their reasons and the bench steps:
@@ -34,6 +37,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import random
 import re
 import subprocess
@@ -67,6 +71,8 @@ MORE_P = 0.01                           # worse: so much worse by chance at most
 FEWER_P = 0.05                          # better: the same
 LATE_MS = {"rear": 50.0, "front": 150.0}    # after the P95 of the old code alone
 SENSE_MS = 12.0                         # a delay of this much has to break the P95 limit
+MIN_MET = 5                             # segments of the old code in which the two met: with
+#                                         fewer, no result could show help (1 in 2^4 by chance)
 DEAF = 0.5                              # of 120 frames a second: under it the rear is covered
 SLOTS_S = 32768 / 273
 DISPLAY_S = 32768 / 8190
@@ -88,6 +94,12 @@ LIMITS = {
                "more than chance (both radios together)",
 }
 
+# What a PASS may not be quoted for: from `simulate --rounds 1000`, also in the runbook.
+PASS_MISSES = (
+    "It does not exclude a small harm: of simulated new codes that lose 1 % more shifts a run "
+    "fails 18 %, of those 4 ms later 60 %, of those whose displays miss 1 point more frames "
+    "46 %. Nor does it show that the pattern is what helps.")
+
 BOARDS = ("rear", "front", "lever", "near")
 
 # ── What the shells print ────────────────────────────────────────────────────
@@ -97,8 +109,11 @@ GEAR = re.compile(r"gear (\d+) of (\d+), requested (\d+)( moving)?, mode \d+.*?s
                   r"last state")
 REFUSED = re.compile(r"refused easier (\d+) harder (\d+),")
 HEARD = re.compile(r"(\d+) broadcasts, (\d+) bursts begun")
+# What opening a serial port says when another program has it: Windows, then Linux.
+HELD = re.compile(r"PermissionError\(13, .*, None, 5\)|Errno 16\b|exclusively lock")
 UPTIME = re.compile(r"Uptime: (\d+) ms")
 LEVER = re.compile(r"inputs: presses (\d+) ")
+ADVERTISES = re.compile(r"radios: RadiANT \w+, BLE (on|off)(, advertising)?;")
 NEAR = re.compile(r"STATUS component .*?period=(\d+) .*?tx=(\d+) .*?freq=(\d+) asleep=(\d)")
 
 
@@ -184,18 +199,27 @@ class Stop(Exception):
 
 
 class Gone(Stop):
-    """A board or its port is not there. A crash looks like this."""
+    """A board that had answered, or its port, is not there any more. A crash looks like
+    this. `code`: the one it ran, if that is not the block's: the next image is not at fault."""
 
-    def __init__(self, board, why):
+    def __init__(self, board, why, code=None):
         super().__init__(f"the {board} board is gone: {why}")
-        self.board = board
+        self.board, self.code = board, code
+
+
+class Absent(Stop):
+    """A board that has not answered since the script began: not attached, or no such image."""
+
+
+class Held(Stop):
+    """The port is there and another program has it: nothing the board did."""
 
 
 class Runner:
     """rig: now(), sleep(s), prepare(code, radio) -> boards it flashed, labels(), look(who),
-    heard(), uptime(board) in ms, lever_presses(), press(control), neighbour(on, offset),
+    heard(), uptime(board) in ms, lever_presses(), press(control), neighbour(on)
     (whether it said so), neighbour_sent(), displays() -> {who: (heard, losses of track)},
-    ready(): the rear is awake and the front in its group."""
+    ready(): the rear is awake and the front in its group, advertises(who)."""
 
     def __init__(self, rig, put, say=print):
         self.rig, self.put, self.say = rig, put, say
@@ -229,8 +253,9 @@ class Runner:
                   "labels": {b: ".".join(v) for b, v in labels.items()}})
         early = self.restarts()     # since the last block, or since they were flashed
         self.warm_up()
+        self.bluetooth(radio)
         for i, seg in enumerate(block_plan(seed, n)):
-            row = self.segment(seg, code)
+            row = self.segment(seg)
             row["restart"] = early + row["restart"]
             early = []
             self.put({"row": "segment", "block": n, "seg": i, "code": code, "radio": radio, **row})
@@ -240,13 +265,23 @@ class Runner:
                      f"{'near ' if seg['near'] else 'alone'} lost {lost} of {len(row['presses'])}"
                      + (f" RESTART {row['restart']}" if row["restart"] else "")
                      + (f" INVALID {row['invalid']}" if row["invalid"] else ""))
+        self.bluetooth(radio)
         self.put({"row": "end", "block": n})
+
+    def bluetooth(self, radio):
+        """Beside Bluetooth, or not, as the block's name says: before and after the block."""
+        for who in PRESSES:
+            does = self.rig.advertises(who)
+            if does != (radio == "m"):
+                raise Stop(f"the {who} " + (
+                    "does not say whether it advertises" if does is None else
+                    "has Bluetooth, and its image should not" if does else "does not advertise"))
 
     def warm_up(self):
         """After a restart the first press only brings the new session, by design. These
         presses are not counted. Both gear changers have to run one, and then the displays
         have to follow both."""
-        self.rig.neighbour(False, False)
+        self.rig.neighbour(False)
         if not self.rig.ready():
             raise Stop("the rear is not awake, or the front is not in its group")
         todo, tries = ["rear", "front"], 0
@@ -273,12 +308,12 @@ class Runner:
             if self.rig.now() > end:
                 raise Stop("the stick does not follow the " + " and the ".join(deaf_ones))
 
-    def segment(self, seg, code):
+    def segment(self, seg):
         rig = self.rig
-        took = rig.neighbour(False, False)
+        took = rig.neighbour(False)
         rig.sleep(seg["wait"])
         if seg["near"]:
-            took = rig.neighbour(True, code == "on") and took
+            took = rig.neighbour(True) and took
         rig.sleep(SETTLE_S)
         restart, why = self.restarts(), None
         lever, sent, shown = rig.lever_presses(), rig.neighbour_sent(), rig.displays()
@@ -461,6 +496,12 @@ def deaf(seg):
     return sum(got < DEAF * want for got, want in seg["covered"])
 
 
+def met(pairs):
+    """In how many segments the old code collided: of the stretches between two presses, at
+    least two in which the front heard under half of the rear's beacons."""
+    return sum(old["near"] and deaf(old) > 1 for old, _ in pairs)
+
+
 def display(seg, i):
     """i = 1: frames missed, 2: losses of track; over both displays."""
     if i == 1:
@@ -577,6 +618,9 @@ def judge(rows):
     done, notes, twice = split(rows)
     lines = list(notes)
     # Every row of the file counts here, also those of a block that broke off.
+    for i, r in enumerate(rows):
+        if r["row"] == "stopped" and (i == 0 or rows[i - 1]["row"] in ("end", "stopped")):
+            lines.append(f"look: it stopped before block {r['block'] + 1} began: {r['why']}")
     crashed = [(r["code"], b) for r in rows if r["row"] in ("segment", "stopped")
                for b in r["restart"]]
     lines += [f"look: the console of the {r['silent']} went away with the {r['code']} code. Its "
@@ -665,14 +709,19 @@ def judge(rows):
             "it could not have failed" if more is None else f"{more} ms more would fail"), where)
         no_more("late", lambda s: count(s, late))
         no_more("forwarded", lambda s: count(s, bad, "front"))
+        def where_from(i):
+            """The neighbour covers a display's frames with either code: say where it was."""
+            a, b, _ = compare(alone, lambda s: display(s, i))
+            return f"; no neighbour: old {a}, new {b}"
         a, b, p = compare(pairs, lambda s: display(s, 1))
         frames = [sum(d[1] for pair in pairs for d in pair[side]["displays"].values())
                   for side in (0, 1)]
         points = 100 * (b / frames[1] - a / frames[0])
-        limit("missed", points <= POINTS or p > MORE_P, f"{points:+.2f} points, by chance {p:.3f}",
-              where)
+        limit("missed", points <= POINTS or p > MORE_P, f"{points:+.2f} points, by chance {p:.3f}"
+              + where_from(1), where)
         a, b, p = compare(pairs, lambda s: display(s, 2))
-        limit("track", b <= a or p > MORE_P, f"old {a}, new {b}, by chance {p:.3f}", where)
+        limit("track", b <= a or p > MORE_P, f"old {a}, new {b}, by chance {p:.3f}"
+              + where_from(2), where)
     limit("restart", not new_crashed, "from every row of the file")
 
     near = [p for p in groups[-1][1] if p[0]["near"]]
@@ -686,8 +735,15 @@ def judge(rows):
     better("helps", lambda s: count(s, bad))
     better("covered", deaf)
     code = 1 if "FAIL" in results else 3 if "NOT SHOWN" in results else 0
-    lines.append("RESULT: " + {0: "PASS", 1: "FAIL", 3: "NOT SHOWN: no limit is broken, but not "
-                               "all of them were seen to hold"}[code])
+    n = met(near)
+    lines.append(f"the old code met the neighbour in {n} of {len(near)} segments beside it")
+    if code != 1 and n < MIN_MET:       # a FAIL stays one: the new code did harm without it
+        code = 2
+        lines.append(f"NOT MEASURED: the two gear changers hardly ever met: {MIN_MET} segments "
+                     "are the least that could show help")
+    lines.append("RESULT: " + {
+        0: "PASS. " + PASS_MISSES, 1: "FAIL", 2: "NOT MEASURED",
+        3: "NOT SHOWN: no limit is broken, but not all of them were seen to hold"}[code])
     return code, lines
 
 
@@ -792,11 +848,57 @@ class Displays:
             return {k: tuple(v) for k, v in self.n.items()}
 
 
-class Rig:
+class Neighbour:
+    """The neighbour's gear changer, over self.ask("near", line, limit, read). Its own offset
+    stays off with both codes, as on a bicycle with old firmware: one that moves its beacons
+    is enough to end the collisions (2026-12-18, arm 3), and would hide that ours does not."""
+
+    def near_took(self, line, answer):
+        answer = re.compile(answer)
+        return bool(answer.search(self.ask("near", line, 3.0, answer.search)))
+
+    def near_offset(self, on):
+        """The spike takes this only while its channel is open."""
+        word = "on" if on else "off"
+        return self.near_took(f"act offset {word}", rf"offset {word} \(rc 0\)")
+
+    def near_setup(self):
+        for line in ("act stop", "act standby 0", "act link ri", f"act devnum {NEAR_DEVICE}",
+                     "act period 273", "act freq 57"):
+            self.ask("near", line, 3.0)
+        if not (self.near_took("act master on", r"master on rc 0") and self.near_offset(False)
+                and self.neighbour(False)):
+            raise Stop("the neighbour does not do as it is told")
+
+    def neighbour(self, on):
+        if not on:
+            return self.near_took("act master off", r"master off rc 0")
+        return (self.near_took("act master on", r"master on rc 0") and
+                self.near_took("act offset", r"offset off \(rc 0\)"))      # only asked
+
+    def neighbour_sent(self):
+        def read(text):
+            m = NEAR.search(text)
+            return int(m[2]) if m and (m[1], m[3], m[4]) == ("273", "57", "0") else None
+        return self.reading("near", "act status", read)
+
+    def reading(self, board, line, read):
+        for _ in range(3):
+            got = read(self.ask(board, line, read=read))
+            if got is not None:
+                return got
+        return None
+
+
+class Rig(Neighbour):
     now = staticmethod(time.perf_counter)
+    boards = BOARDS
 
     def __init__(self, args):
         self.args = args
+        self.shell, self.stick = {}, None
+        self.ran = {}       # board -> the code it last said it runs: it was there
+        self.log = open(args.out + ".console.log", "ab")
         self.images = Path(args.images).resolve()
         sums = {}
         for line in (self.images / "SHA256SUMS").read_text().splitlines():
@@ -809,9 +911,7 @@ class Rig:
             data = (self.images / name).read_bytes()
             if hashlib.sha256(data).hexdigest() != sums.get(name):
                 raise Stop(f"{name} is not the file in SHA256SUMS")
-        self.sha = self.images.name
-        self.log = open(args.out + ".console.log", "ab")
-        self.shell, self.stick = {}, None
+        self.sha, self.sums = self.images.name, sums
 
     def sleep(self, s):
         if s > 0:
@@ -833,6 +933,8 @@ class Rig:
         end, why = time.monotonic() + wait, "no port"
         while time.monotonic() < end:
             port = self.port(board)
+            if not port:
+                why = "no port"
             if port:
                 try:
                     s = Shell(port, self.log)
@@ -840,13 +942,18 @@ class Rig:
                     s.ask("kernel uptime")
                     if s.label:
                         self.shell[board] = s
+                        self.ran[board] = s.label[0]
                         return s
                     s.close()
                     why = f"{port} answers with no name of an image"
                 except OSError as exc:
                     why = str(exc)
             time.sleep(0.5)
-        raise Gone(board, why)
+        if HELD.search(why):
+            raise Held(f"the port of the {board} is held by another program: {why}")
+        if board not in self.ran:
+            raise Absent(f"the {board} board does not answer: {why}")
+        raise Gone(board, why, self.ran[board])
 
     def ask(self, board, line, limit=1.0, read=None):
         try:
@@ -855,13 +962,6 @@ class Rig:
             self.shell.pop(board).close()
             self.log.write(f"\n[{board}: {exc}]\n".encode())
             return ""
-
-    def reading(self, board, line, read):
-        for _ in range(3):
-            got = read(self.ask(board, line, read=read))
-            if got is not None:
-                return got
-        return None
 
     # -- flashing --
 
@@ -876,10 +976,18 @@ class Rig:
     def flash(self, board, file):
         from ant_two_master import flash_took
 
+        if board in USB and not self.shell.get(board):
+            try:                        # else it is in its bootloader already
+                self.open(board, 5)
+            except (Gone, Absent):
+                pass
         if self.shell.get(board):
             shell = self.shell.pop(board)
             if board in USB:
-                shell.write("eq uf2")
+                try:
+                    shell.write("eq uf2")
+                except OSError:         # it went while the port was open: good
+                    pass
                 time.sleep(0.5)
             shell.close()
         if board in USB:
@@ -896,6 +1004,26 @@ class Rig:
                 return
         raise Stop(f"the lever was not flashed; read {self.args.out}.flash.log")
 
+    def proven(self):
+        """The images that were left by their own `eq uf2`, by checksum."""
+        path = self.images / "proven.json"
+        return json.loads(path.read_text()) if path.exists() else []
+
+    def prove(self, board):
+        """Each image of a gear changer, then the first again. An image counts once its own
+        `eq uf2` brought the drive back. The first flash is of another image's making."""
+        files = [self.files[(board, c, r)] for r in RADIOS for c in CODES]
+        for before, file in zip([None, *files], [*files, files[0]]):
+            self.flash(board, file)     # a Stop here leaves the board without its way back
+            if before:
+                (self.images / "proven.json").write_text(json.dumps(
+                    sorted({*self.proven(), self.sums[before]})))
+            label = self.open(board, 40).label
+            if label[2] != self.sha or file != self.files.get((board, *label[:2])):
+                raise Stop(f"the {board} runs {label} after the flash of {file}")
+            print(f"{board}: {file} runs" + (f", {before} let itself be flashed away" if before
+                                             else ""), flush=True)
+
     def prepare(self, code, radio):
         """Boards that do not run this image get it, and have to say so afterwards."""
         flashed = []
@@ -903,19 +1031,21 @@ class Rig:
             want = (code, r, self.sha)
             try:
                 runs = self.open(board, 20 if board in USB else 5).label
-            except Gone:
+            except (Gone, Absent):
                 if board in USB:    # it has to be asked for its bootloader
                     raise
                 runs = None         # J-Link does not need the board's help
             if runs != want:
-                self.flash(board, self.files[(board, code, None if r == "x" else r)])
+                file = self.files[(board, code, None if r == "x" else r)]
+                if board in USB and self.sums[file] not in self.proven():
+                    raise Stop(f"{file} was never flashed away again: run `prove` first, with "
+                               "somebody at the board")
+                self.flash(board, file)
+                self.ran[board] = code
                 flashed.append(board)
                 if self.open(board, 40).label != want:
                     raise Stop(f"the {board} runs {self.shell[board].label} after the flash")
-        self.open("near")
-        for line in ("act stop", "act standby 0", "act link ri", f"act devnum {NEAR_DEVICE}",
-                     "act period 273", "act freq 57", "act master off"):
-            self.ask("near", line, 3.0)
+        self.near_setup()
         if self.stick is None:
             number = re.compile(r"device type 0x67 #(\d+)")
             devices = {}
@@ -931,7 +1061,7 @@ class Rig:
 
     def labels(self):
         out = {}
-        for b in BOARDS:
+        for b in self.boards:
             self.ask(b, "kernel uptime")
             out[b] = self.shell[b].label if self.shell.get(b) else None
         return out
@@ -963,23 +1093,14 @@ class Rig:
         except OSError:
             self.shell.pop("lever").close()
 
-    def neighbour(self, on, offset):
-        said = True
-        for what, how, limit in ([("offset", offset, 1.0)] if on else []) + [("master", on, 3.0)]:
-            word = "on" if how else "off"
-            answer = re.compile(rf"{what} {word} \(?rc 0\)?")
-            said = bool(answer.search(self.ask("near", f"act {what} {word}", limit,
-                                               answer.search))) and said
-        return said
-
-    def neighbour_sent(self):
-        def read(text):
-            m = NEAR.search(text)
-            return int(m[2]) if m and (m[1], m[3], m[4]) == ("273", "57", "0") else None
-        return self.reading("near", "act status", read)
-
     def displays(self):
         return self.stick.take()
+
+    def advertises(self, who):
+        def read(text):
+            m = ADVERTISES.search(text)
+            return m and (m[2] is not None if m[1] == "on" else False)
+        return self.reading(who, "eq status", read)
 
     def ready(self, wait=60.0):
         self.ask("rear", "eq gear wake")
@@ -994,26 +1115,59 @@ class Rig:
 
 # ── Invented boards, for the dry run and the tests ───────────────────────────
 
-class FakeRig:
+class FakeSpike:
+    """The neighbour's shell, archive/spikes/act_latency/src/component.c, as the real board
+    answered on 2026-12-26: `act offset on|off` gets rc 21 (wrong state) while the channel is
+    closed, and the setting is kept all the same. It sends as soon as it has started."""
+
+    def __init__(self):
+        self.open, self.offset, self.tx, self.stuck = True, False, 0.0, False
+
+    def says(self, line):
+        what, how = (*line.split()[1:], "")[:2]
+        if self.stuck:
+            return ""
+        if what == "master":
+            self.open = how == "on"
+            return f"master {how} rc 0"
+        if what == "offset":
+            if how:
+                self.offset = how == "on"
+            return (f"offset {'on' if self.offset else 'off'} "
+                    f"(rc {0 if self.open or not how else 21})")
+        if what in ("devnum", "period", "freq"):
+            self.open = True
+            return f"{what} {how} reopen rc 0"
+        if what == "status":
+            return ("STATUS component r1=0 period=273 link=ri remaining=0 outstanding=0 "
+                    f"tx={int(self.tx)} rx=0 closed=1 exec=0 line=0 devnum=30003 freq=57 asleep=0")
+        return ""
+
+
+class FakeRig(Neighbour):
     """Boards that behave as told, on a clock of their own. `faults` by code: `lose`, `twice`,
-    `late` are chances for a press; `slow` ms more for each; `hit`: how many of the segments
-    beside the neighbour collide, where `hit_lose` of the presses are lost; `restart`: the
+    `late` are chances for a press; `slow` ms more for each; `hit`: in how many segments the
+    neighbour starts in step with the rear: the two collide if both send evenly, or both do
+    not, and then `hit_lose` of the presses are lost; `dud`: the offset does nothing;
+    `silent`: no advertising; `restart`: the
     chance of a restart of `board` at a press; `mute`: the lever does not press. It tests
     this script and says nothing about a gear changer."""
 
     def __init__(self, seed=1, off=None, on=None, commit="0123abcd", labels=None):
         self.rng = random.Random(seed)
         self.t = 1000.0
-        self.does = {"off": {"hit": 0.4, "hit_lose": 0.3, **(off or {})}, "on": on or {}}
+        self.does = {c: {"hit": 0.4, "hit_lose": 0.3, **(d or {})}
+                     for c, d in (("off", off), ("on", on))}
+        self.spike = FakeSpike()
         self.commit, self.wrong = commit, labels or {}
         self.runs = {b: None for b in BOARDS}
         self.runs["near"] = ("near", "x")
         self.born = {b: self.t - 5 for b in BOARDS}
         self.gears = {"rear": [4, 12, 0, 0], "front": [0, 2, 0, 0]}     # gear, of, shifts, refused
         self.due, self.pressed, self.flashes = [], 0, 0
-        self.beacons = self.sent = 0.0
+        self.beacons = 0.0
         self.shown = {w: [0.0, 0] for w in PRESSES}
-        self.air = self.hit = False
+        self.hit = False
 
     def now(self):
         return self.t
@@ -1024,7 +1178,7 @@ class FakeRig:
     def pass_time(self, s):
         self.t += s
         self.beacons += s * SLOTS_S * (0.2 if self.hit else 0.95)
-        self.sent += s * SLOTS_S * self.air
+        self.spike.tx += s * SLOTS_S * self.spike.open
         for w in self.shown:
             self.shown[w][0] += s * DISPLAY_S * 0.99
         for item in [d for d in self.due if d[0] <= self.t]:
@@ -1045,7 +1199,10 @@ class FakeRig:
                 self.flashes += 1
                 self.born[b] = self.t
                 flashed.append(b)
-        self.code = code
+        self.code, self.radio = code, radio
+        self.spike.stuck = False
+        self.near_setup()
+        self.spike.stuck = bool(self.does[code].get("stuck"))
         return flashed
 
     def labels(self):
@@ -1071,16 +1228,19 @@ class FakeRig:
     def lever_presses(self):
         return self.pressed
 
-    def neighbour(self, on, offset):
-        self.pass_time(0.05)
-        if self.does[self.code].get("stuck"):
-            return False
-        self.air = on
-        self.hit = on and self.rng.random() < self.does[self.code].get("hit", 0)
-        return True
+    def ask(self, board, line, limit=1.0, read=None):
+        assert board == "near"
+        self.pass_time(0.02)
+        said = self.spike.says(line)
+        if line.startswith("act master"):
+            d = self.does[self.code]
+            ours = self.code == "on" and not d.get("dud")
+            self.hit = (self.spike.open and self.rng.random() < d["hit"] and
+                        ours == self.spike.offset)
+        return f"{line}\r\n{said}\r\nnear.x.{self.commit}:~$ "
 
-    def neighbour_sent(self):
-        return int(self.sent)
+    def advertises(self, who):
+        return self.radio == "m" and not self.does[self.code].get("silent")
 
     def displays(self):
         return {w: (int(v[0]), v[1]) for w, v in self.shown.items()}
@@ -1110,7 +1270,8 @@ def stopped(exc, n, runner):
     changer whose own USB port goes has crashed or restarted. The other two consoles belong to
     a debug probe, which loses them now and then."""
     gone = exc.board if isinstance(exc, Gone) else None
-    return {"row": "stopped", "block": n, "code": ORDER[n][1], "partial": runner.partial,
+    code = getattr(exc, "code", None)
+    return {"row": "stopped", "block": n, "code": code if code in CODES else ORDER[n][1], "partial": runner.partial,
             "restart": [gone] if gone in USB else [], "silent": None if gone in USB else gone,
             "why": str(exc) or type(exc).__name__}
 
@@ -1145,11 +1306,13 @@ def invented_rows(rng, off, on, seed=1):
     beside the neighbour collide: there `hit_lost` of the presses are lost, `hit_late` run 0.1
     to 0.6 s late, and the front hears a fifth of the beacons. `lost`, `late`, `twice`,
     `front_lost`: chances for any press; `slow`: ms more; `near_wait`: up to so many ms more
-    beside the neighbour; `slow_mpsl`: ms more on that radio; `miss`: of a display's frames,
-    `track`: losses of track a segment."""
+    beside the neighbour; `slow_mpsl`: ms more on that radio; `tail`: of the presses, 20 ms later; `miss`: of a display's frames,
+    `track`: losses of track a segment. `show`: in how many segments beside the neighbour it
+    covers a display's frames, with either code (the beacon a display hears is never moved),
+    and `show_miss`: the share of the frames that this costs."""
     base = {"hit": 0.0, "hit_lost": 0.07, "hit_late": 0.05, "lost": 0.002, "front_lost": 0.003,
-            "late": 0.002, "twice": 0.0, "slow": 0.0, "near_wait": 4.0, "miss": 0.02,
-            "track": 0.01, "loss": 0.05}
+            "late": 0.002, "twice": 0.0, "tail": 0.0, "slow": 0.0, "near_wait": 4.0, "miss": 0.02,
+            "track": 0.01, "loss": 0.05, "show": 0.33, "show_miss": 0.1}
     rows = []
     for n, (radio, code) in enumerate(ORDER):
         w = {**base, **(off if code == "off" else on)}
@@ -1174,18 +1337,20 @@ def invented_rows(rng, off, on, seed=1):
                 while rng.random() < w["loss"]:
                     ms += 8.33
                 ms += rng.uniform(20, 200) if rng.random() < 0.02 else 0
+                ms += 20 if w["tail"] and rng.random() < w["tail"] else 0
                 ms += rng.uniform(100, 600) if rng.random() < w["late"] + hit * w["hit_late"] else 0
                 ms += rng.uniform(0, w["near_wait"]) if seg["near"] else 0
                 ms += 95 + rng.expovariate(1 / 25) if who == "front" else 0
                 p["ms"] = round(8 * -(-ms // 8) + rng.uniform(0, 1), 1)
             frames = round(seg["length"] * DISPLAY_S)
+            show = {who: seg["near"] and rng.random() < w["show"] for who in PRESSES}
             rows.append({
                 "row": "segment", "block": n, "seg": i, "code": code, "radio": radio,
                 "near": seg["near"], "presses": presses, "restart": [], "invalid": None,
                 "covered": [[round(168 * min(1.0, max(0.0, rng.gauss(0.2 if hit else 0.9, 0.08)))),
                              168] for _ in presses],
-                "displays": {who: [frames - missed(rng, frames, w["miss"] + 0.05 * hit), frames,
-                                   int(rng.random() < w["track"] / 2 + 0.1 * hit)]
+                "displays": {who: [frames - missed(rng, frames, w["miss"] + w["show_miss"] * show[who]),
+                                   frames, int(rng.random() < w["track"] / 2 + 0.3 * show[who])]
                              for who in PRESSES},
                 "seconds": seg["length"]})
         rows.append({"row": "end", "block": n})
@@ -1205,11 +1370,15 @@ HIT = {"hit": 0.33}
 CASES = [   # what, old, new, the limit it breaks (or None)
     ("good: collisions as on 2026-12-18, the offset ends them", HIT, {}, None),
     ("good, 15 % of the frames lost", {**HIT, "loss": 0.15}, {"loss": 0.15}, None),
-    ("good, 1 ms later as designed", HIT, {"slow": 1.0}, None),
+    ("good, 0.5 ms later, the offset's mean", HIT, {"slow": 0.5}, None),
+    ("good, 1 ms later, the offset's most", HIT, {"slow": 1.0}, None),
     ("equal codes, both collide", HIT, HIT, None),
     ("equal codes, 1 press in 1000 doubled by both", {**HIT, "twice": 0.001},
      {"twice": 0.001}, None),
-    ("the neighbour does no harm", {}, {}, None),
+    ("the two never meet", {}, {}, None),
+    # As on 2026-12-18, arm 3 against arm 1: an even beacon and a moved one slide past each other.
+    ("good, displays beside the neighbour lose track twice as often", HIT,
+     {"show": 0.66, "show_miss": 0.05}, None),
     ("the new code collides twice as often", HIT, {"hit": 0.66}, "helps"),
     ("the new code loses 1 % more", HIT, {"lost": 0.012}, "lost"),
     ("the new code loses 3 % more", HIT, {"lost": 0.032}, "lost"),
@@ -1218,6 +1387,7 @@ CASES = [   # what, old, new, the limit it breaks (or None)
     ("the new code doubles 1 %", HIT, {"twice": 0.01}, "doubled"),
     ("4 ms later", HIT, {"slow": 4.0}, "p95"),
     ("6 ms later", HIT, {"slow": 6.0}, "p95"),
+    ("one press in ten 20 ms later", HIT, {"tail": 0.1}, "p95"),
     ("one beacon later (8.3 ms)", HIT, {"slow": 8.33}, "p95"),
     ("one beacon later on one radio of the two", HIT, {"slow_mpsl": 8.33}, "p95"),
     ("4 % of the presses 0.1 to 0.6 s late", HIT, {"late": 0.042}, "late"),
@@ -1269,7 +1439,9 @@ def load(path):
 
 DRY = [     # what, old, new, the exit code that is right
     ("the offset ends the collisions", None, None, 0),
-    ("the neighbour does no harm, with either code", {"hit": 0}, None, 3),
+    ("the offset does nothing", None, {"dud": True}, 3),
+    ("the two never meet", {"hit": 0}, {"hit": 0}, 2),
+    ("no Bluetooth beside the radio with the new code", None, {"silent": True}, 2),
     ("the new code loses 10 %", None, {"lose": 0.1}, 1),
     ("the new code doubles 3 %", None, {"twice": 0.03}, 1),
     ("10 ms later", None, {"slow": 10}, 1),
@@ -1297,10 +1469,12 @@ def run(args):
     path = Path(args.out)
     rows = load(path) if path.exists() else []
     n = next_block(rows)
-    seed = rows[0]["seed"] if rows else (args.seed or int(time.time()) % 1000000)
+    # A run that stopped before its first block left a row that has neither.
+    head = next((r for r in rows if r["row"] == "block"), None)
+    seed = head["seed"] if head else (args.seed or int(time.time()) % 1000000)
     rig = Rig(args)
-    if rows and rows[0]["commit"] != rig.sha:
-        raise Stop(f"the file is of commit {rows[0]['commit']}, the images of {rig.sha}")
+    if head and head["commit"] != rig.sha:
+        raise Stop(f"the file is of commit {head['commit']}, the images of {rig.sha}")
     if args.lock and not Path(args.lock).exists():
         raise Stop(f"no {args.lock}: take the bench lock first")
     with open(path, "a", encoding="utf-8", newline="\n") as f:
@@ -1317,12 +1491,51 @@ def run(args):
             raise
         finally:
             try:
-                rig.neighbour(False, False)     # nothing stays on the air behind us
+                rig.neighbour(False)            # nothing stays on the air behind us
             except (Stop, OSError, KeyError):
                 pass
     left = len(ORDER) - next_block(load(path))
     print(f"{left} blocks left" if left else "all blocks are there: judge the file")
     return 2 if left else 0
+
+
+class NearRig(Rig):
+    """The neighbour's board alone."""
+    boards = ("near",)
+
+    def __init__(self, args):
+        self.args, self.shell, self.ran = args, {}, {}
+        self.log = open(args.out, "ab")
+
+
+def near(args, rig=None):
+    """Does the neighbour obey, and send when it should? 0 if so."""
+    rig = rig or NearRig(args)
+    faults = []
+
+    def check(what, ok):
+        print(("ok    " if ok else "WRONG ") + what, flush=True)
+        if not ok:
+            faults.append(what)
+
+    def rate(seconds=3.0):
+        a, t = rig.neighbour_sent(), rig.now()
+        rig.sleep(seconds)
+        b, u = rig.neighbour_sent(), rig.now()
+        return None if a is None or b is None else (b - a) / (u - t)
+
+    check(f"it runs the neighbour's image ({rig.labels()['near']})",
+          (rig.labels()["near"] or [None])[0] == "near")
+    rig.near_setup()
+    check("it is told to start and stop, its offset is off", True)
+    check("the offset switch is refused while it is stopped", not rig.near_offset(False))
+    for i in range(6):
+        took, r = rig.neighbour(True), rate()
+        check(f"start {i + 1}: {'no answer' if r is None else f'{r:.1f} beacons a second'}",
+              took and r is not None and abs(r - SLOTS_S) < 2)
+        took, r = rig.neighbour(False), rate(1.0)
+        check(f"stop {i + 1}: {r} beacons", took and r == 0)
+    return 1 if faults else 0
 
 
 def main(argv=None):
@@ -1338,6 +1551,13 @@ def main(argv=None):
     r.add_argument("--blocks", type=int, help="stop after so many")
     r.add_argument("--seed", type=int)
     r.add_argument("--out", required=True)
+    n = sub.add_parser("near", help="the neighbour's board alone: does it obey?")
+    n.add_argument("--near-port", required=True)
+    n.add_argument("--out", default=os.devnull, help="what its console said")
+    v = sub.add_parser("prove", help="flash every gear changer image, and away again")
+    v.add_argument("--images", required=True)
+    v.add_argument("--board", choices=sorted(USB), action="append", help="only this one")
+    v.add_argument("--out", required=True, help="for the names of its two logs")
     j = sub.add_parser("judge", help="the limits, over the whole file")
     j.add_argument("file")
     sub.add_parser("dry", help="whole runs on invented boards, good and bad")
@@ -1355,8 +1575,15 @@ def main(argv=None):
         for case in CASES if args.case is None else [CASES[args.case]]:
             print("\n".join(show(simulate(args.rounds, cases=[case]))), flush=True)
         return 0
-    if args.cmd == "run":
+    if args.cmd in ("run", "near", "prove"):
         try:
+            if args.cmd == "near":
+                return near(args)
+            if args.cmd == "prove":
+                rig = Rig(args)
+                for board in args.board or USB:
+                    rig.prove(board)
+                return 0
             return run(args)
         except (Stop, ValueError, OSError, KeyboardInterrupt, subprocess.TimeoutExpired) as exc:
             print(f"STOPPED: {exc or 'interrupted'}; what was measured is kept", file=sys.stderr)
