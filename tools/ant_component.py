@@ -4716,7 +4716,9 @@ class Component:
             self._gesture_newer(g)
         if (fresh or unacted) and press_age >= self.input_timing()[4] and \
                 any(p == PAT_LONG for _i, p, _e in
-                    self.map_entries(slot, control, function)):
+                    self.map_entries(slot, control, function)) and \
+                not (press_age <= proc.max_age_ms and
+                     self._late_stop(slot, control, function)):
             # long or short can no longer be told: nothing runs, now or
             # later, and the lever is told (rule 5)
             s.undecided.discard(control)
@@ -4903,6 +4905,12 @@ class Component:
             return (press[3], press[4], press[3] >> 4)
         d = self.default_action(slot, control, function)
         return (d[0], d[1], 0) if d else None
+
+    def _late_stop(self, slot, control, function):
+        """The short press stops the motion. That one runs all the same: a
+        stop that comes late does less harm than one that does not come."""
+        entry = self._short_entry(slot, control, function)
+        return entry is not None and entry[0] & 0x0F == A_STOP
 
     def _short_press(self, g, proc):
         """Rule 5: a *released* for a press never seen is one short press."""

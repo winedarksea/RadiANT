@@ -1247,6 +1247,25 @@ class InputTests(unittest.TestCase):
                     c.advance(2000)
                     self.assertEqual(c.gear, gear)
 
+    def test_a_late_stop_still_stops(self):
+        """A press entry that stops, and a long press entry: the late
+        *released* still stops, up to its maximum age."""
+        for heard in (False, True):
+            for age in (400, 700, 1000, 1100):
+                with self.subTest(heard=heard, age=age):
+                    c, ctl = self.gc()
+                    self.wait_map(c, ctl.slot, A.PAT_LONG)
+                    c.input_map[0] = bytes([ctl.slot, 0, 0xFF, A.A_STOP, 0xFF])
+                    if heard:
+                        self.ri(c, ctl, 0, A.ACT_PRESSED, 5)
+                        c.advance(400)
+                    ctl.send({"opcode": A.OP_GC_SET_GEAR, "gear": 9})
+                    c.advance(30)
+                    p = self.ri(c, ctl, 0, A.ACT_RELEASED, 5, age_ms=age)
+                    self.assertEqual(p.state == A.EXPIRED, age > 1000)
+                    c.advance(2000)
+                    self.assertEqual(c.gear, 9 if age > 1000 else 5)
+
     def test_late_release_without_a_long_press(self):
         """No long press entry applies to the control: as before. And a
         press that was heard is timed here, not by the age it states: a tap

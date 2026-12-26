@@ -1270,6 +1270,42 @@ ZTEST(act_shifting, test_a_hold_that_began_in_standby_on_ble)
 	}
 }
 
+/* A press entry that stops, and a long press entry: the late *released* still
+ * stops, past the long press time too, up to its maximum age. */
+ZTEST(act_shifting, test_a_late_stop_still_stops)
+{
+	static const uint16_t ages[] = { 400, 700, 1000, 1100 };
+	static const uint8_t gear9[] = { RADIANT_ACT_SHIFTING_OP_SET_GEAR, 9 };
+
+	for (int heard = 0; heard < 2; heard++) {
+		for (size_t i = 0; i < ARRAY_SIZE(ages); i++) {
+			struct radiant_act_proc *p;
+			int other;
+
+			ri_start();
+			other = pair(RADIANT_ACT_WINDOW_REMOTE, ADDR2);
+			wait_map(fx.slot, RADIANT_ACT_PAT_LONG, false);
+			fx.core.input_map[0][3] = RADIANT_ACT_A_STOP;
+			fx.core.input_map[0][4] = 0xFF;
+			if (heard != 0) {
+				(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+				advance(400);
+			}
+			(void)cmd_on(other, gear9, sizeof(gear9), NULL);
+			advance(30);
+			p = ri(0, RADIANT_ACT_ACTION_RELEASED, 5, ages[i]);
+			if (ages[i] > 1000) {
+				expect(p, RADIANT_ACT_EXPIRED, RADIANT_ACT_R_NONE);
+			} else {
+				zassert_not_equal(p->state, RADIANT_ACT_EXPIRED);
+			}
+			advance(2000);
+			zassert_equal(fx.gc.gear, ages[i] > 1000 ? 9 : 5, "heard %d age %u: gear %u",
+				      heard, ages[i], fx.gc.gear);
+		}
+	}
+}
+
 /* No long press entry applies to the control: as before, however long the
  * press was inside its maximum age. And a press that was heard is timed here,
  * not by the age it states: a tap that page 35 rounds up to 500 ms is one. */

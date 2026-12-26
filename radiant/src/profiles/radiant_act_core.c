@@ -4108,6 +4108,16 @@ static bool long_or_short(struct radiant_act_core *c, uint8_t slot,
 	return false;
 }
 
+/* _late_stop: the short press stops the motion. That one runs all the same: a
+ * stop that comes late does less harm than one that does not come. */
+static bool late_stop(struct radiant_act_core *c, uint8_t slot, uint8_t control,
+		      uint8_t function)
+{
+	struct radiant_act_entry en = short_entry(c, slot, control, function);
+
+	return en.set && (en.action & 0x0Fu) == RADIANT_ACT_A_STOP;
+}
+
 static void op_input(struct radiant_act_core *c, struct radiant_act_proc *p)
 {
 	const struct radiant_act_fields *f = &p->f;
@@ -4184,7 +4194,9 @@ static void op_input(struct radiant_act_core *c, struct radiant_act_proc *p)
 			gesture_newer(c, g);
 		}
 		if ((fresh || unacted) &&
-		    long_or_short(c, p->slot, control, function, press_age)) {
+		    long_or_short(c, p->slot, control, function, press_age) &&
+		    !(press_age <= p->max_age_ms &&
+		      late_stop(c, p->slot, control, function))) {
 			/* nothing runs, now or later: the id is used */
 			newest_put(s, control, q);
 			set_rs(c, p, ST(EXPIRED), R(NONE));
