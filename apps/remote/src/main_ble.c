@@ -67,6 +67,7 @@ static const struct rm_control controls[] = {
 	BT_UUID_128_ENCODE(0xCCA40000u | (alias), 0xD02Fu, 0x4955u, 0x9D18u, 0x249D5C55801Bull)
 
 static const struct bt_uuid_128 cp_uuid = BT_UUID_INIT_128(ECOMP_UUID(0x0003u));
+static const struct bt_uuid_128 status_uuid = BT_UUID_INIT_128(ECOMP_UUID(0x0004u));
 
 static K_MUTEX_DEFINE(rm_mutex);
 static struct rm_ble ble;
@@ -81,6 +82,7 @@ enum ev_type {
 	EV_READY,
 	EV_WRITTEN,
 	EV_CP,
+	EV_STATUS,
 	EV_PAIR,
 	EV_FORGET,
 };
@@ -88,7 +90,7 @@ enum ev_type {
 struct ev {
 	uint8_t type;
 	uint8_t a;       /* control index; written ok; ready: bonded now */
-	uint8_t b;       /* pressed; CP length */
+	uint8_t b;       /* pressed; CP or Status length */
 	uint8_t data[8];
 };
 
@@ -130,6 +132,10 @@ static struct bt_gatt_discover_params disc;
 static struct bt_gatt_discover_params ccc_disc;
 static struct bt_gatt_subscribe_params sub;
 static struct bt_gatt_write_params wp;
+static struct bt_gatt_discover_params status_disc;
+static struct bt_gatt_discover_params status_ccc_disc;
+static struct bt_gatt_subscribe_params status_sub;
+static bool status_asked;               /* on this link; the rm thread's */
 static uint8_t wbuf[RM_BLE_BODY];
 static atomic_t write_pending;
 static atomic_t pairing_open;           /* pairing_accept takes a bond only now */
@@ -211,6 +217,70 @@ static void discover(struct bt_conn *c)
 	if (bt_gatt_discover(c, &disc) != 0) {
 		(void)bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 	}
+}
+
+/* Why an input was refused (actuator 15.3). Of the records, only those of a refused
+ * input go on. */
+static uint8_t on_status(struct bt_conn *c, struct bt_gatt_subscribe_params *p,
+			 const void *data, uint16_t len)
+{
+	struct ev e = { .type = EV_STATUS };
+	const uint8_t *v = data;
+
+	ARG_UNUSED(c);
+	if (data == NULL) {
+		p->value_handle = 0u;
+		return BT_GATT_ITER_STOP;
+	}
+	if (len >= 7u && v[4] == RADIANT_ACT_OP_INPUT && v[5] > RADIANT_ACT_COMPLETED) {
+		e.b = (uint8_t)MIN(len, sizeof(e.data));
+		memcpy(e.data, v, e.b);
+		post(&e);
+	}
+	return BT_GATT_ITER_CONTINUE;
+}
+
+static uint8_t on_status_found(struct bt_conn *c, const struct bt_gatt_attr *attr,
+			       struct bt_gatt_discover_params *params)
+{
+	const struct bt_gatt_chrc *chrc;
+	int rc;
+
+	ARG_UNUSED(params);
+	if (attr == NULL) {
+		LOG_WRN("BLE: no Status, a refused press is not shown");
+		return BT_GATT_ITER_STOP;
+	}
+	chrc = attr->user_data;
+	memset(&status_sub, 0, sizeof(status_sub));
+	status_sub.notify = on_status;
+	status_sub.value = BT_GATT_CCC_NOTIFY;
+	status_sub.value_handle = chrc->value_handle;
+	status_sub.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE;
+	status_sub.disc_params = &status_ccc_disc;
+	atomic_set_bit(status_sub.flags, BT_GATT_SUBSCRIBE_FLAG_VOLATILE); /* as `sub` */
+	rc = bt_gatt_subscribe(c, &status_sub);
+	if (rc != 0 && rc != -EALREADY) {
+		LOG_WRN("BLE: subscribe to Status %d", rc);
+	}
+	return BT_GATT_ITER_STOP;
+}
+
+/* Once a link, when it is joined and no input waits: the first press after a
+ * reconnection does not wait for it. The rm thread. */
+static void status_discover(void)
+{
+	if (status_asked || conn == NULL || ble.state != RM_BLE_READY || ble.q_n != 0u) {
+		return;
+	}
+	status_asked = true;
+	memset(&status_disc, 0, sizeof(status_disc));
+	status_disc.uuid = &status_uuid.uuid;
+	status_disc.func = on_status_found;
+	status_disc.start_handle = BT_ATT_FIRST_ATTRIBUTE_HANDLE;
+	status_disc.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE;
+	status_disc.type = BT_GATT_DISCOVER_CHARACTERISTIC;
+	(void)bt_gatt_discover(conn, &status_disc);
 }
 
 static void on_connected(struct bt_conn *c, uint8_t err)
@@ -542,6 +612,19 @@ static void run_buttons(int64_t now)
 	}
 }
 
+/* As main.c's: a press that failed blinks, but while a pairing runs the light belongs
+ * to it. Before show_pairing(). */
+static void show_presses(void)
+{
+	if (!rm_ble_take_failed(&ble)) {
+		return;
+	}
+	LOG_WRN("remote: a press was not confirmed (`rm status`)");
+	if (!ble.pairing) {
+		rm_buttons_show(EQ_LIGHT_FAILED);
+	}
+}
+
 static void show_pairing(void)
 {
 	static enum rm_ble_pair_end was;
@@ -597,6 +680,7 @@ static void rm_thread_fn(void *a, void *b, void *c)
 			}
 			break;
 		case EV_CONNECTED:
+			status_asked = false;
 			rm_ble_connected(&ble, now);
 			break;
 		case EV_DISCONNECTED:
@@ -614,6 +698,7 @@ static void rm_thread_fn(void *a, void *b, void *c)
 				break;
 			}
 			if (ble.state == RM_BLE_IDLE || ble.state == RM_BLE_ADVERTISING) {
+				status_asked = false;
 				rm_ble_connected(&ble, now); /* its event was lost */
 			}
 			peer_of(bt_conn_get_dst(conn), peer);
@@ -625,6 +710,9 @@ static void rm_thread_fn(void *a, void *b, void *c)
 			break;
 		case EV_CP:
 			rm_ble_cp_response(&ble, now, e.data, e.b);
+			break;
+		case EV_STATUS:
+			rm_ble_status(&ble, e.data, e.b);
 			break;
 		case EV_PAIR:
 			pair(now, false);
@@ -646,6 +734,8 @@ static void rm_thread_fn(void *a, void *b, void *c)
 		}
 		run_buttons(now);
 		rm_ble_tick(&ble, now);
+		status_discover();
+		show_presses();
 		show_pairing();
 		k_mutex_unlock(&rm_mutex);
 	}

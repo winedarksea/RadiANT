@@ -67,6 +67,7 @@ static struct {
 	int inputs;              /* INPUT writes that reached the component */
 	uint8_t last_press;      /* the press id of the last *pressed* written */
 	int pressed_of[4];       /* *pressed* writes per control id */
+	bool no_status;          /* the lever gets no Status record */
 } air;
 
 static uint32_t rnd(void *user, uint8_t bits)
@@ -184,6 +185,10 @@ static void step(void)
 		}
 	}
 	while (radiant_ble_ecomp_pop(&e, &msg)) {
+		if (msg.link == LINK && msg.chr == RADIANT_BLE_ECOMP_CHR_STATUS &&
+		    air.connected && !air.no_status) {
+			rm_ble_status(&b, msg.data, msg.len);
+		}
 		if (msg.link != LINK || msg.chr != RADIANT_BLE_ECOMP_CHR_CP || !air.connected) {
 			continue;
 		}
@@ -366,6 +371,108 @@ ZTEST(rm_ble, test_idle_end)
 	zassert_equal(b.n.lost, 0u, "ended by the lever: not a fault");
 	zassert_equal(b.state, RM_BLE_IDLE);
 	zassert_false(air.advertising);
+}
+
+static struct radiant_act_kind_ops refusing;
+static uint8_t refuse_state;
+static uint8_t refuse_reason;
+
+static bool refuse(struct radiant_act_core *c, struct radiant_act_proc *p, uint8_t action,
+		   int32_t value)
+{
+	(void)action;
+	(void)value;
+	radiant_act_set(c, p, refuse_state, refuse_reason, -1, -1);
+	return true;
+}
+
+/* What the component refuses is shown, but for *at limit* (nothing to press again for);
+ * the response is Operation Failed for both, and the Status record tells. */
+ZTEST(rm_ble, test_a_refused_press_is_shown)
+{
+	static const struct {
+		uint8_t state, reason;
+		bool no_status, shown;
+	} k[] = {
+		{ RADIANT_ACT_BLOCKED, RADIANT_ACT_R_AT_LIMIT, false, false },
+		{ RADIANT_ACT_BLOCKED, RADIANT_ACT_R_BUSY, false, true },
+		{ RADIANT_ACT_REJECTED, RADIANT_ACT_R_NOT_SUPPORTED, false, true },
+		{ RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_ALREADY, false, false },
+		/* at limit, or not: it cannot tell */
+		{ RADIANT_ACT_BLOCKED, RADIANT_ACT_R_BUSY, true, false },
+	};
+
+	pair();
+	zassert_ok(tap(0));
+	zassert_false(rm_ble_take_failed(&b), "it ran");
+	refusing = *g.core.kind;
+	refusing.action = refuse;
+	g.core.kind = &refusing;
+	for (size_t i = 0; i < ARRAY_SIZE(k); i++) {
+		refuse_state = k[i].state;
+		refuse_reason = k[i].reason;
+		air.no_status = k[i].no_status;
+		zassert_ok(tap(0));
+		zassert_equal(rm_ble_take_failed(&b), k[i].shown, "case %u", (unsigned int)i);
+		zassert_false(rm_ble_take_failed(&b), "once");
+	}
+}
+
+/* The component waits for a long press, loses the keep-alives, and answers the late
+ * *released* with *expired*: shown, though the *pressed* was taken. In time it is a tap. */
+ZTEST(rm_ble, test_an_expired_long_press_is_shown)
+{
+	int slot;
+
+	pair();
+	slot = radiant_act_ble_slot(&g.core, LEVER_ADDR);
+	memcpy(g.core.input_map[0],
+	       ((const uint8_t[5]){ (uint8_t)(slot | RADIANT_ACT_PAT_LONG << 6), 0, 0xFF,
+				    RADIANT_ACT_A_STEP, 0xFF }), 5);
+	g.core.map_used = 1u;
+	b.keepalive_ms = 100000u;
+	for (int ms = 400; ms <= 600; ms += 200) {
+		zassert_ok(rm_ble_input(&b, now, 0, true));
+		run(ms);
+		zassert_ok(rm_ble_input(&b, now, 0, false));
+		run(200);
+		zassert_equal(stub_state()->position, 1, "%d ms", ms);
+		zassert_equal(rm_ble_take_failed(&b), ms > 500, "%d ms", ms);
+	}
+	zassert_false(rm_ble_take_failed(&b));
+}
+
+/* Never written, or written and not answered: shown, once. Without a pairing there is
+ * no component to press for. */
+ZTEST(rm_ble, test_a_dropped_press_is_shown)
+{
+	zassert_equal(rm_ble_input(&b, now, 0, true), -ENOTCONN);
+	zassert_false(rm_ble_take_failed(&b));
+	pair();
+	air.hold = true;
+	zassert_ok(tap(0));
+	run(400);
+	zassert_true(rm_ble_take_failed(&b), "no answer");
+	air.hold = false;
+	deliver_held(air.nheld);
+	run(500);
+	zassert_false(rm_ble_take_failed(&b));
+	run(IDLE_MS + 100);
+	zassert_false(air.connected);
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	zassert_ok(rm_ble_input(&b, now, 0, false));
+	run(500);
+	zassert_false(rm_ble_take_failed(&b), "not yet");
+	run(RM_INPUT_MAX_AGE_MS);
+	zassert_true(rm_ble_take_failed(&b), "no link in its age");
+	/* four taps fill the queue, and the fifth finds no room */
+	for (int i = 0; i < 4; i++) {
+		zassert_ok(rm_ble_input(&b, now, 0, true));
+		zassert_ok(rm_ble_input(&b, now, 0, false));
+	}
+	zassert_false(rm_ble_take_failed(&b));
+	zassert_equal(rm_ble_input(&b, now, 0, true), -ENOMEM);
+	zassert_true(rm_ble_take_failed(&b));
 }
 
 /* The next press advertises (no call), the component reconnects to its

@@ -213,7 +213,11 @@ GATT client of the component's Control Point; the component
 (`apps/equipment` with `ble_remote.conf`) is the central. `rm pair`
 advertises the pairing call (LE Limited Discoverable, service data under
 alias `0x0007`, one byte: the rider role) for 30 s; the component, in its
-remote window, connects and bonds. The buttons and the light are as above. Over an
+remote window, connects and bonds. The buttons and the light are as above. A
+press blinks as failed when it was refused, got no answer or was never sent.
+The lever subscribes to the component's Status for the reason of a refusal: a press
+with no gear left gives no light. Before that subscription, right after a
+reconnection, a refusal gives none either. Over an
 old pairing (owner ruling 119): the old bond and record stay until the new
 component has answered Request Control, and then the new record is stored and the old
 bond removed. When the record cannot be stored the pairing has failed and the new bond

@@ -71,6 +71,11 @@
  *     is at most RM_BLE_PRESS_BLOCK ahead of the component's newest however
  *     many restarts come between (the forward half of the 8-bit window,
  *     actuator 16.2).
+ *   - A press that failed is shown (rm_ble_take_failed()), as on RadiANT
+ *     (actuator 14.4.1): it was refused, its answer did not come, or it was
+ *     never written. *Blocked: at limit* is none. The response says only
+ *     Operation Failed for both; the Status record behind it has the reason
+ *     (15.3), so with no such record nothing is shown.
  *   - The end: RM_BLE_READY with nothing queued, nothing held and no input
  *     for idle_ms (CONFIG_REMOTE_BLE_IDLE_S) asks io.disconnect(). A press
  *     after that advertises again, its INPUT queued until the link is
@@ -252,6 +257,15 @@ struct rm_ble {
 	int64_t press_t0[RM_CONTROLS_MAX];
 	int64_t held_t[RM_CONTROLS_MAX];
 
+	/* how the newest press of each control stands (enum press_end) */
+	uint8_t press_state[RM_CONTROLS_MAX];
+	bool press_failed;       /* rm_ble_take_failed() */
+	/* an INPUT answered Operation Failed: its Status record is to come */
+	bool why;
+	uint8_t why_control;
+	uint8_t why_action;
+	uint8_t why_press;
+
 	uint8_t store_tries;     /* the record forgotten could not be written */
 	int64_t store_t;
 
@@ -285,6 +299,10 @@ void rm_ble_ready(struct rm_ble *b, int64_t now, bool bonded_now,
 void rm_ble_written(struct rm_ble *b, int64_t now, bool ok);
 /* A Control Point indication. */
 void rm_ble_cp_response(struct rm_ble *b, int64_t now, const uint8_t *v, size_t len);
+/* An Equipment Component Status record (23.4): the reason behind a response. */
+void rm_ble_status(struct rm_ble *b, const uint8_t *v, size_t len);
+/* Once for each time presses failed: the rider is to see it. */
+bool rm_ble_take_failed(struct rm_ble *b);
 /* The link ended (either side). */
 void rm_ble_disconnected(struct rm_ble *b, int64_t now);
 
