@@ -1877,8 +1877,8 @@ is one 8-byte frame in a beacon's reply slot.
   was heard, or only messages past their maximum age. The lever is answered
   *already there*: section 14.4.1 says when that confirms nothing. That count
   holds while the lever counts on. A lever that restarts within the same
-  session (a battery change) starts its ids anew, and they no longer line up with P: the first
-  tap of a control after that, if its *pressed* was lost, is lost in one of
+  session (a battery change) starts its ids anew, and they no longer line up
+  with P: the first tap of a control after that, if its *pressed* was lost, is lost in one of
   the four alignments of its 2 bits with P's. In a simulation of 59,879 presses at 0-20 % loss
   the old reading ran 758 of them twice, this one none, and 9 *released*
   frames met the price. *Held* moves nothing in either reading, since
@@ -1960,9 +1960,9 @@ and *released* too:
    *released*) lets one beacon pass before its first try. The other lever's
    press is due there.
 6. **The maximum age** ends it: a frame is not handed to the radio 1 s or more
-   after it was made, and a try is handed over when the beacon before its own
-   is heard (a gear changer whose four standby beacons take longer than 1 s
-   allows as much). A *released* counts from its own making here. Its age code
+   after it was made. (Where four standby beacons take longer than 1 s, that is
+   the limit.) A try is handed over when the beacon before its own is heard. A
+   *released* counts from its own making here. Its age code
    still gives the age of its press.
 
 **`Request Control`** of a paired lever, and every other page 32 command and
