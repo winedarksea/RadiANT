@@ -37,6 +37,8 @@ the PC reports it, less at most 1 s.
    only every 465 ms, and it gives an answer up after 300 ms. Over 40 presses each: 10 of 80 answers missed with
    these images, 12 with the gear changer of e792fdd6, 11 with both boards' images of 2026-12-22. Every press
    shifted; two misses in a row reset the link, and presses made just then can expire.
+   Fixed the same day (4c7a066a): the lever listens at every connection event while an answer is due. The same
+   count, limit set before it at 2 of 160: **0 of 160 missed**, 80 of 80 presses shifted.
 2. **The pairing call has its own end, 30 s**, and the 3 s limit leaves it alone on purpose. A stranger who stands
    there can spoil that one call. The limit in the table above did not say so; it is not changed afterwards.
    That the same PC connects here in 0.2 s also shows that step 3 tested the lever and not the PC.
