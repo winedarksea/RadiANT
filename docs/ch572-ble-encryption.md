@@ -167,6 +167,7 @@ from before that. Repeated with the fixes, on 2026-12-26:
 | Pairing with ANT+ commands | 8 of 8; 31 of 34 acknowledged at the first try, all 31 answered right |
 | FTMS conformance, not paired | 20 pass, 0 fail |
 | Commands from both sides, encrypted, 4.8 minutes | Link held, all 40 Control Point commands worked, 141 of 149 ANT+ commands acknowledged at the first try, 492 B of stack never used |
+| The same for an hour | Link held for 3600 s, longest gap 1.13 s. All 496 Control Point commands worked, 1729 of 1804 ANT+ commands were acknowledged at the first try, 492 B of stack never used. 13 of 372 checks found the power still far from a target set 5 s earlier, each after a large step down |
 
 One link was once lost right after a pairing, with the prototype. We did not find out why, and have not seen it
 again. The review found faults in the prototype that could do it: it took a request for encryption in any state, and could

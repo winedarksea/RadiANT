@@ -42,7 +42,11 @@ at once, on the [same radio](#bluetooth-beside-radiant).
 WCH's SDK is not in this repository. The build reads its register headers and,
 for an image with a radio (`ch572_radio()`), links its radio library
 `libCH57xRF.a`, a closed binary for WCH's chips. Get <https://github.com/openwch/ch570> and point at its `EVT`
-folder. Any mainline RISC-V GCC works; this was built with the Zephyr SDK's 12.2.
+folder. No WCH compiler is needed: this was built with the GCC 12.2 of the Zephyr
+SDK 0.17.0. With 14.3 (SDK 1.0.1) the light and the sensor build, but the trainer
+does not link with encryption on: `CH572_FLASH_ROOM`, 450 bytes of code for 400 of
+SRAM. `scripts/build_all.ps1 -Only "ch572_*"` and the `ch572` job in CI build all
+three with 12.2.
 
 ```
 cmake -G Ninja -S radiant/port/ch572/bringup -B build/bringup
