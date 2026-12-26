@@ -954,7 +954,8 @@ min_scenarios: 123
 # 2026-12-26 (cassandra, wip/lr-late-release, review): radiant.act_shifting +4, radiant.act_aero +1.
 # 2026-12-26 (wip/lr-2master): +18, radiant.api.booking and .held_past +3 each, six radiant.gate scenarios +2 each.
 # 2026-12-26 (wip/lr-2master): +19, thirteen radiant.api scenarios and six radiant.gate ones +1 each.
-min_testcases: 36340
+# 2026-12-26 (cassandra, wip/lr-late-long): radiant.act_shifting +3.
+min_testcases: 36343
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1982,7 +1983,8 @@ min_cases.radiant.act_suspension: 29
 # 2026-12-26 (cassandra, wip/lr-late-release): +5, a waiting press whose keep-alives were lost.
 # 2026-12-26 (cassandra, wip/lr-late-release, review): +4, a newer release over a waiting press, a press's own override,
 # the default action of a press that was lost.
-min_cases.radiant.act_shifting: 58
+# 2026-12-26 (cassandra, wip/lr-late-long): +3, a late release past the long press time runs nothing.
+min_cases.radiant.act_shifting: 61
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,
@@ -2521,7 +2523,8 @@ min_cases.equipment.queue.aero: 7
 # 2026-12-23 (wip/ec-11j): +1, the first answers to the removal lost.
 # 2026-12-24 (wip/ec-11l): +1, no counter goes beyond the stored block.
 # 2026-12-24 (wip/ec-11o): +1, a forgotten pairing leaves no private key.
-min_cases.remote.link: 41
+# 2026-12-26 (cassandra, wip/lr-late-long): +1, a late long press is answered expired and counted as refused.
+min_cases.remote.link: 42
 # remote.radio, remote.radio.multi (2026-12-22, wip/ec-9r): src/main.c and src/main_multi.c on a
 # simulated radio with two gear changers: one without a window, or with an app's, is left (channel
 # closed, its number on the radio's list) and the right one paired in the 30 s; a candidate that

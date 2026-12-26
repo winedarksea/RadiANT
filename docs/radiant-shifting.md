@@ -259,6 +259,19 @@ not ask for, or lose one the rider did.
    press of this rule is the press entry's action, or the default action
    when the control has no press entry, as for a press that was heard
    (section 3.5; coordinator's correction 2026-12-26).
+   **From the long press time on, such a *released* runs nothing** (owner
+   decision 2026-12-26) when a long press entry applies to its control: the
+   gear changer can no longer tell a long press from a short one. That holds
+   for a press never seen and for one that was seen but never ran, when the
+   age in the *released* is the long press time or more. The answer is
+   *expired*, so the lever can show that the press failed, and the rider
+   presses again. The press id is used: no later message of that press runs
+   anything. With a younger age, or with no long press entry, it is the one
+   short press as above. An entry whose action is *nothing* is a long press
+   entry too. A press whose gesture is still open is timed by the gear
+   changer, not by this age (section 3.5). The one-frame RadiANT form rounds
+   the age up to the next 100 ms, so with a long press time of 500 ms it
+   runs nothing from just over 400 ms.
 6. **Order.** Outside a chord, inputs from different controls are taken in
    the order they arrive. A tie goes to the lower slot, then the lower
    control id. Two *harder* presses from two controls are two taps. A new
@@ -1633,7 +1646,9 @@ first press of each control in a new session is new, whatever its id
 older). Rule 5 of section 3.4 then reads: a
 *released* with a new press id and a press age inside the maximum age
 counts as one short press, and makes q the newest; so does one with P's own
-id when P ended undecided (rule 5). A control cannot be
+id when P ended undecided (rule 5). When a long press entry applies to the
+control and the press age is the long press time or more, q becomes the newest
+too, but nothing runs and the answer is *expired* (rule 5). A control cannot be
 pressed 128 times inside one maximum age, so the window never wraps onto a
 live press.
 
@@ -1652,6 +1667,7 @@ future-components section 5.6):
 | `SET_GEAR` while a shift is running | The target is replaced. The move in progress finishes at a gear, what was waiting ends *superseded*, and the new move starts from there |
 | `TOGGLE` on a gear changer with more than two gears | *Rejected: not supported* |
 | An input older than its maximum age | *Expired*. Not executed |
+| A *released* for a press never seen, or seen but never run, with a press age of the long press time or more, on a control with a long press entry | *Expired*. Nothing runs, and the press id is used (rule 5 of section 3.4) |
 | The mechanism refuses to protect itself (a combination the maker locks out, temperature) | *Blocked: protection*, with an event |
 | Position lost (impact release, power loss on a mechanism that may move) | *Blocked: position unknown* for shifts; `RECOVER`, and a local control where one is fitted, are obeyed |
 | A derailleur asked to shift while the chain is not moving | The cage moves and the procedure is *completed*, basis *assumed* or *estimated*: a derailleur does not know the chain has followed. A gear changer that does know reports *measured* |
@@ -2087,7 +2103,7 @@ implementations must produce identical outcomes for every trace.
 | The answer is lost and the press is repeated; the release is lost; an old *held* arrives | A short tap gives one step. A gesture that expired never starts again |
 | A hold whose release is lost just before a repeat is due | At most one extra step (section 3.5, rule 2). The number seen is recorded |
 | A 12-speed rear is swapped for a configured 11-speed rear, and the same lever is paired again | The same controls work, with nothing changed on the lever |
-| The press is lost and its release arrives | One step, no hold |
+| The press is lost and its release arrives | One step, no hold. With a long press entry and an age of the long press time or more: no step, and the lever is answered *expired* |
 | A chord just inside the window, and just outside; then a third pod | Inside: one front change and no rear shift. Outside: two separate inputs. The third pod cannot cause a front change |
 | The member's answer is lost after the front moved | No second toggle. The recovered result, or *failed: timeout*, and never a success that was not seen |
 | The lever's battery is swapped; the gear changer restarts; it wakes from sleep | No shift nobody asked for. The outcome and the delay of the first press are recorded for each case |

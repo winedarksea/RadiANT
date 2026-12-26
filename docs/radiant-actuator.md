@@ -1889,7 +1889,9 @@ is one 8-byte frame in a beacon's reply slot.
   before it acts (shifting section 3.5). If its keep-alives are lost for 3
   intervals meanwhile, its gesture ends and nothing has run. The component
   remembers that of P (section 16.2), and P's *released* then makes the one
-  short press.
+  short press, or none when it is too late to tell it from a long one. The
+  age code is rounded up, so with a long press time of 500 ms that is from
+  just over 400 ms.
 - **The age code stands for two burst fields.** On *pressed* and *held*
   it is the message's age, the burst's age so far (byte 7 of page 32), and
   the press age of `INPUT` parameter 5 is then 0, as on page 32. On
@@ -2108,13 +2110,20 @@ a dropper describes itself once.
   sent on *released* and 0 on *pressed* and *held*. A *released* with a new
   press id and a press age inside the maximum age counts as one short press
   (rule 5 of shifting section 3.4).
+- **Too late to tell a long press from a short one** (owner decision,
+  2026-12-26). When a long press entry applies to the control and that press
+  age is the long press time or more (parameter 24 of a gear changer, 500 ms
+  on every other kind), the *released* runs nothing. It is answered *expired*
+  (state 6, reason 0; *Operation Failed* on BLE) and its press id is used, so
+  nothing of that press runs later. The same goes for the *released* of a
+  press that ended undecided (next point).
 - **A press that ended undecided** (coordinator's correction, 2026-12-26).
   When P's gesture ended for want of keep-alives while it still waited for a
   long or a double press, nothing ran. P's *released* is then treated once
-  as if P were new: one short press if its age allows, on page 32, page 35
-  and BLE. A P that acted, was refused, expired or was used in a chord is
-  used, as before. **Nothing runs** either if, between the press and that
-  *released*, the component took a `STOP`, a `CANCEL` or a mapped stop, was
+  as if P were new: one short press if its age allows (previous point), on
+  page 32, page 35 and BLE. A P that acted, was refused, expired or was used
+  in a chord is used, as before. **Nothing runs** either if, between the
+  press and that *released*, the component took a `STOP`, a `CANCEL` or a mapped stop, was
   locked, raised a fault, changed its mode, started or ended a rider
   override, or reached a battery level that ends motion; or if the
   controller released its control. The one exception is the override that
@@ -2122,8 +2131,10 @@ a dropper describes itself once.
   its own press. A newer press of that control, a new session and an
   unpairing forget it. In a simulation of the same 59,879 presses at 0-20 %
   loss, with a long press entry on every control, 616 taps ran this way and
-  none ran twice (397 with a double press entry). It does not help when no
-  *released* arrives: that tap is lost, and the lever may count it done.
+  none ran twice (397 with a double press entry). That was measured before
+  the limit of the previous point, which stops the older of the 616. It does
+  not help when no *released* arrives: that tap is lost, and the
+  lever may count it done.
 - **A *released* can be the first news of a newer press** (coordinator's
   correction, 2026-12-26). When a *released* carries a new press id while an
   older press of that control is still open, the older press is over, as

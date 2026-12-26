@@ -4043,6 +4043,28 @@ static void short_press(struct radiant_act_core *c, struct radiant_act_gesture *
 	act(c, g, p, &en, true);
 }
 
+/* _long_or_short: a *released* with no gesture to end, on a control with a
+ * long press entry, whose press age has reached the long press time: a long
+ * press and a short one can no longer be told apart (3.4 rule 5). */
+static bool long_or_short(struct radiant_act_core *c, uint8_t slot,
+			  uint8_t control, uint8_t function, int64_t press_age)
+{
+	struct map_hit hits[RADIANT_ACT_MAP_ENTRIES];
+	uint8_t n = map_entries(c, slot, control, function, hits);
+	uint32_t t[6];
+
+	input_timing(c, t);
+	if (press_age < (int64_t)t[4]) {
+		return false;
+	}
+	for (uint8_t i = 0; i < n; i++) {
+		if (hits[i].pattern == RADIANT_ACT_PAT_LONG) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static void op_input(struct radiant_act_core *c, struct radiant_act_proc *p)
 {
 	const struct radiant_act_fields *f = &p->f;
@@ -4114,6 +4136,13 @@ static void op_input(struct radiant_act_core *c, struct radiant_act_proc *p)
 		}
 		if (fresh && g != NULL) {
 			gesture_newer(c, g);
+		}
+		if ((fresh || unacted) &&
+		    long_or_short(c, p->slot, control, function, press_age)) {
+			/* nothing runs, now or later: the id is used */
+			newest_put(s, control, q);
+			set_rs(c, p, ST(EXPIRED), R(NONE));
+			return;
 		}
 		if ((fresh || unacted) && press_age <= p->max_age_ms) {
 			struct radiant_act_gesture tmp;

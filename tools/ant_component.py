@@ -4711,6 +4711,14 @@ class Component:
         fresh = press_is_new(q, newest)
         if fresh and g is not None:
             self._gesture_newer(g)
+        if (fresh or unacted) and press_age >= self.input_timing()[4] and \
+                any(p == PAT_LONG for _i, p, _e in
+                    self.map_entries(slot, control, function)):
+            # long or short can no longer be told: nothing runs, now or
+            # later, and the lever is told (rule 5)
+            s.undecided.discard(control)
+            s.newest_press[control] = q
+            return self._set(proc, EXPIRED, R_NONE)
         if (fresh or unacted) and press_age <= proc.max_age_ms:
             s.undecided.discard(control)
             s.newest_press[control] = q                      # rule 5
