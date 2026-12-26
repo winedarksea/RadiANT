@@ -57,6 +57,9 @@ cmake -G Ninja -B build/light \
 cmake --build build/light
 ```
 
+On Windows, `scripts/build_all.ps1 -Only "pb03f_*" -Phy62xxSdkDir <SDK>` does the
+same. CI does not build it: the SDK's licence forbids copying it.
+
 The build produces `radiant_light.elf` and `radiant_light.hex`, and prints how
 much of the RAM they use.
 

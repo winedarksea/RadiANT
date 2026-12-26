@@ -87,7 +87,25 @@
     Component Service rows (apps/equipment, apps/remote, apps/dongle_thread
     with ecomp.conf, and both bench image sets, staged in
     build\ecomp_<sha>\) all start with ec_: -Only "ec_*". The default
-    -Only '*' builds them too (about 95 more builds).
+    -Only '*' builds them too (about 95 more builds). The starter bike light
+    (apps/bike_light with light.conf;module.conf) is -Only "light_*". The
+    bare-metal images (radiant/port) are -Only "ch572_*" and -Only "pb03f_*".
+
+.PARAMETER Ch572SdkDir
+    WCH's CH572 SDK, the EVT folder of https://github.com/openwch/ch570, for
+    the ch572_* rows. Defaults to $env:CH572_SDK_DIR. With neither, the rows are
+    skipped with a message; a path that is wrong fails.
+
+.PARAMETER RiscvGccPrefix
+    The RISC-V GCC for the ch572_* rows, as .../riscv64-zephyr-elf-. Defaults
+    to $env:RISCV_GCC_PREFIX, then to the GCC 12.2 of a toolchain bundle under
+    C:\ncs\toolchains (NCS v3.2.4's has it), the compiler ci.yml uses. With
+    v3.4.3's 14.3 the trainer with encryption does not link.
+
+.PARAMETER Phy62xxSdkDir
+    The PHY62xx SDK (radiant/port/phy62xx/README.md), for the pb03f_light row.
+    Defaults to $env:PHY62XX_SDK_DIR; skipped and refused as Ch572SdkDir. No
+    CI job builds this row: the SDK's licence forbids copying it.
 
 .PARAMETER SkipDfu
     Do not package the dongle DFU zip (which needs nrfutil).
@@ -115,7 +133,10 @@ param(
     [string]$HalTiDir = '',
     [string]$Only = '*',
     [switch]$SkipDfu,
-    [string]$MatterKey = ''
+    [string]$MatterKey = '',
+    [string]$Ch572SdkDir = $env:CH572_SDK_DIR,
+    [string]$RiscvGccPrefix = $env:RISCV_GCC_PREFIX,
+    [string]$Phy62xxSdkDir = $env:PHY62XX_SDK_DIR
 )
 
 $ErrorActionPreference = 'Stop'
@@ -609,6 +630,32 @@ if ($Backend -eq 'core' -and $halTiModule) {
     # log and console back on.
     $sampleTargets += @{ dir='ti_hr_tx_lp_pd'; board='cc26x2r1_launchxl'; artifact='radiant_hrtx_cc26x2r1_launchxl_lp_pd.hex'; pkg='hex'; radiant='cc26xx'; conf='ti_lowpower.conf;power_diag.conf;console_on.conf'; lowpower=$false; one_way=$false; modules=$halTiModule; assert_config=@('CONFIG_RADIANT_CC26XX_XOSC_HF_RELEASE=y', 'CONFIG_RADIANT_CC26XX_RF_HWATTRS=y', 'CONFIG_RADIANT_POWER_DIAG=y', 'CONFIG_LOG=y', 'CONFIG_SERIAL=y', 'CONFIG_UART_CONSOLE=y') }
 }
+
+# ---- The starter bike light --------------------------------------------------
+#
+# apps/bike_light with light.conf;module.conf, what a maker is told to build;
+# the boards of bike_light.light in its sample.yaml. ci.yml's bike-light job
+# builds the same three and reads back the same lines.
+$lightTargets = @(
+    @{ dir='light_feather'; board='adafruit_feather_nrf52840/nrf52840/uf2' }
+    @{ dir='light_nrf52dk'; board='nrf52dk/nrf52832' }
+    @{ dir='light_l15';     board='nrf54l15dk/nrf54l15/cpuapp' }
+)
+$lightAsserts = @('CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_BIKE_LIGHT_PRODUCT=y', 'CONFIG_BIKE_LIGHT_CERTIFIED_MODULE=y',
+    'CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y', '# CONFIG_SHELL is not set', '# CONFIG_SERIAL is not set')
+
+# ---- The bare-metal ports ----------------------------------------------------
+#
+# radiant/port/ch572 and radiant/port/phy62xx: CMake alone, no west and no
+# Zephyr. Both need a vendor's SDK, which is never in this repository.
+# `pairing`: whether BLE_SECURITY's code must be in the image.
+$bareTargets = @(
+    @{ dir='ch572_light';        port='ch572';   app='light';   elf='ch572_light' }
+    @{ dir='ch572_hr';           port='ch572';   app='hr';      elf='ch572_hr' }
+    @{ dir='ch572_trainer';      port='ch572';   app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_SECURITY=ON');  pairing=$true }
+    @{ dir='ch572_trainer_open'; port='ch572';   app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_SECURITY=OFF'); pairing=$false }
+    @{ dir='pb03f_light';        port='phy62xx'; app='light';   elf='radiant_light' }
+)
 
 # ---- The Matter release images ---------------------------------------------
 #
@@ -1730,6 +1777,105 @@ try {
             Write-Host "  ok: $($t.conf)"
         }
     }
+
+    # ---- The starter bike light ------------------------------------------------
+    if ($Backend -eq 'core') {
+        foreach ($t in $lightTargets) {
+            if ($t.dir -notlike $Only) { continue }
+
+            $out = Join-Path $repo "build\$($t.dir)"
+            Write-Host "`n=== bike_light $($t.dir)  [$($t.board)]" -ForegroundColor Cyan
+            $extra = @('--', '-DRADIANT_BACKEND=nrf', '-Dbike_light_EXTRA_CONF_FILE=light.conf;module.conf')
+            $log = Join-Path $env:TEMP "build_$($t.dir).log"
+            $rc = Invoke-West @('-z', $zephyr, 'build', '-s', (Join-Path $repo 'apps\bike_light'), '--sysbuild',
+                                '-d', $out, '-b', $t.board, '-p', 'always') $extra $log
+            if ($rc -ne 0) {
+                Get-Content $log -Tail 30
+                throw "build failed for bike_light $($t.dir); full log at $log"
+            }
+            $cfg = Get-Content (Join-Path $out 'bike_light\zephyr\.config')
+            foreach ($line in $lightAsserts) {
+                if ($cfg -cnotcontains $line) {
+                    throw "bike_light $($t.dir): expected '$line' in .config"
+                }
+            }
+            Write-Host "  ok: light.conf;module.conf"
+        }
+    }
+
+    # ---- The bare-metal ports --------------------------------------------------
+    if ($Backend -eq 'core') {
+        foreach ($t in $bareTargets) {
+            if ($t.dir -notlike $Only) { continue }
+
+            Write-Host "`n=== $($t.dir)  [$($t.port), bare metal]" -ForegroundColor Cyan
+            if ($t.port -eq 'ch572') {
+                $sdk = $Ch572SdkDir; $sdkVar = 'CH572_SDK_DIR'; $sdkParam = '-Ch572SdkDir'
+                $probe = 'EXAM\SRC\StdPeriphDriver\inc\CH572SFR.h'
+                $prefixVar = 'RISCV_GCC_PREFIX'; $toolchain = 'riscv-gcc.cmake'
+            } else {
+                $sdk = $Phy62xxSdkDir; $sdkVar = 'PHY62XX_SDK_DIR'; $sdkParam = '-Phy62xxSdkDir'
+                $probe = 'misc\bb_rom_sym_m0.gcc'
+                $prefixVar = 'ARM_GCC_PREFIX'; $toolchain = 'arm-gcc.cmake'
+            }
+            if (-not $sdk) {
+                Write-Host "  SKIPPED: no SDK. Set `$env:$sdkVar or pass $sdkParam (radiant\port\$($t.port)\README.md)." -ForegroundColor DarkYellow
+                continue
+            }
+            if (-not (Test-Path (Join-Path $sdk $probe))) {
+                throw "$($t.dir): no $probe in $sdkVar '$sdk'"
+            }
+
+            if ($t.port -eq 'ch572') {
+                $prefix = $RiscvGccPrefix
+                if (-not $prefix) {
+                    # Bundles with a pre-1.0 Zephyr SDK, GCC 12.2: no gnu\ in the path.
+                    $gcc = Get-Item 'C:\ncs\toolchains\*\opt\zephyr-sdk\riscv64-zephyr-elf\bin\riscv64-zephyr-elf-gcc.exe' |
+                        Select-Object -First 1
+                    if (-not $gcc) { throw "$($t.dir): no RISC-V GCC 12.2 under C:\ncs\toolchains; pass -RiscvGccPrefix" }
+                    $prefix = $gcc.FullName -replace 'gcc\.exe$', ''
+                }
+            } else {
+                $gcc = Get-Item "C:\ncs\toolchains\*\opt\zephyr-sdk\gnu\arm-zephyr-eabi\bin\arm-zephyr-eabi-gcc.exe" |
+                    Select-Object -First 1
+                if (-not $gcc) { throw "$($t.dir): no arm-zephyr-eabi-gcc under C:\ncs\toolchains" }
+                $prefix = $gcc.FullName -replace 'gcc\.exe$', ''
+            }
+            $prefix = $prefix -replace '\\', '/'
+
+            # From nothing each time, as west's -p always.
+            $out = Join-Path $repo "build\$($t.dir)"
+            if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+            $portDir = (Join-Path $repo "radiant\port\$($t.port)") -replace '\\', '/'
+            $log = Join-Path $env:TEMP "build_$($t.dir).log"
+            $configure = @('-G', 'Ninja', '-S', "$portDir/$($t.app)", '-B', $out,
+                           "-DCMAKE_TOOLCHAIN_FILE=$portDir/$toolchain", "-D$prefixVar=$prefix",
+                           "-D$sdkVar=$($sdk -replace '\\', '/')") + @($t.extra | Where-Object { $_ })
+            # 'Continue' for the reason above Invoke-West.
+            $prev = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            & cmake @configure 2>&1 | ForEach-Object { "$_" } | Out-File -Encoding utf8 $log
+            $rc = $LASTEXITCODE
+            if ($rc -eq 0) {
+                & cmake --build $out 2>&1 | ForEach-Object { "$_" } | Out-File -Encoding utf8 -Append $log
+                $rc = $LASTEXITCODE
+            }
+            $ErrorActionPreference = $prev
+            if ($rc -ne 0) {
+                Get-Content $log -Tail 30
+                throw "build failed for $($t.dir); full log at $log"
+            }
+            $elf = Join-Path $out "$($t.elf).elf"
+            if (-not (Test-Path $elf)) { throw "$($t.dir): no $($t.elf).elf" }
+            if ($t.ContainsKey('pairing')) {
+                $has = [bool](& "${prefix}nm.exe" $elf | Where-Object { $_ -cmatch ' ble_smp_rx$' })
+                if ($has -ne $t.pairing) { throw "$($t.dir): pairing code in the image is $has, expected $($t.pairing)" }
+            }
+            Select-String -Path $log -Pattern '^\s*(FLASH|RAM|ram):' | ForEach-Object { Write-Host "  $($_.Line.Trim())" }
+            Write-Host "  ok: $($t.elf).elf"
+        }
+    }
+
     # ---- The Matter release images --------------------------------------------
     if ($Backend -eq 'core' -and @($matterTargets | Where-Object { $_.dir -like $Only }).Count -gt 0) {
         $keyFile = if ($MatterKey) { $MatterKey } elseif ($env:RADIANT_MCUBOOT_KEY) { $env:RADIANT_MCUBOOT_KEY } else { $null }

@@ -725,7 +725,7 @@ jobs:
           set -euo pipefail
           for board in ${BOARDS}; do
             dir="$(find "twister-out/${board//\//_}" -type d \
-              -path '*/bike_light.light/bike_light/zephyr')"
+              -path '*/bike_light.light/bike_light/zephyr' 2>/dev/null || true)"
             if [[ -z "${dir}" || ! -s "${dir}/zephyr.elf" ]]; then
               echo "::error::${board}: no image"
               exit 1
@@ -823,7 +823,7 @@ jobs:
             test -s "${out}/ch572_${app}.bin"
           }
           has_pairing() {
-            [[ "$("${RISCV_GCC_PREFIX}nm" "${RUNNER_TEMP}/build/$1/ch572_trainer.elf")" == *" ble_smp_rx"* ]]
+            "${RISCV_GCC_PREFIX}nm" "${RUNNER_TEMP}/build/$1/ch572_trainer.elf" | grep ' ble_smp_rx$'
           }
           build light light
           build hr hr
