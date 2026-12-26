@@ -315,16 +315,18 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
   page 80 gave the same, and the strap counted `missed=0 collided=0`. Small
   counts, and not reproduced since. Do not ship `rd.conf` with `ble.conf`.
   - Simulated (2026-12-26, `radiant/tests/api/src/test_two_masters.c`): under
-    the MPSL gate's shape, a second master 3.8 to 4.0 ms behind the first cuts
-    the first one's reply window to end before the peer's frame (0 of 12
-    heard). Closer than about 5.8 ms, whichever master is behind sends nothing.
-    Two cases are marked as expected failures; take the marks off with the fix.
+    the MPSL gate's shape, a second master 1.5 to 4.0 ms behind the first is sent
+    from the air the first one's grant still holds, and the first one's reply
+    window is given up for it: 0 of 12 heard, no slot missed, as on the bench.
+    From 4.5 to 5.7 ms the second master is never sent. Two cases pin both; a
+    fix has to change them. The direct backend is deaf at some phases too (1.8
+    to 2.8 and 3.4 to 3.7 ms), so this is not only an MPSL matter.
   - The strap always opens running dynamics a few ms behind heart rate, and
     equal periods keep it there. Opening it at a clear phase
     (`radiant_ant_channel_open_with_offset()`) may be enough for the strap; the
     scheduler fault would stay for other pairs of masters.
-  - Next: the bench run, about 20 minutes, no hands once the nRF54L15 DK is
-    plugged in. Limits and steps:
+  - Next: the bench run, about 20 minutes. The Feather that is to be the strap
+    needs its RESET button double-tapped first. Limits and steps:
     `docs/evidence/bench/2026-12-26-two-masters-ble-runbook.md`; tool:
     `tools/ant_two_master.py`.
 
