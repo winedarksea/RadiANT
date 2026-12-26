@@ -1202,6 +1202,74 @@ ZTEST(act_shifting, test_late_release_and_the_long_press_time)
 	}
 }
 
+/* A press that arrives late, because it waited for a standby beacon, makes a
+ * hold look shorter. The *released* tells: its press age is the long press time
+ * or more, and the control was heard down just before. Without the second the
+ * *released* itself may be late, and a tap stays a tap (3.5). */
+ZTEST(act_shifting, test_a_hold_that_began_in_standby)
+{
+	static const struct {
+		uint16_t helds;         /* 100 ms apart, from the *pressed* on */
+		uint16_t held_age;      /* of the last one */
+		uint16_t then;          /* from it to the *released* */
+		uint16_t age;           /* the press age there */
+		uint8_t gear;
+	} k[] = {
+		{ 2, 0, 60, 510, 9 }, { 2, 0, 60, 500, 5 }, { 2, 0, 60, 460, 5 },
+		{ 2, 0, 150, 600, 9 }, { 2, 0, 170, 600, 5 }, { 2, 40, 60, 510, 5 },
+		{ 0, 0, 60, 510, 5 }, { 1, 0, 290, 900, 5 }, { 3, 0, 90, 1100, 9 },
+	};
+
+	for (int dbl = 0; dbl < 2; dbl++) {
+		for (size_t i = 0; i < ARRAY_SIZE(k); i++) {
+			ri_start();
+			wait_map(fx.slot, RADIANT_ACT_PAT_LONG, false);
+			if (dbl != 0) {
+				memcpy(fx.core.input_map[2],
+				       ((const uint8_t[5]){
+					       (uint8_t)(fx.slot | RADIANT_ACT_PAT_DOUBLE << 6),
+					       0, 0xFF, RADIANT_ACT_A_GOTO, 1 }), 5);
+				fx.core.map_used = 7u;
+			}
+			(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+			for (uint16_t h = 1; h <= k[i].helds; h++) {
+				advance(100);
+				(void)ri(0, RADIANT_ACT_ACTION_HELD, 5,
+					 h == k[i].helds ? k[i].held_age : 0);
+			}
+			advance(k[i].then);
+			zassert_equal(fx.gc.gear, 4, "not decided yet");
+			(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 5, k[i].age);
+			/* once more under a new counter: nothing more */
+			(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 5, 1200);
+			advance(2000);
+			zassert_equal(fx.gc.gear, k[i].gear, "double %d case %u: gear %u", dbl,
+				      (unsigned int)i, fx.gc.gear);
+		}
+	}
+}
+
+/* The same on BLE, where the press age is in 10 ms and not rounded up. */
+ZTEST(act_shifting, test_a_hold_that_began_in_standby_on_ble)
+{
+	for (uint8_t age = 49; age <= 50; age++) {
+		uint8_t b[7];
+
+		defaults();
+		start();
+		wait_map(fx.slot, RADIANT_ACT_PAT_LONG, false);
+		(void)input(0, RADIANT_ACT_SHIFTING_FN_HARDER, RADIANT_ACT_ACTION_PRESSED, 5);
+		advance(100);
+		(void)input(0, RADIANT_ACT_SHIFTING_FN_HARDER, RADIANT_ACT_ACTION_HELD, 5);
+		advance(90);
+		(void)radiant_act_shifting_input_body(++fx.seq, 0, RADIANT_ACT_SHIFTING_FN_HARDER,
+						      RADIANT_ACT_ACTION_RELEASED, 5, age, b);
+		(void)cmd(b, sizeof(b));
+		advance(2000);
+		zassert_equal(fx.gc.gear, age == 50 ? 9 : 5, "age %u: gear %u", age, fx.gc.gear);
+	}
+}
+
 /* No long press entry applies to the control: as before, however long the
  * press was inside its maximum age. And a press that was heard is timed here,
  * not by the age it states: a tap that page 35 rounds up to 500 ms is one. */

@@ -1217,6 +1217,36 @@ class InputTests(unittest.TestCase):
                 c.advance(1500)
                 self.assertEqual(c.gear, 4 + runs)
 
+    def test_a_hold_that_began_in_standby(self):
+        """A press that waited for a standby beacon makes a hold look
+        shorter. The *released* tells: its press age is the long press time
+        or more, and the control was heard down just before. Without the
+        second a tap stays a tap: its *released* may be late (3.5)."""
+        # helds, the age of the last, ms from it to the *released*, press age
+        cases = ((2, 0, 60, 510, 9), (2, 0, 60, 500, 5), (2, 0, 60, 460, 5),
+                 (2, 0, 150, 600, 9), (2, 0, 170, 600, 5), (2, 40, 60, 510, 5),
+                 (0, 0, 60, 510, 5), (1, 0, 290, 900, 5), (3, 0, 90, 1100, 9))
+        for double in (False, True):
+            for helds, held_age, then, age, gear in cases:
+                with self.subTest(double=double, helds=helds, then=then,
+                                  age=age, held_age=held_age):
+                    c, ctl = self.gc()
+                    self.wait_map(c, ctl.slot, A.PAT_LONG)
+                    if double:
+                        c.input_map[2] = bytes([ctl.slot | A.PAT_DOUBLE << 6,
+                                                0, 0xFF, A.A_GOTO, 1])
+                    self.ri(c, ctl, 0, A.ACT_PRESSED, 5)
+                    for h in range(helds):
+                        c.advance(100)
+                        self.ri(c, ctl, 0, A.ACT_HELD, 5,
+                                age_ms=held_age if h == helds - 1 else 0)
+                    c.advance(then)
+                    self.assertEqual(c.gear, 4)
+                    self.ri(c, ctl, 0, A.ACT_RELEASED, 5, age_ms=age)
+                    self.ri(c, ctl, 0, A.ACT_RELEASED, 5, age_ms=1200)
+                    c.advance(2000)
+                    self.assertEqual(c.gear, gear)
+
     def test_late_release_without_a_long_press(self):
         """No long press entry applies to the control: as before. And a
         press that was heard is timed here, not by the age it states: a tap

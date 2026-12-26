@@ -263,6 +263,7 @@ struct radiant_act_gesture {
 	radiant_act_ms_t w_released_at;
 	bool chord_used;
 	bool void_late;            /* a stop or a gate came: never run it late */
+	bool held_fresh;           /* `last_msg` is a *held* of age 0 */
 	uint8_t momentary;         /* pool index, RADIANT_ACT_NO_PROC none */
 	bool modifier;
 };
