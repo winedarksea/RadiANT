@@ -24,7 +24,8 @@ def block(image, arm, acked, n=10, hr=(20, 20), rd=(20, 20), valid=True):
             "requests": [{"acked": i < acked, "answered": i < acked, "result": True}
                          for i in range(n)],
             "hr": list(hr), "rd": None if arm == "closed" else list(rd),
-            "phase_ms": None, "valid": valid, "why": "" if valid else "made up"}
+            "phase_ms": None, "valid": valid, "why": "" if valid else "made up",
+            "bluetooth": m.BLUETOOTH[image]}
 
 
 def made_up(**over):
@@ -52,6 +53,17 @@ class Counting(unittest.TestCase):
         t = [100 + i * P for i in range(5)]
         got, slots = m.grid_count(t, 100, 100 + 20.6 * P)
         self.assertEqual((got, slots), (5, 21))
+
+    def test_silence_at_the_start_is_lost_slots(self):
+        t = [100 + i * P for i in range(3, 20)]
+        self.assertEqual(m.grid_count(t, 99.95, 100 + 19.2 * P), (17, 20))
+        self.assertEqual(m.grid_count(t[-1:], 99.95, 100 + 19.2 * P), (1, 20))
+
+    def test_a_window_that_opens_between_two_frames_loses_nothing(self):
+        t = [100 + i * P + (0.02 if i % 2 else 0) for i in range(-5, 30)]
+        for start in (99.9, 100.03, 100.1, 100.2):
+            got, slots = m.grid_count(t, start, 100 + 19.2 * P)
+            self.assertEqual(got, slots, start)
 
     def test_nothing_heard_is_all_lost(self):
         self.assertEqual(m.grid_count([], 100, 100 + 20.5 * P), (0, 20))
@@ -100,6 +112,34 @@ class Limits(unittest.TestCase):
         for arm, ch in (("random", "hr"), ("shipped", "rd")):
             j = m.judge(made_up(**{f"ble_{arm}": {ch: (20, 40)}}))
             self.assertEqual(j["verdict"], "FAIL", (arm, ch))
+
+    def test_rd_unheard_in_both_images_is_not_no_worse(self):
+        gone = {f"{i}_{a}": {"rd": (0, 40)} for i in m.IMAGES for a in ("random", "shipped")}
+        j = m.judge(made_up(**gone))
+        self.assertEqual(j["verdict"], "NOT VALID")
+        self.assertTrue(any("0 % of RD heard" in p for p in j["problems"]), j["problems"])
+
+    def test_the_stick_has_to_hear_80_percent_of_rd_without_bluetooth(self):
+        self.assertEqual(m.judge(made_up(ant_random={"rd": (32, 40)}))["problems"], [])
+        self.assertEqual(m.judge(made_up(ant_random={"rd": (31, 40)}))["verdict"], "NOT VALID")
+
+    def test_rd_never_sent_in_the_shipped_arm_is_a_result(self):
+        run = made_up(ant_shipped={"rd": (0, 40)}, ble_shipped={"rd": (0, 40)})
+        j = m.judge(run)
+        self.assertEqual((j["verdict"], j["problems"]), ("FAIL", []))
+        self.assertEqual(j["unheard"], [("ant", "shipped"), ("ble", "shipped")])
+        self.assertIn("RD opened and never heard: ant shipped, ble shipped", m.report(run))
+
+    def test_a_block_without_evidence_of_bluetooth_spoils_the_run(self):
+        for image, word in (("ble", "none"), ("ble", None), ("ant", "advertising"), ("ble", "failed")):
+            run = made_up()
+            next(b for b in run["blocks"] if b["image"] == image)["bluetooth"] = word
+            self.assertEqual(m.judge(run)["verdict"], "NOT VALID", (image, word))
+
+    def test_a_strap_dark_before_a_block_is_told(self):
+        run = made_up()
+        run["blocks"].append(dict(block("ble", "random", 0, valid=False), why=m.SILENT_BEFORE))
+        self.assertEqual(m.judge(run)["verdict"], "NOT VALID")
 
     def test_too_few_requests_is_not_a_pass(self):
         run = made_up()
@@ -164,7 +204,8 @@ class DryRun(unittest.TestCase):
         for seed in range(6):
             run, j = self.go("close", seed)
             self.assertIn(("ble", "shipped"), j["reproduced"])
-            self.assertEqual(j["totals"][("ble", "shipped")]["rd_got"], 0)
+            self.assertEqual(j["totals"][("ble", "shipped")]["acked"], 0)
+            self.assertGreater(j["totals"][("ble", "shipped")]["rd_got"], 0)
             self.assertEqual([b["why"] for b in run["blocks"] if not b["valid"]], [])
 
     def test_heart_rate_gone_silent_is_a_result(self):
@@ -179,22 +220,134 @@ class DryRun(unittest.TestCase):
         self.assertTrue(after["valid"])
         self.assertGreater(m._acked(after)[0], 6)
 
+    def test_rd_never_sent_is_a_result(self):
+        rig = m.SimRig("close", 1)
+        rig.flash("ble")
+        bench = m.Bench(rig, lambda *_: None)
+        bench.pump(rig.now() + 5)
+        b = bench.block("ble", {"arm": "random", "delay_ms": 1, "n": 10})
+        self.assertEqual((b["valid"], b["rd"][0]), (True, 0))
+        self.assertGreater(b["rd"][1], 15)
+
+
+class Dark(unittest.TestCase):
+    """The strap goes silent, or a stick does."""
+
+    def go(self, arm, stick_dead=None):
+        rig = m.SimRig("none", 1)
+        rig.flash("ble")
+        bench = m.Bench(rig, lambda *_: None)
+        bench.pump(rig.now() + 5)
+        asks = []
+        send, alive = rig.send, rig.alive
+
+        def dark_from_the_third_request(stick, body, acked):
+            send(stick, body, acked)
+            if body[0] == 70:
+                asks.append(1)
+            if len(asks) == 3:
+                rig._silent = lambda _s: True
+        rig.send = dark_from_the_third_request
+        rig.alive = lambda s: None if s == stick_dead and len(asks) >= 3 else alive(s)
+        return bench, bench.block("ble", {"arm": arm, "delay_ms": None if arm == "closed" else 100,
+                                          "n": 10})
+
+    def test_one_rule_for_every_arm(self):
+        for arm in m.ARMS:
+            bench, b = self.go(arm)
+            self.assertEqual((b["valid"], b["why"]), (True, "strap silent"), arm)
+            self.assertLessEqual(m._acked(b)[0], 3)
+            self.assertEqual(len(b["requests"]), 10)
+            again = bench.block("ble", {"arm": arm, "delay_ms": 100, "n": 10})
+            self.assertEqual((again["valid"], again["why"]), (False, m.SILENT_BEFORE), arm)
+
+    def test_a_dead_stick_is_not_the_strap(self):
+        for arm in ("closed", "random"):
+            for stick in ("hr", "rd"):
+                with self.assertRaisesRegex(RuntimeError, f"the {stick} stick does not answer"):
+                    self.go(arm, stick)
+
+
+class Visits(unittest.TestCase):
+    """What a visit starts with, and what the strap has to say."""
+
+    def visit(self, rig, image="ble", n=1):
+        out = []
+        m.Bench(rig, lambda *_: None).run(
+            [{"image": image, "blocks": [{"arm": "closed", "delay_ms": None, "n": 10}] * n}], out.append)
+        return out
+
+    def test_frames_from_before_the_flash_do_not_count(self):
+        rig = m.SimRig("none", 1)
+        flash = rig.flash
+
+        def stale(image):
+            flash(image)
+            rig.out += [(rig.t - 20 + i, "hr", "page", bytes([4, 0]) + bytes(6)) for i in range(20)]
+            rig.out += [(rig.t - 1, "rd", "page", bytes(8))]
+            rig.hr_next = rig.t + 40.0          # the strap takes its time
+        rig.flash = stale
+        bench = m.Bench(rig, lambda *_: None)
+        rig.flash("ble")
+        up = rig.hr_next
+        bench.fresh("ble")
+        self.assertGreater(rig.now(), up + 2.0)
+        self.assertGreaterEqual(min(bench.hr), up)
+        self.assertEqual(bench.rd, [])
+
+    def test_a_message_owed_from_before_the_flash_is_waited_for(self):
+        rig = m.SimRig("none", 1)
+        bench = m.Bench(rig, lambda *_: None)
+        rig.out.append((rig.t, "hr", "ev", m.EV_FAILED))
+        bench.owed["hr"] = True
+        bench.fresh("ant")
+        self.assertFalse(bench.owed["hr"])
+        self.assertFalse(bench.refused)
+
+    def test_the_wrong_bluetooth_state_stops_the_run(self):
+        for image, word in (("ble", "none"), ("ble", "failed"), ("ant", "advertising")):
+            rig = m.SimRig("none", 1)
+            rig.status = lambda w=word: {"bluetooth": w, "up_ms": 9000}
+            with self.assertRaisesRegex(RuntimeError, "Bluetooth should be"):
+                self.visit(rig, image)
+
+    def test_bluetooth_lost_in_a_visit_voids_the_block(self):
+        rig = m.SimRig("none", 1)
+        words = iter(["advertising", "idle", "advertising"])
+        up = iter(range(1000, 9000, 1000))
+        rig.status = lambda: {"bluetooth": next(words), "up_ms": next(up)}
+        got = self.visit(rig)
+        self.assertEqual([(b["valid"], b["why"]) for b in got], [(False, "Bluetooth idle"), (True, "")])
+
+    def test_a_restart_and_a_dead_console_are_told(self):
+        rig = m.SimRig("none", 1)
+        says = iter([{"bluetooth": "advertising", "up_ms": 9000},
+                     {"bluetooth": "advertising", "up_ms": 500}, None])
+        rig.status = lambda: next(says)
+        out = []
+        with self.assertRaisesRegex(RuntimeError, "console stopped answering"):
+            m.Bench(rig, lambda *_: None).run([{"image": "ble", "blocks": [
+                {"arm": "closed", "delay_ms": None, "n": 10}] * 2}], out.append)
+        self.assertEqual([b["restarted"] for b in out], [True, False])
+        self.assertIsNone(out[1]["bluetooth"])
+
 
 class RealRig(unittest.TestCase):
-    """m.Rig with J-Link and the sticks played by the test."""
+    """m.Rig with the scripts, the strap's port and the sticks played by the test."""
 
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
-        self.args = m.parse(["--ant-hex", "a.hex", "--ble-hex", "b.hex", "--device", "777",
-                             "--out", str(Path(self.dir.name) / "run.json")])
-        self.flashes = []
-        self.says = ["O.K."]
-        self.opened = opened = []
+        self.flashes, self.says, self.opened, self.said = [], ["O.K."], [], []
+        self.answers = [{"device": 777, "bluetooth": "advertising", "up_ms": 900}]
+        self.ports = ["COM14"]          # what port_of() finds, the last one for ever
+        self.touched = []
+        test = self
 
         class Reader:
             def __init__(self):
                 self.frames = [(w.MESG_BROADCAST_DATA_ID, bytes([0, 4, 2]) + bytes(6)),
+                               (w.MESG_CAPABILITIES_ID, bytes(8)),
                                (w.MESG_RESPONSE_EVENT_ID, bytes([0, 1, 5])),
                                (w.MESG_RESPONSE_EVENT_ID, bytes([0, w.MESG_ACKNOWLEDGED_DATA_ID, 31]))]
 
@@ -204,47 +357,150 @@ class RealRig(unittest.TestCase):
                 return self.frames.pop(0)
 
         class Radio:
-            def __init__(self, serial, _verbose):
-                self.serial, self.reader = serial, Reader()
+            def __init__(self, serial, _verbose, port=None):
+                self.name, self.reader = port or serial, Reader()
+                self.ep_out, self.dev = 1, self
+
+            def write(self, _ep, data):
+                test.opened.append((self.name, "wrote", bytes(data)))
 
             def open_slave(self, *a):
-                opened.append((self.serial, a))
+                test.opened.append((self.name, a))
 
             def cmd(self, mid, payload, _name):
-                opened.append((self.serial, mid, bytes(payload)))
+                test.opened.append((self.name, mid, bytes(payload)))
 
-        def jlink(cmd, **_):
+        class Console:
+            def __init__(self, port, _path):
+                self.port = port
+
+            def say(self, line):
+                test.said.append((self.port, line.strip()))
+
+            def close(self):
+                pass
+
+            def status(self, _tries=3):
+                return test.answers.pop(0) if len(test.answers) > 1 else test.answers[0]
+
+        def script(cmd, **_):
             self.flashes.append(cmd)
             return mock.Mock(returncode=0, stdout=self.says[min(len(self.flashes), len(self.says)) - 1],
                              stderr="")
-        for p in (mock.patch.object(m.subprocess, "run", jlink),
+
+        def port_of(_serial):
+            return self.ports.pop(0) if len(self.ports) > 1 else self.ports[0]
+        for p in (mock.patch.object(m.subprocess, "run", script),
+                  mock.patch.object(m, "Console", Console), mock.patch.object(m, "port_of", port_of),
+                  mock.patch.object(m, "touch_1200", self.touched.append),
+                  mock.patch.object(m.time, "sleep", lambda _s: None),
                   mock.patch.object(rd_display, "Radio", Radio)):
             p.start()
             self.addCleanup(p.stop)
 
-    def test_flash_then_both_sticks(self):
-        rig = m.Rig(self.args)
+    def rig(self, *how):
+        return m.Rig(m.parse(["--ant-image", "a.img", "--ble-image", "b.img", *how,
+                              "--out", str(Path(self.dir.name) / "run.json")]))
+
+    def jlink(self):
+        return self.rig("--strap-jlink", "1057737173", "--log-port", "COM11")
+
+    def test_jlink_then_both_sticks(self):
+        rig = self.jlink()
         rig.flash("ble")
-        self.assertEqual(self.flashes[0][-3:], [str(Path("b.hex").resolve()), "-Serial", "1057737173"])
+        self.assertEqual(self.flashes[0][-3:], [str(Path("b.img").resolve()), "-Serial", "1057737173"])
+        self.assertIn("flash_sim_jlink.ps1", self.flashes[0][-5])
+        self.assertEqual((rig.console.port, rig.device), ("COM11", 777))
         self.assertIn(("006", (0, 777, 0x78, 5, 57, 8070)), self.opened)
-        self.assertIn(("755972D7183A6183", (0, 777, 0x1E, 5, 39, 8070)), self.opened)
+        self.assertIn(("COM5", (0, 777, 0x1E, 5, 39, 8070)), self.opened)
         self.assertIn(("006", w.MESG_CHANNEL_RADIO_TX_POWER_ID, bytes([0, 3])), self.opened)
+        rig.alive("rd")
+        self.assertEqual(self.opened[-1], ("COM5", "wrote", w.frame(
+            w.MESG_REQUEST_ID, bytes([0, w.MESG_CAPABILITIES_ID]))))
         seen = []
         with self.assertRaisesRegex(RuntimeError, "stick is gone: unplugged"):
             while len(seen) < 20:
                 seen.append(rig.poll(rig.now() + 2)[1:])
-        self.assertIn(("hr", "page", bytes([4, 2]) + bytes(6)), seen)
-        self.assertIn(("hr", "ev", m.EV_ACKED), seen)
-        self.assertIn(("hr", "ev", m.EV_REFUSED), seen)
+        for what in (("hr", "page", bytes([4, 2]) + bytes(6)), ("hr", "alive", b""),
+                     ("hr", "ev", m.EV_ACKED), ("hr", "ev", m.EV_REFUSED)):
+            self.assertIn(what, seen)
 
     def test_a_flash_that_did_not_take_is_tried_once_more(self):
         self.says = ["", "O.K."]
-        m.Rig(self.args).flash("ant")
+        self.jlink().flash("ant")
         self.assertEqual(len(self.flashes), 2)
         self.flashes.clear()
         self.says = [""]
         with self.assertRaisesRegex(RuntimeError, "failed twice"):
-            m.Rig(self.args).flash("ant")
+            self.jlink().flash("ant")
+
+    def test_uf2_by_the_command(self):
+        self.ports = ["COM14", None, "COM15"]
+        rig = self.rig("--strap-uf2", "ABC")
+        rig.flash("ble")
+        self.assertEqual(self.said, [("COM14", "hrm uf2")])
+        self.assertEqual(self.touched, [])
+        self.assertIn("flash_uf2.ps1", self.flashes[0][5])
+        self.assertIn(str(Path("b.img").resolve()), self.flashes[0])
+        self.assertEqual(rig.console.port, "COM15")
+
+    def test_uf2_by_the_touch_when_the_shell_is_dead(self):
+        clock = [0.0]
+        with mock.patch.object(m.time, "monotonic", lambda: clock.__setitem__(0, clock[0] + 0.5) or clock[0]):
+            rig = self.rig("--strap-uf2", "ABC")
+            with mock.patch.object(m, "port_of", lambda _s: "COM14" if not self.touched or self.flashes
+                                   else None):
+                rig.flash("ble")
+        self.assertEqual(self.touched, ["COM14"])
+        self.assertEqual(len(self.flashes), 1)
+
+    def test_a_strap_that_will_not_reboot_is_not_flashed(self):
+        clock = [0.0]
+        with mock.patch.object(m.time, "monotonic", lambda: clock.__setitem__(0, clock[0] + 0.5) or clock[0]):
+            with self.assertRaisesRegex(RuntimeError, "would not go into its bootloader"):
+                self.rig("--strap-uf2", "ABC").flash("ble")
+        self.assertEqual(self.flashes, [])
+
+    def test_an_image_that_is_not_on_the_air_stops(self):
+        clock = [0.0]
+        self.answers = [{"device": 0, "bluetooth": "failed", "up_ms": 5000}]
+        with mock.patch.object(m.time, "monotonic", lambda: clock.__setitem__(0, clock[0] + 0.5) or clock[0]):
+            with self.assertRaisesRegex(RuntimeError, "not on the air"):
+                self.jlink().flash("ble")
+
+    def test_a_stick_that_is_missing_is_not_a_fail(self):
+        with mock.patch.object(rd_display, "Radio", side_effect=SystemExit("No ANT device found")):
+            with self.assertRaisesRegex(RuntimeError, "the hr stick: No ANT device"):
+                self.jlink().flash("ble")
+
+
+class ConsoleTest(unittest.TestCase):
+    def test_the_answer_is_found_in_the_log(self):
+        class Port:
+            dtr = False
+
+            def __init__(self, *_a, **_k):
+                self.rx = [b"[00:01] <inf> hrm: BLE conn"]
+
+            def read(self, _n):
+                m.time.sleep(0.002)
+                return self.rx.pop(0) if self.rx else b""
+
+            def write(self, data):
+                if b"hrm status" in data:
+                    self.rx += [b"uart:~$ hrm status\r\nhrm: device #57", b"95 bluetooth adver",
+                                b"tising up 4242 ms\r\nuart:~$ "]
+
+            def close(self):
+                pass
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(
+                "sys.modules", {"serial": mock.Mock(Serial=Port)}):
+            c = m.Console("COM1", str(Path(d) / "log"))
+            want = {"device": 5795, "bluetooth": "advertising", "up_ms": 4242}
+            self.assertEqual(c.status(), want)
+            self.assertEqual(c.status(), want)
+            c.close()
+            self.assertIsNone(c.status())
 
 
 class Tool(unittest.TestCase):
@@ -259,6 +515,30 @@ class Tool(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn(b.getvalue().strip(), a.getvalue())
             self.assertEqual(json.loads(Path(out).read_text())["seed"], 4)
+
+    def test_an_io_error_is_not_a_fail(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = str(Path(d) / "run.json")
+            for exc, rc in ((OSError("[Errno 5] pipe"), 3), (RuntimeError("no stick"), 2)):
+                with mock.patch.object(m.SimRig, "send", side_effect=exc), \
+                        contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(m.main(["--dry-run", "--seed", "4", "--out", out]), rc)
+                self.assertIn(str(exc), json.loads(Path(out).read_text())["stopped"])
+
+    def test_pyusb_and_pyserial_errors_are_io_errors(self):
+        import serial
+        import usb.core
+        self.assertTrue(issubclass(usb.core.USBError, OSError))
+        self.assertTrue(issubclass(serial.SerialException, OSError))
+
+    def test_smoke_is_short_and_never_a_result(self):
+        plan = m.smoke()
+        self.assertEqual([v["image"] for v in plan], ["ant", "ble"])
+        self.assertEqual([b["arm"] for v in plan for b in v["blocks"]], list(m.ARMS) * 2)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(m.main(["--dry-run", "--smoke", "--fault", "none", "--seed", "1"]), 1)
+        self.assertIn("RESULT: NOT VALID", out.getvalue())
 
     def test_exit_code_0_is_not_enough_for_a_flash(self):
         self.assertTrue(m.flash_took("Downloading file [x.hex]...\nO.K.\nReset delay"))

@@ -3,7 +3,7 @@
 """Does a strap still answer on its heart-rate channel while its running
 dynamics channel is open, and does Bluetooth change that?
 
-The strap (apps/hrm_ble, nRF54L15 DK) is two ANT+ masters on one radio: heart
+The strap (apps/hrm_ble) is two ANT+ masters on one radio: heart
 rate, and running dynamics (RD) once a display opens it. On 2026-12-11 an image
 with Bluetooth answered 0 of 10 acknowledged requests with RD open. This tool
 measures that properly:
@@ -26,13 +26,22 @@ The phase is set through the low byte of the leader id in page 0x4A, which only
 an image built with apps/hrm_ble/rd_bench.conf acts on.
 
 TIME: a complete run takes about 20 minutes (the dry run prints the estimate).
-Images are swapped over J-Link, five visits each in random order. Nothing needs
-a button.
+Images are swapped five visits each in random order: over UF2 (a Feather, which
+reboots itself into its bootloader) or over J-Link (an nRF54L15 DK). Nothing
+needs a button. --smoke is one short block of each arm on each image: it shows
+that the rig works, and is never a result.
 
     python tools/ant_two_master.py --dry-run            # no hardware
-    python tools/ant_two_master.py --ant-hex build/img/strap_ant.hex \\
-        --ble-hex build/img/strap_ble.hex --log-port COM11 --out run.json
+    python tools/ant_two_master.py --strap-uf2 755972D7183A6183 \\
+        --ant-image build/img/feather_ant.uf2 --ble-image build/img/feather_ble.uf2 \\
+        --rd-port COM5 --out run.json
+    python tools/ant_two_master.py --strap-jlink 1057737173 --log-port COM11 \\
+        --ant-image build/img/strap_ant.hex --ble-image build/img/strap_ble.hex \\
+        --rd-port COM5 --out run.json
     python tools/ant_two_master.py --report run.json    # recount a saved run
+
+Exit code: 0 PASS, 1 FAIL or NOT VALID, 2 stopped early, 3 stopped early by an
+I/O error (a stick or the strap's console went away).
 
 The limits and the bench steps, with every trap:
 docs/evidence/bench/2026-12-26-two-masters-ble-runbook.md
@@ -68,6 +77,10 @@ MAX_DELAY_MS = 245                           # one period is 246.3 ms
 MIN_REQUESTS = 100      # an arm
 LIMIT_POINTS = 5.0      # RD open against RD closed, acknowledged first try
 MIN_CLOSED_PCT = 80.0   # below this the room or the rig is at fault, not the strap
+MIN_RD_PCT = 80.0       # RD heard without Bluetooth at random phases: same reason
+
+# What the strap has to say of itself (`hrm status`), by image.
+BLUETOOTH = {"ant": "none", "ble": "advertising"}
 
 ANSWER_S = 0.75         # three slots for the page to come back
 PING_S = 1.0
@@ -75,20 +88,27 @@ EV_ACKED, EV_FAILED = 5, 6                   # EVENT_TRANSFER_TX_COMPLETED / _FA
 EV_REFUSED = -1                              # the stick would not take the message
 
 
+SILENT_BEFORE = "strap silent before the block"
+
+
 # ── Counting (pure; tools/test_ant_two_master.py) ────────────────────────
 
 def grid_count(times, start, end, period=PERIOD_S):
     """(received, expected) broadcasts in [start, end].
 
-    The first frame heard sets the slot grid; a frame counts once per slot.
-    Nothing heard: every slot that fits is missed."""
+    The frames heard set the slot grid, which is laid over the whole window: a
+    slot before the first frame heard is missed as much as one after the last. A
+    frame counts once per slot. Nothing heard: every slot that fits is missed."""
     inside = [t for t in times if start <= t <= end]
     if not inside:
         return 0, int((end - start) / period)
-    slots = {round((t - inside[0]) / period) for t in inside}
+    ref = inside[0]
+    ref += statistics.median(((t - ref + period / 2) % period) - period / 2 for t in inside)
+    heard = {round((t - ref) / period) for t in times}
+    first = math.ceil((start - ref) / period - 0.005)       # 1 ms of rounding
     # Half a slot short of the end: a frame on its way is not a lost one.
-    last = max(int((end - inside[0]) / period - 0.5) if end > inside[0] else 0, max(slots))
-    return len(slots), last + 1
+    last = max(math.floor((end - ref) / period - 0.5), round((inside[-1] - ref) / period))
+    return sum(first <= n <= last for n in heard), last - first + 1
 
 
 def phase_ms(first, second, start, end, period=PERIOD_S):
@@ -175,6 +195,23 @@ def judge(run):
         if t["requests"] and pct(t["acked"], t["requests"]) < MIN_CLOSED_PCT:
             problems.append(f"{image} closed: only {pct(t['acked'], t['requests']):.0f} % "
                             f"acknowledged, {MIN_CLOSED_PCT:.0f} needed")
+    t = tot[("ant", "random")]
+    if t["rd_slots"] and pct(t["rd_got"], t["rd_slots"]) < MIN_RD_PCT:
+        # Else the same stick deaf to both images would read as "no worse".
+        problems.append(f"ant random: only {pct(t['rd_got'], t['rd_slots']):.0f} % of RD heard, "
+                        f"{MIN_RD_PCT:.0f} needed: RD loss cannot be judged")
+    for image in IMAGES:
+        n = sum(b.get("bluetooth") != BLUETOOTH[image]
+                for a in ARMS for b in arms[(image, a)])
+        if n:
+            problems.append(f"{image}: {n} blocks without the strap's word that Bluetooth is "
+                            f"{BLUETOOTH[image]}")
+    dark = sum(b["why"].startswith(SILENT_BEFORE) for b in run["blocks"])
+    if dark:
+        problems.append(f"{dark} blocks could not start: the strap was silent on both channels, "
+                        "with both sticks alive")
+    # RD opened and not one broadcast heard: a result of its own, not a loss rate.
+    unheard = [k for k, t in tot.items() if t["rd_slots"] and not t["rd_got"]]
     reproduced = []
     for image in IMAGES:
         for arm in ("random", "shipped"):
@@ -190,12 +227,15 @@ def judge(run):
             d = difference(arms[("ble", arm)], arms[ref], _lost(ch), conf=0.99)
             checks.append({"what": f"ble {arm}: {what}", "diff": d, "conf": 99,
                            "ok": not d[1] > 0, "limit": True})
+        # The comparison above says "no worse" when neither image sends RD.
+        checks.append({"what": f"ble {arm}: RD heard at all", "diff": None,
+                       "ok": ("ble", arm) not in unheard, "limit": True})
     if problems:
         verdict = "NOT VALID"
     else:
         verdict = "PASS" if all(c["ok"] for c in checks if c["limit"]) else "FAIL"
     return {"totals": tot, "problems": problems, "checks": checks, "verdict": verdict,
-            "reproduced": reproduced}
+            "reproduced": reproduced, "unheard": unheard}
 
 
 def report(run):
@@ -223,6 +263,9 @@ def report(run):
     for c in j["checks"]:
         d = c["diff"]
         flag = ("ok  " if c["ok"] else "FAIL") if c["limit"] else "info"
+        if d is None:
+            lines.append(f"{flag} {c['what']}")
+            continue
         lines.append(f"{flag} {c['what']}: {d[0]:+.1f} points ({c['conf']} % {d[1]:+.1f} to {d[2]:+.1f})")
     bad = [b for b in run["blocks"] if not b["valid"]]
     if bad:
@@ -231,11 +274,24 @@ def report(run):
     lines += [f"problem: {p}" for p in j["problems"]]
     lines.append("starved (more than 5 points below closed, interval clear of 0): "
                  + (", ".join(f"{i} {a}" for i, a in j["reproduced"]) or "no arm"))
+    lines.append("RD opened and never heard: "
+                 + (", ".join(f"{i} {a}" for i, a in j["unheard"]) or "no arm"))
+    again = sum(b.get("restarted", False) for b in run["blocks"])
+    if again:
+        lines.append(f"the strap restarted by itself during {again} blocks")
     lines.append(f"RESULT: {j['verdict']}")
     return "\n".join(lines)
 
 
 # ── The plan of a run ────────────────────────────────────────────────────
+
+def smoke():
+    """One short block of each arm on each image, Bluetooth last."""
+    return [{"image": image, "blocks": [{"arm": "closed", "delay_ms": None, "n": 8},
+                                        {"arm": "random", "delay_ms": 100, "n": 8},
+                                        {"arm": "shipped", "delay_ms": 0, "n": 8}]}
+            for image in IMAGES]
+
 
 def schedule(seed, visits=5):
     """Visits in random order; in each, the arms' blocks in random order. Both
@@ -263,21 +319,50 @@ def schedule(seed, visits=5):
 
 class Bench:
     """rig: now(), send(stick, body, acked), poll(until) -> (t, stick, kind,
-    data) or None at `until`, flash(image). kind is 'page' (8 bytes) or 'ev'."""
+    data) or None at `until`, flash(image), alive(stick) (asks the stick itself
+    for an answer), status() -> {"bluetooth": word, "up_ms": n} from the strap's
+    console, or None. kind is 'page' (8 bytes), 'ev' or 'alive'."""
 
     def __init__(self, rig, say=print):
         self.rig = rig
         self.say = say
+        self.owed = {"hr": False, "rd": False}   # a message the stick still holds
         self.forget()
 
     def forget(self):
         self.hr, self.rd = [], []
         self.byte1 = None           # page 4 byte [1]: 0 = RD closed
         self.byte1_at = -1e9
-        self.owed = {"hr": False, "rd": False}   # a message the stick still holds
         self.refused = False
         self.pinging = False
         self.ping_at = 0.0
+
+    def fresh(self, image):
+        """After a flash: nothing heard before it may count, and both the stick's
+        track and what it still owed have to settle first."""
+        while self.pump(self.rig.now(), lambda *_: True):
+            pass                    # what was queued; keeps the books of `owed`
+        self.forget()
+        since = self.rig.now()
+
+        def settled(*_):
+            now = self.rig.now()
+            self.hr = [t for t in self.hr if t >= since]
+            got, slots = grid_count(self.hr, now - 3.0, now)
+            return now - since >= 3.0 and slots >= 10 and got >= 0.75 * slots
+        if not self.pump(since + 60.0, settled):
+            raise RuntimeError(f"{image}: no steady heart rate within 60 s of the flash")
+        if self.owed["hr"]:         # sent into the first slot heard, or given up
+            self.pump(self.rig.now() + 5.0, lambda *_: not self.owed["hr"])
+        self.owed = {"hr": False, "rd": False}
+
+    def sticks_answer(self):
+        """The evidence that silence is the strap's: asked of each stick itself."""
+        for stick in ("hr", "rd"):
+            self.rig.alive(stick)
+            if not self.pump(self.rig.now() + 2.0,
+                             lambda kind, who, _d, s=stick: kind == "alive" and who == s):
+                raise RuntimeError(f"the {stick} stick does not answer")
 
     def pump(self, until, stop=None):
         """Read until `until`, or until stop(kind, stick, data) is true."""
@@ -389,13 +474,19 @@ class Bench:
                "requests": [], "hr": [0, 0], "rd": None, "phase_ms": None,
                "valid": False, "why": ""}
         opened = plan["arm"] != "closed"
+        self.sticks_answer()
+        began = self.rig.now()
+
+        def heard():
+            return any(t > began for t in self.hr + self.rd)
         if not self.wait_rd(False, 3.0) and not self.close_rd():
-            out["why"] = "RD would not close"
+            out["why"] = "RD would not close" if heard() else SILENT_BEFORE
             return out
         leader = 0
         if opened:
+            began = self.rig.now()
             if not self.open_rd(plan["delay_ms"]):
-                out["why"] = "RD did not open"
+                out["why"] = "RD did not open" if heard() else SILENT_BEFORE
                 return out
             leader = LEADER_BASE | plan["delay_ms"]
         self.refused = False
@@ -408,15 +499,20 @@ class Bench:
         if opened:
             out["rd"] = list(grid_count(self.rd, start, end))
             out["phase_ms"] = phase_ms(self.hr, self.rd, start, end)
+        # One rule for every arm. A block is void only if a stick failed (raised
+        # by sticks_answer()) or refused, or if the strap itself says that RD is
+        # not as the arm wants it. A strap that says nothing is a result.
         out["valid"] = self.wait_rd(opened, 3.0)
-        silent = opened and not any(t > end for t in self.hr) and any(t > end for t in self.rd)
-        if silent:
-            # RD is on the air and heart rate is not: a result, not a mishap.
-            out["valid"], out["why"] = True, "heart rate silent"
-        elif self.refused:
+        if self.refused:
             out["valid"], out["why"] = False, "the stick refused a message"
+        elif not any(t > end for t in self.hr):
+            out["valid"] = True
+            out["why"] = ("heart rate silent" if any(t > end for t in self.rd)
+                          else "strap silent")
         elif not out["valid"]:
-            out["why"] = "RD closed during the block" if opened else "RD opened during the block"
+            out["why"] = ("RD state not told" if self.byte1_at <= end else
+                          "RD closed during the block" if opened else "RD opened during the block")
+        self.sticks_answer()
         if opened:
             self.close_rd()
         return out
@@ -424,16 +520,27 @@ class Bench:
     def run(self, plan, keep):
         """Every visit; an invalid block is done again, twice at most."""
         for i, visit in enumerate(plan):
-            self.rig.flash(visit["image"])
-            self.forget()
-            if not self.pump(self.rig.now() + 60.0, lambda *_: len(self.hr) >= 4):
-                raise RuntimeError(f"{visit['image']}: no heart rate within 60 s of the flash")
+            image = visit["image"]
+            self.rig.flash(image)
+            self.fresh(image)
+            said = self.rig.status()
+            if said is None or said["bluetooth"] != BLUETOOTH[image]:
+                raise RuntimeError(f"{image}: Bluetooth should be {BLUETOOTH[image]}, "
+                                   f"the strap says {said and said['bluetooth']}")
             todo = [(b, 0) for b in visit["blocks"]]
             while todo:
                 b, tries = todo.pop(0)
-                r = self.block(visit["image"], b)
+                r = self.block(image, b)
                 r["visit"] = i
+                was, said = said, self.rig.status()
+                r["bluetooth"] = said and said["bluetooth"]
+                if said and r["bluetooth"] != BLUETOOTH[image]:
+                    r["valid"], r["why"] = False, f"Bluetooth {r['bluetooth']}"
+                r["restarted"] = bool(said) and said["up_ms"] < was["up_ms"]
                 keep(r)
+                if said is None:
+                    raise RuntimeError("the strap's console stopped answering after this block: "
+                                       f"{r['image']} {r['arm']} delay {r['delay_ms']}")
                 n, d = _acked(r)
                 self.say(f"{self.rig.now() - self.rig.t0:6.0f} s  visit {i + 1}/{len(plan)} "
                          f"{r['image']} {r['arm']:7} delay {r['delay_ms']}  acked {n}/{d}  "
@@ -449,16 +556,19 @@ class SimRig:
     """A strap and two sticks on a virtual clock. fault:
     none     each message is lost with the room's probability only
     starved  with Bluetooth and RD open, the strap hears nothing (2026-12-11)
-    close    what radiant/tests/api/src/test_two_masters.c finds: with
-             Bluetooth, whichever is less than 5.8 ms behind the other is
-             never sent, and with RD 3.8 to 4.0 ms behind, heart rate hears
-             nothing either"""
+    close    roughly what the simulation of runbook section 2 finds, by how far
+             RD is behind: CLOSE below. Both images, at their own phases"""
+
+    # Heart rate deaf, RD never sent, heart rate never sent: ms behind it.
+    CLOSE = {"ble": ([(1.45, 4.05)], [(0, 1.45), (4.05, 5.8)], [(240.5, 247)]),
+             "ant": ([(1.8, 2.85), (3.35, 3.8)], [], [(245.7, 247)])}
 
     SHIPPED_MS = 3.9
     LOSS = 0.05
 
     def __init__(self, fault="none", seed=1):
         self.fault = fault
+        self.booted = 0.0
         self.rng = random.Random(seed)
         self.t = self.t0 = 100.0
         self.out = []
@@ -467,6 +577,7 @@ class SimRig:
     def flash(self, image):
         self.t += 25.0
         self.image = image
+        self.booted = self.t
         self.hr_next = self.t + self.rng.random() * PERIOD_S
         self.pending = {"hr": None, "rd": None}
         self.reply = False
@@ -476,23 +587,29 @@ class SimRig:
     def now(self):
         return self.t
 
+    def alive(self, stick):
+        self.out.append((self.t, stick, "alive", b""))
+
+    def status(self):
+        self.t += 0.3
+        return {"bluetooth": BLUETOOTH[self.image], "up_ms": int(1000 * (self.t - self.booted))}
+
     def send(self, stick, body, acked):
         self.pending[stick] = (bytes(body), acked)
 
     def _offset_ms(self):
         return (self.SHIPPED_MS + (self.leader & 0xFF)) % (1000 * PERIOD_S)
 
+    def _close(self, which):
+        return self.fault == "close" and self.rd_next is not None and any(
+            lo <= self._offset_ms() < hi for lo, hi in self.CLOSE[self.image][which])
+
     def _deaf(self):
-        if self.image != "ble" or self.rd_next is None:
-            return False
-        return self.fault == "starved" or (self.fault == "close"
-                                           and 3.8 <= self._offset_ms() <= 4.0)
+        return self._close(0) or (self.fault == "starved" and self.image == "ble"
+                                  and self.rd_next is not None)
 
     def _silent(self, stick):
-        if self.fault != "close" or self.image != "ble" or self.rd_next is None:
-            return False
-        behind = self._offset_ms()
-        return (behind if stick == "rd" else 1000 * PERIOD_S - behind) < 5.8
+        return self._close(1 if stick == "rd" else 2)
 
     def _uplink(self, stick, deaf):
         """The stick heard a beacon and answers in its slot."""
@@ -552,44 +669,98 @@ class SimRig:
 # ── The real rig ─────────────────────────────────────────────────────────
 
 class Console(threading.Thread):
-    """The strap's log, to a file. The port may die (a known probe fault):
-    that ends the log, not the run."""
+    """The strap's console: its log to a file, and the answer to `hrm status`
+    (apps/hrm_ble/src/hrm_bench.c). The port may die (a known probe fault, or the
+    strap in its bootloader); then nothing is answered any more."""
+
+    STATUS = re.compile(rb"hrm: device #(\d+) bluetooth (\w+) up (\d+) ms\r?\n")
 
     def __init__(self, port, path):
         super().__init__(daemon=True)
         import serial
-        self.port = serial.Serial(port, 115200, timeout=0.5)
+        self.port = serial.Serial(port, 115200, timeout=0.2, write_timeout=2)
         self.port.dtr = True
         self.path = path
-        self.device = None
+        self.answers = queue.Queue()
+        self.lost = False
         self.start()
 
     def run(self):
         buf = b""
         with open(self.path, "ab") as f:
-            while True:
+            while not self.lost:
                 try:
                     data = self.port.read(256)
                 except Exception as exc:
-                    f.write(f"\n[log port lost: {exc}]\n".encode())
+                    self.lost = True
+                    f.write(f"\n[console port lost: {exc}]\n".encode())
                     return
                 f.write(data)
                 f.flush()
                 buf = (buf + data)[-4096:]
-                m = re.findall(rb"transmitting: device #(\d+)", buf)
-                if m:
-                    self.device = int(m[-1])
-                    buf = buf[buf.rfind(b"transmitting: device #") + 40:]
+                while (m := self.STATUS.search(buf)):
+                    self.answers.put({"device": int(m[1]), "bluetooth": m[2].decode(),
+                                      "up_ms": int(m[3])})
+                    buf = buf[m.end():]
+
+    def say(self, line):
+        try:
+            self.port.write(line.encode() + b"\r\n")
+        except Exception:           # the reader finds out by itself
+            pass
+
+    def close(self):
+        self.lost = True
+        self.join(1.0)
+        try:
+            self.port.close()
+        except Exception:
+            pass
+
+    def status(self, tries=3):
+        while not self.answers.empty():
+            self.answers.get()
+        for _ in range(tries):
+            if self.lost:
+                return None
+            self.say("\r\nhrm status")
+            try:
+                return self.answers.get(timeout=1.5)
+            except queue.Empty:
+                pass
+        return None
+
+
+def port_of(usb_serial):
+    """The COM port of the USB device with this serial number, or None."""
+    from serial.tools import list_ports
+    return next((p.device for p in list_ports.comports()
+                 if (p.serial_number or "").upper() == usb_serial.upper()), None)
+
+
+def touch_1200(port):
+    """Open at 1200 baud and let DTR go: the strap's timer interrupt reboots it
+    into the UF2 bootloader, even if its shell no longer runs."""
+    import serial
+    try:
+        s = serial.Serial(port, 1200, timeout=0.2, write_timeout=2)
+        s.dtr = True
+        time.sleep(1.0)
+        s.dtr = False
+        time.sleep(1.0)
+        s.close()
+    except (OSError, ValueError):   # it went while the port was open: good
+        pass
 
 
 class Rig:
-    """The strap on J-Link and two ANT sticks, one reader thread each."""
+    """The strap, over UF2 or J-Link, and two ANT sticks, one reader thread each."""
 
     def __init__(self, args):
         self.args = args
-        self.hexes = {"ant": Path(args.ant_hex).resolve(), "ble": Path(args.ble_hex).resolve()}
-        self.device = args.device
-        self.console = Console(args.log_port, str(args.out) + ".console.log") if args.log_port else None
+        self.images = {"ant": Path(args.ant_image).resolve(), "ble": Path(args.ble_image).resolve()}
+        self.device = None
+        self.console = None
         self.sticks = {}
         self.q = queue.Queue()
         self.t0 = time.monotonic()
@@ -598,52 +769,104 @@ class Rig:
     def now():
         return time.monotonic()
 
+    def _script(self, image, *cmd, timeout=180):
+        p = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                            str(REPO / "scripts" / cmd[0]), *cmd[1:]],
+                           capture_output=True, text=True, errors="replace", timeout=timeout)
+        text = p.stdout + p.stderr
+        with open(str(self.args.out) + ".flash.log", "a", encoding="utf-8") as f:
+            f.write(f"== {image} rc {p.returncode}\n{text}\n")
+        return p.returncode, text
+
+    def _wait(self, what, seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            got = what()
+            if got:
+                return got
+            time.sleep(0.3)
+        return None
+
+    def _flash_jlink(self, image):
+        for _ in (1, 2):
+            rc, text = self._script(image, "flash_sim_jlink.ps1", "-HexPath",
+                                    str(self.images[image]), "-Serial", self.args.strap_jlink)
+            # J-Link can exit 0 without having programmed anything.
+            if rc == 0 and flash_took(text):
+                return self.args.log_port
+        raise RuntimeError(f"flash of {image} failed twice; read {self.args.out}.flash.log")
+
+    def _flash_uf2(self, image):
+        """The strap reboots itself into its bootloader. Never a second image on
+        a strap that did not come back: that needs its button."""
+        sn = self.args.strap_uf2
+        port = port_of(sn)
+        if port is None:
+            raise RuntimeError(f"the strap (USB serial {sn}) is not there")
+        con = Console(port, str(self.args.out) + ".console.log")
+        time.sleep(0.5)
+        con.say("\r\nhrm uf2")
+        gone = self._wait(lambda: port_of(sn) != port, 5)
+        con.close()
+        if not gone:
+            touch_1200(port)
+            if not self._wait(lambda: port_of(sn) != port, 5):
+                raise RuntimeError("the strap would not go into its bootloader")
+        rc, _ = self._script(image, "flash_uf2.ps1", "-Uf2Path", str(self.images[image]),
+                             "-VolumeLabel", self.args.uf2_volume, "-TimeoutSeconds", "40")
+        if rc:
+            raise RuntimeError(f"flash of {image} failed; read {self.args.out}.flash.log")
+        port = self._wait(lambda: port_of(sn), 30)
+        if port is None:
+            raise RuntimeError(f"the strap did not come back with the {image} image")
+        return port
+
     def flash(self, image):
         if self.console:
-            self.console.device = None
-        cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-               str(REPO / "scripts" / "flash_sim_jlink.ps1"),
-               "-HexPath", str(self.hexes[image]), "-Serial", self.args.jlink]
-        for attempt in (1, 2):
-            p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=180)
-            text = p.stdout + p.stderr
-            with open(str(self.args.out) + ".flash.log", "a", encoding="utf-8") as f:
-                f.write(f"== {image} attempt {attempt} rc {p.returncode}\n{text}\n")
-            # J-Link can exit 0 without having programmed anything.
-            if p.returncode == 0 and flash_took(text):
-                break
-        else:
-            raise RuntimeError(f"flash of {image} failed twice; read {self.args.out}.flash.log")
-        self._identity()
+            self.console.close()
+            self.console = None
+        port = self._flash_uf2(image) if self.args.strap_uf2 else self._flash_jlink(image)
+        self.console = Console(port, str(self.args.out) + ".console.log")
+
+        def ready():
+            """On the air, and Bluetooth, which starts last, said to be up."""
+            said = self.console.status(1)
+            return said if said and said["device"] and (
+                image == "ant" or said["bluetooth"] == "advertising") else None
+        said = self._wait(ready, 20) or self.console.status()
+        if not said or not said["device"]:
+            raise RuntimeError(f"the {image} image is not on the air: the strap says {said}")
+        # The number is in the board's settings, so both images share it.
+        if self.device is None:
+            self.device = said["device"]
+        if said["device"] != self.device:
+            raise RuntimeError(f"the strap is device {said['device']} now, not {self.device}")
         if not self.sticks:
             self._open_sticks()
 
-    def _identity(self):
-        """The number is in the board's settings, so both images share it."""
-        end = time.monotonic() + 15
-        while self.console and self.console.device is None and time.monotonic() < end:
-            time.sleep(0.2)
-        said = self.console.device if self.console else None
-        if self.device is None:
-            self.device = said
-        if self.device is None:
-            raise RuntimeError("the strap's device number is unknown: give --device, or a "
-                               "--log-port that prints 'transmitting: device #N'")
-        if said is not None and said != self.device:
-            raise RuntimeError(f"the strap is device {said} now, not {self.device}")
+    def status(self):
+        return self.console.status()
 
     def _open_sticks(self):
         import ant_wire as w
         from rd_display import Radio
-        for name, serial, dtype, freq in (
-                ("hr", self.args.hr_serial, 0x78, 57),
-                ("rd", self.args.rd_serial, ap.RD_DEVICE_TYPE, RD_FREQ)):
-            r = Radio(serial, False)
+        for name, port, serial, dtype, freq in (
+                ("hr", self.args.hr_port, self.args.hr_serial, 0x78, 57),
+                ("rd", self.args.rd_port, self.args.rd_serial, ap.RD_DEVICE_TYPE, RD_FREQ)):
+            try:
+                r = Radio(serial, False, port=port)
+            except SystemExit as exc:       # ant_probe's way to say "not found"
+                raise RuntimeError(f"the {name} stick: {exc}") from None
             r.open_slave(0, self.device, dtype, 5, freq, ap.RD_PERIOD_HR_RD)
-            # Level 3 is 0 dBm on both sticks (4 is a Garmin stick's weakest).
+            # Level 3 is 0 dBm on these sticks (4 is a Garmin stick's weakest).
             r.cmd(w.MESG_CHANNEL_RADIO_TX_POWER_ID, bytes([0, 3]), f"{name} power")
             self.sticks[name] = r
             threading.Thread(target=self._read, args=(name, r, w), daemon=True).start()
+
+    def alive(self, stick):
+        import ant_wire as w
+        r = self.sticks[stick]
+        r.dev.write(r.ep_out, w.frame(w.MESG_REQUEST_ID, bytes([0, w.MESG_CAPABILITIES_ID])))
 
     def _read(self, name, r, w):
         while True:
@@ -658,6 +881,8 @@ class Rig:
             mid, b = f
             if mid in (w.MESG_BROADCAST_DATA_ID, w.MESG_ACKNOWLEDGED_DATA_ID) and len(b) >= 9:
                 self.q.put((t, name, "page", bytes(b[1:9])))
+            elif mid == w.MESG_CAPABILITIES_ID:
+                self.q.put((t, name, "alive", b""))
             elif mid == w.MESG_RESPONSE_EVENT_ID and len(b) >= 3:
                 if b[1] == 1:
                     self.q.put((t, name, "ev", b[2]))
@@ -692,19 +917,33 @@ def parse(argv=None):
                    help="what the simulated strap does wrong")
     p.add_argument("--report", metavar="JSON", nargs="+",
                    help="judge a saved run again, or several as one, and stop")
-    p.add_argument("--ant-hex", help="the strap without Bluetooth (rd.conf;rd_bench.conf)")
-    p.add_argument("--ble-hex", help="the strap with Bluetooth (ble.conf;rd.conf;rd_bench.conf)")
-    p.add_argument("--jlink", default="1057737173", help="the strap's J-Link serial")
-    p.add_argument("--log-port", help="the strap's console, for its device number and log")
-    p.add_argument("--device", type=int, help="the strap's device number, if there is no console")
+    p.add_argument("--smoke", action="store_true",
+                   help="one short block of each arm on each image; not a result")
+    p.add_argument("--ant-image", help="the strap without Bluetooth (rd.conf;rd_bench.conf)")
+    p.add_argument("--ble-image", help="the strap with Bluetooth (ble.conf;rd.conf;rd_bench.conf)")
+    p.add_argument("--strap-uf2", metavar="USB_SERIAL",
+                   help="the strap is a UF2 board; its console is its own USB port")
+    p.add_argument("--uf2-volume", default="FTHR840BOOT", help="its bootloader's drive")
+    p.add_argument("--strap-jlink", metavar="SERIAL", help="the strap is a DK on this J-Link")
+    p.add_argument("--log-port", help="that DK's console")
     p.add_argument("--hr-serial", default="006", help="stick on the heart-rate channel")
-    p.add_argument("--rd-serial", default="755972D7183A6183", help="stick on the RD channel")
+    p.add_argument("--hr-port", help="the same, if it is a serial port")
+    p.add_argument("--rd-serial", help="stick on the RD channel, if it is a USB one")
+    p.add_argument("--rd-port", default="COM5", help="the same, if it is a serial port")
     p.add_argument("--visits", type=int, default=5, help="visits an image (5: the shortest valid run)")
     p.add_argument("--seed", type=int, help="default: from the clock; saved with the run")
     p.add_argument("--out", help="the raw record, written after every block")
     args = p.parse_args(argv)
-    if not (args.report or args.dry_run) and not (args.ant_hex and args.ble_hex and args.out):
-        p.error("a bench run needs --ant-hex, --ble-hex and --out")
+    if args.rd_serial:
+        args.rd_port = None
+    if not (args.report or args.dry_run):
+        if not (args.ant_image and args.ble_image and args.out):
+            p.error("a bench run needs --ant-image, --ble-image and --out")
+        if bool(args.strap_uf2) == bool(args.strap_jlink):
+            p.error("a bench run needs --strap-uf2 or --strap-jlink, one of them")
+        if args.strap_jlink and not args.log_port:
+            p.error("--strap-jlink needs --log-port: the strap has to say whether "
+                    "Bluetooth runs")
     if args.visits < 1:
         p.error("--visits: 1 or more")
     return args
@@ -719,12 +958,12 @@ def main(argv=None) -> int:
         return 0 if judge(run)["verdict"] == "PASS" else 1
     seed = args.seed if args.seed is not None else int(time.time())
     run = {"tool": "ant_two_master", "seed": seed, "visits": args.visits,
-           "dry_run": args.fault if args.dry_run else None, "blocks": []}
+           "smoke": args.smoke, "dry_run": args.fault if args.dry_run else None, "blocks": []}
     if args.dry_run:
         rig = SimRig(args.fault, seed)
     else:
         run["images"] = {i: hashlib.sha256(Path(p).read_bytes()).hexdigest()
-                         for i, p in (("ant", args.ant_hex), ("ble", args.ble_hex))}
+                         for i, p in (("ant", args.ant_image), ("ble", args.ble_image))}
         rig = Rig(args)
 
     def save():
@@ -737,13 +976,14 @@ def main(argv=None) -> int:
         save()
 
     try:
-        Bench(rig).run(schedule(seed, args.visits), keep)
-    except (RuntimeError, KeyboardInterrupt, subprocess.TimeoutExpired) as exc:
+        Bench(rig).run(smoke() if args.smoke else schedule(seed, args.visits), keep)
+    except (RuntimeError, OSError, KeyboardInterrupt, subprocess.TimeoutExpired) as exc:
+        # OSError: pyusb's USBError and pyserial's SerialException are both one.
         print(f"STOPPED: {exc or 'interrupted'}; what was measured is kept", file=sys.stderr)
-        run["stopped"] = str(exc)
+        run["stopped"] = f"{type(exc).__name__}: {exc}"
         save()
         print(report(run))
-        return 2
+        return 3 if isinstance(exc, OSError) else 2
     run["seconds"] = round(rig.now() - rig.t0)
     save()
     print()
