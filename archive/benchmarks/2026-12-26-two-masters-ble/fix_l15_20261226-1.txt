@@ -1,0 +1,206 @@
+  . unsolicited 0x4E 0004006f53c4561b48e0dd477805100068003130
+  . unsolicited 0x4E 000400c456195a1c48e0dd47780510006800b74f
+  . unsolicited 0x4E 008400c456195a1c48e0dd477805100068003e6f
+  . unsolicited 0x4E 008400c456195a1c48e0dd47780510006800c38e
+  . unsolicited 0x4E 008400195a6e5d1d48e0dd477805100068004aae
+  . unsolicited 0x4E 008400195a6e5d1d48e0dd47780510006800d0cd
+  . response ch=0 to 0x01 code=2
+  . unsolicited 0x4E 000400195a6e5d1d48e0dd47780510006800dc0c
+  . unsolicited 0x4E 0004006e5dc3601e48e0dd47780510006800622c
+  . unsolicited 0x4E 0004006e5dc3601e48e0dd47780510006800e94b
+  . unsolicited 0x4E 0004006e5dc3601e48e0dd477805100068006e6b
+  . unsolicited 0x4E 008400c36018641f48e0dd47780510006800f58a
+  . unsolicited 0x4E 008400c36018641f48e0dd477805100068007baa
+  . unsolicited 0x4E 008400c36018641f48e0dd4778051000680002ca
+  . unsolicited 0x4E 00840018646d672048e0dd4778051000680087e9
+  . unsolicited 0x4E 00040018646d672048e0dd477805100068000e09
+  . response ch=0 to 0x01 code=2
+  . unsolicited 0x4E 00040018646d672048e0dd477805100068001a48
+  . unsolicited 0x4E 0004006d67c26a2148e0dd477805100068009f67
+  . unsolicited 0x4E 0084006d67c26a2148e0dd477805100068002687
+  . unsolicited 0x4E 0084006d67c26a2148e0dd47780510006800aba6
+  . unsolicited 0x4E 008400c26a186e2248e0dd4778051000680032c6
+  . unsolicited 0x4E 008400c26a186e2248e0dd47780510006800b8e5
+  . unsolicited 0x4E 000400c26a186e2248e0dd477805100068003f05
+  . unsolicited 0x4E 000400186e6c712348e0dd47780510006800c424
+  . unsolicited 0x4E 000400186e6c712348e0dd477805100068004b44
+  . unsolicited 0x4E 000400186e6c712348e0dd47780510006800d163
+  . unsolicited 0x4E 008400186e6c712348e0dd477805100068005783
+  . unsolicited 0x4E 0084006c71c1742448e0dd47780510006800dda2
+  . unsolicited 0x4E 0084006c71c1742448e0dd4778051000680063c2
+  . unsolicited 0x4E 00d0ffff01ff000100e0dd47780510006800eae1
+  . unsolicited 0x4E 0051ff010ddd4738cee0dd477805100068006f01
+  . unsolicited 0x4E 000400c17416782548e0dd47780510006800f620
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=2
+  . response ch=0 to 0x01 code=52
+  . response ch=0 to 0x01 code=2
+  OK: ext fields
+  OK: network key
+  OK: ch0 assign slave
+  OK: ch0 id
+  OK: ch0 rf 57
+  OK: ch0 period
+  OK: ch0 search
+  OK: ch0 open
+  OK: hr power
+  OK: ext fields
+  OK: network key
+  OK: ch0 assign slave
+  OK: ch0 id
+  OK: ch0 rf 39
+  OK: ch0 period
+  OK: ch0 search
+  OK: ch0 open
+  OK: rd power
+    18 s  visit 1/10 ant shipped delay 0  acked 4/10  HR 18/27  RD [27, 27]  phase 122.8  
+    27 s  visit 1/10 ant closed  delay None  acked 3/10  HR 12/30  RD None  phase None  
+    36 s  visit 1/10 ant random  delay 78  acked 3/10  HR 17/29  RD [28, 28]  phase 125.0  
+    45 s  visit 1/10 ant closed  delay None  acked 2/10  HR 15/32  RD None  phase None  
+    55 s  visit 1/10 ant random  delay 210  acked 0/10  HR 12/33  RD [34, 34]  phase 125.6  
+    63 s  visit 1/10 ant closed  delay None  acked 8/10  HR 27/28  RD None  phase None  
+    72 s  visit 1/10 ant random  delay 138  acked 9/10  HR 30/30  RD [29, 29]  phase 122.3  
+    81 s  visit 1/10 ant shipped delay 0  acked 8/10  HR 22/24  RD [24, 24]  phase 122.0  
+    89 s  visit 1/10 ant closed  delay None  acked 8/10  HR 25/29  RD None  phase None  
+    99 s  visit 1/10 ant random  delay 164  acked 9/10  HR 29/30  RD [29, 29]  phase 125.1  
+   113 s  visit 2/10 ble closed  delay None  acked 9/10  HR 29/31  RD None  phase None  
+   121 s  visit 2/10 ble random  delay 172  acked 10/10  HR 23/25  RD [23, 24]  phase 125.7  
+   128 s  visit 2/10 ble closed  delay None  acked 7/10  HR 22/27  RD None  phase None  
+   139 s  visit 2/10 ble random  delay 71  acked 10/10  HR 28/30  RD [29, 30]  phase 123.7  
+   149 s  visit 2/10 ble random  delay 92  acked 10/10  HR 28/30  RD [30, 30]  phase 123.1  
+   157 s  visit 2/10 ble shipped delay 0  acked 8/10  HR 17/21  RD [21, 21]  phase 122.5  
+   165 s  visit 2/10 ble shipped delay 0  acked 10/10  HR 20/22  RD [21, 21]  phase 122.0  
+   173 s  visit 2/10 ble closed  delay None  acked 10/10  HR 30/31  RD None  phase None  
+   180 s  visit 2/10 ble closed  delay None  acked 10/10  HR 24/26  RD None  phase None  
+   188 s  visit 2/10 ble random  delay 226  acked 9/10  HR 23/26  RD [26, 26]  phase 125.6  
+   200 s  visit 3/10 ble random  delay 47  acked 9/10  HR 16/18  RD [18, 18]  phase 122.4  
+   210 s  visit 3/10 ble random  delay 131  acked 8/10  HR 29/30  RD [30, 30]  phase 122.6  
+   218 s  visit 3/10 ble closed  delay None  acked 9/10  HR 30/31  RD None  phase None  
+   225 s  visit 3/10 ble random  delay 186  acked 9/10  HR 21/21  RD [21, 21]  phase 124.7  
+   235 s  visit 3/10 ble shipped delay 0  acked 9/10  HR 28/30  RD [28, 29]  phase 122.0  
+   243 s  visit 3/10 ble random  delay 237  acked 10/10  HR 17/18  RD [18, 18]  phase 124.3  
+   250 s  visit 3/10 ble closed  delay None  acked 9/10  HR 27/28  RD None  phase None  
+   262 s  visit 3/10 ble shipped delay 0  acked 10/10  HR 29/30  RD [29, 30]  phase 122.7  
+   267 s  visit 3/10 ble closed  delay None  acked 8/10  HR 18/21  RD None  phase None  
+   275 s  visit 3/10 ble closed  delay None  acked 10/10  HR 29/30  RD None  phase None  
+   290 s  visit 4/10 ble random  delay 78  acked 9/10  HR 24/27  RD [27, 28]  phase 123.7  
+   298 s  visit 4/10 ble closed  delay None  acked 10/10  HR 30/31  RD None  phase None  
+   305 s  visit 4/10 ble closed  delay None  acked 10/10  HR 23/25  RD None  phase None  
+   311 s  visit 4/10 ble random  delay 55  acked 10/10  HR 17/18  RD [18, 18]  phase 124.2  
+   320 s  visit 4/10 ble random  delay 210  acked 10/10  HR 20/22  RD [22, 22]  phase 124.4  
+   330 s  visit 4/10 ble shipped delay 0  acked 9/10  HR 28/30  RD [29, 29]  phase 123.0  
+   338 s  visit 4/10 ble closed  delay None  acked 10/10  HR 29/31  RD None  phase None  
+   347 s  visit 4/10 ble shipped delay 0  acked 8/10  HR 23/25  RD [25, 25]  phase 123.6  
+   354 s  visit 4/10 ble random  delay 138  acked 9/10  HR 16/20  RD [19, 19]  phase 120.2  
+   362 s  visit 4/10 ble closed  delay None  acked 9/10  HR 26/29  RD None  phase None  
+   376 s  visit 5/10 ble closed  delay None  acked 9/10  HR 30/31  RD None  phase None  
+   385 s  visit 5/10 ble shipped delay 0  acked 8/10  HR 21/23  RD [22, 22]  phase 122.8  
+   395 s  visit 5/10 ble random  delay 17  acked 9/10  HR 30/30  RD [29, 29]  phase 124.4  
+   403 s  visit 5/10 ble closed  delay None  acked 9/10  HR 26/30  RD None  phase None  
+   409 s  visit 5/10 ble closed  delay None  acked 7/10  HR 19/22  RD None  phase None  
+   417 s  visit 5/10 ble shipped delay 0  acked 9/10  HR 23/25  RD [24, 24]  phase 125.0  
+   424 s  visit 5/10 ble closed  delay None  acked 10/10  HR 27/28  RD None  phase None  
+   433 s  visit 5/10 ble random  delay 35  acked 10/10  HR 27/30  RD [29, 29]  phase 123.5  
+   443 s  visit 5/10 ble random  delay 155  acked 10/10  HR 25/28  RD [27, 27]  phase 125.6  
+   454 s  visit 5/10 ble random  delay 4  acked 9/10  HR 29/30  RD [30, 30]  phase 123.6  
+   468 s  visit 6/10 ant random  delay 35  acked 8/10  HR 23/24  RD [24, 24]  phase 121.8  
+   476 s  visit 6/10 ant closed  delay None  acked 8/10  HR 27/28  RD None  phase None  
+   480 s  visit 6/10 ant closed  delay None  acked 10/10  HR 15/17  RD None  phase None  
+   487 s  visit 6/10 ant closed  delay None  acked 10/10  HR 24/26  RD None  phase None  
+   495 s  visit 6/10 ant closed  delay None  acked 9/10  HR 29/31  RD None  phase None  
+   504 s  visit 6/10 ant random  delay 118  acked 9/10  HR 30/30  RD [29, 29]  phase 125.1  
+   511 s  visit 6/10 ant random  delay 172  acked 9/10  HR 16/18  RD [17, 17]  phase 126.1  
+   519 s  visit 6/10 ant random  delay 4  acked 10/10  HR 22/22  RD [21, 21]  phase 122.0  
+   529 s  visit 6/10 ant shipped delay 0  acked 10/10  HR 26/27  RD [27, 27]  phase 122.4  
+   538 s  visit 6/10 ant shipped delay 0  acked 10/10  HR 29/30  RD [30, 30]  phase 121.9  
+   553 s  visit 7/10 ant random  delay 100  acked 9/10  HR 29/30  RD [29, 29]  phase 123.1  
+   561 s  visit 7/10 ant closed  delay None  acked 8/10  HR 28/30  RD None  phase None  
+   568 s  visit 7/10 ant shipped delay 0  acked 8/10  HR 16/18  RD [17, 17]  phase 123.6  
+   578 s  visit 7/10 ant shipped delay 0  acked 2/10  HR 12/25  RD [25, 25]  phase 125.7  
+   585 s  visit 7/10 ant closed  delay None  acked 3/10  HR 11/27  RD None  phase None  
+   593 s  visit 7/10 ant closed  delay None  acked 0/10  HR 13/27  RD None  phase None  
+   601 s  visit 7/10 ant random  delay 237  acked 8/10  HR 21/22  RD [21, 21]  phase 125.6  
+   608 s  visit 7/10 ant closed  delay None  acked 2/10  HR 16/26  RD None  phase None  
+   618 s  visit 7/10 ant random  delay 226  acked 5/10  HR 20/24  RD [23, 23]  phase 123.9  
+   627 s  visit 7/10 ant random  delay 55  acked 4/10  HR 18/26  RD [25, 25]  phase 124.3  
+   641 s  visit 8/10 ant closed  delay None  acked 9/10  HR 29/31  RD None  phase None  
+   646 s  visit 8/10 ant closed  delay None  acked 10/10  HR 18/20  RD None  phase None  
+   654 s  visit 8/10 ant closed  delay None  acked 9/10  HR 29/31  RD None  phase None  
+   662 s  visit 8/10 ant random  delay 186  acked 8/10  HR 21/23  RD [22, 22]  phase 124.4  
+   672 s  visit 8/10 ant random  delay 17  acked 9/10  HR 27/30  RD [30, 30]  phase 123.0  
+   678 s  visit 8/10 ant closed  delay None  acked 9/10  HR 22/25  RD None  phase None  
+   688 s  visit 8/10 ant random  delay 47  acked 10/10  HR 29/30  RD [30, 30]  phase 124.3  
+   698 s  visit 8/10 ant random  delay 131  acked 10/10  HR 28/30  RD [30, 30]  phase 123.8  
+   705 s  visit 8/10 ant shipped delay 0  acked 9/10  HR 20/22  RD [22, 22]  phase 123.0  
+   713 s  visit 8/10 ant shipped delay 0  acked 10/10  HR 21/24  RD [23, 23]  phase 123.2  
+   728 s  visit 9/10 ant random  delay 155  acked 9/10  HR 29/30  RD [30, 30]  phase 123.4  
+   739 s  visit 9/10 ant random  delay 71  acked 10/10  HR 29/30  RD [30, 30]  phase 124.9  
+   748 s  visit 9/10 ant shipped delay 0  acked 9/10  HR 22/25  RD [25, 25]  phase 122.6  
+   754 s  visit 9/10 ant closed  delay None  acked 8/10  HR 19/22  RD None  phase None  
+   761 s  visit 9/10 ant closed  delay None  acked 9/10  HR 27/29  RD None  phase None  
+   771 s  visit 9/10 ant random  delay 203  acked 10/10  HR 28/30  RD [30, 30]  phase 124.4  
+   776 s  visit 9/10 ant closed  delay None  acked 9/10  HR 22/22  RD None  phase None  
+   784 s  visit 9/10 ant random  delay 92  acked 9/10  HR 19/21  RD [21, 21]  phase 121.6  
+   791 s  visit 9/10 ant shipped delay 0  acked 8/10  HR 15/18  RD [17, 17]  phase 122.9  
+   796 s  visit 9/10 ant closed  delay None  acked 10/10  HR 17/18  RD None  phase None  
+   809 s  visit 10/10 ble closed  delay None  acked 9/10  HR 27/29  RD None  phase None  
+   819 s  visit 10/10 ble random  delay 118  acked 9/10  HR 28/30  RD [30, 30]  phase 125.6  
+   828 s  visit 10/10 ble random  delay 100  acked 10/10  HR 18/19  RD [19, 19]  phase 121.8  
+   835 s  visit 10/10 ble closed  delay None  acked 8/10  HR 24/27  RD None  phase None  
+   844 s  visit 10/10 ble shipped delay 0  acked 9/10  HR 29/30  RD [28, 29]  phase 121.6  
+   851 s  visit 10/10 ble shipped delay 0  acked 8/10  HR 20/22  RD [21, 21]  phase 122.4  
+   863 s  visit 10/10 ble random  delay 203  acked 10/10  HR 23/26  RD [25, 25]  phase 120.7  
+   873 s  visit 10/10 ble random  delay 164  acked 9/10  HR 28/30  RD [29, 29]  phase 125.6  
+   881 s  visit 10/10 ble closed  delay None  acked 9/10  HR 27/28  RD None  phase None  
+   888 s  visit 10/10 ble closed  delay None  acked 8/10  HR 25/28  RD None  phase None  
+
+image arm      blocks requests  acked  answered (unacked)  HR loss   RD loss
+ant   closed       20      200  72.0 %  72.5 % ( 20)        19.7 %        -
+ant   random       20      200  79.0 %  78.5 % ( 15)        12.0 %    0.0 %
+ant   shipped      10      100  78.0 %  78.0 % ( 10)        16.2 %    0.0 %
+ble   closed       20      200  90.0 %  85.0 % ( 16)         7.4 %        -
+ble   random       20      200  94.5 %  86.0 % (  5)         7.5 %    0.6 %
+ble   shipped      10      100  88.0 %  86.0 % ( 10)         7.8 %    1.2 %
+
+RD open blocks by delay (ms asked, ms measured, acked, RD heard):
+  ant  0/123: 4/10 27/27   0/122: 8/10 24/24   0/122: 10/10 27/27   0/122: 10/10 30/30
+  ant  0/124: 8/10 17/17   0/126: 2/10 25/25   0/123: 9/10 22/22   0/123: 10/10 23/23
+  ant  0/123: 9/10 25/25   0/123: 8/10 17/17   4/122: 10/10 21/21   17/123: 9/10 30/30
+  ant  35/122: 8/10 24/24   47/124: 10/10 30/30   55/124: 4/10 25/25   71/125: 10/10 30/30
+  ant  78/125: 3/10 28/28   92/122: 9/10 21/21   100/123: 9/10 29/29   118/125: 9/10 29/29
+  ant  131/124: 10/10 30/30   138/122: 9/10 29/29   155/123: 9/10 30/30   164/125: 9/10 29/29
+  ant  172/126: 9/10 17/17   186/124: 8/10 22/22   203/124: 10/10 30/30   210/126: 0/10 34/34
+  ant  226/124: 5/10 23/23   237/126: 8/10 21/21
+  ble  0/122: 8/10 21/21   0/122: 10/10 21/21   0/122: 9/10 28/29   0/123: 10/10 29/30
+  ble  0/123: 9/10 29/29   0/124: 8/10 25/25   0/123: 8/10 22/22   0/125: 9/10 24/24
+  ble  0/122: 9/10 28/29   0/122: 8/10 21/21   4/124: 9/10 30/30   17/124: 9/10 29/29
+  ble  35/124: 10/10 29/29   47/122: 9/10 18/18   55/124: 10/10 18/18   71/124: 10/10 29/30
+  ble  78/124: 9/10 27/28   92/123: 10/10 30/30   100/122: 10/10 19/19   118/126: 9/10 30/30
+  ble  131/123: 8/10 30/30   138/120: 9/10 19/19   155/126: 10/10 27/27   164/126: 9/10 29/29
+  ble  172/126: 10/10 23/24   186/125: 9/10 21/21   203/121: 10/10 25/25   210/124: 10/10 22/22
+  ble  226/126: 9/10 26/26   237/124: 10/10 18/18
+
+info ant random: acknowledged, against closed: +7.0 points (99 % -18.6 to +32.6; 19 points worse not excluded)
+info ant shipped: acknowledged, against closed: +6.0 points (99 % -25.5 to +37.5; 26 points worse not excluded)
+ok   ble random: acknowledged, against closed: +4.5 points (99 % -2.5 to +11.5; 3 points worse not excluded)
+ok   ble shipped: acknowledged, against closed: -2.0 points (99 % -11.3 to +7.3; 11 points worse not excluded)
+ok   ble random: heart-rate loss, against closed: +0.0 points (99 % -3.7 to +3.8; 4 points worse not excluded)
+ok   ble random: RD loss, against no Bluetooth: +0.6 points (99 % -0.3 to +1.5; 2 points worse not excluded)
+ok   ble random: RD heard at all
+ok   ble shipped: heart-rate loss, against closed: +0.3 points (99 % -4.3 to +4.9; 5 points worse not excluded)
+ok   ble shipped: RD loss, against no Bluetooth: +1.2 points (99 % -0.6 to +3.0; 3 points worse not excluded)
+ok   ble shipped: RD heard at all
+problem: ant random: 200 requests, 400 needed
+problem: ant closed: 200 requests, 400 needed
+problem: ant shipped: 100 requests, 200 needed
+problem: ble random: 200 requests, 400 needed
+problem: ble shipped: 100 requests, 200 needed
+problem: ble closed: 200 requests, 400 needed
+problem: ant closed: only 72 % acknowledged, 80 needed
+starved (more than 5 points below closed, interval wholly below 0): no arm
+RD opened and never heard: no arm
+RESULT: NOT VALID
+run time 15 min, seed 1798312556
+half of a result: 2 runs with different seeds are judged by --report

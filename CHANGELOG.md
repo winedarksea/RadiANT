@@ -271,8 +271,8 @@ reads.
   rate, running dynamics made a strap with Bluetooth deaf: 0 of 200 requests
   answered on the bench. A master opened with no start offset now takes the
   middle of the gap between our other masters' slots, up to one period later. An
-  offset you give is kept. Simulated; the bench run with the fix is still to do
-  (ADR 0024 decision 6, ADR 0021 decision 19).
+  offset you give is kept. On the bench with the fix: 180 of 200, as many as with one
+  channel (ADR 0024 decision 6, ADR 0021 decision 19; the latter only simulated).
 - **One-bit CRC repair no longer trusts a frame it cannot compare.** Three
   wrong bits look like one 1 time in 138 (not 1 in 341, as the docs said), and
   the repair then handed the host wrong data. A repaired frame must now agree

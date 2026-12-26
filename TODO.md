@@ -307,18 +307,16 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
 
 # MPSL
 
-- [ ] **A second master starves the first one's back channel: fixed in simulation,
-  bench to do.** On the nRF54L15 DK with Bluetooth the `apps/hrm_ble` strap
+- [ ] **A second master starved the first one's back channel: fixed, and passed on
+  air on 2026-12-26; what is left.** On the nRF54L15 DK with Bluetooth the `apps/hrm_ble` strap
   answered 0 of 200 requests on heart rate with running dynamics open a few
   milliseconds behind, 396 of 400 with it closed
   (`docs/evidence/bench/2026-12-26-two-masters-ble.md`). A master now opens in the
   middle of the gap our other masters leave (ADR 0024 decision 6).
-  - Next: the same two runs with the fixed images, by
-    `docs/evidence/bench/2026-12-26-two-masters-ble-runbook.md`, section 8. Until
-    they pass, do not ship `rd.conf` with `ble.conf`.
-  - Open: running dynamics lost 1.2 points more with Bluetooth than without, over
-    the limit. It is about what Bluetooth advertising takes, so the fix will
-    probably not change it, and the limit may fail again.
+    With it: 180 of 200 as shipped, 364 of 400 with running dynamics closed.
+  - Open: running dynamics lose about 1.5 points more with Bluetooth than without,
+    over the limit, before the fix and with it. It is about what Bluetooth
+    advertising takes. Accept it, or advertise less often.
   - Not on air: ADR 0021 decision 19 (a second master 26.6 to 27.05 ms behind).
     Only an offset given by the application gets there with equal periods.
 

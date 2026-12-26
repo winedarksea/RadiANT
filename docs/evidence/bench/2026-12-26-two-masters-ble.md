@@ -1,7 +1,10 @@
-# Two masters beside Bluetooth: the result before the fix
+# Two masters beside Bluetooth: before and after the fix
 
-Checked by: `python tools/ant_two_master.py --report` on the two raw files gives the
-table and the verdict below again.
+Checked by: `python tools/ant_two_master.py --report` on the two raw files of each part
+gives its table and verdict again.
+
+**In short:** as shipped and with Bluetooth, the strap answered 0 of 200 requests before the
+fix and [180 of 200 with it](#with-the-fix), as many as with the second channel closed.
 
 2026-12-26, by the [runbook](2026-12-26-two-masters-ble-runbook.md) and its limits,
 which were set before the run. **FAIL: the fault of 2026-12-11 is reproduced.** With
@@ -87,8 +90,40 @@ more with Bluetooth than without (1.3 against 0.8 %). So this is probably the pr
 advertising once a second beside ANT, and not of the second master. It was not tested
 by itself.
 
+## With the fix
+
+The same day, the same boards and sticks, by runbook section 8, whose limits were
+committed before the run (7cdfbdb3). The strap now places RD itself
+([ADR 0024](../../decisions.md#adr-0024) decision 6). Images: `5c92f5c7...` with Bluetooth, `05f4b194...`
+without. Two runs, 2000 requests:
+
+| Image | RD channel | Requests acknowledged | Heart-rate messages lost | RD messages lost |
+|---|---|---|---|---|
+| Bluetooth | closed | 364 of 400 | 8.1 % | |
+| Bluetooth | opened at a random moment | 377 of 400 | 7.4 % | 1.5 % |
+| Bluetooth | open as shipped | **180 of 200** | 7.7 % | 1.4 % |
+| none | closed | 323 of 400 | 13.4 % | |
+| none | opened at a random moment | 327 of 400 | 10.0 % | 0.0 % |
+| none | open as shipped | 166 of 200 | 13.2 % | 0.0 % |
+
+- **The fault is gone.** Shipped, with Bluetooth: 1.0 point below RD closed (99 %
+  interval -4.9 to +6.9).
+- **The phase is where the core puts it:** 116.9 to 126.1 ms in all 60 blocks with
+  RD open, inside the 115 to 131 ms asked for.
+- **One limit failed, so the verdict of the tool is FAIL:** RD messages lost with
+  Bluetooth, 1.5 points (random) and 1.4 points (shipped) more than without; the
+  limit is about +1. This was expected, and decided before the run not to count against
+  the fix: the loss was there before it (1.3 %), and is about what
+  the Bluetooth side refuses ([above](#the-second-failed-limit)). It stays open.
+- **The room was worse than in the first part.** Heart rate lost 7 to 13 % in every
+  arm, also with RD closed, against about 1 % before. Three disturbances of 20 to 60 s, all in
+  parts without Bluetooth, took much of it; the RD stick lost nothing then. The
+  cause is not known. RD closed and no Bluetooth reached 80.8 % of its requests, just above the
+  80 % below which a run does not count. The arms were mixed at random, so the
+  comparison stands, but it is less sharp than the first.
+
 ## Not covered
 
-- The fix, [ADR 0024](../../decisions.md#adr-0024) decision 6: runbook section 8.
+- One transmitter chip, and one pair of sticks.
 - The nRF52840 with Bluetooth, a phone connected, other advertising intervals.
 - Who else was on 2457 MHz: no third receiver listened.
