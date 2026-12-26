@@ -1581,8 +1581,10 @@ so the RadiANT command link matters as much.
   from the last transmit's own time. A channel with the offset does not do that (-11 ppm in the same
   run), so the awake gear changer avoids it. A slave tracks either. At slower rates the same 2 us would be a
   smaller share: under 10 ppm at 4 Hz. Open: find the 2 us for a plain master at 120 Hz.
-  On the nRF5340's network core on 2026-12-26 the two rates were 120 ppm apart, not 240
-  ([runbook, section 8](docs/evidence/bench/2026-12-26-timing-offset-runbook.md)).
+  On the nRF5340's network core on 2026-12-26 the two rates were 120.0 ppm apart, not 240
+  ([runbook, section 8](docs/evidence/bench/2026-12-26-timing-offset-runbook.md)): one whole
+  microsecond a slot, against two on the nRF54L15. So look at the whole microseconds between the time a
+  transmit asks for and the one it reports (`T_SYNC_CAL_TX_US`). Not measured on an nRF52840.
 - [ ] **Still to measure: a RadiANT-only lever with a BLE link between the gear changers.** The rear
   one then runs its 120 Hz beacon beside the BLE link.
 - [ ] **Still to measure for the BLE link**: two pairs side by side, charge with a current meter,
