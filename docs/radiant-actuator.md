@@ -2009,14 +2009,20 @@ At 4 Hz, of every two of the slots 0-7 one has beacon 2, 3 or 4 to itself, and
 the other still has a try after that. Beacon 5 is not certain: when the press was
 made more than 180 ms before beacon 1, that try comes back unsent after its
 second, and the press is given up and shown (slots 1 and 3, no other loss: 4 of
-800 presses).
+800 presses). This counts the levers alone. The front gear changer sends to the
+same beacons: its answer to the first lever's press can meet every try of the
+second lever. In simulation with all three equally strong the lever in slot 1 lost
+139 of 400 presses, all shown; in the 36 of these that were traced it met the front's
+frame at every try but one.
 
 **The price for a lever that presses alone.** It cannot know that it is alone. In
 slot 0 it tries at every beacon, as without this rule. In any other slot a frame
 lost on the air costs it the beacons it lets pass, and in standby fewer tries fit
 into the second. With 10 % of all frames lost, 0 of 400 presses out of standby
-were lost in slot 0, 5 in slot 1 and 9 in slot 2, all of them shown. With no frame
-lost there is no difference.
+were lost in slot 0, 5 in slot 1 and 9 in slot 2, all of them shown. In a second
+simulation, with the whole radio code, slot 1 lost 7 of 800, and a lever that
+tries at every beacon none; the slowest 5 % took 0.71 s and more, against 0.51 s.
+With no frame lost there is no difference.
 [`tools/test_lever_retry_text.py`](../tools/test_lever_retry_text.py) works the
 vectors out from this section alone, and `apps/remote/tests/link` checks them
 against the code.

@@ -51,9 +51,13 @@ double-tap.
   acknowledged goes again after a number of beacons that depends on the lever's
   slot: at once in slot 0, one beacon later in slot 1. In standby (4 beacons a
   second) a table gives the waits, so that every two levers of equal signal
-  strength get through inside the second. When the component hears one lever
+  strength get a beacon to themselves inside the second. The front gear changer
+  can still take it: until it is acknowledged, it repeats its answer to the first
+  lever's press on every second beacon, as the lever in slot 1 does its press. In
+  simulation, with all three equally strong, 139 of 400 presses of slot 1 were
+  lost, and 17 of 400 of slot 0, all shown. When the component hears one lever
   much better than the other, the weaker one's press can still be lost: in
-  simulation 21 % of the presses made together awake and 43 % in standby, and
+  simulation 21 % of the presses made together awake and 43-52 % in standby, and
   the lever shows them. The first try never waits. A frame that the radio gives
   back without having sent it, which in standby it does 70 ms after every beacon, is no
   try and goes again at once. The whole rule is in `src/rm_link.c`,
