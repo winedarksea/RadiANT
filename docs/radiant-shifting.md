@@ -1022,10 +1022,11 @@ slot is what it is with bursts.
 - **The member** collects two copies side by side, for two commands in
   flight. It drops the parts of a copy 450 ms after the first of them.
 - **Slots.** Six passes of five parts go back to back. After that two slots of
-  the channel's own pages follow each pass. Of two commands in flight the older
-  goes alone until it is answered or ends, because its counter is the lower and the
-  member refuses it after the newer one. Until 2026-12-23 they took turns after
-  six passes. A member in standby needs longer than that to wake, and then often
+  the channel's own pages follow each pass, but never in the slot that standby
+  keeps (section 5.1): a member at 8190 counts may hear no other. Of two commands in
+  flight the older goes alone until it is answered or ends, because its counter is
+  the lower and the member refuses it after the newer one. Until 2026-12-23 they
+  took turns after six passes. A member in standby needs longer than that to wake, and then often
   got the newer one first: in simulation (5 to 10 % loss) 7 to 23 % of
   double presses from standby lost their first press, now 0 to 1.3 %.
 - **The end.** A press still ends after 1000 ms. Its parts stop 160 ms before
@@ -1444,6 +1445,28 @@ opens it again so that it lies 30 ms after it. From there it drifts away for
 about 14 minutes. A head unit that follows the beacon searches once each time.
 In simulation, without a Bluetooth connection, 30 of 173 presses that woke both
 gear changers were lost before the change, and 2 of 192 after it.
+
+**A press out of standby** (2026-12-26, for the owner to confirm; simulation only).
+A member that searches finds the primary by the first beacon it hears. If that is a
+page 62 or 33 it knows that the primary is awake, and listens at 273 counts. If it is any
+other page, a member in standby stays at 8190 counts, at that beacon's place in the
+grid. The primary's first slot after a wake is often the one just behind its own `0x22`
+frame. The two then meet every 250 ms, the `0x22` frame has the radio, and the member
+hears nothing for 2 s. So the primary does two things:
+
+- *It wakes with the command.* The first slot after the press has a part of it
+  (page 62), not the page prepared in standby. Only a kept slot due within one slot
+  of the press may still have the old page.
+- *It keeps the same slots in every standby*, as a member does. A member that
+  follows them need not search when a standby begins, and the `0x22` beacon seldom has
+  to move. Until then each standby kept the slot that was due as it began.
+
+In simulation with a Shifting beacon, no frame loss and new press times in each run,
+the presses lost out of standby fell from 89 to 0 of 11394 beside Bluetooth, and from
+31 to 0 without it (of 19321). With 5 % of the frames lost and Bluetooth, they fell
+from 51 to 5 of 3452. Presses soon after standby begins are also faster: beside
+Bluetooth 95 % arrive in 176 ms, not 655 ms. From 30 s into a standby the receivers
+are on for the same time as before.
 
 **A press with a Bluetooth connection on the primary.** On the bench
 (2026-12-23, a lever on BLE) 300 of 300 presses reached the front with both gear
