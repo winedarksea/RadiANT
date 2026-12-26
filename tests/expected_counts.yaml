@@ -949,7 +949,8 @@ min_scenarios: 123
 # 2026-12-25 (wip/ch572): +52, radiant.port_ble (new).
 # 2026-12-25 (wip/trainer-erg): +19, trainer.model and .integer 17 -> 26, smart_trainer.glue 37 -> 38.
 # 2026-12-25 (wip/ch572-enc): +101, radiant.port_ble.security 93 and radiant.ch572_bond 8 (new).
-min_testcases: 36287
+# 2026-12-26 (wip/lr-2master): +6, radiant.api.booking and .held_past +3 each.
+min_testcases: 36293
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1227,7 +1228,8 @@ min_cases.radiant.api: 221
 # 2026-12-22 (cassandra e9v3, wip/ec-9v): +3 (test_api.c: a 120 Hz master's slot after a burst, and its own burst's).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
-min_cases.radiant.api.booking: 228
+# 2026-12-26 (cassandra lr2mh, wip/lr-2master): +3 (test_two_masters.c, two of them expected failures).
+min_cases.radiant.api.booking: 231
 # 2026-11-24: raised to the observed count on 430562b (was 95).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
@@ -2312,7 +2314,8 @@ min_cases.radiant.unit.mpsl_ext: 1813
 min_cases.radiant.unit.held_retry: 1814
 # radiant.api.held_past (2026-12-23, cassandra e11bf, wip/ec-11b): radiant.api.booking with that option
 # and CONFIG_RADIANT_SEARCH_PAST_UNANSWERED: three cases for the latter, less the one it replaces.
-min_cases.radiant.api.held_past: 230
+# 2026-12-26 (cassandra lr2mh, wip/lr-2master): +3 (test_two_masters.c, two of them expected failures).
+min_cases.radiant.api.held_past: 233
 # radiant.gate.ext (2026-12-19, bluefin ec3a): every radiant.gate case with
 # CONFIG_RADIANT_GATE_MPSL_EXTEND and _ADAPTIVE_LEAD on (observed 123), plus
 # test_gate_xt.c's 15. Floor = radiant.gate's + 15.

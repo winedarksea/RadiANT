@@ -2046,6 +2046,20 @@ static int32_t fbk_match(uint8_t kind, radiant_time_t open, radiant_time_t close
 	return -1;
 }
 
+/* The booking whose air holds a transmit and its reply window, or -1. */
+static int32_t fbk_match_air(radiant_time_t t, uint16_t follow_on_us)
+{
+	fbk_prune();
+	for (uint32_t i = 0u; i < FBK_N; i++) {
+		if (g.bk[i].used && t >= g.bk[i].open &&
+		    t + (radiant_time_t)follow_on_us <=
+			    g.bk[i].close + (radiant_time_t)g.bk[i].follow_on_us) {
+			return (int32_t)i;
+		}
+	}
+	return -1;
+}
+
 /* The lead an arm needs on a booking backend: the in-grant lead inside a
  * booking, the elastic lead for an elastic window, otherwise the ordinary
  * test. Sets *denied for an arm into a booking the arbiter refused. */
@@ -2676,8 +2690,25 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 	}
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
 	/* The strict arbiter with fake_radio_book_arbiter_tx(): a transmit
-	 * that rides no held air is a fresh request too. */
-	if (rc == RADIANT_RADIO_OK_RC && g.arb_tx && g.arb_tail_us != 0u &&
+	 * inside a booking's air is served by that booking or refused with it,
+	 * as gate_acquire() does; one that rides no held air either is a fresh
+	 * request too. */
+	int32_t tx_bk = -1;
+
+	if (rc == RADIANT_RADIO_OK_RC && g.arb_tx && g.arb_tail_us != 0u) {
+		tx_bk = fbk_match_air(req->t_sync_at, req->follow_on_us);
+	}
+	if (tx_bk >= 0) {
+		if (g.bk[tx_bk].refused) {
+			g.bk[tx_bk].used = false;
+			g.bstats.denied++;
+			rc = RADIANT_RADIO_EDENIED;
+		} else {
+			g.held_lo = fbk_lo(g.bk[tx_bk].open);
+			g.held_hi = fbk_hi(g.bk[tx_bk].close, g.bk[tx_bk].follow_on_us);
+			g.bstats.hits++;
+		}
+	} else if (rc == RADIANT_RADIO_OK_RC && g.arb_tx && g.arb_tail_us != 0u &&
 	    lead_for(req->t_sync_at) == g.caps.min_arm_lead_us &&
 	    !(g.held_tail_end != 0u && req->t_sync_at <= g.held_tail_end)) {
 		bool taken = fbk_other_has(req->t_sync_at, req->t_sync_at,
@@ -2712,6 +2743,9 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 	}
 
 	clear_cur();
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+	g.cur_bk = tx_bk;
+#endif
 	g.cur.kind = FAKE_RADIO_ARM_TX;
 	g.cur.op = alloc_op();
 	g.cur.arm_idx = rec_idx;
