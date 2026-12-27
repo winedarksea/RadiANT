@@ -708,7 +708,8 @@ $bareTargets = @(
 $matterReleaseRefuse = @(
     'CONFIG_ANT_DONGLE_BENCH_THREAD_CREDENTIALS=y', 'CONFIG_OPENTHREAD_MANUAL_START!=y',
     'CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT=y', 'CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE!=-1',
-    'CONFIG_ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_INDEX!=-1', 'CONFIG_ANT_DONGLE_MATTER_TEST_BR_CLEAR_FAULT!=0')
+    'CONFIG_ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_INDEX!=-1', 'CONFIG_ANT_DONGLE_MATTER_TEST_BR_CLEAR_FAULT!=0',
+    'CONFIG_APP_RESTART_TEST=y')
 $matterElfSymbols = @('ant_matter_factory_reset_schedule', 'radiant_radio_init', 'radiant_sched_tick',
     'radiant_matter_row', 'radiant_matter_convert', 'radiant_matter_endpoint_for', 'radiant_matter_sink', 'ant_rgb_led_set_mode')
 $matterSinks = @('radiant_liveness_sink', 'radiant_matter_glue_sink', 'radiant_rules_sink', 'radiant_matter_sink')
@@ -881,7 +882,7 @@ foreach ($b in $ecBoards) {
 # raises them to five.
 $dtBridge = 'thread.conf;bridge.conf;bench_thread.conf'
 $dtBase = @('CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y', 'CONFIG_RADIANT_BRIDGE=y',
-    'CONFIG_ANT_DONGLE_MQTT_SINK=y', 'CONFIG_ANT_DONGLE_RADIO_CORE=y')
+    'CONFIG_ANT_DONGLE_MQTT_SINK=y', 'CONFIG_ANT_DONGLE_RADIO_CORE=y', 'CONFIG_APP_RESTART=y')
 $dtEcomp = @('CONFIG_ANT_DONGLE_ECOMP_CONTROL=y', 'CONFIG_RADIANT_ACT_CONTROLLER=y', 'CONFIG_RADIANT_ACT_PAIRING=y',
     'CONFIG_RADIANT_GATE_MPSL_EXTEND=y', 'CONFIG_RADIANT_SCHED_HELD_RESERVE=y', 'CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE=y')
 foreach ($b in $ecBoards) {

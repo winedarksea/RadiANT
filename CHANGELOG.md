@@ -13,6 +13,11 @@ reads.
 
 ### Added
 
+- The Matter and MQTT bridges (`apps/dongle_thread`) say after a crash what it
+  was, in the log of the next start. A Matter controller can read it too, as the
+  *SoftwareFault* event. *BootReason* no longer says "power on" after every start.
+  The gear changer, lever and bike light apps now also restart at once after an
+  assert of Nordic's radio library, instead of waiting for the watchdog.
 - RadiANT on WCH's CH572 (`radiant/port/ch572`), a RISC-V chip with 12 KB of
   SRAM: a heart-rate sensor and a bike light that joins a light network, a USB
   console, and a resident loader, so the board is flashed and recovered with no

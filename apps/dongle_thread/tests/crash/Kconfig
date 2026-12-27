@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# A dongle, for Kconfig.restart.
+config ANT_DONGLE_MAIN
+	def_bool y
+
+rsource "../../../common/Kconfig.restart"
+
+source "Kconfig.zephyr"

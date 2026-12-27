@@ -372,6 +372,12 @@ class AssertKconfigMustNotBeSet(ActionHarness):
                 self.assertEqual(rc, 1, out)
                 self.assertIn("CONFIG_ANT_DONGLE_MATTER_TEST_BR_CLEAR_FAULT", out)
 
+    def test_a_crash_on_purpose_is_refused(self):
+        rc, out = self.check(self.MATTER + "CONFIG_APP_RESTART_TEST=y\n",
+                             release="true", accept="true")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("CONFIG_APP_RESTART_TEST", out)
+
     def test_a_thread_less_image_passes(self):
         """No OpenThread at all: nothing can start by itself."""
         rc, out = self.check("CONFIG_RADIANT_BACKEND_NRF=y\n", release="true")

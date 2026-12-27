@@ -220,7 +220,7 @@
 # 2026-12-26 (wip/lr-sec-fixes): 130, radiant.act.sec_lock.
 # 2026-12-26 (wip/lr-standby): 129, equipment.slots.rear and .rear.no_offset (the rear beside its 0x22 leader).
 # 2026-12-26 (wip/sp-usb): 135, dongle_thread.usb_next (the class for Zephyr's new USB stack).
-min_scenarios: 135
+min_scenarios: 136
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -998,7 +998,7 @@ min_scenarios: 135
 # 2026-12-26 (cassandra, wip/sp-ftms): radiant.ftms +8, radiant.ble_decode +17.
 # 2026-12-26 (cassandra smallrad, wip/sp-small): +1 in each of the 17 radiant.unit rows (matter48 has no floor of its own).
 # 2026-12-26 (wip/sp-usb): +10 (dongle_thread.usb_next, new).
-min_testcases: 36883
+min_testcases: 36890
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1776,7 +1776,10 @@ min_cases.dongle_thread.uart_tx: 2
 # dongle_thread.usb_next (2026-12-26, wip/sp-usb): apps/common/usb_ant_class_next.c on Zephyr's
 # device stack and virtual bus: one receive buffer queued, and the device still talks, after
 # suspends, late messages, a resume or a packet inside the arming, a repeated configuration.
+# dongle_thread.crash (2026-12-26, wip/sp-fault): apps/common/app_restart.c as a dongle builds
+# it, with a reset that returns to the test: what the next start says of a crash.
 min_cases.dongle_thread.usb_next: 10
+min_cases.dongle_thread.crash: 5
 # dongle_thread.light_ctrl_cmd (2026-12-11): the bike light command text -
 # four commands, mode bounds, topics for this bridge only, op names.
 min_cases.dongle_thread.light_ctrl_cmd: 4
@@ -2621,7 +2624,8 @@ min_cases.equipment.grid: 10
 min_cases.equipment.lossy: 11
 # equipment.restart (2026-12-23, wip/ec-11a): apps/common/restart_record.c, the record of a
 # crash, the wait after repeated ones and when the watchdog may be fed.
-min_cases.equipment.restart: 11
+# 2026-12-26 (wip/sp-fault): +2, an assert's file and line, a lockup at an unknown time.
+min_cases.equipment.restart: 13
 # equipment.reset (2026-12-23, wip/ec-11j, owner ruling 114): src/eq_reset.c on a store in RAM -
 # what goes and what stays, a power cut and a failed write at every write, refused in use - and
 # src/eq_hold.c: 3, 7 and 10 s, a stuck button, the light.

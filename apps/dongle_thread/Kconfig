@@ -29,6 +29,9 @@ rsource "../common/Kconfig.ant_api"
 # everything else about booting is the same file.
 rsource "../common/Kconfig.dongle_main"
 
+# CONFIG_APP_RESTART: what a crash leaves in RAM for the next boot.
+rsource "../common/Kconfig.restart"
+
 # CONFIG_ANT_DONGLE_ACTIVITY_COUNT and _CLAIMED: the shared receive-activity
 # counter and its one-reader interlock. See that file's own header.
 rsource "../common/Kconfig.activity"

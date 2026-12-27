@@ -70,6 +70,27 @@ and why the flags above are not optional.
 end to end, including the backend read-back that catches a silent fallback to
 the null radio. `scripts/p4_bench.ps1` flashes and captures a run.
 
+## When it crashes
+
+It reboots, and the next start says why, once, as a warning in the log
+(`CONFIG_APP_RESTART`): the kind of error, the thread and the address
+(`addr2line` with the build's `zephyr.elf` gives the source line), or the file
+and line of an MPSL or SoftDevice Controller assert. A thread is given as an
+address too; `zephyr.map` names it. The record is in RAM: a loss of power
+clears it, and it says nothing about a hang.
+
+A Matter bridge also reports it on endpoint 0, so no serial console is needed:
+the *SoftwareFault* event of the Software Diagnostics cluster holds the same
+text, and *BootReason* (General Diagnostics) reads *software reset*:
+
+```
+chip-tool softwarediagnostics read-event software-fault <node> 0
+```
+
+The MQTT bridge has no topic for it: read its log. Builds with `thread.conf`
+alone halt on the error instead, for the bench. `bench_crash.conf` crashes an
+image on purpose.
+
 > **The bridge's values are not authenticated.** Every Matter value
 > (occupancy, temperature, humidity, pressure) and every MQTT value comes from
 > ANT+ broadcast, which anyone nearby can transmit. A paired sensor's channel
