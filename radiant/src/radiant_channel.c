@@ -1882,6 +1882,22 @@ static uint32_t guard_core_us(uint8_t channel)
 	if (guard > guard_ceiling_us(c)) {
 		guard = guard_ceiling_us(c);
 	}
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	/* radiant_channel_guard_us() has its own window after two misses here. */
+	if (fo_enabled(c)) {
+		return guard;
+	}
+#endif
+	/* TWO MISSES IN A ROW MAY BE A MASTER THAT MOVED, which no drift term
+	 * covers: a heart-rate strap (#11625) sends each frame that follows a
+	 * watch's request 92 us early, four or five in a row, every 10.8 s. The
+	 * third slot is up to 372 us out by then. So the one window after two
+	 * misses reaches GUARD_MAX further on each side. One, because most misses
+	 * are ordinary loss, and not after a third denial: another stack that
+	 * refuses the longer window each time must not hold the channel here. */
+	if (c->miss_count == 2u && c->denied_count <= 2u) {
+		guard += RADIANT_CHANNEL_GUARD_MAX_US;
+	}
 	return guard;
 }
 

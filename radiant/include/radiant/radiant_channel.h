@@ -764,7 +764,8 @@ radiant_time_t radiant_channel_next_slot(uint8_t channel);
 /*
  * How far either side of that instant this channel's receive window should
  * reach, in microseconds. Never zero; never above RADIANT_CHANNEL_GUARD_MAX_US
- * unless the master has announced a clock needing more (see below).
+ * unless the master has announced a clock needing more (see below), or in the
+ * one window after two misses in a row.
  *
  * Not a constant: the spec-worst-case-over-8-misses figure is 400 us, but the
  * bench measures a 9 us residual. The channel keeps an EWMA of
@@ -776,6 +777,12 @@ radiant_time_t radiant_channel_next_slot(uint8_t channel);
  * Second is what an unmeasured extrapolated period could be doing, charged
  * at the spec bound. A well-behaved link runs narrow and widens automatically
  * as it loses slots.
+ *
+ * The window after exactly two misses reaches GUARD_MAX further on each side,
+ * past the clamp: some masters move their slots (a heart-rate strap answering a
+ * watch moves about 370 us in a second), and the miss term never catches up
+ * with that. Not when three or more windows of the run were denied. A channel
+ * with the fast-beacon offset has its own, wider one.
  *
  * GUARD_MAX_US unconditionally whenever the estimator has nothing to say
  * (not TRACKING, just acquired, or after RX_FAIL_GO_TO_SEARCH) - narrowing on
