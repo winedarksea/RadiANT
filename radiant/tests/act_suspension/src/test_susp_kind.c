@@ -1109,6 +1109,95 @@ ZTEST(act_susp_kind, test_input_actions)
 						  0), "stop is the core's");
 }
 
+static const uint8_t STOPS[] = { RADIANT_ACT_OP_STOP, RADIANT_ACT_OP_CANCEL };
+
+/* A rider's LOCK setting, then the fallback to SUPPORT in progress: a configuration
+ * app that stands beside a component that is not *stationary*. */
+static uint8_t falling(uint8_t *rider)
+{
+	struct radiant_act_susp_page1 p;
+	uint8_t app;
+
+	start(radiant_act_susp_config_fork, safe_after_5);
+	*rider = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	app = pair(RADIANT_ACT_WINDOW_APP, 2);
+	radiant_act_set_sensor(&fx.core, now, 1);
+	expect(set_pos(*rider, LOCK), ST(EXECUTING), R(NONE));
+	while (!fx.core.at_fallback && now < 9000) {
+		advance(5, 5);
+	}
+	page1(&p, NULL);
+	zassert_true(p.at_fallback && p.changing);
+	return app;
+}
+
+/* 9: a STOP that ends the fallback part way ends *at fallback* with it; T runs again
+ * when a controller is heard. */
+ZTEST(act_susp_kind, test_stop_ends_the_fallback_and_its_report)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(STOPS); i++) {
+		struct radiant_act_susp_page1 p;
+		uint8_t rider;
+		uint8_t app = falling(&rider);
+		uint8_t seq = fx.core.seq;
+
+		expect(simple(app, STOPS[i]), ST(COMPLETED), ST(BASIS_MEASURED));
+		zassert_is_null(radiant_act_motion(&fx.core));
+		page1(&p, NULL);
+		zassert_false(p.at_fallback || p.changing);
+		zassert_equal(p.setting, LOCK);
+		zassert_not_equal(fx.core.seq, seq);
+		advance(20000, 5);
+		zassert_equal(fx.susp.setting, LOCK, "nobody heard");
+		zassert_false(fx.core.at_fallback);
+		(void)set_pos(rider, LOCK);
+		advance(6000, 5);
+		zassert_true(fx.core.at_fallback);
+		zassert_equal(fx.susp.setting, SUPPORT);
+	}
+}
+
+/* No STOP ends *at fallback* under a critical battery, so none ends the fallback. */
+ZTEST(act_susp_kind, test_stop_at_critical_lets_the_fallback_finish)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(STOPS); i++) {
+		uint8_t rider;
+		uint8_t app = falling(&rider);
+
+		radiant_act_set_battery(&fx.core, 3);
+		expect(simple(app, STOPS[i]), ST(COMPLETED), ST(BASIS_MEASURED));
+		advance(500, 5);
+		zassert_equal(fx.susp.setting, SUPPORT);
+		zassert_true(fx.core.at_fallback);
+	}
+}
+
+/* 16.6: a STOP in teach starts no change, whatever the maker chose, and ends the one
+ * that an earlier STOP started. */
+ZTEST(act_susp_kind, test_stop_in_teach_starts_no_change)
+{
+	for (int own = 0; own < 2; own++) {
+		uint8_t rider;
+
+		start(radiant_act_susp_config_fork, NULL);
+		stop_override = RADIANT_ACT_STOP_FINISH_RETURN;
+		rider = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+		(void)set_pos(rider, LOCK);
+		advance(50, 5);
+		if (own != 0) {
+			(void)simple(rider, RADIANT_ACT_OP_STOP);
+			zassert_not_null(radiant_act_motion(&fx.core));
+			stop_override = -1;
+		}
+		radiant_act_local_teach(&fx.core, now, 0);
+		expect(simple(rider, RADIANT_ACT_OP_STOP), ST(COMPLETED),
+		       ST(BASIS_MEASURED));
+		zassert_is_null(radiant_act_motion(&fx.core));
+		advance(1000, 5);
+		zassert_equal(fx.susp.setting, OPEN);
+	}
+}
+
 static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 {
 	uint8_t v[4];

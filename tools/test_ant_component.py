@@ -533,6 +533,323 @@ class OverrideTests(unittest.TestCase):
         self.assertEqual(app.result(A.OP_MOVE_TO)[0], A.EXECUTING)
 
 
+class StopEffectTests(unittest.TestCase):
+    """What a STOP, a CANCEL and a tire's HOLD leave behind now that every
+    role that may command motion is obeyed (sections 8, 9 and 16.6)."""
+
+    STOPS = (A.OP_STOP, A.OP_CANCEL)
+
+    def lower(self, c, role=A.ROLE_CONFIG_APP):
+        """A controller of a lower rank than the rider."""
+        app = ble(c)
+        if role != A.ROLE_CONFIG_APP:
+            app.send({"opcode": A.OP_SET_ROLE, "slot": 1, "role": role})
+        return app
+
+    def ends(self, ctl, opcode):
+        self.assertIn(run(ctl.component, ctl, {"opcode": opcode})[0],
+                      (A.EXECUTING, A.COMPLETED))
+
+    def bit(self, c):
+        return A.decode_page(c.kind, c.page1())["at_fallback"]
+
+    # --- a fan's CANCEL ---
+
+    def test_fan_cancel_does_not_undo_a_stop(self):
+        for role in (A.ROLE_CONFIG_APP, A.ROLE_HEAD_UNIT):
+            c = make("fan")
+            rider = radiant(c)
+            other = self.lower(c, role)
+            rider.send({"opcode": A.OP_MOVE_TO, "target": 100})
+            c.advance(5000)
+            n = rider.send({"opcode": A.OP_STOP})
+            c.advance(300)
+            self.assertGreater(c.speed, 90)
+            self.ends(other, A.OP_CANCEL)
+            self.assertEqual(c.requested, 0)
+            c.advance(6000)
+            self.assertEqual(c.speed, 0)
+            self.assertEqual(rider.result(n)[0], A.COMPLETED)
+
+    def test_fan_cancel_keeps_the_speed_reached(self):
+        c = make("fan")
+        rider = radiant(c)
+        n = rider.send({"opcode": A.OP_MOVE_TO, "target": 100})
+        c.advance(1500)
+        rider.send({"opcode": A.OP_CANCEL})
+        self.assertEqual(rider.result(n), (A.CANCELLED, A.R_NONE))
+        self.assertTrue(40 <= c.requested <= 60, c.requested)
+
+    # --- a communication-loss fallback ended part way ---
+
+    def falling(self, kind, move, **cfg):
+        """`kind` in its communication-loss fallback, with an app."""
+        c = make(kind, comm_loss=A.COMM_SAFE_AFTER_T, comm_loss_t_s=5, **cfg)
+        rider = radiant(c)
+        app = self.lower(c)
+        c.stationary_until = None
+        if kind == "dropper" and not c.powered:
+            c.position = 40.0           # with nothing that moves it
+        rider.send(move)
+        for _ in range(3000):
+            if c.at_fallback:
+                break
+            c.advance(5)
+        self.assertEqual((self.bit(c), c.motion.slot), (1, A.COMPONENT))
+        return c, rider, app
+
+    def fallbacks(self, c):
+        return len(events(c, A.EV_FALLBACK))
+
+    def test_stop_ends_a_fallback_and_its_report(self):
+        for kind, move, cfg, at in (
+                ("suspension", {"opcode": A.OP_SET_POSITION, "semantic": 2},
+                 {}, lambda c: c.setting),
+                ("dropper", {"opcode": A.OP_SET_POSITION, "semantic": 0},
+                 {"post_type": 3}, lambda c: c.position),
+                ("dropper", {"opcode": A.OP_KEEP_ALIVE, "procedure": 0},
+                 {}, lambda c: c.release)):
+            for opcode in self.STOPS:
+                with self.subTest(kind=kind, cfg=cfg, opcode=opcode):
+                    c, rider, app = self.falling(kind, move, **cfg)
+                    seq = c.seq
+                    self.ends(app, opcode)
+                    self.assertIsNone(c.motion)
+                    self.assertEqual(self.bit(c), 0)
+                    self.assertNotEqual(c.seq, seq)
+                    was = at(c)
+                    c.advance(20000)    # nobody heard: no second fallback
+                    self.assertEqual((at(c), self.bit(c), self.fallbacks(c)),
+                                     (was, 0, 1))
+                    rider.send(move)    # heard: T runs again
+                    c.advance(12000)
+                    self.assertEqual((self.bit(c), self.fallbacks(c)), (1, 2))
+
+    def test_critical_battery_fallback_finishes(self):
+        """No STOP ends *at fallback* there, so none ends the fallback."""
+        for kind, move, cfg, there in (
+                ("suspension", {"opcode": A.OP_SET_POSITION, "semantic": 2},
+                 {}, lambda c: c.setting == c.fallback_setting),
+                ("dropper", {"opcode": A.OP_SET_POSITION, "semantic": 0},
+                 {"post_type": 3}, lambda c: c.position == 100)):
+            for opcode in self.STOPS:
+                with self.subTest(kind=kind, opcode=opcode):
+                    c, _rider, app = self.falling(kind, move, **cfg)
+                    c.set_battery(3)
+                    self.ends(app, opcode)
+                    c.advance(5000)
+                    self.assertTrue(there(c))
+                    self.assertEqual(self.bit(c), 1)
+
+    def test_aero_fallback_still_finishes(self):
+        c, _rider, app = self.falling("aero", {"opcode": A.OP_MOVE_TO,
+                                               "target": 100})
+        self.ends(app, A.OP_STOP)
+        c.advance(5000)
+        self.assertEqual((c.position, self.bit(c)), (0, 1))
+
+    # --- teach (16.6) ---
+
+    def halted(self, c, ctl, opcode, at):
+        """The STOP ends the motion where it is, and nothing starts, not
+        when teach ends either."""
+        self.ends(ctl, opcode)
+        self.assertIsNone(c.motion)
+        was = at()
+        c.advance(3000)
+        self.assertEqual(at(), was)
+        c.local_teach(3)
+        self.assertIsNone(c.teach)
+        self.assertEqual(c.mode, A.MODE_MANUAL)
+        c.advance(3000)
+        self.assertEqual(at(), was)
+        return was
+
+    def test_stop_in_teach_starts_no_return(self):
+        for opcode in self.STOPS:
+            for returning in (False, True):
+                with self.subTest(opcode=opcode, returning=returning):
+                    c = make("aero")
+                    rider = radiant(c)
+                    n = rider.send({"opcode": A.OP_MOVE_TO, "target": 100})
+                    c.advance(500)
+                    if returning:
+                        self.ends(rider, A.OP_STOP)
+                        c.advance(100)
+                    c.local_teach(0)
+                    was = self.halted(c, rider, opcode, lambda: c.position)
+                    self.assertTrue(0 < was < 100, was)
+                    self.assertEqual(rider.result(n),
+                                     (A.CANCELLED, A.R_NONE))
+
+    def test_stop_in_teach_whatever_the_maker_chose(self):
+        for kind, cfg, move, at in (
+                ("aero", {}, {"opcode": A.OP_MOVE_TO, "target": 100},
+                 "position"),
+                ("dropper", {"post_type": 3},
+                 {"opcode": A.OP_SET_POSITION, "semantic": 0}, "position"),
+                ("suspension", {}, {"opcode": A.OP_SET_POSITION,
+                                    "semantic": 2}, "setting")):
+            for policy in (A.STOP_RETURN, A.STOP_FINISH_RETURN):
+                with self.subTest(kind=kind, policy=policy):
+                    c = make(kind, **cfg)
+                    c.stop_policy = lambda comp, proc, d, p=policy: p
+                    rider = radiant(c)
+                    rider.send(move)
+                    c.advance(100)
+                    self.assertIsNotNone(c.motion)
+                    c.local_teach(0)
+                    self.halted(c, rider, A.OP_STOP, lambda: getattr(c, at))
+
+    def test_stop_in_teach_ends_a_stops_own_move(self):
+        """The makers' other way: the move that a STOP started before."""
+        for kind, cfg, move, at in (
+                ("dropper", {"post_type": 3},
+                 {"opcode": A.OP_SET_POSITION, "semantic": 0}, "position"),
+                ("suspension", {}, {"opcode": A.OP_SET_POSITION,
+                                    "semantic": 2}, "setting")):
+            with self.subTest(kind=kind):
+                c = make(kind, **cfg)
+                rider = radiant(c)
+                rider.send(move)
+                c.advance(100)
+                c.stop_policy = lambda comp, proc, d: A.STOP_FINISH_RETURN
+                self.ends(rider, A.OP_STOP)
+                c.stop_policy = None
+                self.assertEqual(c.motion.slot, A.COMPONENT)
+                c.local_teach(0)
+                self.halted(c, rider, A.OP_STOP, lambda: getattr(c, at))
+
+    def test_lock_motion_finishes_in_teach(self):
+        c = make("aero")
+        rider = radiant(c)
+        rider.send({"opcode": A.OP_MOVE_TO, "target": 100})
+        c.advance(3000)
+        rider.send({"opcode": A.OP_LOCK})
+        c.advance(100)
+        c.local_teach(0)
+        self.ends(rider, A.OP_STOP)
+        c.advance(3000)
+        self.assertEqual((c.position, c.locked), (0, True))
+
+    # --- whose target it is (section 8, rule 2) ---
+
+    KINDS = (("suspension", {}, {"opcode": A.OP_SET_POSITION}, "semantic",
+              (2, 3)),
+             ("dropper", {"post_type": 3}, {"opcode": A.OP_SET_POSITION},
+              "semantic", (0, 1)),
+             ("aero", {}, {"opcode": A.OP_MOVE_TO}, "target", (100, 50)),
+             ("fan", {}, {"opcode": A.OP_MOVE_TO}, "target", (0, 50)),
+             ("tire", {"pressure": 3000},
+              {"opcode": A.OP_TIRE_SET_PRESSURE}, "target", (3300, 3600)),
+             ("gear_changer", {"gear_count": 11},
+              {"opcode": A.OP_GC_SET_GEAR}, "gear", (5, 6)))
+
+    def moved(self, kind, cfg, base, key, values, role):
+        c = make(kind, **cfg)
+        if kind == "tire":
+            c.params[16], c.params[17] = 1500, 5000
+        rider = radiant(c)
+        other = self.lower(c, role)
+
+        def move(value):
+            n = rider.send(dict(base, **{key: value}))
+            self.assertIn(rider.result(n)[0],
+                          (A.ACCEPTED, A.EXECUTING, A.COMPLETED))
+        return c, rider, other, move
+
+    def test_stop_that_ended_nothing_sets_no_target(self):
+        for role in (A.ROLE_CONFIG_APP, A.ROLE_HEAD_UNIT):
+            for args in self.KINDS:
+                for opcode in self.STOPS + ((A.OP_HOLD,) if args[0] == "tire"
+                                            else ()):
+                    with self.subTest(kind=args[0], role=role, opcode=opcode):
+                        c, _r, other, move = self.moved(*args, role=role)
+                        move(args[4][0])
+                        c.advance(20000, step=50)
+                        self.assertIsNone(c.motion)
+                        self.ends(other, opcode)
+                        move(args[4][1])
+                        self.assertIsNone(c.override)
+
+    def test_stop_that_ended_something_does(self):
+        for args in self.KINDS:
+            for opcode in self.STOPS:
+                with self.subTest(kind=args[0], opcode=opcode):
+                    c, _r, other, move = self.moved(
+                        *args, role=A.ROLE_HEAD_UNIT)
+                    first, second = args[4] if args[0] != "fan" else (50, 60)
+                    move(first)
+                    c.advance(20)
+                    self.assertIsNotNone(c.motion)
+                    self.ends(other, opcode)
+                    c.advance(5000)
+                    move(second)
+                    self.assertIsNotNone(c.override)
+
+    def test_a_stop_that_changed_nothing_sets_no_target(self):
+        """There is a motion, but the STOP leaves it as it is."""
+        c = make("fan")                             # already stopping
+        rider = radiant(c)
+        head = self.lower(c, A.ROLE_HEAD_UNIT)
+        rider.send({"opcode": A.OP_MOVE_TO, "target": 100})
+        c.advance(5000)
+        rider.send({"opcode": A.OP_STOP})
+        for opcode in self.STOPS:
+            c.advance(100)
+            self.ends(head, opcode)
+        rider.send({"opcode": A.OP_MOVE_TO, "target": 100})
+        self.assertIsNone(c.override)
+        c = make("aero")                            # a STOP's return
+        rider = radiant(c)
+        head = self.lower(c, A.ROLE_HEAD_UNIT)
+        rider.send({"opcode": A.OP_MOVE_TO, "target": 100})
+        c.advance(500)
+        rider.send({"opcode": A.OP_STOP})
+        self.ends(head, A.OP_STOP)
+        rider.send({"opcode": A.OP_MOVE_TO, "target": 100})
+        self.assertIsNone(c.override)
+
+    # --- a tire's HOLD is its CANCEL (future-components 5.6) ---
+
+    def test_tire_hold_is_always_obeyed(self):
+        def tire(role):
+            c = make("tire", pressure=3000)
+            c.params[16], c.params[17] = 1500, 5000
+            rider = radiant(c)
+            app = self.lower(c, role)
+            c.stationary_until = None
+            n = rider.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 4900})
+            self.assertEqual(rider.result(n)[0], A.EXECUTING)
+            return c, rider, app, n
+
+        for role in (A.ROLE_CONFIG_APP, A.ROLE_SERVICE, A.ROLE_HEAD_UNIT):
+            for teach in (False, True):
+                with self.subTest(role=role, teach=teach):
+                    c, rider, app, n = tire(role)
+                    if teach:
+                        c.local_teach(0)
+                    self.ends(app, A.OP_HOLD)
+                    self.assertEqual(rider.result(n),
+                                     (A.CANCELLED, A.R_NONE))
+        c, rider, app, n = tire(A.ROLE_OBSERVER)
+        app.send({"opcode": A.OP_HOLD})
+        self.assertEqual(app.result(A.OP_HOLD),
+                         (A.REJECTED, A.R_NOT_PERMITTED))
+        self.assertEqual(rider.result(n)[0], A.EXECUTING)
+
+    def test_no_other_kinds_hold(self):
+        c = make("dropper")
+        rider = radiant(c)
+        app = self.lower(c)
+        c.stationary_until = None
+        n = rider.send({"opcode": A.OP_DROPPER_RELEASE})
+        app.send({"opcode": A.OP_HOLD})
+        self.assertEqual(app.result(A.OP_HOLD),
+                         (A.BLOCKED, A.R_NOT_STATIONARY))
+        self.assertEqual(rider.result(n)[0], A.EXECUTING)
+
+
 class TableTests(unittest.TestCase):
     def test_full_table_refuses_and_never_evicts(self):
         c = make("suspension", table_size=2)

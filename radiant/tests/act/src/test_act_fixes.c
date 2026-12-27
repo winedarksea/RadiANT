@@ -1284,6 +1284,35 @@ ZTEST(act_fixes, test_observer_cannot_stop)
 	zassert_equal(m->state, RADIANT_ACT_EXECUTING);
 }
 
+/* A STOP or CANCEL of a lower rank that ended nothing did not set the target: the
+ * rider's next command starts no override (8 rule 2). One that ended a move did. */
+ZTEST(act_fixes, test_stop_that_ended_nothing_sets_no_target)
+{
+	static const uint8_t roles[] = { RADIANT_ACT_ROLE_CONFIG_APP,
+					 RADIANT_ACT_ROLE_HEAD_UNIT };
+
+	for (size_t k = 0; k < ARRAY_SIZE(roles) * ARRAY_SIZE(STOPS); k++) {
+		const uint8_t *stop = STOPS[k % ARRAY_SIZE(STOPS)];
+		struct radiant_act_ctl rider;
+		struct radiant_act_proc *m;
+
+		start(false);
+		(void)controller(K_B, RADIANT_ACT_ROLE_RIDER);
+		rider = f.ctl;
+		(void)controller(K_A, roles[k / ARRAY_SIZE(STOPS)]);
+		m = riders_move(&rider);
+		step_to(f.now + 2000);
+		zassert_equal(m->state, RADIANT_ACT_COMPLETED);
+		zassert_equal(run(stop, 2, 0)->state, RADIANT_ACT_COMPLETED);
+		m = riders_move(&rider);
+		zassert_false(f.core.override, "%u: %u", (unsigned int)k, stop[0]);
+		zassert_equal(run(stop, 2, 0)->state, RADIANT_ACT_COMPLETED);
+		zassert_equal(m->state, RADIANT_ACT_CANCELLED);
+		(void)riders_move(&rider);
+		zassert_true(f.core.override, "%u: %u", (unsigned int)k, stop[0]);
+	}
+}
+
 /* While a reset is not all written no window opens, and the app that asks is told. */
 ZTEST(act_fixes, test_held_windows_refuse_an_app)
 {

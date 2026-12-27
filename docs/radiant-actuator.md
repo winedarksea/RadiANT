@@ -411,7 +411,8 @@ A controller's **role** is fixed in its slot. The **command classes** are:
 
 `STOP` and `CANCEL` are the exception: every role above that may command
 motion may send them at any time, while riding, in any mode, in teach and
-during a rider override (owner ruling 2026-12-27).
+during a rider override (owner ruling 2026-12-27). So is a tire's `HOLD`,
+which is its `CANCEL` (future-components 5.6). No other kind's `HOLD` is.
 
 *Own slot only*: `Remove Controller` naming the slot the command is sent
 on (sections 15.1 and 28.1.6).
@@ -438,7 +439,9 @@ session id. Several slots may hold a session at once, because a rider uses a
 remote and a head unit together. Conflicts are settled by precedence:
 
 1. **The rider remote wins.** A motion or mode command from a rider remote
-   always overrides automation, a coordinator or a head unit.
+   always overrides automation, a coordinator or a head unit. A `STOP` or
+   `CANCEL` from one of those that ended nothing set no target, so there is
+   nothing of it to override.
 2. **An override lasts** until the rider sends the next command, or until
    the override timeout (a parameter, default 0 = until told otherwise), or
    until a preset is applied by the rider. Then automation resumes only if
@@ -447,7 +450,7 @@ remote and a head unit together. Conflicts are settled by precedence:
 3. **Between equal ranks, the newest command wins**, and the older procedure
    ends *superseded*.
 4. **A lower rank arriving during a rider override** is *blocked: overridden*,
-   except its `STOP` or `CANCEL`.
+   except its `STOP` or `CANCEL` (and a tire's `HOLD`).
 5. **Configuration is exclusive.** One configuration session at a time. A
    second is *blocked* until the first ends or goes quiet for 30 s.
 
@@ -495,9 +498,10 @@ automation then moves it away from the fallback no longer reports *at
 fallback* on page 1 (aero, suspension, fan). A rider's move made at the
 component does the same (owner ruling 88, 2026-12-22): the aero element's
 button and its lock control, the fan's knob, and the control of any other
-component that has one. A move to the fallback position itself, a refused
-one and one that changes nothing keep the report; with the fallback *hold*
-any change ends it. The communication-loss timer still does not fire again
+component that has one. So does a `STOP` or `CANCEL` that ends the fallback
+part way (suspension and dropper; an aero element's fallback finishes). A
+move to the fallback position itself, a refused one and one that changes
+nothing keep the report; with the fallback *hold* any change ends it. The communication-loss timer still does not fire again
 until a controller whose role may command motion while riding is heard. A
 critical battery keeps the report whatever moves the component (*Battery*
 below).
@@ -598,8 +602,13 @@ that move all go back to the position that was last settled (review
 d55671e7). A lock given up is never driven on to the lock position, so
 *finish then return* on the lock motion is *return*. A fallback to the safe
 position is never reversed by a `STOP` while its cause stands: it finishes
-(aero; review d55671e7). Under a critical battery a `STOP` also leaves
-*at fallback* set (owner ruling 43).
+(aero; review d55671e7). A suspension's and a dropper's follow their rows
+below: a `STOP` ends it part way, and with it *at fallback*. Under a
+critical battery a `STOP` also leaves *at fallback* set (owner ruling 43),
+so there a suspension's and a powered dropper's fallback finishes too.
+**In teach a `STOP` starts no motion** (section 16.6): *return* and *finish
+then return* act as *keep*, and a return under way stops where it is. The
+lock motion and an aero element's fallback finish.
 
 | Kind | Default | Why | What a manufacturer may choose |
 |---|---|---|---|
@@ -608,7 +617,7 @@ position is never reversed by a `STOP` while its cause stands: it finishes
 | Dropper, powered | **Keep**, where the post is (owner ruling 24, 2026-12-19) | Every height is rideable, and a post that moves again after a `STOP` would surprise the rider | All four |
 | Dropper, a release | Ends where the post is, as letting go of a lever does | | Fixed |
 | Tire | **Keep**: the pressure reached (5.6, the same as `HOLD`) | A pressure held is safe; a tire is not pumped back | Fixed |
-| Fan | `STOP`: speed 0. `CANCEL`: the speed reached | Future-components section 12 | Fixed |
+| Fan | `STOP`: speed 0. `CANCEL`: the speed reached, but a fan on its way to 0 goes on | Future-components section 12. No `CANCEL` undoes a `STOP` | Fixed |
 | Gear changer | **Finishes** at the next gear | A chain cannot rest between two sprockets (shifting section 5.4) | Fixed |
 | Brake, strength | No motion procedure | | |
 
@@ -1042,12 +1051,12 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | 42 | **Every relative command carries its request sequence in parameter byte 0** (`INPUT`, `STEP`, `TOGGLE`, and a kind's relative commands), on both radios, so the body is the same; on RadiANT it is the low byte of the counter and is not used | 6, 15.1 |
 | 43 | **Pages `0x20`-`0x23` are common component pages on every component type, and the security envelope keeps `0x24`-`0x2F`** there. A component does not run the telemetry envelope's descriptor: its commands are tagged by the keys of section 10, and its broadcast state takes `X_AUTH` in page 1 byte 7. The envelope's two named future uses (epoch announcement, TESLA key disclosure) fit in the 12 pages kept. The registry checker requires `0x24-0x2F` on a component type instead of `0x20-0x2F` | 13.2 |
 | 44 | Device types of the Equipment Component Service have the registry status **`provisional`** | [profile-registry.md](profile-registry.md) |
-| 45 | **Teach by buttons** has one grammar (section 16.6): open, choose, press, confirm, at most 30 s, no motion while it runs. Its result is an ordinary input map entry | 16.6 |
+| 45 | **Teach by buttons** has one grammar (section 16.6): open, choose, press, confirm, at most 30 s, no new motion while it runs (a `STOP` ends one where it is). Its result is an ordinary input map entry | 16.6 |
 | 46 | Strength's *set in progress* is strength's kind reason 64, a refinement of *blocked: busy* | 15.5 |
 | 47 | **A scalar parameter has no index byte** in `Set Parameter` and `Get Parameter` (opcode, id, value), as Phase 1b's vectors write them; a list parameter puts its index after the id | 15.1, 19 |
 | 48 | Phase 2 clarification: a **second configuration session** while another holds configuration is *rejected* reason 30, Control Point `0x05` (section 15.3), not *blocked* | 12.13, 15.3 |
-| 49 | Phase 2 clarification: an **override** starts with a rider-rank Motion or Mode command while automation is on or a lower rank set the target; further rider commands renew it; it ends at its timeout (cause 0), a rider preset (2), or the rider's `SET_MODE` or Release Control (1) | 12.6 |
-| 50 | Phase 2 clarification: *not while riding* is *blocked* reason 27; a service tool's motion outside service mode is *blocked* reason 4 (neither for `STOP` or `CANCEL`, section 8); any command before `Request Control` in the session is *rejected* reason 1, on both radios, except an `INPUT`, which opens the slot's control session (owner ruling 2026-12-19: the first press made after a restart goes with no added latency) | 12.9, 15.5 |
+| 49 | Phase 2 clarification: an **override** starts with a rider-rank Motion or Mode command while automation is on or a lower rank set the target (not with a `STOP` or `CANCEL` that ended nothing, section 8); further rider commands renew it; it ends at its timeout (cause 0), a rider preset (2), or the rider's `SET_MODE` or Release Control (1) | 12.6 |
+| 50 | Phase 2 clarification: *not while riding* is *blocked* reason 27; a service tool's motion outside service mode is *blocked* reason 4 (neither for `STOP`, `CANCEL` or a tire's `HOLD`, section 8); any command before `Request Control` in the session is *rejected* reason 1, on both radios, except an `INPUT`, which opens the slot's control session (owner ruling 2026-12-19: the first press made after a restart goes with no added latency) | 12.9, 15.5 |
 | 51 | Phase 2 clarification: `Request Control` with description revision `0xFF` is a controller that has no description, and is accepted | 15.1, 16.4 |
 | 52 | Phase 2 clarification: event 1 (procedure) is logged only for Motion and Mode procedures that executed | 20.3 |
 | 53 | Phase 2 clarification: a repeated `ri` frame is recognised against the last 4 accepted counters of its slot: it is answered and not run again, and is not counted as a bad tag | 14.4 |
@@ -2448,8 +2457,8 @@ a dropper describes itself once.
   as if P were new: one short press if its age allows (previous point), on
   page 32, page 35 and BLE. A P that acted, was refused, expired or was used
   in a chord is used, as before. **Nothing runs** either if, between the
-  press and that *released*, the component took a `STOP`, a `CANCEL` or a mapped stop, was
-  locked, raised a fault, changed its mode, started or ended a rider
+  press and that *released*, the component took a `STOP`, a `CANCEL` (or a
+  tire's `HOLD`) or a mapped stop, was locked, raised a fault, changed its mode, started or ended a rider
   override, or reached a battery level that ends motion; or if the
   controller released its control. The one exception is the override that
   the press starts itself (in automatic mode): it does not count against
@@ -2563,8 +2572,11 @@ every kind, so a rider learns it once:
 
 1. **Open.** A teach action at the component, which the maker documents and
    which is never the pairing action. The component enters mode 5 *setup*
-   and shows *teach open*. Nothing moves until teach ends. Inputs from
-   other slots are answered *blocked: mode*.
+   and shows *teach open*. Nothing starts to move until teach ends. A
+   `STOP` or `CANCEL` is obeyed: it ends a motion where it is and starts no
+   return (section 9), and the component rests there after teach too, until
+   the next command or its automation moves it. Inputs from other slots are
+   answered *blocked: mode*.
 2. **Choose.** Each short action at the component steps through the kind's
    teach list, and the component shows which is chosen. The list is the
    kind's: gear changer harder, easier, front toggle, adjust, none; dropper

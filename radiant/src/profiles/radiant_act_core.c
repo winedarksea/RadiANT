@@ -1024,6 +1024,9 @@ void radiant_act_set(struct radiant_act_core *c, struct radiant_act_proc *p,
 		return;
 	}
 	p->state = state;
+	if (state == ST(CANCELLED)) {
+		c->stop_ended = true;
+	}
 	if (reason >= 0) {
 		p->reason = (uint8_t)reason;
 	}
@@ -1222,12 +1225,21 @@ bool radiant_act_override_active(struct radiant_act_core *c)
 	return true;
 }
 
+/* STOP, CANCEL, and what the kind obeys as those (a tire's HOLD). */
+static bool op_ends(struct radiant_act_core *c, uint8_t op)
+{
+	return op == OP(STOP) || op == OP(CANCEL) ||
+	       (c->kind != NULL && c->kind->override_exempt != NULL &&
+		c->kind->override_exempt(c, op));
+}
+
 static void override_note(struct radiant_act_core *c, struct radiant_act_proc *p)
 {
 	bool mv = p->cls == CLS(MOTION) || p->cls == CLS(MODE);
 
 	if (p->rank != RADIANT_ACT_RANK_RIDER || !(mv || p->cls == CLS(INPUT))) {
-		if (mv) {
+		/* a STOP that ended nothing set no target */
+		if (mv && (c->stop_ended || !op_ends(c, p->opcode))) {
 			c->has_target_rank = true;
 			c->target_rank = p->rank;
 		}
@@ -2187,7 +2199,7 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 	enum verdict verdict;
 	uint8_t st, rs;
 	uint8_t op = f->opcode;
-	bool ends = op == OP(STOP) || op == OP(CANCEL);
+	bool ends = op_ends(c, op);
 
 	p->slot = slot_index;
 	p->number = number;
@@ -2316,14 +2328,12 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 	if ((p->cls == CLS(MOTION) || p->cls == CLS(MODE)) && !ends &&
 	    op != OP(KEEP_ALIVE) && p->rank < RADIANT_ACT_RANK_RIDER &&
 	    radiant_act_override_active(c)) {
-		if (!(c->kind != NULL && c->kind->override_exempt != NULL &&
-		      c->kind->override_exempt(c, op))) {
-			return refuse(c, p, ST(BLOCKED), R(OVERRIDDEN));
-		}
+		return refuse(c, p, ST(BLOCKED), R(OVERRIDDEN));
 	}
 	if (ends) {
 		radiant_act_void_undecided(c);
 	}
+	c->stop_ended = false;
 	if (!(c->kind != NULL && c->kind->handle != NULL && c->kind->handle(c, p)) &&
 	    !core_handle(c, p)) {
 		p->opcode_unknown = true;
@@ -2463,8 +2473,14 @@ static void stop_motion_cmd(struct radiant_act_core *c, struct radiant_act_proc 
 		uint8_t policy = c->kind != NULL && c->kind->stop_default != NULL
 					 ? c->kind->stop_default(c, m)
 					 : RADIANT_ACT_STOP_KEEP;
+		bool own = m->slot == RADIANT_ACT_COMPONENT;
 
+		if (own && c->at_fallback && radiant_act_battery_critical(c)) {
+			/* 9: nothing ends *at fallback* now */
+			policy = RADIANT_ACT_STOP_FINISH;
+		}
 		policy = radiant_act_stop_policy(c, m, policy);
+		c->stop_ended = false;
 		if (c->kind == NULL || c->kind->stop_as == NULL ||
 		    !c->kind->stop_as(c, m, policy)) {
 			if (c->kind != NULL && c->kind->stop_motion != NULL) {
@@ -2474,6 +2490,10 @@ static void stop_motion_cmd(struct radiant_act_core *c, struct radiant_act_proc 
 			if (m != NULL) {
 				set_rs(c, m, ST(CANCELLED), R(NONE));
 			}
+		}
+		/* a fallback ended part way: not *at fallback* (9) */
+		if (own && c->stop_ended && radiant_act_left_fallback(c)) {
+			radiant_act_state_page_changed(c);
 		}
 	}
 	radiant_act_done(c, p, ST(BASIS_MEASURED));

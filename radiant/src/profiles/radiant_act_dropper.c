@@ -679,13 +679,12 @@ static void own_move(struct radiant_act_core *c, uint8_t target, int32_t then,
  * A powered move stays where it got to: every height is a rideable height,
  * and a post that moved again after a STOP would surprise the rider (owner
  * ruling 24, 2026-12-19: KEEP; a maker may override it, as with every
- * kind). A STOP's own move finishes. */
+ * kind). A STOP's own move finishes, but not in teach (16.6). */
 static uint8_t stop_default(struct radiant_act_core *c,
 			    const struct radiant_act_proc *p)
 {
-	(void)c;
-	return p->data[D_RETURN] != 0 ? RADIANT_ACT_STOP_FINISH
-				      : RADIANT_ACT_STOP_KEEP;
+	return p->data[D_RETURN] != 0 && !c->teach ? RADIANT_ACT_STOP_FINISH
+						   : RADIANT_ACT_STOP_KEEP;
 }
 
 static bool stop_as(struct radiant_act_core *c, struct radiant_act_proc *p,
@@ -704,6 +703,9 @@ static bool stop_as(struct radiant_act_core *c, struct radiant_act_proc *p,
 	}
 	stop_motion(c);
 	radiant_act_set(c, p, ST(CANCELLED), R(NONE), -1, -1);
+	if (c->teach) {
+		return true;                    /* 16.6: no move starts in teach */
+	}
 	if (policy == RADIANT_ACT_STOP_RETURN && start >= 0) {
 		own_move(c, (uint8_t)start, -1, start);
 	} else if (policy == RADIANT_ACT_STOP_FINISH_RETURN && target >= 0) {

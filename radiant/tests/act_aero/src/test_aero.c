@@ -1982,6 +1982,56 @@ ZTEST(aero_kind, test_d55671e7_08_stop_after_an_interrupted_return)
 	zassert_equal(fx.aero.target, 0);
 }
 
+/* 16.6: nothing starts to move until teach ends. A STOP there ends the move where it
+ * is, or the return that an earlier STOP started; the lock motion still finishes. */
+ZTEST(aero_kind, test_stop_in_teach_starts_no_return)
+{
+	static const uint8_t stops[] = { RADIANT_ACT_OP_STOP, RADIANT_ACT_OP_CANCEL };
+	static const int8_t policies[] = { -1, RADIANT_ACT_STOP_RETURN,
+					   RADIANT_ACT_STOP_FINISH_RETURN };
+	uint8_t slot;
+	uint8_t at;
+
+	for (size_t i = 0; i < 4u * ARRAY_SIZE(stops); i++) {
+		size_t how = i / ARRAY_SIZE(stops);
+
+		start(panel, NULL);
+		slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+		(void)move_to(slot, 100);
+		advance(300);
+		if (how == 3u) {
+			(void)op(slot, RADIANT_ACT_OP_STOP);
+			advance(50);
+			zassert_not_null(radiant_act_motion(&fx.core));
+		}
+		stop_override = how < 3u ? policies[how] : -1;
+		radiant_act_local_teach(&fx.core, fx.now, 0);
+		expect(op(slot, stops[i % ARRAY_SIZE(stops)]), ST(COMPLETED),
+		       ST(BASIS_MEASURED));
+		zassert_is_null(radiant_act_motion(&fx.core));
+		at = page1().position;
+		zassert_true(at > 0 && at < 100, "%u", at);
+		advance(3000);
+		zassert_equal(page1().position, at);
+		radiant_act_local_teach(&fx.core, fx.now, 3);
+		zassert_false(fx.core.teach);
+		advance(3000);
+		zassert_equal(page1().position, at, "teach is over");
+	}
+
+	start(panel, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)move_to(slot, 100);
+	advance(2000);
+	(void)op(slot, RADIANT_ACT_OP_LOCK);
+	advance(100);
+	radiant_act_local_teach(&fx.core, fx.now, 0);
+	(void)op(slot, RADIANT_ACT_OP_STOP);
+	advance(3000);
+	zassert_equal(page1().position, 0);
+	zassert_equal(fx.aero.lock, LK(VERIFIED));
+}
+
 static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 {
 	ACT_RX_PAGE(page, radiant_act_aero_page1, radiant_act_aero_page1_decode,

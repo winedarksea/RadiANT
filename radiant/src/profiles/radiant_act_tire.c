@@ -837,8 +837,7 @@ static bool validate(struct radiant_act_core *c, struct radiant_act_proc *p,
 	return false;
 }
 
-/* HOLD and CANCEL pass only check 1 (5.6): a rider override does not block
- * them. */
+/* HOLD and CANCEL pass only check 1 (5.6): always obeyed. */
 static bool override_exempt(struct radiant_act_core *c, uint8_t opcode)
 {
 	(void)c;

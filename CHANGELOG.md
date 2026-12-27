@@ -292,7 +292,14 @@ reads.
 
 - Equipment Components obey `STOP` and `CANCEL` from every paired controller that may
   command motion, also while riding and in any mode. A phone app that began to fill a
-  tire could not stop it after 60 s.
+  tire could not stop it after 60 s. A tire's `HOLD` is obeyed the same way.
+- A `CANCEL` no longer keeps a fan running that is on its way to a stop.
+- A suspension or dropper whose fallback after a lost link is stopped part way no
+  longer reports that it is at its fallback.
+- An aero element stopped while teach is open rests where it is. It went back to where
+  the move began, and nothing may start to move in teach.
+- A `STOP` or `CANCEL` from a head unit or an app that ended nothing no longer makes the
+  rider's next command start an override.
 - A heart-rate strap that shifts its beacons when a watch asks it for a page no
   longer drops out for seconds: after two missed messages in a row the receiver
   listens 0.4 ms longer on each side once. Simulated from a recording, not yet on air.

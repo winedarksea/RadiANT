@@ -1101,6 +1101,51 @@ ZTEST(fan_kind, test_fault_keeps_a_decrease)
 	zassert_equal(fx.fan.requested, 30);
 }
 
+/* No CANCEL undoes a STOP: on its way to 0 the fan goes on (12.4). */
+ZTEST(fan_kind, test_cancel_does_not_undo_a_stop)
+{
+	static const uint8_t stop[] = { RADIANT_ACT_OP_STOP };
+	static const uint8_t cancel[] = { RADIANT_ACT_OP_CANCEL };
+	static const uint8_t roles[] = { RADIANT_ACT_ROLE_CONFIG_APP,
+					 RADIANT_ACT_ROLE_HEAD_UNIT };
+
+	for (size_t i = 0; i < ARRAY_SIZE(roles); i++) {
+		struct radiant_act_proc *p;
+		uint8_t rider, other;
+
+		start(continuous, NULL);
+		rider = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+		other = pair(RADIANT_ACT_WINDOW_APP, 2);
+		fx.core.slots[other].role = roles[i];
+		(void)set_speed(rider, 100);
+		advance(5000, 5);
+		p = cmd(rider, stop, 1);
+		advance(300, 5);
+		zassert_true(fx.fan.speed > 90.0);
+		expect(cmd(other, cancel, 1), ST(COMPLETED), ST(BASIS_MEASURED));
+		zassert_equal(fx.fan.requested, 0);
+		expect(p, ST(EXECUTING), R(NONE));
+		/* nor did it set the target: the rider overrides nothing */
+		(void)set_speed(rider, 100);
+		zassert_false(fx.core.override);
+		(void)cmd(rider, stop, 1);
+		advance(100, 5);
+		(void)cmd(other, stop, 1);      /* already on its way to 0 */
+		advance(6000, 5);
+		zassert_equal(fx.fan.speed, 0.0);
+		(void)cmd(other, stop, 1);      /* and there */
+		(void)set_speed(rider, 100);
+		zassert_false(fx.core.override);
+		/* on its way up it keeps the speed reached, and did set it */
+		advance(1500, 5);
+		(void)cmd(other, cancel, 1);
+		zassert_true(fx.fan.requested > 20 && fx.fan.requested < 90, "%u",
+			     fx.fan.requested);
+		(void)set_speed(rider, 100);
+		zassert_true(fx.core.override);
+	}
+}
+
 static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 {
 	uint8_t feedback;

@@ -2232,6 +2232,35 @@ ZTEST(act_shifting, test_leader_events_from_auxiliary_inputs)
 	zassert_false(radiant_act_shifting_leader_event(e, &type, &id));
 }
 
+/* 8 rule 2: a head unit's STOP that changed nothing did not set the target, and the
+ * rider's next shift starts no override; one that cut a shift short did. */
+ZTEST(act_shifting, test_stop_that_ended_nothing_sets_no_target)
+{
+	static const uint8_t addr[6] = { 0xC0, 0xFF, 0xEE, 0, 0, 9 };
+	static const uint8_t stops[] = { RADIANT_ACT_OP_STOP, RADIANT_ACT_OP_CANCEL };
+
+	for (size_t i = 0; i < ARRAY_SIZE(stops); i++) {
+		int head;
+
+		defaults();
+		start();
+		head = pair(RADIANT_ACT_WINDOW_APP, addr);
+		fx.core.slots[head].role = RADIANT_ACT_ROLE_HEAD_UNIT;
+		expect(cmd_on(head, &stops[i], 1, NULL), RADIANT_ACT_COMPLETED,
+		       RADIANT_ACT_BASIS_MEASURED);
+		(void)shift(1);
+		zassert_false(fx.core.override, "nothing in motion");
+		(void)cmd_on(head, &stops[i], 1, NULL);
+		advance(5000);
+		(void)shift(3);
+		zassert_false(fx.core.override, "a shift of one gear ends there anyway");
+		(void)cmd_on(head, &stops[i], 1, NULL);
+		advance(5000);
+		(void)shift(1);
+		zassert_true(fx.core.override, "a shift of three gears cut short");
+	}
+}
+
 static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 {
 	uint8_t v[3];
