@@ -212,11 +212,17 @@ Checks and decisions left over from work that has otherwise landed.
   id changes at the next boot. Also: a kept record that a later write unlists
   stays in flash until its slot is reused. Not seen on hardware.
 
+- [ ] **Bridge crash record: not yet on a board.** Provoke each kind with `bench_crash.conf` and check that
+  the next boot logs "restarted after a fault"; on Matter, read the SoftwareFault event with chip-tool.
+  `apps/dongle` and `apps/dongle_ti` keep no record, and the MQTT bridge only logs it.
+
 # Equipment Component Service
 
 The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
 [the runbook](docs/evidence/bench/2026-12-19-ecomp-runbook.md).
 
+- [ ] **Side work bench sitting: ready, not run.** 42 minutes unattended, then 10 with the owner (heart rate
+  strap and watch, TI LaunchPad): [runbook](docs/evidence/bench/2026-12-27-side-work-runbook.md).
 - [ ] **Two levers pressed together: owner decision.** Both runs are done
   ([record](docs/evidence/bench/2026-12-26-two-levers.md)). Adopt the retry of actuator 14.4.1,
   now that every lost press is shown? And do levers keep answering tagged answers meant for
@@ -871,6 +877,10 @@ standby (`CONFIG_PM`) is deferred (owner, 2026-11-19).
   and 32280 against an 8070 strap, and a temperature sensor at 0.5 Hz beside
   Thread and Bluetooth: the receive window of a long period is wider since
   2026-12-26. Measure the current it saves.
+- [ ] **Shift lever on a battery: gates P5 and P6** (`apps/remote/lowpower.conf`, `docs/battery-builds.md`
+  section 8). The first part is in the side work sitting (Equipment Component Service). Left after it:
+  the current with a meter, a press after an hour at rest, and a real button. A Bluetooth lever
+  whose link is quiet looks every 20 ms for up to 20 minutes: measure what that costs.
 - [ ] **Run the battery-preset bench gates P1-P4.** The presets for
   `apps/power_meter` and `apps/hrm_ble` (`lowpower.conf`, sense overlays,
   build rows) are build-verified only. Recipes and pass criteria are in
@@ -1092,8 +1102,10 @@ so the RadiANT command link matters as much.
   ended it on the test rig: 0 of 1529 presses lost against 26 of 1530
   ([record](docs/evidence/bench/2026-12-18-fast-beacon-offset.md)). Decided 2026-12-25 to
   adopt; `apps/equipment` and `apps/remote` turn it on since 2026-12-26. The bench with the real gear
-  changers and lever is pending: limits and steps in the
-  [runbook](docs/evidence/bench/2026-12-26-timing-offset-runbook.md), tool `tools/offset_bench.py`.
+  changers and lever is done: no shift lost with it against 37 without, but **FAIL** on the delay limit
+  ([runbook](docs/evidence/bench/2026-12-26-timing-offset-runbook.md), section 9). Owner decisions: keep
+  it on all the same, and whether to repeat the run with version 4 of `tools/offset_bench.py`, which
+  takes the times from the boards' own clocks.
 - [ ] **A master without the timing offset runs its grid 251 ppm short** at 273 counts, about 2 us a
   slot, on a stick's receive clock
   ([record](docs/evidence/bench/2026-12-18-fast-beacon-offset.md)). 36 ppm of that is arithmetic: the
@@ -1113,9 +1125,6 @@ so the RadiANT command link matters as much.
   front's answer to the rear, and a tag that begins with `0x30` (1 in 256) reads as a session page. Seen in 1 of 122
   logs; the lever recovered in 0.13 s and the press ran. Find where the lever could tell them apart
   (`rm_link_hear()` in `apps/remote/src/rm_link.c`, not traced yet).
-- [ ] **A Bluetooth lever's join has no end of its own** (review of 2026-12-26, read only): a component it is
-  bonded with that refuses a join write every time gets it again each tick, as long as the link lasts, and
-  the lever listens at every connection event meanwhile. Give the join a limit, as other waits have.
 - [ ] **Long presses, small gaps** (review of 2026-12-26): over Bluetooth a press that is taken and is
   *blocked* or *failed* later shows no light, and one answered after its 1 s age shows the failure light
   though it may have run. A lever with `REMOTE_KEEPALIVE_MS` above 150 does not get the rule for holds
