@@ -97,6 +97,15 @@ longer is no loss of reception. Also changed then, no number of the table among 
   value of 0 before the restart, or a missing counter of `windows`: no result.
 - `press`, `strap`: they too are run once more after a lone `FAIL` (below).
 
+Changed during the sitting, no limit among them:
+
+- The name check after a flash asks again when the start of the name was lost. A Feather that had
+  just come up answered `t_feather.6153c1a6`, and the first `trim` stopped there.
+- `idle`: the counters in the image are written once a second, and each time wakes the CPU. So the
+  limit of one wake a second could not be held by any lever. The first run was a `FAIL` with 1.22 a
+  second: 73 in 60 s, 60 of them the counters' own. These are now taken off, by the counters'
+  sequence number, and `idle` is run again. Both results are reported.
+
 Exit code: 0 all held, 1 one broken, 2 something not measured. Of 300 dry sittings
 with good boards 5 broke a limit by luck (`track` 2, `press` 2, `strap` 1), and 7 saw too few searches of
 the strap. So a `FAIL` of `track`, `press`, `strap` or `masters` that stands alone is run once more, by

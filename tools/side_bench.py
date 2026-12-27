@@ -381,7 +381,8 @@ def judge_lever(rows):
             yield "idle", ("NOT MEASURED" if r["samples"] < 150 or r["wakes"] is None else
                            "PASS" if r["hfxo"] <= IDLE_HFXO and r["wakes"] <= IDLE_WAKES else "FAIL"), (
                 f"crystal on in {100 * r['hfxo']:.1f} % of {r['samples']} samples, "
-                f"{r['wakes']} wakes a second, estimate {r['ua']} uA")
+                f"{r['wakes']} wakes a second{' without the meter' if r.get('meter') else ''}, "
+                f"estimate {r['ua'] if r['ua'] is None else round(r['ua'], 1)} uA")
         if r["step"] == "ends" and "gone" in r:
             # [last seen open, first seen closed], and the limit can fall between the two
             limits = {**CLOSES_S, "hold": HOLD_CLOSED_S}
@@ -1835,13 +1836,18 @@ class Rig:
 
 
 def idle_row(peek, ua):
+    """`wakes`: of the lever alone. The counters are written once a second, which wakes it too, and
+    `seq` goes up by 2 each time."""
     s = peek["samples"]
     ends = [x["fields"] for x in (peek.get("diag") or {}).get("snapshots", []) if x.get("ok")]
-    wakes = None
+    wakes = meter = None
     if len(ends) > 1 and ends[-1]["uptime_ms"] > ends[0]["uptime_ms"]:
-        wakes = round(1000 * (ends[-1]["idle_entries"] - ends[0]["idle_entries"]) /
-                      (ends[-1]["uptime_ms"] - ends[0]["uptime_ms"]), 2)
-    return {"samples": s["valid"], "hfxo": s["hfxo_running"] / max(1, s["valid"]), "wakes": wakes, "ua": ua}
+        rate = 1000 / (ends[-1]["uptime_ms"] - ends[0]["uptime_ms"])
+        meter = (ends[-1]["seq"] - ends[0]["seq"]) / 2
+        wakes = round(rate * (ends[-1]["idle_entries"] - ends[0]["idle_entries"] - meter), 2)
+        meter = round(rate * meter, 2)
+    return {"samples": s["valid"], "hfxo": s["hfxo_running"] / max(1, s["valid"]), "wakes": wakes,
+            "meter": meter, "ua": ua}
 
 
 # ── Invented boards ──────────────────────────────────────────────────────────

@@ -237,10 +237,10 @@ class Judge(unittest.TestCase):
         self.assertEqual(B.grid_verdict("feather", {"ppm": 125, "rms": 9}, {"ppm": 125, "rms": 9})[1], "FAIL")
 
     def test_idle_row(self):
-        snap = lambda ms, n: {"ok": True, "fields": {"uptime_ms": ms, "idle_entries": n}}  # noqa: E731
+        snap = lambda ms, n, seq: {"ok": True, "fields": {"uptime_ms": ms, "idle_entries": n, "seq": seq}}  # noqa: E731
         got = B.idle_row({"samples": {"valid": 200, "hfxo_running": 2},
-                          "diag": {"snapshots": [snap(1000, 10), snap(61000, 34)]}}, 3.0)
-        self.assertEqual(got, {"samples": 200, "hfxo": 0.01, "wakes": 0.4, "ua": 3.0})
+                          "diag": {"snapshots": [snap(18013, 29, 36), snap(78017, 102, 156)]}}, 3.0)
+        self.assertEqual(got, {"samples": 200, "hfxo": 0.01, "wakes": 0.22, "meter": 1.0, "ua": 3.0})
 
     def test_patterns_against_the_firmware(self):
         """What the script reads is what the apps print."""
