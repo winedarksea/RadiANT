@@ -175,53 +175,78 @@ static const struct fake_radio_arm *next_answer(uint32_t *from, uint32_t max_us)
 	return NULL;
 }
 
+static struct radiant_act_ctl ctl;      /* a lever */
+
+/* Awake, and the lever paired. */
+static struct radiant_act_core *lever_up(void)
+{
+	static const uint8_t key[16] = { 0xA0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+	static struct radiant_act_core *c;
+
+	bring_up();
+	awake_for(60000u);
+	if (c == NULL) {
+		int slot;
+
+		c = &eq_lock()->core;
+		slot = radiant_act_pair_radiant(c, eq_now(), key, RADIANT_ACT_ROUTE_APP,
+						RADIANT_ACT_ROLE_RIDER, false);
+		zassert_true(slot >= 0, "%d", slot);
+		radiant_act_ctl_init(&ctl, key, (uint8_t)slot, c->device_type,
+				     CONFIG_EQUIPMENT_DEVICE_NUMBER, 0, NULL);
+		zassert_ok(radiant_act_ctl_set_session(&ctl, c->session_id));
+		eq_unlock();
+	}
+	return c;
+}
+
+/* The component hears a command of the lever's. Its counter. */
+static uint32_t lever_says(struct radiant_act_core *c)
+{
+	static const uint8_t rc[] = { RADIANT_ACT_OP_REQUEST_CONTROL, 0xFF, 0xFF, 0xFF };
+	uint8_t burst[24];
+	uint32_t counter;
+
+	zassert_ok(radiant_act_ctl_command(&ctl, eq_now(), rc, sizeof(rc), 0u, burst, &counter));
+	(void)eq_lock();
+	(void)radiant_act_radiant_receive(c, eq_now(), burst, 24);
+	eq_unlock();
+	return counter;
+}
+
+/* Bluetooth has the radio for the slot at `t` and `more` after it, and at no other
+ * time for minutes. */
+static void bluetooth_at(radiant_time_t t, uint32_t more)
+{
+	uint64_t busy = t - 1500u;
+
+	fake_radio_book_arbiter(250u, 1000u);
+	fake_radio_book_arbiter_tx(true);
+	fake_radio_book_other((uint32_t)(busy / ((busy >> 31) + 1u)), 3000u + more * 8331u);
+}
+
 /* Nobody acknowledges here, so each answer that goes out fails and goes once more, a
  * step after the command. The answer whose slot Bluetooth has never went out: it goes
  * in the slots right after, and once more after that. */
 ZTEST(eq_slots, test_the_slot_of_an_answer_is_refused)
 {
-	static const uint8_t key[16] = { 0xA0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
-	static const uint8_t rc[] = { RADIANT_ACT_OP_REQUEST_CONTROL, 0xFF, 0xFF, 0xFF };
 	const uint32_t period = 8331u;
 	const uint32_t step = CYCLE * period;
-	struct radiant_act_core *c;
-	struct radiant_act_ctl ctl;
+	struct radiant_act_core *c = lever_up();
 	uint64_t gap[2];
-	int slot;
 
-	bring_up();
-	awake_for(60000u);
-	c = &eq_lock()->core;
-	slot = radiant_act_pair_radiant(c, eq_now(), key, RADIANT_ACT_ROUTE_APP,
-					RADIANT_ACT_ROLE_RIDER, false);
-	zassert_true(slot >= 0, "%d", slot);
-	radiant_act_ctl_init(&ctl, key, (uint8_t)slot, c->device_type,
-			     CONFIG_EQUIPMENT_DEVICE_NUMBER, 0, NULL);
-	zassert_ok(radiant_act_ctl_set_session(&ctl, c->session_id));
-	eq_unlock();
 	for (uint32_t refused = 0u; refused < 2u; refused++) {
 		const struct fake_radio_arm *a;
-		uint8_t burst[24];
 		radiant_time_t t0;
-		uint32_t counter;
 		uint32_t from;
 
 		run_us(3000000u);
 		next_arm = fake_radio_arm_count();
 		t0 = next_tx(1000000u);
 		from = fake_radio_arm_count();
-		zassert_ok(radiant_act_ctl_command(&ctl, eq_now(), rc, sizeof(rc), 0u, burst,
-						   &counter));
-		(void)eq_lock();
-		(void)radiant_act_radiant_receive(c, eq_now(), burst, 24);
-		eq_unlock();
+		(void)lever_says(c);
 		if (refused != 0u) {
-			/* the slot the answer had before, and no other for minutes */
-			uint64_t busy = t0 + gap[0] - 1500u;
-
-			fake_radio_book_arbiter(250u, 1000u);
-			fake_radio_book_arbiter_tx(true);
-			fake_radio_book_other((uint32_t)(busy / ((busy >> 31) + 1u)), 3000u);
+			bluetooth_at(t0 + gap[0], 0u);  /* the slot it had before */
 		}
 		a = next_answer(&from, 4u * step);
 		zassert_not_null(a, "no answer");
@@ -237,5 +262,31 @@ ZTEST(eq_slots, test_the_slot_of_an_answer_is_refused)
 	}
 	zassert_true(gap[1] > gap[0], "the slot was not refused");
 	zassert_true(gap[1] < gap[0] + 3u * period, "%u us late", (uint32_t)(gap[1] - gap[0]));
+}
+
+/* Three commands of one lever, and the slot of the first answer is refused: a newer
+ * command took its place, so it is over. The other two were not tried: they go. */
+ZTEST(eq_slots, test_the_slots_after_a_refused_one)
+{
+	struct radiant_act_core *c = lever_up();
+	const struct fake_radio_arm *a;
+	uint32_t n[3];
+	uint32_t from;
+	radiant_time_t t0;
+
+	run_us(3000000u);
+	next_arm = fake_radio_arm_count();
+	t0 = next_tx(1000000u);
+	from = fake_radio_arm_count();
+	for (uint32_t i = 0u; i < 3u; i++) {
+		n[i] = lever_says(c);
+	}
+	bluetooth_at(t0 + 2u * 8331u, 0u);
+	for (uint32_t i = 1u; i < 3u; i++) {
+		a = next_answer(&from, 100000u);
+		zassert_not_null(a, "answer %u never went", i);
+		zassert_equal(a->body[4], (uint8_t)n[i], "answer %u: the one to %u", i, a->body[4]);
+	}
+	fake_radio_book_other(0u, 0u);
 }
 #endif /* CONFIG_RADIANT_SCHED_BOOKING */

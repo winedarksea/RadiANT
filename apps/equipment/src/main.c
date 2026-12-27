@@ -545,7 +545,7 @@ static void eq_thread_fn(void *a, void *b, void *c)
 			 * over a slot that has one, and without it the beacon stayed
 			 * away for up to 0.8 s. */
 			if (have && tx.npackets == 2u) {
-				(void)radiant_act_tagged_unsent(&glue.core, &tx);
+				(void)radiant_act_tagged_back(&glue.core, &tx);
 				tx = page_tx;
 			}
 			(void)radiant_act_tagged_unsent(&glue.core, &tagged_tx);
