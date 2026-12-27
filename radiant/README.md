@@ -102,7 +102,7 @@ For a new design, prefer the nRF54L series. The small nRF52 parts are listed for
 boards that already have one.
 
 Builds are verified on Nordic Connect SDK v3.4.3 and on stock Zephyr v4.4.2, where
-CI compiles both samples. On-air testing has been on the Nordic Connect SDK.
+CI compiles both samples and the speed/cadence sensor. On-air testing has been on the Nordic Connect SDK.
 
 Sharing the radio with Bluetooth or 802.15.4 on nRF needs Nordic's MPSL
 (`CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL`), so it is only available on that SDK (for now).

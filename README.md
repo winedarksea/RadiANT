@@ -219,7 +219,7 @@ command and a sensor sample through the individual source files, and
 | `apps/sim/` | Standalone ANT+ sensor firmware for the nRF54L15 DK. Not a dongle build — it is the reference transmitter every bench measurement is made against |
 | `apps/` (the rest) | The Thread and TI dongle variants, and the sensor and trainer applications |
 | `radiant/` | The clean-room ANT-compatible link layer, as a Zephyr module. `include/radiant/` is its public surface, and `tests/` runs under ztest in CI as a standalone application that consumes the module the way a third party would |
-| `radiant/port/` | RadiANT without Zephyr: a bare-metal build of the core, and a port to the PHY6222/PHY6252 (Ai-Thinker PB-03F module) with a complete bike light. See [`radiant/port/README.md`](radiant/port/README.md) |
+| `radiant/port/` | RadiANT without Zephyr: a bare-metal build of the core, and ports to the PHY6222/PHY6252 (Ai-Thinker PB-03F module) and to WCH's CH572, each with a complete bike light. See [`radiant/port/README.md`](radiant/port/README.md) |
 | `protocol/` | `ant_wire.yaml`, the single source of truth for protocol constants. `scripts/gen_ant_wire.py` generates `radiant/include/radiant/radiant_wire.h`, `tools/ant_wire.py` and a marked region of the protocol doc from it |
 | `tools/` | Host-side Python: probe, scan, session, bench, features, sim, verify, and the `test_*.py` that run in CI |
 | `boards/` | One `.conf` and one `.overlay` per board: output format, code partition, and moving the console off the USB device the dongle needs |
@@ -308,21 +308,22 @@ older than its source.
 ### CI
 
 PRs and pushes to `master` run a cheap correctness gate. The firmware matrix
-and every published artifact run only on `v*` tags and manual dispatch, so **a
-board-specific build break is invisible until a tag or a manual run.**
+and every published artifact run only on `v*` tags and manual dispatch, so **most
+board-specific build breaks are invisible until a tag or a manual run.**
 
 | Lane | File | Runs on | Jobs |
 |---|---|---|---|
-| Fast | [`ci.yml`](.github/workflows/ci.yml) | PR, push to `master`, dispatch | `host-tests`, `ztest`, `generated-drift`, `readme-cap`, `import-smoke`, `upstream-zephyr` |
+| Fast | [`ci.yml`](.github/workflows/ci.yml) | PR, push to `master`, dispatch | `host-tests`, `ztest`, `generated-drift`, `readme-cap`, `import-smoke`, `upstream-zephyr`, `bike-light`, `ch572` |
 | Release | [`release.yml`](.github/workflows/release.yml) | `v*` tags, dispatch | The firmware matrix, then `verify-tag` and `publish` (tags only) |
 | Links | [`linkcheck.yml`](.github/workflows/linkcheck.yml) | weekly, dispatch | external URLs, `archive/` budget |
 
 **No job in either lane needs a secret**, including the one that publishes, so
-a fork gets the whole release matrix. `ztest` is the only C verification that
-runs on every change; [`docs/testing.md`](docs/testing.md) covers running it
+a fork gets the whole release matrix. `ztest` is the only job that runs the C
+tests on every change; the last three only build; [`docs/testing.md`](docs/testing.md) covers running it
 yourself.
 
-The release lane attaches eight artifacts to a `v*` release:
+The release lane attaches these eight images to a `v*` release, and a software
+bill of materials (`radiant_sbom.spdx.json`), each with its `.sha256`:
 
 | Artifact | Board |
 |---|---|

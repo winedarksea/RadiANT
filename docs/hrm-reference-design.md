@@ -18,8 +18,8 @@ them.
 layer, a real profile with page 0x00's event count and event time, the common
 pages 0x50/0x51 a head unit reads, the hostless identity record of ADR 0009, and
 — optionally — the SIG Heart Rate Service over BLE on the same radio, arbitrated
-through MPSL timeslots. It is the first and still the only image in this
-repository where RadiANT transmits as a **master** with a profile on top.
+through MPSL timeslots. It was the first image in this repository where RadiANT
+transmits as a **master** with a profile on top.
 
 **What it is not.**
 
@@ -30,8 +30,9 @@ repository where RadiANT transmits as a **master** with a profile on top.
   node whose ANT+ side is a master; a dongle, being a slave, cannot stand in.
   The intervals in §3 serve that purpose and are load-bearing, not vestigial.
 - **It is not Garmin-compatible beyond ANT+.** The BLE half is the standard SIG
-  service, not Garmin's proprietary Multi-Link/GFDI, and there is no running
-  dynamics. See `docs/evidence/notes/ble-running-dynamics-notes.md`.
+  service, not Garmin's proprietary Multi-Link/GFDI, and it carries no running
+  dynamics. See `docs/evidence/notes/ble-running-dynamics-notes.md`. Over ANT+,
+  `rd.conf` adds running dynamics (`0x1E`) on a second channel.
 - **It carries no RadiANT extension pages.** The compat layer is linked and
   inert: `radiant_profile_hr_set_compat()` is never called, so on the air this is a plain
   ANT+ 0x78 sensor. A strap that measures BLE coexistence must broadcast

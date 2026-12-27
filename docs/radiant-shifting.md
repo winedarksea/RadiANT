@@ -1,8 +1,12 @@
 # Controlled shifting (`0x67`, provisional): any lever with any gear changer
 
 **Status (2026-12-18): v1 bytes frozen at Phase 1 of the Equipment
-Component Service plan, for the owner's desk review. Nothing here is built,
-and the device type is a provisional claim in the registry.** Pages 1-3,
+Component Service plan, for the owner's desk review. The device type is a
+provisional claim in the registry.** Built: the gear changer on both radios,
+with simulated rear, front and hub devices in `apps/equipment`
+(`shifting_*.conf`), and levers in `apps/remote`. Not built: *undo* while
+*joined* shows, and the *joined* light
+([radiant-dual-radio.md](radiant-dual-radio.md) section 5.5). Pages 1-3,
 declarations 16-19, the command bytes and the input-map timing defaults
 have their final v1 layouts (sections 5.2-5.5 and 10), and section 15
 lists every choice the freeze made where the draft was open. Reference

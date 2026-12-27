@@ -1,7 +1,9 @@
 # Future components: Brake, Active Aero, Tire Pressure Actuator, Fan
 
 **Status (2026-12-18): v1 bytes frozen (actuator plan Phase 1a), for owner
-review. Not built yet; device types are provisional.** The frozen bytes of
+review. Device types are provisional.** Built: all four kinds on both radios,
+with simulated reference devices in `apps/equipment` (`brake_*.conf`,
+`aero_*.conf`, `tire_*.conf`, `fan_*.conf`). The frozen bytes of
 each kind are its pages, declarations and the *v1 freeze* subsections
 3.12, 4.11, 5.14 and 12.15; the common model they rely on is
 [radiant-actuator.md](radiant-actuator.md) Part 3. Section 7's additions to the common model, and

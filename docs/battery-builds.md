@@ -204,13 +204,16 @@ update, so it costs flash and RAM, not current. Provisioning needs the shell
 
 The reference point is the nRF54L15 `hr_transmitter`, direct backend, HFXO
 release on, at 4.06 messages a second as a bidirectional master. G1 arm B
-estimated **~40 µA** for the parts the counters see. The power meter has the
+estimated **~40 µA** for the parts the counters see, with the CPU at ~12.6 µA.
+Since then the API thread wakes only for work or a deadline, which takes ~4 µA
+off (measured 2026-12-06: 45.7 to 29.4 wakes/s, CPU 5.0 to 3.4 ‰,
+[record](../archive/benchmarks/2026-12-06-p56-lp-gate/README.md)). The power meter has the
 same shape (one master, 8182-count period, 250 ms tick). The heart-rate node has
 the same shape plus its node tick.
 
 | Term | µA (estimate) | Cause |
 |---|---|---|
-| CPU active, 4.85 ‰ at 128 MHz | ~12.6 | ~46 wakes/s: ~20 from the API thread's 50 ms housekeeping tick, 5 per slot from the low-power path's edges and HFXO callback, slot listens, power-diag |
+| CPU active, 3.4 ‰ at 128 MHz | ~8.8 | ~29 wakes/s: 5 per slot from the low-power path's edges and HFXO callback, slot listens, power-diag |
 | CONSTLAT + HFXO | ~9.3 + ~3.2 | Both follow the HFXO request: 4.15 ms per slot |
 | Radio RX | 8.8 | the bidirectional master's listen after each transmit |
 | Radio TX at 0 dBm, floor | 2.9 + 2.9 | physics |
@@ -218,8 +221,7 @@ the same shape plus its node tick.
 `archive/benchmarks/2026-12-05-lp-timeline/README.md` breaks the 4.15 ms
 request down. The reply window after each transmit dominates it (2.44 ms of
 listen and wait), not the 0.9 ms HFXO start-up lead. It also lists the changes
-that could cut it, with their risks. Work to remove the API thread's 50 ms tick
-while channels are only tracking is in progress.
+that could cut it, with their risks.
 
 On the MPSL build, Gate G4 estimated ~38 µA for the parts the counters see, with
 BLE connected at a 1 s interval. The SoftDevice Controller's own events and

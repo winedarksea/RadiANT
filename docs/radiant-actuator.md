@@ -1,7 +1,10 @@
 # The Equipment Component Service: common model, Dropper Seatpost V2 (`0x73`) and Suspension V2 (`0x74`)
 
 **Status (2026-12-18): Phase 1a, v1 bytes frozen for owner review.**
-Nothing here is built. Part 1 (sections 1-5) states the requirements, the
+Built: the common model and both kinds, on both radios, with simulated
+reference devices in `apps/equipment` (`dropper_*.conf`, `suspension_*.conf`).
+Not built: end-to-end signed commands (opcodes `0xE0`-`0xEF`). The bench runs
+are not finished. Part 1 (sections 1-5) states the requirements, the
 terms and the mandatory core. Part 2 (sections 6-10, Phase 0C) states
 procedures, the command lifecycle, authority, failure behaviour and the
 security of both radios. **Part 3 (sections 11-28, Phases 1 and 2) freezes the v1
