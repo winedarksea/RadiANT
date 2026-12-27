@@ -938,13 +938,10 @@ sensor also sees foreign pages, not failures: its hint does not match, which is
 the honest reading (nothing on air proves that sender is compat under this key).
 
 **Heart-rate decoding is not this layer's business.** The bridge's heart-rate
-decoder reads bytes `[4..7]` of every `0x78` page, so the HRM-Pro's `0x71` and
-`0x72` decode as the heart-rate pages they are. The converse is open: a
-genuine RadiANT Tier I or Tier II page has tag bytes at `[4..7]`, and
-`radiant_hr_adapter_decode()` reads them as heart rate today on any channel
-that tracks a compat strap (`apps/dongle_thread/src/rx_tap.c` has no compat
-filter). Skipping `0x71`/`0x72` there would be safe for the HRM-Pro too (every
-page repeats the tail), but it is not done here.
+decoder (`radiant_hr_adapter_decode()`) skips pages `0x70`-`0x72`, because a
+genuine RadiANT Tier I or Tier II page has tag bytes at `[4..7]`, where the
+other heart-rate pages have the rate. That is safe for the HRM-Pro too: its
+other pages repeat the same bytes.
 
 **Provenance (section 12) is a separate allocation and the two-number rule does
 not cover it.** It uses `0xF5` and `0xF6` (`0xF0 | sub`, subtypes 5 and 6), in

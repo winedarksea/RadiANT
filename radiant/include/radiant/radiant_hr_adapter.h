@@ -5,8 +5,9 @@
  *
  * See docs/radiant-bridge.md section 3.1 (table) and 3.2 (the 1/1024s trap).
  * Bytes [4..7] (event time, beat count, computed hr) are the same on every
- * HR page per include/radiant/radiant_profile_hr.h's radiant_profile_hr_encode(), so this
- * decodes any heart-rate page, not just page 0x00.
+ * page of the heart-rate profile per include/radiant/radiant_profile_hr.h's radiant_profile_hr_encode(), so this
+ * decodes any of them, not just page 0x00. The common pages (0x40-0x5D) and
+ * RadiANT's own 0x70-0x72 have other data there and are skipped.
  *
  * No radiant header, direct or transitive - one adapter per profile,
  * not one per profile per sink.
@@ -52,12 +53,11 @@ void radiant_hr_adapter_init(struct radiant_hr_adapter *a);
  * Decodes the common tail of one ANT+ heart-rate message (bytes [4..7]:
  * event_time LE, beat_count, computed_hr) and posts up to three records via
  * radiant_bridge_post(). Safe from a radio ISR. `body8` is the full 8-byte
- * payload; only [4..7] are read, so the caller need not know which page
- * arrived. `t_us` is the t_sync the message was heard at.
+ * payload; the caller need not look at the page. `t_us` is the t_sync the message was heard at.
  *
  * The first call just establishes prev_event_time/prev_beat_count with no
  * delta (first-call baseline: see radiant_common_adapter.h). Returns samples
- * posted: 0 on the first call, up to 3 thereafter.
+ * posted: 1 on the first call, 3 thereafter, 0 for a page without a heart rate.
  */
 uint32_t radiant_hr_adapter_decode(struct radiant_hr_adapter *a, uint32_t source,
 				const uint8_t body8[8], uint64_t t_us);

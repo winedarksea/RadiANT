@@ -315,6 +315,31 @@ ZTEST(radiant_bridge, test_hr_adapter_beat_count_wraps_at_u8)
 	zassert_equal(cap_buf[1].raw, 4);
 }
 
+/* The common pages, and RadiANT's 0x70-0x72, have other data where the
+ * heart-rate pages have the rate. The toggle bit does not hide them. */
+ZTEST(radiant_bridge, test_hr_adapter_skips_pages_without_a_heart_rate)
+{
+	static const uint8_t none[] = { 0x40u, 0x50u, 0x54u, 0x5Du, 0x70u, 0x71u, 0x72u, 0xD0u };
+	static const uint8_t rate[] = { 0x00u, 0x3Fu, 0x5Eu, 0x6Fu, 0x73u, 0x7Fu, 0x84u };
+	struct radiant_hr_adapter a;
+	uint8_t b[8];
+
+	radiant_hr_adapter_init(&a);
+	for (unsigned int i = 0u; i < ARRAY_SIZE(none); i++) {
+		body(b, none[i], 1000u, 9u, 72u);
+		zassert_equal(0u, radiant_hr_adapter_decode(&a, 1u, b, 0u), "0x%02x", none[i]);
+	}
+	for (unsigned int i = 0u; i < ARRAY_SIZE(rate); i++) {
+		body(b, rate[i], 1000u, 9u, 72u);
+		zassert_equal(i == 0u ? 1u : 3u, radiant_hr_adapter_decode(&a, 1u, b, 0u),
+			      "0x%02x", rate[i]);
+	}
+	radiant_bridge_drain();
+	/* And they did not become the baseline of the beat count. */
+	zassert_equal(cap_buf[2].field_id, RADIANT_HR_FIELD_BEAT_COUNT);
+	zassert_equal(cap_buf[2].raw, 0);
+}
+
 ZTEST(radiant_bridge, test_hr_adapter_event_time_conversion_exact_across_wrap)
 {
 	struct radiant_hr_adapter a;
@@ -386,6 +411,15 @@ ZTEST(radiant_bridge, test_hr_adapter_at_a_fraction_of_the_straps_rate)
 				if ((n % every) != phase) {
 					continue;
 				}
+				pages[b[0] & 0x7Fu] = 1u;
+				flips += (n >= every && (b[0] & 0x80u) != toggle) ? 1u : 0u;
+				toggle = b[0] & 0x80u;
+				if ((b[0] & 0x7Fu) == 0x50u || (b[0] & 0x7Fu) == 0x51u) {
+					/* No heart rate in it. */
+					zassert_equal(0u, radiant_hr_adapter_decode(&a, 1u, b,
+										   t_us));
+					continue;
+				}
 				cap_n = 0u;
 				(void)radiant_hr_adapter_decode(&a, 1u, b, t_us);
 				radiant_bridge_drain();
@@ -404,10 +438,7 @@ ZTEST(radiant_bridge, test_hr_adapter_at_a_fraction_of_the_straps_rate)
 						      (int64_t)(beats - first_beat));
 					zassert_within(cap_buf[2].raw,
 						       (int64_t)(beats - first_beat) * 400, 2);
-					flips += ((b[0] & 0x80u) != toggle) ? 1u : 0u;
 				}
-				toggle = b[0] & 0x80u;
-				pages[b[0] & 0x7Fu] = 1u;
 				heard++;
 			}
 			zassert_within(flips, 4096u / 4u, 1u, "%ux: %u flips", every, flips);

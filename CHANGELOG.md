@@ -281,6 +281,19 @@ reads.
 
 ### Fixed
 
+- **The heart-rate adapter skips pages without a heart rate.** The common pages
+  and RadiANT's own compat pages have other data where the rate is. The bridge
+  filtered them; a program that hands every page to
+  `radiant_hr_adapter_decode()`, like the dual receiver sample and the example in
+  the integration guide, read 0 bpm and a jump in the beat count from a strap's
+  common pages, about every 30 s.
+- **A channel with a long period keeps its master through lost messages.** The
+  receive window now grows with the drift of a period over 1/4 s. Before, a
+  heart-rate receiver at a quarter of the rate could lose a strap after four lost
+  messages in a row, when both clocks are at the limit of their tolerance (by
+  calculation; not measured on air).
+- **An idle weight scale stops advertising over Bluetooth.** It advertises while
+  it is awake, while a pairing window is open, and until the last reading expires.
 - **A second master channel no longer starves the first.** Two masters of one
   period keep the phase they open with. Opened a few milliseconds behind heart
   rate, running dynamics made a strap with Bluetooth deaf: 0 of 200 requests

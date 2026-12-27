@@ -523,9 +523,7 @@ void ant_dongle_rx_tap(const struct radiant_ant_msg *msg)
 		 * Returned, not fallen through. A common page has no
 		 * device-type-specific meaning by construction, so handing it
 		 * on to the profile adapter afterwards could only produce a
-		 * misdecode - radiant_hr_adapter_decode() reads bytes [4..7] of
-		 * ANY page it is given, so page 84's humidity would publish as
-		 * a heart rate.
+		 * misdecode of its bytes as that profile's fields.
 		 */
 		return;
 	}
@@ -549,18 +547,8 @@ void ant_dongle_rx_tap(const struct radiant_ant_msg *msg)
 	 * not a second decision.
 	 */
 	if (b->devtype == 0x78u) {
-		/* Pages 0x70-0x72 (toggle masked) are RadiANT's compat beacon
-		 * and attestation pages, whose bytes [4..7] are tag, not heart
-		 * rate - and also a Garmin HRM-Pro's own pages of the same
-		 * numbers (docs/radiant-security-compat.md 11.8). Skipped: every
-		 * other heart-rate page repeats the rate, so nothing is lost. */
-		uint8_t hr_page = msg->data[1] & 0x7Fu;
-
-		if (hr_page < 0x70u || hr_page > 0x72u) {
-			(void)radiant_hr_adapter_decode(&hr_adapters[source], source,
-							&msg->data[1],
-							ant_bridge_now_us());
-		}
+		(void)radiant_hr_adapter_decode(&hr_adapters[source], source,
+						&msg->data[1], ant_bridge_now_us());
 	}
 #ifdef CONFIG_ANT_DONGLE_PROFILES_EXTRA
 	else if (b->devtype == 0x0Bu) {
