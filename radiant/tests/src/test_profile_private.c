@@ -965,6 +965,127 @@ ZTEST(radiant_profile_private, test_an_announcement_that_does_not_verify_is_igno
 	zassert_false(rx.armed);
 }
 
+/* One announcement as the node sends it: frame A and the frame B that tags it. */
+static void build_announcement(uint8_t type, uint16_t devnum, uint8_t count,
+			       uint64_t now, uint8_t a[8], uint8_t b[8])
+{
+	memset(a, 0, 8);
+	a[0] = RADIANT_PROFILE_COMPAT_PAGE_BEACON;
+	a[1] = (uint8_t)((RADIANT_PROFILE_PRIVATE_SET_INDEX_A << 4) |
+			 (RADIANT_PROFILE_PRIVATE_SET_FRAMES - 1u));
+	a[2] = type;
+	a[3] = (uint8_t)devnum;
+	a[4] = (uint8_t)(devnum >> 8);
+	a[6] = 0x20u;
+	a[7] = count;
+	b[0] = a[0];
+	b[1] = (uint8_t)((RADIANT_PROFILE_PRIVATE_SET_INDEX_B << 4) |
+			 (RADIANT_PROFILE_PRIVATE_SET_FRAMES - 1u));
+	zassert_equal(RADIANT_SEC_OK,
+		      radiant_sec_compat_announce_tag(NODE_CH, now, a, 8u, &b[2]));
+}
+
+static int hear_pair(struct radiant_profile_private_rx *rx, const uint8_t *a,
+		     const uint8_t *b, uint64_t now)
+{
+	zassert_equal(0, radiant_profile_private_rx_message(rx, a, 8u, now));
+	return radiant_profile_private_rx_message(rx, b, 8u, now);
+}
+
+/* Ordinary data pages until the countdown runs out, then the retune. Returns
+ * how many it took. */
+static uint32_t hear_out_the_countdown(struct radiant_profile_private_rx *rx,
+				       uint64_t now)
+{
+	static const uint8_t data[8];
+	uint32_t             n = 0u;
+
+	while (!radiant_profile_private_rx_due(rx)) {
+		zassert_true(n < 600u);
+		zassert_equal(0, radiant_profile_private_rx_message(rx, data, 8u, now));
+		n++;
+	}
+	radiant_profile_private_rx_clear(rx);
+	return n;
+}
+
+/* A recorded pair still verifies until its Tier I interval ends (up to an
+ * hour). Played back once the sensor has returned, it must not send the
+ * receiver to the empty private channel again. */
+ZTEST(radiant_profile_private, test_a_move_already_followed_is_refused_for_the_interval)
+{
+	struct radiant_profile_private_rx rx;
+	uint8_t  early_a[8], early_b[8], late_a[8], late_b[8], back_a[8], back_b[8];
+	uint64_t now = at(40u);
+	uint64_t next = now + (uint64_t)TEST_T_S * US_PER_S;
+
+	keys_up();
+	zassert_equal(0, radiant_profile_private_rx_init(&rx, RX_A,
+						 period_us(RADIANT_PROFILE_HR_PERIOD)));
+
+	/* Out, on two copies of the announcement, and back. */
+	build_announcement(PRIVATE_DEVICE_TYPE, 0x1234u, 4u, now, early_a, early_b);
+	build_announcement(PRIVATE_DEVICE_TYPE, 0x1234u, 2u, now, late_a, late_b);
+	build_announcement(RADIANT_PROFILE_HR_DEVICE_TYPE, NODE_DEVNUM, 1u, now, back_a,
+			   back_b);
+	zassert_equal(1, hear_pair(&rx, early_a, early_b, now));
+	zassert_equal(1, hear_pair(&rx, late_a, late_b, now));
+	(void)hear_out_the_countdown(&rx, now);
+	zassert_equal(1, hear_pair(&rx, back_a, back_b, now));
+	(void)hear_out_the_countdown(&rx, now);
+
+	/* Either copy, replayed: the same move, refused. */
+	zassert_equal(-EALREADY, hear_pair(&rx, early_a, early_b, now));
+	zassert_equal(-EALREADY, hear_pair(&rx, late_a, late_b, now));
+	zassert_false(rx.armed);
+	zassert_equal(2u, rx.rejected);
+
+	/* Another destination is another move. */
+	build_announcement(PRIVATE_DEVICE_TYPE, 0x4321u, 1u, now, late_a, late_b);
+	zassert_equal(1, hear_pair(&rx, late_a, late_b, now));
+	radiant_profile_private_rx_clear(&rx);
+
+	/* And in the next interval the first one is new again. */
+	build_announcement(PRIVATE_DEVICE_TYPE, 0x1234u, 1u, next, late_a, late_b);
+	zassert_equal(1, hear_pair(&rx, late_a, late_b, next));
+}
+
+/* A copy heard early in the countdown, replayed late in it, says "32 more
+ * messages" and must not hold the receiver back. A genuine later copy may only
+ * bring the retune forward, which is how lost messages are made up for. */
+ZTEST(radiant_profile_private, test_a_replayed_copy_cannot_put_off_the_retune)
+{
+	struct radiant_profile_private_rx rx;
+	static const uint8_t data[8];
+	uint8_t  a[8], b[8], later_a[8], later_b[8];
+	uint64_t now = at(40u);
+	uint32_t i;
+
+	keys_up();
+	build_announcement(PRIVATE_DEVICE_TYPE, 0x1234u, 4u, now, a, b);
+	build_announcement(PRIVATE_DEVICE_TYPE, 0x1234u, 1u, now, later_a, later_b);
+
+	/* 32 messages after frame A, which frame B is the first of. */
+	zassert_equal(0, radiant_profile_private_rx_init(&rx, RX_A,
+						 period_us(RADIANT_PROFILE_HR_PERIOD)));
+	zassert_equal(1, hear_pair(&rx, a, b, now));
+	for (i = 0u; i < 20u; i++) {
+		(void)radiant_profile_private_rx_message(&rx, data, 8u, now);
+	}
+	zassert_equal(1, hear_pair(&rx, a, b, now));
+	zassert_equal(32u - 1u - 20u - 2u, hear_out_the_countdown(&rx, now));
+
+	/* 8 after the later copy's frame A: 11 of the 32 were never heard. */
+	zassert_equal(0, radiant_profile_private_rx_init(&rx, RX_A,
+						 period_us(RADIANT_PROFILE_HR_PERIOD)));
+	zassert_equal(1, hear_pair(&rx, a, b, now));
+	for (i = 0u; i < 10u; i++) {
+		(void)radiant_profile_private_rx_message(&rx, data, 8u, now);
+	}
+	zassert_equal(1, hear_pair(&rx, later_a, later_b, now));
+	zassert_equal(8u - 1u, hear_out_the_countdown(&rx, now));
+}
+
 ZTEST(radiant_profile_private, test_a_replayed_announcement_fails_in_another_window)
 {
 	struct radiant_profile_private_rx rx;

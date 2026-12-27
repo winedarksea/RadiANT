@@ -420,15 +420,25 @@ is `K = 128`; six bits of eight-message intervals reaches 504. Multiply by
 `8` — the promoted beacon rate, which is exactly why the countdown is expressed
 in it — to get messages.
 
-Five rules, each load-bearing:
+Six rules, each load-bearing:
 
 - **Clear, but self-authenticating — it carries its own tag.** Tier I covers no
   payload and Tier II is off by default, so the announcement cannot lean on
   either: frame B tags frame A's full 8 transmitted bytes. It is verifiable on
-  receipt, needs no window to close, survives loss of every other packet, and
-  replays fail on the counter. **A receiver acts on a SWITCH frame only after
-  its tag verifies**; an unverified one is logged, counted and ignored, and the
-  cost of ignoring it is the re-acquisition path, which is already built.
+  receipt, needs no window to close, and survives loss of every other packet.
+  **A receiver acts on a SWITCH frame only after its tag verifies**; an
+  unverified one is logged, counted and ignored, and the cost of ignoring it is
+  the re-acquisition path, which is already built.
+- **A replay in a later interval fails the tag; inside the interval a receiver
+  refuses a move it has already followed.** The tag binds Tier I's counter, so a
+  recorded pair goes on verifying until its interval ends, up to an hour. A
+  receiver that has retuned therefore ignores another announcement of the same
+  destination for the rest of that interval, and one still counting down lets a
+  further copy bring the retune forward but never put it off. The cost: a second
+  genuine switch to the same place in one interval looks the same as a replay,
+  so receivers find the node by re-acquisition instead. Not covered: a receiver
+  that never heard the first announcement can still be moved by a replay, and
+  comes back by re-acquisition too.
 - **Therefore private mode requires a key.** Without a tag the announcement is an
   unauthenticated "everybody follow me to channel X" — a one-packet herding
   attack strictly worse than the mute attack this design already refuses. See

@@ -559,8 +559,14 @@ struct radiant_profile_private_rx {
 	uint16_t target_period;
 	uint8_t  target_reason;
 
+	/* Announcements as heard, frame A then its tag: [0] the one armed now,
+	 * [1] and [2] the last two followed, which is a switch and its return.
+	 * All zeros where nothing was followed, which is no destination. */
+	uint8_t  heard[3][RADIANT_PROFILE_COMPAT_FRAME_LEN +
+			  RADIANT_PROFILE_PRIVATE_FRAME_PAYLOAD];
+
 	uint32_t verified;
-	uint32_t rejected;    /* a tag that did not verify, and was ignored */
+	uint32_t rejected;    /* ignored: the tag did not verify, or a replay */
 };
 
 int radiant_profile_private_rx_init(struct radiant_profile_private_rx *rx, uint8_t ch,
@@ -574,7 +580,12 @@ int radiant_profile_private_rx_init(struct radiant_profile_private_rx *rx, uint8
  * Returns 1 when an announcement has just been VERIFIED and the receiver is now
  * armed, 0 for anything else, -EACCES for a frame whose tag did not verify (it
  * is counted and IGNORED, which is the rule: the cost of ignoring it is the
- * re-acquisition path, and that is already built), or -EINVAL.
+ * re-acquisition path, and that is already built), -EALREADY for a move this
+ * receiver already followed in the same Tier I interval (a replay looks exactly
+ * like it, so it is counted and ignored the same way), or -EINVAL.
+ *
+ * While armed, another copy of the same announcement can bring the retune
+ * forward but never put it off.
  */
 int radiant_profile_private_rx_message(struct radiant_profile_private_rx *rx,
 			       const uint8_t *body, uint8_t len,
@@ -599,7 +610,8 @@ int radiant_profile_private_rx_target(const struct radiant_profile_private_rx *r
 			      uint8_t *device_type, uint16_t *devnum,
 			      uint16_t *period, uint8_t *reason);
 
-/* Done retuning; forget the announcement. */
+/* Done retuning; forget the announcement. Call it once per retune, after
+ * radiant_profile_private_rx_due(): that is what marks the move as followed. */
 void radiant_profile_private_rx_clear(struct radiant_profile_private_rx *rx);
 
 /*

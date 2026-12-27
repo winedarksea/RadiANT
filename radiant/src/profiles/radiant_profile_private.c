@@ -765,10 +765,40 @@ int radiant_profile_private_rx_init(struct radiant_profile_private_rx *rx, uint8
 	return 0;
 }
 
+/* Both frame A's say the same destination: type, number and period. */
+static bool same_target(const uint8_t *a, const uint8_t *b)
+{
+	return memcmp(&a[2], &b[2], 5u) == 0;
+}
+
+/* The tag binds the Tier I interval, not the instant, so a recorded pair goes
+ * on verifying until its interval ends. If one this receiver FOLLOWED still
+ * verifies now, this is the same interval, and an announcement of the same move
+ * is refused: replayed after the node came back, it would send every receiver
+ * to a channel with nobody on it. */
+static bool rx_followed(const struct radiant_profile_private_rx *rx,
+			uint64_t t_sync)
+{
+	uint8_t i;
+
+	for (i = 1u; i < 3u; i++) {
+		if (same_target(rx->heard[i], rx->frame_a) &&
+		    radiant_sec_compat_announce_verify(
+			    rx->ch, t_sync, rx->heard[i],
+			    (uint8_t)RADIANT_PROFILE_COMPAT_FRAME_LEN,
+			    &rx->heard[i][RADIANT_PROFILE_COMPAT_FRAME_LEN]) ==
+			    RADIANT_SEC_OK) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static int rx_take(struct radiant_profile_private_rx *rx, uint8_t which,
 		   const uint8_t *body, uint64_t t_sync)
 {
-	uint8_t count;
+	uint32_t act_at;
+	uint8_t  count;
 
 	if (which == (uint8_t)RADIANT_PROFILE_PRIVATE_FRAME_A) {
 		memcpy(rx->frame_a, body, RADIANT_PROFILE_COMPAT_FRAME_LEN);
@@ -793,6 +823,11 @@ static int rx_take(struct radiant_profile_private_rx *rx, uint8_t which,
 		rx->have_a = false;
 		return -EACCES;
 	}
+	if (rx_followed(rx, t_sync)) {
+		rx->rejected++;
+		rx->have_a = false;
+		return -EALREADY;
+	}
 
 	rx->target_type = (uint8_t)(rx->frame_a[2] & RADIANT_PROFILE_COMPAT_PAGE_MASK);
 	rx->target_devnum = (uint16_t)((uint16_t)rx->frame_a[3] |
@@ -804,8 +839,16 @@ static int rx_take(struct radiant_profile_private_rx *rx, uint8_t which,
 
 	/* Act on expiry, not receipt: a receiver joining mid-countdown reads
 	 * the remaining count out of the frame, so every keyed receiver
-	 * retunes on the same message. */
-	rx->act_at = rx->a_at + (uint32_t)count * RADIANT_PROFILE_PRIVATE_COUNTDOWN_UNIT;
+	 * retunes on the same message. Another copy of the same announcement
+	 * only moves it earlier (messages were lost): later is a replay. */
+	act_at = rx->a_at + (uint32_t)count * RADIANT_PROFILE_PRIVATE_COUNTDOWN_UNIT;
+	if (!rx->armed || !same_target(rx->heard[0], rx->frame_a) ||
+	    act_at < rx->act_at) {
+		rx->act_at = act_at;
+	}
+	memcpy(rx->heard[0], rx->frame_a, RADIANT_PROFILE_COMPAT_FRAME_LEN);
+	memcpy(&rx->heard[0][RADIANT_PROFILE_COMPAT_FRAME_LEN], &body[2],
+	       RADIANT_PROFILE_PRIVATE_FRAME_PAYLOAD);
 	rx->armed = true;
 	rx->have_a = false;
 	rx->verified++;
@@ -897,6 +940,9 @@ int radiant_profile_private_rx_target(const struct radiant_profile_private_rx *r
 void radiant_profile_private_rx_clear(struct radiant_profile_private_rx *rx)
 {
 	if (rx != NULL) {
+		if (radiant_profile_private_rx_due(rx)) {
+			memmove(rx->heard[1], rx->heard[0], 2u * sizeof(rx->heard[0]));
+		}
 		rx->armed = false;
 		rx->have_a = false;
 	}
