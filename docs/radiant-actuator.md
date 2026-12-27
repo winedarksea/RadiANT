@@ -409,6 +409,10 @@ A controller's **role** is fixed in its slot. The **command classes** are:
 | Service tool | in service mode | yes | yes | yes | yes | yes |
 | Observer | no | no | no | no | own slot only | public only |
 
+`STOP` and `CANCEL` are the exception: every role above that may command
+motion may send them at any time, while riding, in any mode, in teach and
+during a rider override (owner ruling 2026-12-27).
+
 *Own slot only*: `Remove Controller` naming the slot the command is sent
 on (sections 15.1 and 28.1.6).
 
@@ -442,7 +446,8 @@ remote and a head unit together. Conflicts are settled by precedence:
    override*.
 3. **Between equal ranks, the newest command wins**, and the older procedure
    ends *superseded*.
-4. **A lower rank arriving during a rider override** is *blocked: overridden*.
+4. **A lower rank arriving during a rider override** is *blocked: overridden*,
+   except its `STOP` or `CANCEL`.
 5. **Configuration is exclusive.** One configuration session at a time. A
    second is *blocked* until the first ends or goes quiet for 30 s.
 
@@ -1042,7 +1047,7 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | 47 | **A scalar parameter has no index byte** in `Set Parameter` and `Get Parameter` (opcode, id, value), as Phase 1b's vectors write them; a list parameter puts its index after the id | 15.1, 19 |
 | 48 | Phase 2 clarification: a **second configuration session** while another holds configuration is *rejected* reason 30, Control Point `0x05` (section 15.3), not *blocked* | 12.13, 15.3 |
 | 49 | Phase 2 clarification: an **override** starts with a rider-rank Motion or Mode command while automation is on or a lower rank set the target; further rider commands renew it; it ends at its timeout (cause 0), a rider preset (2), or the rider's `SET_MODE` or Release Control (1) | 12.6 |
-| 50 | Phase 2 clarification: *not while riding* is *blocked* reason 27; a service tool's motion outside service mode is *blocked* reason 4; any command before `Request Control` in the session is *rejected* reason 1, on both radios, except an `INPUT`, which opens the slot's control session (owner ruling 2026-12-19: the first press made after a restart goes with no added latency) | 12.9, 15.5 |
+| 50 | Phase 2 clarification: *not while riding* is *blocked* reason 27; a service tool's motion outside service mode is *blocked* reason 4 (neither for `STOP` or `CANCEL`, section 8); any command before `Request Control` in the session is *rejected* reason 1, on both radios, except an `INPUT`, which opens the slot's control session (owner ruling 2026-12-19: the first press made after a restart goes with no added latency) | 12.9, 15.5 |
 | 51 | Phase 2 clarification: `Request Control` with description revision `0xFF` is a controller that has no description, and is accepted | 15.1, 16.4 |
 | 52 | Phase 2 clarification: event 1 (procedure) is logged only for Motion and Mode procedures that executed | 20.3 |
 | 53 | Phase 2 clarification: a repeated `ri` frame is recognised against the last 4 accepted counters of its slot: it is answered and not run again, and is not counted as a bad tag | 14.4 |

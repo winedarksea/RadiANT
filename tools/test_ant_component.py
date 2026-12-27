@@ -359,6 +359,86 @@ class PermissionTests(unittest.TestCase):
         app.send({"opcode": A.OP_SET_POSITION, "semantic": 2})
         self.assertEqual(app.result(A.OP_SET_POSITION)[0], A.EXECUTING)
 
+    def _tire(self):
+        """A tire that a rider fills, as (component, rider, fill)."""
+        c = make("tire", pressure=3000)
+        c.params[16], c.params[17] = 1500, 5000
+        rider = radiant(c, KEY2)
+        return c, rider, lambda: rider.send(
+            {"opcode": A.OP_TIRE_SET_PRESSURE, "target": 4900})
+
+    def _only_stops(self, c, app, rider, fill, refused):
+        """`app` may not move the tire, but its STOP and its CANCEL end the
+        rider's fill (section 8)."""
+        for opcode in (A.OP_STOP, A.OP_CANCEL):
+            n = fill()
+            self.assertEqual(rider.result(n)[0], A.EXECUTING)
+            for move in ({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3100},
+                         {"opcode": A.OP_STEP, "request_sequence": 1,
+                          "steps": 1}):
+                app.send(move)
+                self.assertEqual(app.result(move["opcode"]),
+                                 (A.BLOCKED, refused))
+            app.send({"opcode": opcode})
+            self.assertEqual(app.result(opcode)[0], A.COMPLETED)
+            self.assertEqual(rider.result(n), (A.CANCELLED, A.R_NONE))
+
+    def test_config_app_stops_its_long_fill(self):
+        """As on a board, 2026-12-27: a fill outlasts the 60 s of
+        *stationary*, and the app that started it stops it."""
+        for opcode in (A.OP_STOP, A.OP_CANCEL):
+            c, _rider, _fill = self._tire()
+            app = ble(c)
+            c.confirm_stationary()
+            app.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 4900})
+            c.advance(61000, step=100)
+            self.assertEqual(c.activity, A.UNKNOWN)
+            self.assertEqual(app.result(A.OP_TIRE_SET_PRESSURE)[0], A.EXECUTING)
+            app.send({"opcode": opcode})
+            self.assertEqual(app.result(opcode)[0], A.COMPLETED)
+            self.assertIsNone(c.motion)
+            self.assertLess(c.pressure, 4500)
+
+    def test_config_app_stops_while_riding(self):
+        for sensor, activity in ((None, A.UNKNOWN), (True, A.ACTIVE)):
+            c, rider, fill = self._tire()
+            app = ble(c)
+            c.stationary_until = None
+            c.set_sensor(sensor)
+            self.assertEqual(c.activity, activity)
+            self._only_stops(c, app, rider, fill, A.R_NOT_STATIONARY)
+
+    def test_service_tool_stops_outside_service_mode(self):
+        c, rider, fill = self._tire()
+        app = ble(c)
+        app.send({"opcode": A.OP_SET_ROLE, "slot": 1,
+                  "role": A.ROLE_SERVICE})
+        self._only_stops(c, app, rider, fill, A.R_MODE)
+
+    def test_stop_and_cancel_in_teach(self):
+        for opcode in (A.OP_STOP, A.OP_CANCEL):
+            c, rider, fill = self._tire()
+            n = fill()
+            c.local_teach(0)
+            self.assertEqual(run(c, rider, {"opcode": A.OP_TIRE_SET_PRESSURE,
+                                            "target": 3100}),
+                             (A.BLOCKED, A.R_MODE))
+            self.assertEqual(run(c, rider, {"opcode": opcode})[0], A.COMPLETED)
+            self.assertEqual(rider.result(n), (A.CANCELLED, A.R_NONE))
+            self.assertIsNotNone(c.teach)
+
+    def test_observer_cannot_stop(self):
+        c, rider, fill = self._tire()
+        app = ble(c)
+        app.send({"opcode": A.OP_SET_ROLE, "slot": 1,
+                  "role": A.ROLE_OBSERVER})
+        n = fill()
+        for opcode in (A.OP_STOP, A.OP_CANCEL):
+            app.send({"opcode": opcode})
+            self.assertEqual(app.result(opcode),
+                             (A.REJECTED, A.R_NOT_PERMITTED))
+        self.assertEqual(rider.result(n)[0], A.EXECUTING)
+
     def test_observer_private_query(self):
         c = make("suspension")
         app = ble(c, level=4)
@@ -412,6 +492,23 @@ class OverrideTests(unittest.TestCase):
         c.advance(200)
         self.assertEqual(run(c, head, {"opcode": A.OP_SET_POSITION,
                                        "semantic": 3})[0], A.EXECUTING)
+
+    def test_override_lets_stop_and_cancel_through(self):
+        c = make("suspension")
+        rider = radiant(c)
+        app = ble(c)
+        app.send({"opcode": A.OP_SET_ROLE, "slot": 1, "role": A.ROLE_HEAD_UNIT})
+        c.mode = A.MODE_AUTOMATIC
+        for semantic, opcode in ((3, A.OP_STOP), (2, A.OP_CANCEL)):
+            n = rider.send({"opcode": A.OP_SET_POSITION, "semantic": semantic})
+            self.assertEqual(rider.result(n)[0], A.EXECUTING)
+            app.send({"opcode": A.OP_SET_POSITION, "semantic": 1})
+            self.assertEqual(app.result(A.OP_SET_POSITION),
+                             (A.BLOCKED, A.R_OVERRIDDEN))
+            app.send({"opcode": opcode})
+            self.assertEqual(app.result(opcode)[0], A.COMPLETED)
+            self.assertEqual(rider.result(n), (A.CANCELLED, A.R_NONE))
+            c.advance(1000)
 
     def test_override_timeout(self):
         c = make("suspension")

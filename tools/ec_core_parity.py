@@ -103,7 +103,8 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 OUT = REPO / "radiant" / "tests" / "act" / "src" / "parity_corpus.h"
 
-SEEDS = tuple(range(1, 13))
+# 13 and 14: a configuration app's CANCEL and STOP while riding (section 8)
+SEEDS = tuple(range(1, 15))
 STEPS = 260
 
 

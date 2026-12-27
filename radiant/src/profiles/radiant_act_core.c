@@ -2187,6 +2187,7 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 	enum verdict verdict;
 	uint8_t st, rs;
 	uint8_t op = f->opcode;
+	bool ends = op == OP(STOP) || op == OP(CANCEL);
 
 	p->slot = slot_index;
 	p->number = number;
@@ -2270,6 +2271,9 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 	if (op == OP(REMOVE_CONTROLLER) && PRESENT(f, 0) && f->p[0] == slot_index) {
 		verdict = V_YES; /* its own slot (28.1.6) */
 	}
+	if (ends && verdict != V_NO) {
+		verdict = V_YES; /* 8, 9: obeyed in every activity state and mode */
+	}
 	if (verdict == V_NO) {
 		return refuse(c, p, ST(REJECTED), R(NOT_PERMITTED));
 	}
@@ -2299,7 +2303,7 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 		c->config_holder = slot_index;
 		c->config_holder_t = c->now;
 	}
-	if (c->teach && (p->cls == CLS(MOTION) || p->cls == CLS(INPUT)) &&
+	if (c->teach && !ends && (p->cls == CLS(MOTION) || p->cls == CLS(INPUT)) &&
 	    !(p->cls == CLS(INPUT) && teach_capture(c, p))) {
 		if (radiant_act_proc_terminal(p)) {
 			return p;
@@ -2309,7 +2313,7 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 	if (radiant_act_proc_terminal(p)) {
 		return p;
 	}
-	if ((p->cls == CLS(MOTION) || p->cls == CLS(MODE)) && op != OP(STOP) &&
+	if ((p->cls == CLS(MOTION) || p->cls == CLS(MODE)) && !ends &&
 	    op != OP(KEEP_ALIVE) && p->rank < RADIANT_ACT_RANK_RIDER &&
 	    radiant_act_override_active(c)) {
 		if (!(c->kind != NULL && c->kind->override_exempt != NULL &&
@@ -2317,7 +2321,7 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 			return refuse(c, p, ST(BLOCKED), R(OVERRIDDEN));
 		}
 	}
-	if (op == OP(STOP) || op == OP(CANCEL)) {
+	if (ends) {
 		radiant_act_void_undecided(c);
 	}
 	if (!(c->kind != NULL && c->kind->handle != NULL && c->kind->handle(c, p)) &&

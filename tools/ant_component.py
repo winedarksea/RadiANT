@@ -3800,6 +3800,9 @@ class Component:
         if opcode == OP_REMOVE_CONTROLLER and \
                 proc.fields.get("slot") == slot_index:
             verdict = YES                       # its own slot (28.1.6)
+        ends = opcode in (OP_STOP, OP_CANCEL)
+        if ends and verdict != NO:
+            verdict = YES   # 8, 9: obeyed in every activity state and mode
         if verdict == NO:
             return self._refuse(proc, REJECTED, R_NOT_PERMITTED)
         if verdict == PUBLIC and self._private_query(proc):
@@ -3819,19 +3822,20 @@ class Component:
                     self.slot_of(holder[0]).session_active:
                 return self._refuse(proc, REJECTED, R_CONFIG_HELD)
             self.config_holder = (slot_index, self.now)
-        if self.teach is not None and proc.cls in (CLS_MOTION, CLS_INPUT) and \
+        if self.teach is not None and not ends and \
+                proc.cls in (CLS_MOTION, CLS_INPUT) and \
                 not (proc.cls == CLS_INPUT and self._teach_capture(proc)):
             if proc.terminal:
                 return proc
             return self._refuse(proc, BLOCKED, R_MODE)
         if proc.terminal:
             return proc
-        if proc.cls in (CLS_MOTION, CLS_MODE) and opcode not in (
-                OP_STOP, OP_KEEP_ALIVE) and proc.rank < RANK_RIDER and \
+        if proc.cls in (CLS_MOTION, CLS_MODE) and not ends and \
+                opcode != OP_KEEP_ALIVE and proc.rank < RANK_RIDER and \
                 self._override_active():
             if not (self.kind == KIND_TIRE and opcode in (OP_HOLD, OP_CANCEL)):
                 return self._refuse(proc, BLOCKED, R_OVERRIDDEN)
-        if opcode in (OP_STOP, OP_CANCEL):
+        if ends:
             self._void_undecided()
         handler = self._handler(opcode)
         handler(proc)

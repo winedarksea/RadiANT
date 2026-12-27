@@ -290,6 +290,9 @@ reads.
 
 ### Fixed
 
+- Equipment Components obey `STOP` and `CANCEL` from every paired controller that may
+  command motion, also while riding and in any mode. A phone app that began to fill a
+  tire could not stop it after 60 s.
 - A heart-rate strap that shifts its beacons when a watch asks it for a page no
   longer drops out for seconds: after two missed messages in a row the receiver
   listens 0.4 ms longer on each side once. Simulated from a recording, not yet on air.
