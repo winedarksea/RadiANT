@@ -1073,21 +1073,6 @@ group.
 
 ## Hardening
 
-- [ ] **Run the native_sim suite under ASan/UBSan, and sweep the ANT page
-  decoders with random bytes** (2026-12-13, prompted by WOOT '23 "ESPwn32",
-  which injects arbitrary ANT+ frames from a $5 ESP32). Nothing in the repo
-  enables `CONFIG_ASAN` or `CONFIG_UBSAN`, so an out-of-bounds read or write
-  that doesn't crash passes every test. Only the BLE decoders have a
-  random-input sweep (`tests/ble_decode/src/test_decode_robust.c`), and the
-  ANT profile decoders, bridge adapters and `radiant_sec*` receive paths have
-  none. Spot checks found them bounds-checked (enrol index, compat/sec hold
-  windows, lobj segments). The risk is code execution on a USB-attached
-  dongle, which could re-enumerate as a keyboard. Step 1: one Cassandra
-  twister run with `-x=CONFIG_ASAN=y -x=CONFIG_UBSAN=y`; fix or triage what
-  it reports. Step 2: the same LCG sweep pattern over every profile's RX
-  decode entry point (all page numbers, random bytes 1-7). Not worth it:
-  libFuzzer or OSS-Fuzz infrastructure.
-
 - [ ] **A foreign frame inside one of our transfers skips the transmission-type
   check** (residual of the 2026-11-24 ttype fix). The burst window between
   packets (WAIT_NEXT) now drops another transmission type (b618d20a). A frame

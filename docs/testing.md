@@ -208,6 +208,13 @@ The `git init` is there because `west init -l` expects a manifest repository and
 run:** without `loginctl enable-linger`, a rootless Podman container is sent
 SIGTERM when its owner's last session ends, and `nohup` does not prevent it.
 
+### Memory-error checks
+
+`scripts/run_sanitized_tests.sh -O <new folder>` runs the same suites with the
+address and undefined-behaviour sanitizers, in the same workspace. It takes about
+twice as long, so CI does not run it. Run it before a release and after a change
+to code that parses received frames.
+
 ### BabbleSim GATT loop tests
 
 The native_sim suites test the BLE services' pure cores. The GATT glue around
