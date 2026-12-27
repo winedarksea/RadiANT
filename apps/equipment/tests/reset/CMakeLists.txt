@@ -2,7 +2,8 @@
 #
 # apps/equipment/tests/reset - src/eq_reset.c with src/eq_store.c on a store in
 # RAM, with a power cut and a failed write at every one of its writes, and
-# apps/common/eq_hold.c, on native_sim. Reached by the ztest job's
+# apps/common/eq_hold.c, on native_sim; and a gear changer's trim over a restart,
+# through the same store. Reached by the ztest job's
 # `-T app/apps/equipment/tests`.
 
 cmake_minimum_required(VERSION 3.20.0)
@@ -21,6 +22,7 @@ target_sources(app PRIVATE
   ${radiant}/src/profiles/radiant_profile_actuator.c
   ${radiant}/src/profiles/radiant_act_auth.c
   ${radiant}/src/profiles/radiant_act_core.c
+  ${radiant}/src/profiles/radiant_act_shifting.c
   ${radiant}/src/radiant_sec_aes.c
   ${radiant}/src/ext/radiant_x25519.c
 )

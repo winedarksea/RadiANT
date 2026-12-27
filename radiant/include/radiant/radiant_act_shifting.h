@@ -228,7 +228,9 @@ struct radiant_act_shifting {
 	bool has_step_t;
 	radiant_act_ms_t step_t;
 	bool stop_at_next;
-	int8_t trim;
+	int8_t trim;             /* always the same as parameter 18 */
+	bool trim_unsaved;       /* TRIM changed it at trim_t, not stored yet */
+	radiant_act_ms_t trim_t;
 	uint8_t shift_count;     /* 4 bits on page 1 */
 	uint8_t refused_easier;
 	uint8_t refused_harder;
@@ -272,8 +274,12 @@ int radiant_act_shifting_init(struct radiant_act_shifting *s,
  * remotes and a configuration app (4). */
 void radiant_act_shifting_configure(const struct radiant_act_shifting_config *gc,
 				    struct radiant_act_config *cfg);
+/* The time without a TRIM after which the trim is stored (5.5). */
+#define RADIANT_ACT_SHIFTING_TRIM_SAVE_MS 5000
+
 /* After radiant_act_core_init() and the app's stored parameters: the
- * starting gear count (parameter 16) unless one was restored, and the
+ * starting gear count (parameter 16) unless one was restored, the trim from
+ * parameter 18 (0 when a stored one is beyond the trim steps), and the
  * low-battery threshold in use from parameter 26 (the maker's
  * cfg.low_battery, or the restored one). */
 void radiant_act_shifting_start(struct radiant_act_core *c);

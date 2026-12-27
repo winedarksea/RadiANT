@@ -992,7 +992,8 @@ min_scenarios: 133
 # 2026-12-26 (cassandra, wip/lr-ble-answer): +4 (remote.ble).
 # 2026-12-26 (cassandra, wip/lr-pair-again): radiant.ble_ecomp +3, one lever, one slot.
 # 2026-12-26 (wip/lr-twice-test): fast taps with losses, remote.link +1 in both.
-min_testcases: 36823
+# 2026-12-26 (wip/sp-trim): the trim over a restart, radiant.act_shifting +2, equipment.reset +1.
+min_testcases: 36826
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2060,7 +2061,8 @@ min_cases.radiant.act_suspension: 29
 # 2026-12-26 (cassandra, wip/lr-small-faults): +1, parameter 26 starts at the maker's threshold.
 # 2026-12-26 (cassandra, wip/lr-late-long): +3, a late release past the long press time runs nothing.
 # 2026-12-26 (cassandra, wip/lr-late-long): +3, a hold that began in standby (2), a late stop.
-min_cases.radiant.act_shifting: 69
+# 2026-12-26 (wip/sp-trim): +2, a stored trim is the trim, and when it is stored.
+min_cases.radiant.act_shifting: 71
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,
@@ -2595,7 +2597,8 @@ min_cases.equipment.restart: 11
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +1, nothing moves after a reset until a controller is heard.
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +4, nothing moves with no controller to lose, through the store.
 # 2026-12-23 (wip/ec-11l, owner ruling 118): +3, a short press, one unseen, other times.
-min_cases.equipment.reset: 20
+# 2026-12-26 (wip/sp-trim): +1, a gear changer's trim over a restart, through the same store.
+min_cases.equipment.reset: 21
 # equipment.queue.* (2026-12-23, wip/ec-11j): kind_shifting.c and kind_aero.c on a fake radio with a
 # busy system work queue and 0 to 40 pages before a close, a loss or the end of a transfer; and
 # eq_evq.c with any mix of events.

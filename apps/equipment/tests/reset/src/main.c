@@ -3,6 +3,7 @@
  * src/eq_reset.c with the real store, glue and core on a store in RAM: every
  * pairing goes, what is the component's own stays, and a power cut or a failed
  * write at any of its writes leaves all of it or none after the next start.
+ * And a gear changer's trim over a restart, through the same store.
  */
 #include <errno.h>
 #include <string.h>
@@ -12,6 +13,8 @@
 #include <zephyr/random/random.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/ztest.h>
+
+#include <radiant/radiant_act_shifting.h>
 
 #include "eq_app.h"
 #include "eq_kind.h"
@@ -172,7 +175,7 @@ const struct eq_kind eq_kind = {
 };
 
 /* As main(). */
-static void boot(void)
+static void boot_as(const struct eq_kind *k)
 {
 	static const struct radiant_act_io io = {
 		.random = rnd, .nvm_write = eq_store_note, .pair_scalar = eq_store_pair_scalar,
@@ -185,22 +188,32 @@ static void boot(void)
 	fail_at = -1;
 	fail_from = -1;
 	partner = false;
-	eq_glue_config(&eq_kind, &cfg);
+	eq_glue_config(k, &cfg);
 	cfg.devnum = 0x4321;
 	cfg.has_radiant = true;
-	cfg.x_auth = true;
-	cfg.activity_gated = true;
-	cfg.has_lock = true;
-	cfg.comm_loss = RADIANT_ACT_COMM_SAFE_AFTER_T;
-	cfg.comm_loss_t_s = 2;
+	if (k == &eq_kind) {
+		cfg.x_auth = true;
+		cfg.activity_gated = true;
+		cfg.has_lock = true;
+		cfg.comm_loss = RADIANT_ACT_COMM_SAFE_AFTER_T;
+		cfg.comm_loss_t_s = 2;
+	}
 	zassert_ok(eq_store_load(&cfg));
 	(void)eq_lock();
-	zassert_ok(eq_glue_init(&glue, &eq_kind, &cfg, &io, eq_now()));
+	zassert_ok(eq_glue_init(&glue, k, &cfg, &io, eq_now()));
 	eq_store_apply(&glue.core);
+	if (k->init != NULL) {
+		zassert_ok(k->init(&glue.core));
+	}
 	eq_unlock();
 	(void)settings_load_subtree_direct("eq/gfwd", partner_cb, NULL);
 	k_msleep(20);
 	writes = 0;                     /* a start writes too: its epoch */
+}
+
+static void boot(void)
+{
+	boot_as(&eq_kind);
 }
 
 static void finish(void)
@@ -685,6 +698,104 @@ ZTEST(eq_reset, test_slots_of_older_firmware)
 	memcpy(recs[i].val, &r, sizeof(r));
 	boot();
 	zassert_true(falls_back_ever());
+}
+
+/* ── A gear changer's trim (docs/radiant-shifting.md 5.5) ───────────────── */
+
+static struct radiant_act_shifting gc;
+
+static void gc_configure(struct radiant_act_config *cfg)
+{
+	struct radiant_act_shifting_config sc;
+
+	radiant_act_shifting_config_defaults(&sc);
+	sc.trim_steps = 3;
+	radiant_act_shifting_configure(&sc, cfg);
+	zassert_ok(radiant_act_shifting_init(&gc, &sc));
+}
+
+static int gc_init(struct radiant_act_core *c)
+{
+	radiant_act_shifting_start(c); /* as kind_shifting.c */
+	return 0;
+}
+
+static const struct eq_kind gear_changer = {
+	.name = "shifting", .kind = RADIANT_ACT_KIND_GEAR_CHANGER,
+	.ops = &radiant_act_shifting_ops, .state = &gc,
+	.configure = gc_configure, .init = gc_init,
+};
+
+static void trim(uint8_t slot, uint8_t seq, int8_t n)
+{
+	uint8_t b[4];
+
+	ble_command(slot, b, radiant_act_shifting_trim_body(seq, n, 0xFF, b));
+}
+
+/* The eq thread's tick. */
+static void run_ms(int ms)
+{
+	int64_t end = eq_now() + ms;
+
+	while (eq_now() < end) {
+		k_msleep(20);           /* some more: whole kernel ticks */
+		(void)eq_lock();
+		radiant_act_advance(&glue.core, eq_now());
+		eq_unlock();
+	}
+}
+
+/* The trim, parameter 18 and page 2 are `want`. */
+static void trim_is(int8_t want)
+{
+	uint8_t page[8];
+	int64_t v = 99;
+
+	zassert_equal(gc.trim, want, "trim %d", gc.trim);
+	zassert_true(radiant_act_param(&glue.core, RADIANT_ACT_SHIFTING_P_TRIM, &v));
+	zassert_equal(v, want, "parameter 18 is %d", (int)v);
+	radiant_act_shifting_page2_raw(&glue.core, page);
+	zassert_equal((int8_t)page[2], want, "page 2 has %d", (int8_t)page[2]);
+}
+
+/* Stored in one write once the rider has stopped, and there after a restart. The
+ * power gone before that: the old trim is back. */
+ZTEST(eq_reset, test_a_trim_survives_a_restart)
+{
+	uint8_t slot;
+
+	memset(recs, 0, sizeof(recs));
+	boot_as(&gear_changer);
+	trim_is(0);
+	slot = pair_ble(1);
+	hear(slot);
+	trim(slot, 1, 1);
+	run_ms(2000);
+	trim(slot, 2, 1);
+	run_ms(4000);
+	trim_is(2);
+	zassert_true(find("eq/params") < 0, "not while the rider may go on");
+	boot_as(&gear_changer);
+	trim_is(0);
+
+	hear(slot);
+	trim(slot, 1, 1);
+	run_ms(2000);
+	trim(slot, 2, 1);
+	writes = 0;
+	run_ms(10000);
+	zassert_equal(writes, 1, "%d", writes);
+	boot_as(&gear_changer);
+	trim_is(2);
+
+	/* the next step adds to it */
+	hear(slot);
+	trim(slot, 1, -1);
+	trim_is(1);
+	run_ms(6000);
+	boot_as(&gear_changer);
+	trim_is(1);
 }
 
 ZTEST(eq_reset, test_refused_in_use)

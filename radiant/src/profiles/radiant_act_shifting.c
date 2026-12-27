@@ -826,6 +826,8 @@ static void do_trim(struct radiant_act_core *c, struct radiant_act_proc *p,
 	}
 	s->trim = (int8_t)t;
 	put_param(c, SH(P_TRIM), t);           /* parameter 18 is the trim */
+	s->trim_unsaved = true;
+	s->trim_t = c->now;
 	radiant_act_state_page_changed(c);
 	p->executed = true;
 	radiant_act_done(c, p, ST(BASIS_MEASURED));
@@ -1269,6 +1271,7 @@ static void on_parameter(struct radiant_act_core *c, uint8_t pid)
 {
 	if (pid == SH(P_TRIM)) {
 		st(c)->trim = (int8_t)param(c, SH(P_TRIM), 0);
+		st(c)->trim_unsaved = false;   /* the core stores a set value */
 		radiant_act_state_page_changed(c);
 	} else if (pid == SH(P_LOW_BATTERY)) {
 		c->cfg.low_battery = (uint8_t)param(c, SH(P_LOW_BATTERY), 10);
@@ -1604,9 +1607,25 @@ static void tick_kind(struct radiant_act_core *c)
 	}
 }
 
+/* 5.5: the trim is stored once no TRIM came for a while, not at each step. */
+static void trim_save(struct radiant_act_core *c)
+{
+	struct radiant_act_shifting *s = st(c);
+
+	if (!s->trim_unsaved || c->now - s->trim_t < SH(TRIM_SAVE_MS)) {
+		return;
+	}
+	s->trim_unsaved = false;
+	if (c->io.nvm_write != NULL) {
+		(void)c->io.nvm_write(c->io.user, RADIANT_ACT_NVM_PARAMS,
+				      SH(P_TRIM));
+	}
+}
+
 static void tick(struct radiant_act_core *c)
 {
 	tick_kind(c);
+	trim_save(c);
 	maybe_notify(c);
 }
 
@@ -1956,7 +1975,15 @@ void radiant_act_shifting_configure(const struct radiant_act_shifting_config *gc
 void radiant_act_shifting_start(struct radiant_act_core *c)
 {
 	struct radiant_act_shifting *s = st(c);
+	int64_t trim = param(c, SH(P_TRIM), 0);
 
+	/* A stored trim beyond the steps is from firmware with other steps, so
+	 * its size means nothing here: neutral. */
+	if (trim > s->cfg.trim_steps || -trim > s->cfg.trim_steps) {
+		trim = 0;
+	}
+	s->trim = (int8_t)trim;
+	put_param(c, SH(P_TRIM), trim);
 	/* A value restored from storage (a configuration app's) is kept. */
 	if (s->cfg.gear_count != 0xFFu &&
 	    !radiant_act_param(c, SH(P_GEAR_COUNT), NULL)) {
