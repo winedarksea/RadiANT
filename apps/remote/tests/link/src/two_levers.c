@@ -19,8 +19,10 @@
  * QUIET below: without the option most presses that ran are shown as failed at equal
  * strength, and two levers do not get back into a new session (review of 2026-12-26).
  *
- * Every step the gear changer takes is counted against the press it came from, so a
- * press lost and a press run twice are both seen.
+ * Every step the gear changer takes is counted against the press whose frame asked for
+ * it, by the counter of that frame. So a press lost and a press run twice are both seen,
+ * and accounted() fails when any press ran twice. There is no exception: a late
+ * *released* may run only a press that has not run yet (actuator 14.4 and 16.2).
  *
  * Provenance: this project's own specification (docs/radiant-actuator.md 13, 14;
  * docs/radiant-shifting.md 3.4, 5.1, 8). No ANT+ document was read for it.
@@ -48,6 +50,11 @@
 /* of each row of test_print_the_numbers; -DLEVER_NUMBERS=400 for a table to quote */
 #if !defined(LEVER_NUMBERS)
 #define LEVER_NUMBERS 10
+#endif
+
+/* runs of test_fast_taps_and_losses; -DTAP_RUNS=2000 to look for doubles */
+#if !defined(TAP_RUNS)
+#define TAP_RUNS 24u
 #endif
 
 /* taps, and holds, of each cell of test_long_and_short_*; -DHOLD_NUMBERS=20000 for a table */
@@ -91,7 +98,11 @@ static struct lever {
 	bool wins;              /* CAPTURE: it is the stronger one now */
 	bool gone;              /* its battery is out */
 	bool quiet;             /* built with CONFIG_REMOTE_QUIET_LEVER */
-	bool after_end;         /* counted(): its *released* ran as another tap */
+	uint8_t press_of[4096]; /* the press of a frame, by the low bits of its counter */
+	uint8_t ran[256];       /* actions the gear changer took for each press */
+	uint32_t twice;         /* actions beyond the first of a press, since start() */
+	uint32_t released;      /* *released* frames the gear changer took */
+	uint8_t released_age;   /* the age code of the last one */
 } lev[LEVERS];
 
 static size_t levers = 2u;       /* of them in the case under way */
@@ -168,17 +179,12 @@ static bool counted(struct radiant_act_core *c, struct radiant_act_proc *p, uint
 {
 	for (size_t i = 0; i < levers; i++) {
 		if (lev[i].l.ctl_ready && lev[i].l.ctl.slot == p->slot && !p->internal) {
-			/* A press whose *held* were all lost has ended at the gear changer
-			 * after 300 ms. Its *released* then has the 2 bits of the newest
-			 * press id and no press to end, and 14.4 takes it for the press 4
-			 * ahead. That is the gear changer's rule, not the lever's. */
-			if (lev[i].runs != 0u && p->f.p[3] == RADIANT_ACT_ACTION_RELEASED) {
-				lev[i].after_end = true;
-				continue;
-			}
 			if (refuse.on) {
 				radiant_act_set(c, p, refuse.state, refuse.reason, -1, -1);
 				return true;
+			}
+			if (lev[i].ran[lev[i].press_of[p->number & 0xFFFu]]++ != 0u) {
+				lev[i].twice++;
 			}
 			if (lev[i].runs++ == 0u) {
 				lev[i].ran_t = now;
@@ -327,7 +333,25 @@ static int64_t t_of(uint32_t k)
 
 static void arrive(struct lever *v)
 {
-	(void)radiant_act_radiant_receive(&comp.core, now, v->out, v->out_n);
+	const struct rm_item *it = &v->l.q[v->l.q_head];
+	bool input = v->out[0] == RADIANT_ACT_PAGE_INPUT;
+	struct radiant_act_p35 h;
+	bool took;
+
+	if (input) {
+		zassert_mem_equal(v->out, it->data, 8u, "the frame on the air is the first queued");
+		v->press_of[it->counter & 0xFFFu] = it->press;
+		/* the ids come round again; so many, for some presses never arrive */
+		for (uint8_t d = 64u; d < 192u; d++) {
+			v->ran[(uint8_t)(it->press + d)] = 0u;
+		}
+	}
+	took = radiant_act_radiant_receive(&comp.core, now, v->out, v->out_n) != NULL;
+	if (input && took && it->action == RADIANT_ACT_ACTION_RELEASED) {
+		(void)radiant_act_p35_decode(v->out, &h);
+		v->released++;
+		v->released_age = h.age_code;
+	}
 }
 
 static void replies(int64_t t, const bool heard[LEVERS])
@@ -567,7 +591,6 @@ static void ready(struct lever *v)
 	v->runs = 0u;
 	v->tries = 0u;
 	v->inputs_ok = 0u;
-	v->after_end = false;
 }
 
 /* Slots as long as `cond` holds: at most 10 s of them. */
@@ -602,6 +625,8 @@ static void accounted(void)
 			      "%zu: %u pressed, %u + %u + %u + %u", i, n->presses, n->confirmed,
 			      n->unconfirmed, n->given_up, n->not_run);
 		zassert_equal(lev[i].l.await_n, 0u);
+		zassert_equal(lev[i].twice, 0u, "%zu: %u times a press ran again", i,
+			      lev[i].twice);
 	}
 }
 
@@ -1395,14 +1420,14 @@ ZTEST(rm_levers, test_a_press_given_up_does_not_run)
 }
 
 /* The press ran, and neither its acknowledgement nor its answer came back in its whole
- * second. The lever gives it up, and its *released* still goes: whatever is held at the gear
- * changer ends. */
+ * second. The lever gives it up, and its *released* still reaches the gear changer, once,
+ * with an age past the maximum, so that it can only end the press (actuator 14.4.1). */
 ZTEST(rm_levers, test_a_press_that_ran_is_released)
 {
 	struct lever *v = &lev[0];
 
 	for (int queued = 0; queued < 2; queued++) {
-		uint32_t frames;
+		uint32_t released;
 
 		both(0u, 1u);
 		ready(v);
@@ -1414,13 +1439,11 @@ ZTEST(rm_levers, test_a_press_that_ran_is_released)
 		zassert_equal(v->runs, 1u);
 		air.drop_acks = 0u;
 		air.lose_answers = 0u;
-		frames = v->l.n.frames;
+		released = v->released;
 		run_ms(1500);
-		zassert_true(v->l.n.frames > frames, "its released went");
+		zassert_equal(v->released, released + 1u, "%u", v->released - released);
+		zassert_true(v->released_age * 100 > RM_INPUT_MAX_AGE_MS, "%u", v->released_age);
 		zassert_equal(v->runs, 1u);
-		for (size_t g = 0; g < ARRAY_SIZE(comp.core.gestures); g++) {
-			zassert_false(comp.core.gestures[g].used && !comp.core.gestures[g].has_released);
-		}
 		accounted();
 	}
 }
@@ -1510,7 +1533,6 @@ ZTEST(rm_levers, test_no_press_is_lost_in_silence)
 	uint32_t twice = 0u;
 	uint32_t told = 0u;
 	uint32_t ran = 0u;
-	uint32_t again = 0u;
 
 	for (uint32_t seed = 0; seed < 40u; seed++) {
 		uint8_t a = (uint8_t)(seed % 3u);
@@ -1544,7 +1566,6 @@ ZTEST(rm_levers, test_no_press_is_lost_in_silence)
 				zassert_equal(lev[i].press_t, 0);
 				twice += lev[i].runs > 1u ? 1u : 0u;
 				ran += lev[i].runs != 0u ? 1u : 0u;
-				again += lev[i].after_end ? 1u : 0u;
 				told += shown(&lev[i]) != was[i] ? 1u : 0u;
 				silent += lev[i].runs == 0u && shown(&lev[i]) == was[i];
 			}
@@ -1564,10 +1585,91 @@ ZTEST(rm_levers, test_no_press_is_lost_in_silence)
 		zassert_false(rm_link_busy(&lev[0].l));
 		accounted();
 	}
-	printk("  3200 presses: %u ran, %u shown, %u twice, %u in silence; %u ran again on a late "
-	       "*released*\n", ran, told, twice, silent, again);
+	printk("  3200 presses: %u ran, %u shown, %u twice, %u in silence\n", ran, told, twice,
+	       silent);
 	zassert_equal(twice, 0u);
 	zassert_equal(silent, 0u);
+}
+
+/* 0: no entry, 1: a long press, 2: a double press, 3: both. */
+static void tap_map(uint8_t which)
+{
+	static const uint8_t pat[2] = { RADIANT_ACT_PAT_LONG, RADIANT_ACT_PAT_DOUBLE };
+	static const uint8_t fn[2] = { RADIANT_ACT_SHIFTING_FN_HARDER,
+				       RADIANT_ACT_SHIFTING_FN_EASIER };
+
+	for (uint8_t i = 0; i < 4u; i++) {
+		memcpy(comp.core.input_map[i],
+		       ((const uint8_t[5]){ (uint8_t)(pat[i / 2u] << 6 |
+						      RADIANT_ACT_SEL_FUNCTION << 4 |
+						      RADIANT_ACT_SLOT_ANY),
+					    fn[i % 2u], 0xFF, RADIANT_ACT_A_STEP,
+					    i % 2u == 0u ? 1u : 0xFFu }), 5);
+	}
+	comp.core.map_used = (uint16_t)((which & 1u) * 0x3u | (which >> 1) * 0xCu);
+}
+
+/* Taps and holds close after one another, so that a frame of one press is still on its way
+ * when the next begins: with losses, restarts and standby as above, and with no map entry, a
+ * long press entry or a double press entry. No press runs twice. */
+ZTEST(rm_levers, test_fast_taps_and_losses)
+{
+	uint32_t presses = 0u;
+	uint32_t ran = 0u;
+	uint32_t twice = 0u;
+
+	for (uint32_t seed = 0; seed < TAP_RUNS; seed++) {
+		uint8_t a = (uint8_t)(seed % 3u);
+
+		both(a, (uint8_t)(a + 1u + seed % 2u));
+		dice += seed * 0x9E3779B1u;
+		tap_map(seed % 4u);
+		for (uint32_t n = 0; n < 12u; n++) {
+			uint32_t d = step(&dice);
+			uint32_t gap = 1u + (d >> 24);
+
+			/* no loss at all in one of four */
+			air.loss = (d & 0x300u) == 0u ? 0u : (uint8_t)((d >> 10) % 60u);
+			air.burst_ms = (d & 0x8000u) != 0u ? 200u : 0u;
+			air.in_burst = false;
+			air.burst_t = now;
+			air.mode = (d & 1u) != 0u ? EQUAL : CAPTURE;
+			lev[0].wins = (d & 4u) != 0u;
+			lev[1].wins = !lev[0].wins;
+			if ((d & 0x18u) == 0u) {
+				sleep_now();
+			}
+			memset(&acted, 0, sizeof(acted));
+			for (uint32_t end = 0; end < 20u;) {
+				for (size_t i = 0; i < levers; i++) {
+					if (lev[i].press_t == 0 && lev[i].release_t == 0) {
+						lev[i].press_t = now + 20 + step(&dice) % gap;
+						lev[i].release_t = lev[i].press_t + 20 +
+							step(&dice) %
+							((step(&dice) & 7u) == 0u ? 1200u : gap);
+						end++;
+						presses++;
+					}
+				}
+				slot();
+				if ((d & 0xE0u) == 0u && step(&dice) % 400u == 0u) {
+					gear_restart();
+					tap_map(seed % 4u);
+				}
+			}
+			air.loss = 0u;
+			run_ms(6000);
+			ran += acted.up + acted.down;
+			for (size_t i = 0; i < levers; i++) {
+				twice += lev[i].twice;
+				lev[i].twice = 0u;
+			}
+			accounted();
+		}
+	}
+	printk("  %u fast presses: %u ran, %u ran again\n", presses, ran, twice);
+	zassert_true(ran > presses / 4u && ran <= presses, "%u of %u", ran, presses);
+	zassert_equal(twice, 0u);
 }
 
 /* The numbers, with frames lost at random as well (each way). Nothing is asserted.
@@ -1751,6 +1853,8 @@ static struct gestures gestures(bool standby, uint8_t loss, uint32_t burst_ms, u
 	printk("  %s %2u %% %s %3u-%3u ms: short %5u long %5u nothing %4u (not shown %3u) twice %u\n",
 	       standby ? "standby" : "awake  ", loss, burst_ms != 0u ? "bursts" : "single", lo, hi,
 	       g.as_short, g.as_long, g.nothing, g.silent, g.twice);
+	zassert_equal(g.twice, 0u);
+	accounted();
 	return g;
 }
 
