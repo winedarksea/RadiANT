@@ -1,0 +1,18 @@
+/*
+ * nRF52840 DK, battery build of a lever: the four buttons (Button 1-4: P0.11, P0.12, P0.24
+ * and P0.25) wake it through PORT/SENSE, not through a GPIOTE IN channel each.
+ *
+ * Not applied automatically. Add it with lowpower.conf:
+ *
+ *   west build -b nrf52840dk/nrf52840 apps/remote -- -DRADIANT_BACKEND=nrf \
+ *       -Dremote_EXTRA_CONF_FILE="shift_lever_four_button.conf;lowpower.conf" \
+ *       -Dremote_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf52840dk_nrf52840.overlay
+ *
+ * An armed IN channel keeps the 16 MHz clock (HFINT) running, tens of uA on a coin cell;
+ * SENSE does not. As in apps/power_meter/boards, which says more. A lever on another board
+ * lists its own button pins here.
+ */
+
+&gpio0 {
+	sense-edge-mask = <((1 << 11) | (1 << 12) | (1 << 24) | (1 << 25))>;
+};

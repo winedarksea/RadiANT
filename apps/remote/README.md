@@ -69,8 +69,9 @@ double-tap.
   presses still run, but in simulation most of them are then shown as failed
   (100 % with no frame lost, about 70 % with 10 % lost), also when the second lever
   presses a second after the first, and after a restart of the component both
-  levers keep asking for their control session, with the radio on. With one
-  signal clearly stronger none of this happens. `CONFIG_REMOTE_QUIET_LEVER` ends
+  levers can fail to get their control session back. With one
+  signal clearly stronger none of this happens. Each lever asks for 10 s at most, and
+  again at its next press. `CONFIG_REMOTE_QUIET_LEVER` ends
   it (none shown awake, at most 1.1 % out of standby at 10 % loss, and back in the
   session in at most 3.2 s, out of standby with a second press), on every lever of the component. It is **off, and only for the
   bench**: owner ruling 111 allows such a filter for front gear changers only.
@@ -94,7 +95,9 @@ double-tap.
   period stays 8190, the message period that the waits are counted in.
 - **A new session** at the component (it lost power): the remote learns
   the session from page 48, joins again with Request Control, and the
-  next press goes through. The press made while it had no session is
+  next press goes through. It asks for 10 s (`RM_REJOIN_MS`), the description
+  included. A component that has gone by then keeps the pairing, the radio goes off,
+  and the next press asks again. The press made while it had no session is
   refused (`-EAGAIN`). A restart it did not hear of shows as an input the
   radio delivered and nobody answered: after 400 ms (or two messages) the
   remote asks for page 48 (page 70, at most 3 times, 1 s apart) and keeps
@@ -253,6 +256,41 @@ connection events, and listens at every one while an answer is awaited
 resets. `src/rm_ble.c` is kernel-free (`tests/ble` runs it against the
 component's core and the service's BLE binding); `src/main_ble.c` is the
 Bluetooth host glue.
+
+## Between presses, and on a battery
+
+With no channel or link open and nothing that has a time, the lever's own thread
+sleeps: every build does this. A button, the radio, the Bluetooth host and the shell
+wake it at once (`src/rm_wait.h` lists them all). In the simulated radio's test a press
+opens the channel as fast after a long sleep as before, and the button's 15 ms debounce
+is the rest. While a channel or a link is open the thread looks every 20 ms, as before.
+A Bluetooth lever keeps its link for 20 minutes after a press, so it sleeps like this only
+after that.
+
+`lowpower.conf` is the battery build. It has no log, no console and no shell, and the
+RadiANT lever releases its crystal between presses. **Build it with the board's sense
+overlay**, or each button keeps a 16 MHz clock running:
+
+```powershell
+# the RadiANT lever, nRF54L15 DK
+west build -b nrf54l15dk/nrf54l15/cpuapp apps/remote -- -DRADIANT_BACKEND=nrf `
+    -Dremote_EXTRA_CONF_FILE="shift_lever_four_button.conf;lowpower.conf" `
+    -Dremote_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf54l15dk_nrf54l15_cpuapp.overlay
+
+# the Bluetooth lever, nRF52840 DK
+west build -b nrf52840dk/nrf52840 apps/remote -- -DRADIANT_BACKEND=null `
+    -Dremote_EXTRA_CONF_FILE="shift_lever_ble.conf;lowpower.conf" `
+    -Dremote_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf52840dk_nrf52840.overlay
+```
+
+**Never on the Pro Micro**: a battery image has no USB, so the next image would need the
+RST double-tap. CMake refuses it, because `rm uf2` needs the shell.
+
+What still wakes a lever that nobody touches: its own thread every 5 s, to feed the
+watchdog, with one item on the system work queue; and, on the RadiANT lever, the radio
+library every 60 s. **Estimate, not measured:** about 3 µA for either lever between
+presses, on both DKs' chips. `docs/battery-builds.md` section 11 says how that number is
+made, what it leaves out, and how to measure it.
 
 ## Restart after a crash or a hang
 

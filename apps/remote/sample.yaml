@@ -51,3 +51,34 @@ tests:
     extra_args:
       - RADIANT_BACKEND=null
       - remote_EXTRA_CONF_FILE=shift_lever_ble.conf
+
+  # The battery preset (docs/battery-builds.md): lowpower.conf and the buttons' sense
+  # overlay. scripts/build_all.ps1's ec_rm_*_lp_* rows build the same and read it back.
+  remote.lowpower:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - remote_EXTRA_CONF_FILE="shift_lever_four_button.conf;lowpower.conf"
+      - remote_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf54l15dk_nrf54l15_cpuapp.overlay
+  remote.lowpower_nrf52840:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - remote_EXTRA_CONF_FILE="shift_lever_four_button.conf;lowpower.conf"
+      - remote_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf52840dk_nrf52840.overlay
+  remote.lowpower_ble:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+    extra_args:
+      - RADIANT_BACKEND=null
+      - remote_EXTRA_CONF_FILE="shift_lever_ble.conf;lowpower.conf"
+      - remote_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf54l15dk_nrf54l15_cpuapp.overlay
+  remote.lowpower_ble_nrf52840:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=null
+      - remote_EXTRA_CONF_FILE="shift_lever_ble.conf;lowpower.conf"
+      - remote_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf52840dk_nrf52840.overlay

@@ -180,6 +180,20 @@ config REMOTE_BLE_IDLE_S
 	  round (tens to hundreds of ms) that a shift should not pay each
 	  time. 20 minutes covers a ride's pauses between shifts.
 
+config REMOTE_BATTERY
+	bool "battery preset: the crystal is released between slots and presses"
+	imply RADIANT_NRF_LOW_POWER
+	help
+	  Set by lowpower.conf, which also turns the log, the console, the
+	  UART driver and the shell off. It turns CONFIG_RADIANT_NRF_LOW_POWER
+	  on where that is possible: the RadiANT lever on an nRF54L15 or
+	  nRF52840 with the 32 kHz crystal. The Bluetooth lever (the null
+	  RadiANT backend) does not have that option.
+
+	  Add boards/sense_wake_<board>.overlay with it
+	  (-Dremote_EXTRA_DTC_OVERLAY_FILE=...): without it each button holds
+	  a GPIOTE IN channel and its clock. See docs/battery-builds.md.
+
 rsource "../common/Kconfig.restart"
 
 module = REMOTE

@@ -858,6 +858,22 @@ foreach ($b in $ecBoards) {
     $ecTargets += @{ dir="ec_rm_shift_lever_$($b.tag)"; app='apps\remote'; image='remote'; sysbuild=$true; board=$b.board; conf='shift_lever_four_button.conf';   radiant='nrf';  assert_config=$rmAnt + @('CONFIG_REMOTE_DEVICE_TYPE=0x67') }
     $ecTargets += @{ dir="ec_rm_lever_ble_$($b.tag)";   app='apps\remote'; image='remote'; sysbuild=$true; board=$b.board; conf='shift_lever_ble.conf';           radiant='null'; assert_config=$rmBle }
 }
+# The levers' battery preset (docs/battery-builds.md), with the four buttons in their
+# ports' sense masks. The bench row has the log and the `rm` shell back.
+$rmLpAnt = $rmAnt + @('CONFIG_REMOTE_BATTERY=y', 'CONFIG_RADIANT_NRF_LOW_POWER=y', 'CONFIG_REMOTE_BUTTON_PAIR=y')
+$rmLpBle = $rmBle + @('CONFIG_REMOTE_BATTERY=y', 'CONFIG_REMOTE_BUTTON_PAIR=y')
+$rmQuiet = @('# CONFIG_SERIAL is not set', '# CONFIG_LOG is not set', '# CONFIG_SHELL is not set')
+$rmLpDts = @{
+    'nrf54l15dk/nrf54l15/cpuapp' = @($dcdcL15Dts, 'gpio1: gpio@d8200 \{[^}]*sense-edge-mask = < 0x2300 >;', 'gpio0: gpio@10a000 \{[^}]*sense-edge-mask = < 0x10 >;')
+    'nrf52840dk/nrf52840'        = @($dcdc52840Dts, 'gpio0: gpio@50000000 \{[^}]*sense-edge-mask = < 0x3001800 >;')
+}
+foreach ($b in $ecBoards) {
+    $rmLp = @{ app='apps\remote'; image='remote'; sysbuild=$true; board=$b.board; dts=$rmLpDts[$b.board]
+               extra=@("-Dremote_EXTRA_DTC_OVERLAY_FILE=$(if ($b.tag -eq 'l15') { $senseL15 } else { $sense52840 })") }
+    $ecTargets += $rmLp + @{ dir="ec_rm_shift_lever_lp_$($b.tag)"; conf='shift_lever_four_button.conf;lowpower.conf'; radiant='nrf';  assert_config=$rmLpAnt + $rmQuiet }
+    $ecTargets += $rmLp + @{ dir="ec_rm_lever_ble_lp_$($b.tag)";   conf='shift_lever_ble.conf;lowpower.conf';         radiant='null'; assert_config=$rmLpBle + $rmQuiet; refuse=@('CONFIG_RADIANT_NRF_LOW_POWER=y') }
+    $ecTargets += $rmLp + @{ dir="ec_rm_shift_lever_lp_bench_$($b.tag)"; conf='shift_lever_four_button.conf;lowpower.conf;power_diag_quiet.conf;console_on.conf'; radiant='nrf'; assert_config=$rmLpAnt + @('CONFIG_REMOTE_SHELL=y', 'CONFIG_RADIANT_POWER_DIAG=y') }
+}
 # 4. apps/dongle_thread: the MQTT bridge with the controller off and on, on
 # the nRF54L15 DK (the bench's dongle) and the nRF52840 DK. bench_thread.conf
 # puts the image on the bench Thread network (see its header: bench only).
@@ -2051,6 +2067,12 @@ try {
                 if (-not $why) {
                     foreach ($line in @($t.refuse)) {
                         if ($line -and $cfg -ccontains $line) { $why = "'$line' must not be in .config"; break }
+                    }
+                }
+                if (-not $why -and $t.dts) {
+                    $dts = Get-Content -Raw (Join-Path $zdir 'zephyr.dts')
+                    foreach ($re in @($t.dts)) {
+                        if ($dts -notmatch $re) { $why = "'$re' not in zephyr.dts"; break }
                     }
                 }
             }

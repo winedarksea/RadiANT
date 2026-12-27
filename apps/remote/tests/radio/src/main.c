@@ -1504,7 +1504,7 @@ ZTEST(rm_radio, test_an_idle_lever_sleeps)
 	a_minute("after a press");
 	comps[0].on_air = false;
 	tap();
-	run_ms(40000);
+	run_ms(10000);
 	a_minute("after a press out of range");
 }
 
