@@ -16,19 +16,26 @@
 
 1. Merge everything first: `wip/sp-radio`, `wip/sp-small`, `wip/sp-offset` (the boards' own clocks,
    which the lever step reads) and `wip/sp-levbat`. The build script refuses a commit without them.
-2. Build, 25 images, three at a time. Old is `063d47f0`, the last commit before the three radio changes.
+2. Build, 26 images, three at a time. Old is `063d47f0`, the last commit before the three radio changes.
+   Each image says its own name and commit, and the sitting refuses images of more than one new commit:
+   after `-Only` with another commit, build all again.
 
    ```powershell
-   .\scripts\build_side_bench.ps1 -DryRun            # the rows, and whether each file is there
-   .\scripts\build_side_bench.ps1 -New wip/sp-all    # build\side_bench, with IMAGES
+   .\scripts\build_side_bench.ps1 -DryRun -New HEAD  # the rows, and whether each file is there; writes nothing
+   .\scripts\build_side_bench.ps1 -New HEAD          # build\side_bench, with IMAGES
    ```
 3. Take the bench lock, clear the air on 2457 MHz, close every serial terminal.
 4. ```powershell
    $py = 'C:\ncs\toolchains\5f5ef0cea0\opt\bin\python.exe'
-   $a = '--images','build\side_bench','--out','build\side_run','--lock',$lock
+   $a = '--images','build\side_bench','--out','build\side_run','--lock',$lock,'--holder',$name
    & $py tools\side_bench.py dry
    & $py tools\side_bench.py run @a --near-hex C:\wt_lr_bench\build\img\n53_net_before_20261226.hex
    ```
+
+`$lock` is the bench lock and `$name` a text in it that says it is yours. The lock of another name, or
+one of another session beside it, ends the script before it opens a port.
+
+The same command once more goes on with what has not ended. A step that had ended runs again only by its name.
 
 The sitting ends the pairings on these boards, and erases the nRF54L15.
 
@@ -39,18 +46,18 @@ J-Link. Minutes are from the dry run, which counts the times seen on 2026-12-26.
 
 | Step | Min | For | What runs |
 |---|---|---|---|
-| `uart` | 1.4 | UART (h), grid (b) | nRF54L15, old then new: 15 s of 400 requests a second, on a line that carries 288 answers; then a plain 120 Hz master for 5 s |
-| `trim` | 5.5 | trim (d) | Front gear changers on the Feather (beside Bluetooth) and the Pro Micro (without). 20 trims each, 6.5 s apart, while the nRF54L15 hears every beacon. Then a restart 7 s after a trim, and one at once |
+| `uart` | 1.3 | UART (h), grid (b) | nRF54L15, old then new: 15 s of 400 requests a second, on a line that carries 288 answers; then a plain 120 Hz master for 5 s |
+| `trim` | 5.7 | trim (d) | Front gear changers on the Feather (beside Bluetooth) and the Pro Micro (without; that image first runs on the Feather). The nRF5340's stick sends each 20 trims, 6.5 s apart, while the nRF54L15 hears every beacon. Then a restart 7 s after a trim, and one at once |
 | `matter` | 0.4 | fault mode 2 (h) | nRF54L15, erased: its console while it starts |
-| `light` | 2.1 | number (e), size (f) | nRF54L15: flashed, flashed again, erased and flashed. Feather: flashed twice. Each then obeys *connect, mode 6, off* |
+| `light` | 2.0 | number (e), size (f) | nRF54L15: flashed, flashed again, erased and flashed. Feather: flashed twice. Each then obeys *connect, mode 6, off* |
 | `idle` | 2.5 | P5 (g) | The battery lever, paired, without a console: 200 looks over the debug probe |
-| `ends` | 3.2 | P5 (g) | The gear changer goes away, comes and goes again; then a button held for 75 s |
-| `press` | 8.5 | P6 (g) | 240 presses in 8 blocks, plain and battery lever, in the order A B B A, with the channel still open and from sleep |
-| `ble` | 2.5 | P5 step 6 (g) | The Bluetooth battery lever, its 20 minutes cut to 30 s, three times |
+| `ends` | 3.0 | P5 (g) | The gear changer goes away, comes and goes again; then a button held for 75 s |
+| `press` | 8.6 | P6 (g) | 240 presses in 8 blocks, plain and battery lever, in the order A B B A, with the channel still open and from sleep |
+| `ble` | 2.4 | P5 step 6 (g) | The Bluetooth battery lever, its 20 minutes cut to 30 s, three times |
 | `radio ble` | 8.0 | windows (a), grid (b), dongle (f) | Both dongles beside Bluetooth. 10 openings; 120 Hz master, 5 s; eight senders tracked for 60 s, with `0xF7` page 3 before and after; two masters each for 60 s with acknowledged data both ways and bursts of 8. Then the swap, and again |
 | `radio direct` | 8.0 | the same | The same without Bluetooth |
-| `strap` | 6.2 | strap (c) | **Owner.** Both dongles follow the strap for 150 s, swap, 150 s |
-| `ti` | 3.9 | windows on TI (a) | **Owner plugs it in.** Old then new, the Feather beside it as the control |
+| `strap` | 6.1 | strap (c) | **Owner.** Both dongles follow the strap for 150 s, swap, 150 s |
+| `ti` | 4.0 | windows on TI (a) | **Owner plugs it in.** Old then new, the Feather beside it as the control |
 
 Longer than a minute, and why: `press`, as fewer presses do not show a few milliseconds; `trim`, as a
 trim is stored only 5 s later, and about one in 18 stores erases a page; `strap`, as the old code
@@ -60,25 +67,30 @@ searches only about once in two requests.
 
 | Limit | Why this one |
 |---|---|
-| UART, new: no broken frame, and at least 200 answers a second | Whole or not at all is what was promised. Fewer answers, and the line was not full: no result |
+| UART, new: no broken frame, and at least 200 answers a second | Whole or not at all is what was promised. Fewer answers, and the line was not full: no result. If the old code cuts none either, it is "no harm seen" and no proof |
 | New grid within ±60 ppm of the stick's clock; the old one 80 to 160 ppm faster than the new (nRF54L15: 180 to 300) | Two crystals make up to 60. 1 µs a slot is 120 ppm, and 240 on the nRF54L15. If the old code is not fast, the check sees nothing: no result |
-| Page 3, new: posted = ok + empty + error, ±1 | Every window has to end one way. One can be open at a reading |
-| Reception: not over 1 point less, by more than chance (99 %) | Two minutes a code show 0.7 points at 120 Hz and 1.5 at 4 Hz. TI: 2 points, as its codes run one after the other |
+| Page 3, new: posted = ok + empty + error, ±1 | Every window has to end one way. One can be open at a reading. If the old code loses none either: no proof |
+| Reception: not over 1 point less, by more than chance (99 %) | Two minutes a code show 0.7 points at 120 Hz and 1.5 at 4 Hz. TI: 2 points, as its codes run one after the other. The count begins when every sender is heard, after 5 s at least and 20 s at most. A sender that one board has not heard by then in one half counts in neither, and under 4 of the 7 slow ones there is no result |
 | Two masters: not over 5 points more failures, chance under 1 in 1000 | About 320 transfers of each kind and code. 10 points more are found nine times in ten |
-| 10 of 10 openings answered at once | A repeat of an active USB configuration lost 9 of 10 on Linux |
+| 10 of 10 openings answered at once | A repeat of an active USB configuration lost 9 of 10 on Linux. Windows never did, so this shows no harm and proves nothing |
 | Trims: all run, kept after 7 s, the older one back after a restart at once | What the page says |
 | No more than 150 ms without a beacon | One erase stops the CPU for 85 ms, and the search after it. A held button is given up after 300 ms |
 | Server started with the store refused | Before, the start failed |
 | Light: one number each, two boards differ, both obey | It comes from the chip |
 | Lever at rest: crystal on in at most 2 % of the looks, at most one wake a second | One short wake every 5 s is planned |
-| Radio closed 10 s after a press with nobody there, 20 s after a rejoin that was cut off, by 66 s into a held button | P5: 10 s, 20 s, and 60 s + 3 s linger, and the time between two looks |
-| Press: P50 and P95 not over 2 ms later, none lost more, by more than chance (1 %) | P6. 60 presses a kind find 3 ms three times in four, 4 ms nineteen in twenty (P95: six in seven). 2 ms alone would pass more often than not |
-| Bluetooth lever: link ends each time, at least 2 of 3 presses after it shift | One press lost of three can be ordinary loss |
+| Radio closed 10 s after a press with nobody there, 20 s after a rejoin that was cut off, by 66 s into a held button | P5: 10 s, 20 s, and 60 s + 3 s linger, and the time between two looks. It counts only when the press was seen to open the radio, and is no result when the limit falls between the last look that saw it open and the first that saw it closed |
+| Press: P50 and P95 not over 2 ms later, none lost more, by more than chance (1 %) | P6. 60 presses a kind find 3 ms three times in four, 4 ms nineteen in twenty (P95: six in seven). 2 ms alone would pass more often than not. A press that a board did not tell about is left out, and at least 30 of a kind have to be left |
+| Bluetooth lever: link ends each time, at least 2 of 3 presses after it shift | One press lost of three can be ordinary loss. A shift after more than 2.5 s is written down as late, not as lost |
 | Strap: searches at most a third of the old ones | The model says 1 in 23 requests instead of 12 in 22. Under 5 searches with the old code, or a difference that chance explains: no result |
 
-Exit code: 0 all held, 1 one broken, 2 something not measured. Of 24 dry sittings with good
-boards one broke a limit by luck. So a `FAIL` of `track` or `masters` that stands alone is run once
-more, by name, and both results are reported; `all.jsonl` keeps the first.
+Changed after these limits were set, and before any run: the wait before a count was 5 s for all, and
+is now 5 to 20 s. One stick searches for eight senders one after the other, and a search that takes
+longer is no loss of reception.
+
+Exit code: 0 all held, 1 one broken, 2 something not measured. Of 300 dry sittings
+with good boards 5 broke a limit by luck (`track` 2, `press` 2, `strap` 1), and 7 saw too few searches of
+the strap. So a `FAIL` of `track`, `press`, `strap` or `masters` that stands alone is run once more, by
+name, and both results are reported; `all.jsonl` keeps the first.
 
 ## 4. The owner: one visit, about 11 minutes
 
@@ -111,10 +123,16 @@ open a dongle twice. Windows never had that fault, so the 10 openings here only 
 
 ## 6. If something stops
 
-- A step that stops is written down as *not measured*, and the next one runs. Start it again by its name.
-  `ends` and `press` need the pairing that `idle` made.
-- The Pro Micro gets no kind of image that the Feather has not left by itself first. The script
-  refuses otherwise. It never needs a button.
+- A step that stops is written down as *not measured*, and the next one runs. Start it again by its
+  name, and it goes on with what is missing: `press` with the next press, a radio step with the next part.
+- One answer of a board that does not come costs a press at most.
+- Ctrl+C ends the sitting: a flash that runs ends first, then every stick is reset and closed.
+- The Pro Micro has no button. It gets an image only after the Feather has run the very same kind, has
+  said so, and has gone into its bootloader when asked. The script refuses otherwise.
+- "needs a double-tap on RESET": the board was asked three times and its drive did not come. The Pro
+  Micro's first flash is the one that may end so: it depends on the image that is on it now. Nothing was written.
+- A copy to a drive is tried twice. After that the board waits in its bootloader, and the next step
+  that needs it copies again.
 - The nRF5340's network core is flashed with `nrfutil` only, the nRF54L15 with the guarded script.
 - `flash.log` and `console.log` beside `rows.jsonl` have every word of the tools and boards.
 - Afterwards the Feather and the Pro Micro hold a dongle image that takes the next flash over USB.
