@@ -41,6 +41,7 @@ docs/evidence/bench/2026-12-26-timing-offset-runbook.md
 from __future__ import annotations
 
 import argparse
+import collections
 import contextlib
 import hashlib
 import io
@@ -64,7 +65,9 @@ REPO = Path(__file__).resolve().parent.parent
 
 # ── Fixed before the first run ───────────────────────────────────────────────
 
-VERSION = 3
+VERSION = 4             # of the files it writes
+VERSIONS = (3, 4)       # of those it judges. In 3 a time was the end of the first answer that
+#                         showed the shift, 97 to 230 ms; from 4 on it is the shift's own
 RADIOS = {"d": "direct", "m": "mpsl"}
 CODES = ("off", "on")
 ORDER = [(r, c) for r in RADIOS for c in ("off", "on", "on", "off", "off", "on", "on", "off")]
@@ -75,9 +78,11 @@ SLIDE = (60.0, 200.0)  # us a second: so fast the two have to slide past each ot
 #                        to where they meet; faster, a meeting is over before it does harm
 SEGMENTS = {"near": 4, "alone": 6}      # of each block
 PRESSES = {"rear": 8, "front": 6}      # of each segment
-GAP_S = (1.45, 1.65)                    # from press to press
-READ_S = 0.25                           # of it, to read the boards before the next press:
-#                                         three answers take 0.2 at most beside Bluetooth
+GAP_S = (1.55, 1.75)                    # from press to press
+READ_S = 0.35                           # of it, to read the boards before the next press:
+#                                         three answers take 0.2 at most beside Bluetooth,
+#                                         and the times 0.1
+CLOCKS = 8                              # answers from which a board's clock is known
 RESTART_S = 0.02                        # the neighbour starts within this time: two beacons
 SETTLE_S = 3.0                          # from the end of a scan to the first press
 AIR_S = 12.0                            # the proof of the pattern, before each block
@@ -148,6 +153,8 @@ HEARD = re.compile(r"(\d+) broadcasts, (\d+) bursts begun")
 HELD = re.compile(r"PermissionError\(13, .*, None, 5\)|Errno 16\b|exclusively lock")
 UPTIME = re.compile(r"Uptime: (\d+) ms")
 LEVER = re.compile(r"inputs: presses (\d+) ")
+PRESSED = re.compile(r"control \d+ pressed for \d+ ms, now (\d+) ms")
+BEGAN = re.compile(r"began (-?\d+) now (\d+) ms")
 ADVERTISES = re.compile(r"radios: RadiANT \w+, BLE (on|off)(, advertising)?;")
 NEAR = re.compile(r"STATUS component .*?period=(\d+) .*?tx=(\d+) .*?freq=(\d+) asleep=(\d)")
 
@@ -224,11 +231,6 @@ def executed(before, after):
         (after["refused"] - before["refused"]) & 255)
 
 
-def begun(before, now):
-    return (now["shifts"] != before["shifts"] or now["refused"] != before["refused"] or
-            now["moving"] or now["requested"] not in (255, before["gear"]))
-
-
 # ── The procedure, on the boards or on invented ones ─────────────────────────
 
 class Stop(Exception):
@@ -254,11 +256,12 @@ class Held(Stop):
 
 class Runner:
     """rig: now(), sleep(s), prepare(code, radio) -> boards it flashed, labels(), look(who),
-    heard(), uptime(board) in ms, lever_presses(), press(control), neighbour(on)
-    (whether it said so), neighbour_sent(), displays() -> {who: (heard, losses of track)},
-    ready(): the rear is awake and the front in its group, advertises(who), devices: the
-    device number of each. The stick does one of two things: scan(seconds) -> {who: ticks}
-    of rear and near, or, from watch() on, the two displays."""
+    heard(), uptime(board) in ms, lever_presses(), press(control) -> what pressed_at() takes,
+    pressed_at() and began(who): when the lever took the press and when the last shift began, on
+    the clock of now() or None, neighbour(on) (whether it said so), neighbour_sent(),
+    displays() -> {who: (heard, losses of track)}, ready(): the rear is awake and the front in
+    its group, advertises(who), devices: the device number of each. The stick does one of two
+    things: scan(seconds) -> {who: ticks} of rear and near, or, from watch() on, the two displays."""
 
     def __init__(self, rig, put, say=print):
         self.rig, self.put, self.say = rig, put, say
@@ -480,11 +483,7 @@ class Runner:
                 pressed = rig.now()
                 row["slip"] = round(1000 * (pressed - t0 - t), 1)
                 row["at"] = round(pressed - begin, 4)
-                rig.press(control(who, way, state[who]))
-                while rig.now() < end and row["ms"] is None:
-                    g = rig.look(who)
-                    if g is not None and begun(state[who], g):
-                        row["ms"] = round(1000 * (rig.now() - pressed), 1)
+                said = rig.press(control(who, way, state[who]))
                 rows.append(row)
             rig.sleep(end - rig.now())
             new = {w: rig.look(w) for w in PRESSES}
@@ -495,6 +494,13 @@ class Runner:
                 else:
                     row["ran"] = executed(state[who], new[who])
                     row["other"] = executed(state[other], new[other])
+                    if row["ran"]:
+                        # The boards' own times, not the PC's look at a gear.
+                        shift, press = rig.began(who), rig.pressed_at(said)
+                        if shift is None or press is None or shift < press:
+                            row["invalid"] = "a time could not be read"
+                        else:
+                            row["ms"] = round(1000 * (shift - press), 1)
                     if row["slip"] > SLIP_MS:
                         row["invalid"] = "it was not sent at its time"
             state = new
@@ -722,7 +728,8 @@ def not_measured(rows, done, notes, twice):
     """What is missing before anything can be said."""
     out = [f"block {n} is there twice" for n in twice]
     heads = [r for r in rows if r["row"] == "block"]
-    if any(r.get("version") != VERSION for r in heads):
+    if len({r.get("version") for r in heads}) > 1 or any(r.get("version") not in VERSIONS
+                                                         for r in heads):
         out.append("the file is of another version of this script")
     if len({r.get("commit") for r in heads}) > 1:
         out.append("mixed images: " + ", ".join(sorted({str(r.get("commit")) for r in heads})))
@@ -963,6 +970,7 @@ class Shell:
         self.s.dtr = True
         self.log = log
         self.label = None
+        self.at = 0.0       # when the line that `read` wanted was there, not the prompt after it
 
     def write(self, line):
         self.s.write(line.encode() + b"\r\n")
@@ -974,14 +982,16 @@ class Shell:
         self.log.write(self.s.read(self.s.in_waiting or 1))
         self.write(line)
         got, end, text = b"", time.perf_counter() + limit, ""
+        found = False
         while time.perf_counter() < end:
             new = self.s.read(max(1, self.s.in_waiting))
             if new:
                 got += new
                 text = ANSI.sub("", got.decode("utf-8", "replace"))
                 body = text.split("\n", 1)
-                if len(body) > 1 and LABEL.search(body[1]) and (
-                        read is None or read(body[1]) is not None):
+                if read and not found and len(body) > 1 and read(body[1]) is not None:
+                    found, self.at = True, time.perf_counter()
+                if len(body) > 1 and LABEL.search(body[1]) and (read is None or found):
                     break
         self.log.write(got)
         self.label = read_label(text) or self.label
@@ -1141,6 +1151,7 @@ class Rig(Neighbour):
         self.args = args
         self.shell, self.stick = {}, None
         self.ran = {}       # board -> the code it last said it runs: it was there
+        self.clock = {}     # board -> how far its clock is behind ours, by its last answers
         self.log = open(args.out + ".console.log", "ab")
         self.images = Path(args.images).resolve()
         sums = {}
@@ -1203,6 +1214,7 @@ class Rig(Neighbour):
             return self.open(board).ask(line, limit, read)
         except OSError as exc:      # pyserial's own is one: the port went away
             self.shell.pop(board).close()
+            self.clock.pop(board, None)
             self.log.write(f"\n[{board}: {exc}]\n".encode())
             return ""
 
@@ -1226,6 +1238,7 @@ class Rig(Neighbour):
                 pass
         if self.shell.get(board):
             shell = self.shell.pop(board)
+            self.clock.pop(board, None)         # it starts again
             if board in USB:
                 try:
                     shell.write("eq uf2")
@@ -1330,11 +1343,33 @@ class Rig(Neighbour):
             return m and int(m[1])
         return self.reading("lever", "rm status", read)
 
+    # The answer that came soonest after it was written tells the clock best. What it still
+    # took, a few ms of USB, is in every time alike, with either code.
+
+    def told(self, board, line, answer):
+        """The numbers of its answer; the last is its clock."""
+        m = answer.search(self.ask(board, line, 1.0, answer.search))
+        if m is None or not self.shell.get(board):
+            return None
+        said = [int(x) / 1000 for x in m.groups()]
+        self.clock.setdefault(board, collections.deque(maxlen=CLOCKS)).append(
+            self.shell[board].at - said[-1])
+        return said
+
     def press(self, c):
-        try:
-            self.open("lever").write(f"rm press {c} 80")
-        except OSError:
-            self.shell.pop("lever").close()
+        said = self.told("lever", f"rm press {c} 80", PRESSED)
+        return said and said[0]
+
+    def pressed_at(self, said):
+        behind = self.clock.get("lever")
+        return None if said is None or not behind else said + min(behind)
+
+    def began(self, who):
+        said = None
+        for _ in range(CLOCKS // 2):
+            said = self.told(who, "eq gear time", BEGAN) or said
+        behind = self.clock.get(who)
+        return None if said is None or not behind else said[0] + min(behind)
 
     def displays(self):
         return self.stick.take()
@@ -1428,6 +1463,7 @@ class FakeRig(Neighbour):
         self.due, self.pressed, self.flashes = [], 0, 0
         self.beacons, self.slot = 0, 0
         self.shown = {w: [0.0, 0] for w in PRESSES}
+        self.shift = {}
         self.start = {"rear": self.t, "near": self.t}
         self.grid = {w: (stamps.SLOT_US / 1e6, stamps.FLAT) for w in self.start}
 
@@ -1471,6 +1507,7 @@ class FakeRig(Neighbour):
             self.shown[w][0] += s * DISPLAY_S * 0.99
         for item in [d for d in self.due if d[0] <= self.t]:
             self.due.remove(item)
+            self.shift[item[1]] = item[0]
             g = self.gears[item[1]]
             if 0 <= g[0] + item[2] < g[1]:
                 g[0] += item[2]
@@ -1575,25 +1612,34 @@ class FakeRig(Neighbour):
         self.grid = true
         return out
 
+    def pressed_at(self, said):
+        return said
+
+    def began(self, who):
+        self.pass_time(0.05)
+        return None if self.does[self.code].get("timeless") else self.shift.get(who)
+
     def press(self, c):
-        d = self.does[self.code]
+        d, at = self.does[self.code], self.t
+        self.pass_time(0.012)
         if d.get("mute"):
-            return
+            return at
         self.pressed += 1
         if self.rng.random() < d.get("restart", 0):
             self.born[d.get("board", "rear")] = self.t
         who = "rear" if c < 2 else "front"
         k = self.slot + 1
-        while self.covered(k) and self.sends("rear", k) < self.t + 1:
+        while self.covered(k) and self.sends("rear", k) < at + 1:
             k += 1
-        waits = self.sends("rear", k) - self.t
+        waits = self.sends("rear", k) - at
         if waits > 1 or self.rng.random() < d.get("lose", 0):
-            return
+            return at
         ms = (36 if who == "rear" else 131) + 1000 * waits + d.get("slow", 0)
         if self.rng.random() < d.get("late", 0):
             ms += 500
         for i in range(2 if self.rng.random() < d.get("twice", 0) else 1):
-            self.due.append((self.t + ms / 1000 + 0.2 * i, who, 1 if c % 2 == 0 else -1))
+            self.due.append((at + ms / 1000 + 0.2 * i, who, 1 if c % 2 == 0 else -1))
+        return at
 
 
 def stopped(exc, n, runner):

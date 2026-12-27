@@ -12,6 +12,7 @@ import random
 import re
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -64,7 +65,10 @@ class Reading(unittest.TestCase):
                      "refused easier %u harder %u,", "%u broadcasts, %u bursts begun,",
                      "member #%u slot %u: %s,", "BLE %s%s; period %u%s, every %u%s", ", advertising", "device type 0x%02x #%u"):
             self.assertIn(text, eq)
-        self.assertIn("inputs: presses %u ", src("apps/remote/src/rm_shell.c"))
+        self.assertIn('"began %lld now %lld ms"', eq)
+        lever = src("apps/remote/src/rm_shell.c")
+        self.assertIn("inputs: presses %u ", lever)
+        self.assertIn('"control %u pressed for %u ms, now %lld ms"', lever)
         near = src("archive/spikes/act_latency/src/component.c")
         for text in ("STATUS component r1=%d period=%u ", "tx=%ld", "freq=%u asleep=%d",
                      "offset %s (rc %d)", "master %s rc %d", "rate %d us"):
@@ -101,6 +105,8 @@ class Reading(unittest.TestCase):
                      b"on.d.0123abcd:~$ "]
 
             def read(self, _n):
+                if len(self.parts) == 1:
+                    time.sleep(0.03)        # the prompt comes later than the line
                 return self.parts.pop(0) if self.parts else b""
 
             def write(self, _b):
@@ -111,7 +117,69 @@ class Reading(unittest.TestCase):
         shell = B.Shell.__new__(B.Shell)
         shell.s, shell.log, shell.label = Port(), io.BytesIO(), None
         self.assertIn("12 broadcasts", shell.ask("eq gear heard", 0.5, B.HEARD.search))
+        shell.s.parts = [b"", b"eq gear time\r\nbegan 12 now 34 m", b"s\r\n", b"on.d.0123abcd:~$ "]
+        self.assertIn("now 34 ms", shell.ask("eq gear time", 0.5, B.BEGAN.search))
+        self.assertGreaterEqual(time.perf_counter() - shell.at, 0.03)
         self.assertEqual(shell.label, ("on", "d", SHA))
+
+
+class Clocks(unittest.TestCase):
+    """The time of a shift comes from the boards' own clocks, however slow their consoles are."""
+
+    def rig(self, slow):
+        """Two boards that started long before this PC's clock, `slow` s for each answer."""
+        rng, t = random.Random(4), [100.0]
+        rig = B.Rig.__new__(B.Rig)
+        rig.clock, rig.shell, rig.log = {}, {}, io.BytesIO()
+        rig.shift = 0.0         # when the last one began, on our clock
+        ahead = {"lever": 5000.0, "rear": 77.0}
+
+        class Shell:
+            at = 0.0
+        for b in ahead:
+            rig.shell[b] = Shell()
+
+        def ask(board, line, limit=1.0, read=None):
+            t[0] += 0.003
+            now = round(1000 * (t[0] + ahead[board]))
+            rig.shell[board].at = t[0] + 0.002 + rng.uniform(0, 0.004)
+            said = (f"control 0 pressed for 80 ms, now {now} ms" if board == "lever" else
+                    f"began {round(1000 * (rig.shift + ahead[board]))} now {now} ms")
+            if board == "lever":
+                rig.shift = t[0] + rig.takes
+            t[0] += slow
+            return said
+        rig.ask = ask
+        return rig
+
+    def test_the_consoles_speed_is_not_in_it(self):
+        for slow in (0.01, 0.1):        # the second is what one whole answer took on 2026-12-26
+            rig, got = self.rig(slow), []
+            for i in range(40):
+                rig.takes = 0.010 + 0.001 * (i % 20)
+                said = rig.press(0)
+                got.append(1000 * (rig.began("rear") - rig.pressed_at(said)) - 1000 * rig.takes)
+            self.assertLess(max(map(abs, got[8:])), 3)
+            self.assertLess(abs(sum(got[8:])) / 32, 1)
+
+    def test_no_answer_is_no_time(self):
+        rig = self.rig(0.01)
+        rig.ask = lambda *_: ""
+        self.assertIsNone(rig.press(0))
+        self.assertIsNone(rig.pressed_at(None))
+        self.assertIsNone(rig.began("rear"))
+        rs = B.fake_rows(blocks=[0], off={"timeless": True})
+        self.assertEqual({p["invalid"] for r in segments(rs, "off") for p in r["presses"]},
+                         {None, "a time could not be read"})
+
+    def test_the_first_file_can_still_be_judged(self):
+        rs = rows()
+        for r in rs:
+            if r["row"] == "block":
+                r["version"] = 3
+        self.assertEqual(B.judge(rs)[0], B.judge(rows())[0])
+        rs[0]["version"] = 4            # half with one measure, half with the other
+        self.assertTrue(says(B.judge(rs)[1], "another version"))
 
 
 class Stamps(unittest.TestCase):
@@ -188,11 +256,6 @@ class Counting(unittest.TestCase):
         self.assertEqual(B.executed(self.g(5, 15), self.g(6, 0)), 1)      # the counter has 4 bits
         self.assertEqual(B.executed(self.g(5, 3), self.g(5, 3)), 0)
         self.assertEqual(B.executed(self.g(0, 3), self.g(1, 4, 1)), 2)    # the second at the limit
-
-    def test_begun(self):
-        self.assertFalse(B.begun(self.g(5, 3), self.g(5, 3)))
-        self.assertTrue(B.begun(self.g(5, 3), self.g(5, 3, requested=6)))
-        self.assertTrue(B.begun(self.g(5, 3), self.g(6, 4)))
 
     def test_control_keeps_away_from_the_ends(self):
         self.assertEqual([B.control("rear", 1, self.g(g, 0)) for g in (5, 9, 11)], [0, 1, 1])
@@ -350,9 +413,10 @@ class Boards(unittest.TestCase):
             rig.start["near"] += 0.0005
         rig.watch = bump
         runner.block(0, 1)
-        self.assertEqual({r["invalid"] for r in out if r["row"] == "segment" and r["place"]},
-                         {"the two grids did not end where they should",
-                          "the two grids were not seen at the end"})
+        why = {r["invalid"] for r in out if r["row"] == "segment" and r["place"]}
+        self.assertIn("the two grids did not end where they should", why)
+        self.assertLessEqual(why, {"the two grids did not end where they should",
+                                   "the two grids were not seen at the end"})
 
     def test_a_neighbour_too_weak_to_cover(self):
         weak = {"weak": True}

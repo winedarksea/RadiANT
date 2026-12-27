@@ -282,6 +282,7 @@ static int cmd_press(const struct shell *sh, size_t argc, char **argv)
 {
 	uint8_t i = (uint8_t)strtoul(argv[1], NULL, 0);
 	uint32_t ms = argc > 2 ? strtoul(argv[2], NULL, 0) : 80u;
+	int64_t at;
 
 	if (i >= rm_controls()) {
 		shell_error(sh, "control 0-%u", rm_controls() - 1u);
@@ -293,9 +294,10 @@ static int cmd_press(const struct shell *sh, size_t argc, char **argv)
 		}
 		release_ready = true;
 	}
+	at = k_uptime_get();
 	rm_post_input(i, true);
 	(void)k_work_reschedule(&release_work[i], K_MSEC(ms));
-	shell_print(sh, "control %u pressed for %u ms", i, ms);
+	shell_print(sh, "control %u pressed for %u ms, now %lld ms", i, ms, (long long)at);
 	return 0;
 }
 

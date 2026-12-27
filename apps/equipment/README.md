@@ -175,7 +175,8 @@ front with trim that trims by the heard rear gear; `shifting_hub.conf`
 device 5, an 8-speed hub with a ratio table. Add `shifting_ble.conf` after
 `ble.conf` or `dual.conf` for the BLE kind number. Shell: `eq gear`,
 `eq gear impact`, `eq gear auto <gear> [reason]`, `eq gear protect <mask>`,
-`eq gear hear <gear> [age ms]`, `eq gear wake` and `eq gear link on|off`.
+`eq gear hear <gear> [age ms]`, `eq gear wake`, `eq gear time` (when the last
+shift began) and `eq gear link on|off`.
 Levers: `apps/remote` with `shift_lever_two_button.conf`,
 `shift_lever_four_button.conf`, `shift_lever_left.conf` or
 `shift_lever_right.conf`.
