@@ -202,8 +202,11 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	} else if (msg->len >= 9u &&
 		   (msg->data[0] & RADIANT_WIRE_BURST_HEADER_CHANNEL_MASK) < RM_LINKS) {
 		e.ch = msg->data[0] & RADIANT_WIRE_BURST_HEADER_CHANNEL_MASK;
-		if (msg->id == RADIANT_WIRE_MESG_BROADCAST_DATA_ID ||
-		    msg->id == RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID) {
+		/* A component's pages are broadcasts. Acknowledged data here is not one of
+		 * them: it is what another controller or a group member sends, or the
+		 * last packet of a burst whose first one was missed, a tag. A tag that
+		 * begins with 0x30 would read as page 48 with a wrong session. */
+		if (msg->id == RADIANT_WIRE_MESG_BROADCAST_DATA_ID) {
 			e.type = EV_RX;
 		} else if (msg->id == RADIANT_WIRE_MESG_BURST_DATA_ID) {
 			e.type = EV_BURST;

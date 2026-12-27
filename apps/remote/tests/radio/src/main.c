@@ -773,6 +773,35 @@ ZTEST(rm_radio, test_a_press_after_the_component_restarts)
 	zassert_false(chans[0].open, "closed again");
 }
 
+/* The radio reports the tag packet of an overheard burst as acknowledged data when it
+ * missed the packet before it, and a group member's page 48 on its primary's channel the
+ * same way (shifting 3.6). Neither is the component's page 48: the session stays, and the
+ * next press shifts. */
+ZTEST(rm_radio, test_acknowledged_data_is_no_page)
+{
+	uint8_t d[9] = { 0u, RADIANT_ACT_PAGE_DISCOVERY, 0x5A, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 };
+	struct radiant_ant_msg m = { .id = RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID, .len = 9u,
+				     .data = d };
+	uint32_t session;
+	uint8_t gear;
+
+	window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
+	zassert_true(pair_ms() >= 0);
+	gear = comps[0].gc.gear;
+	tap();
+	run_ms(1000);
+	zassert_equal(comps[0].gc.gear, gear + 1u);
+	zassert_true(chans[0].open && chans[0].on == &comps[0]);
+	radiant_ant_on_message(&m);
+	k_sleep(K_MSEC(1));
+	session = rm_lock()->p.session_id;
+	rm_unlock();
+	zassert_equal(session, comps[0].core.session_id, "0x%08x", session);
+	tap();
+	run_ms(1000);
+	zassert_equal(comps[0].gc.gear, gear + 2u);
+}
+
 /* `rm forget` with the channel closed: it opens, the slot goes, it closes. */
 ZTEST(rm_radio, test_forget_frees_the_slot)
 {

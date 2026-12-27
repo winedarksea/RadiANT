@@ -1881,6 +1881,14 @@ broadcast that equals the last packet of a burst it just heard from the
 same component, past the burst's first packet, since a stock ANT
 component sends that repeat (the dongle drops it).
 
+**A controller takes pages from broadcasts only** (2026-12-26). On its own
+channel a component sends its pages as broadcasts and its tagged answers as
+bursts. *Acknowledged data* there comes from somebody else: another
+controller, or a group member that answers its primary, with its own page 48
+among others (shifting section 3.6). A radio may also report a tag packet that way,
+when it missed the burst's first packet. One tag in 256 begins with `0x30` and would read as page 48
+with a wrong session.
+
 **A lost terminal answer** (owner rulings 65 and 66, 2026-12-21). The
 component sends the tagged form once per change (section 13.3), so a
 *completed* lost on the air would leave its command at *executing*. Two

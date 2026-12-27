@@ -992,7 +992,8 @@ min_scenarios: 133
 # 2026-12-26 (cassandra, wip/lr-ble-answer): +4 (remote.ble).
 # 2026-12-26 (cassandra, wip/lr-pair-again): radiant.ble_ecomp +3, one lever, one slot.
 # 2026-12-26 (wip/lr-twice-test): fast taps with losses, remote.link +1 in both.
-min_testcases: 36823
+# 2026-12-26 (cassandra, wip/sp-lever): +5 (remote.radio, all five).
+min_testcases: 36828
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2659,13 +2660,14 @@ min_cases.remote.link.quiet: 77
 # 2026-12-26 (wip/lr-levers): +4 in all, two levers with the real main, and a press shown as failed.
 # 2026-12-26 (wip/lr-levers): +1 in all, a press between two standby beacons.
 # 2026-12-26 (cassandra, wip/lr-late-long): +1 in all, an expired long press is shown.
-min_cases.remote.radio: 19
-min_cases.remote.radio.no_offset: 19
-min_cases.remote.radio.quiet: 19
+# 2026-12-26 (cassandra, wip/sp-lever): +1 in all, acknowledged data is no page of the component.
+min_cases.remote.radio: 20
+min_cases.remote.radio.no_offset: 20
+min_cases.remote.radio.quiet: 20
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +3, as remote.radio.
-min_cases.remote.radio.multi: 18
+min_cases.remote.radio.multi: 19
 # remote.radio.one_button (2026-12-23, wip/ec-11l): the same with one button, which never forgets.
-min_cases.remote.radio.one_button: 18
+min_cases.remote.radio.one_button: 19
 # remote.replace (2026-12-23, wip/ec-11l, owner rulings 119 and 120): a new pairing over an old one with
 # three gear changers: a failed one, a full component, the same one again, the oldest of a full pod, a
 # power cut at every write, records from before.
