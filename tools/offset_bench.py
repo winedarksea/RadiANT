@@ -130,8 +130,8 @@ LIMITS = {
 # What a PASS may not be quoted for: from `simulate --rounds 1000`, also in the runbook.
 PASS_MISSES = (
     "It does not exclude a small harm: of simulated new codes that lose 1 % more shifts a run "
-    "fails 30 %, of those 4 ms later 63 %, of those whose displays miss 1 point more frames "
-    "53 %. Nor does it show that our offset would do alone: the neighbour had one too.")
+    "fails 29 %, of those 4 ms later 64 %, of those whose displays miss 1 point more frames "
+    "52 %. Nor does it show that our offset would do alone: the neighbour had one too.")
 
 BOARDS = ("rear", "front", "lever", "near")
 

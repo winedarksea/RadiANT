@@ -1,8 +1,8 @@
 # The timing offset with real gear changers: limits and bench steps
 
-**No run has been made.** The parts of `tools/offset_bench.py` that drive the neighbour and the
-stick ran on the real ones on 2026-12-26 (section 8). The rest of the script has never talked to a board:
-`tools/test_offset_bench.py` checks its procedure and its limits on invented ones.
+**No counted run has been made.** Six trials ran on the evening of 2026-12-26. The first four showed
+faults of the bench; they are repaired, and the last two went through (section 8). Trials never count.
+`tools/test_offset_bench.py` checks the procedure and the limits on invented boards.
 
 Two gear changers that both send 120 beacons a second on one frequency can start in
 step. They then collide on every beacon for as long as they stay in step, and shifts are
@@ -66,16 +66,20 @@ same reason `missed` and `track` are also judged without the rear's display besi
   when ours is, and off when ours is:** two bicycles with the new firmware against two with the
   old, arms 2 and 1 of 2026-12-18. Until 2026-12-26 it was to stay off with both codes. Then our
   offset would also have changed how fast the two slide past each other (section 2).
+- **The neighbour runs 120 millionths fast on purpose,** with either code, so that the two slide
+  past each other by about 112 µs a second and not by 8.5 (section 2).
 - **A proof on the air before each block.** The neighbour's pattern alone would end the
   collisions, so a gear changer of ours whose offset does nothing would pass. So the stick first
   stamps 12 s of beacons of both. With the new code each has to lie on the pattern that
   `tools/gen_fast_offset_vectors.py` computes from its own number: within 45 µs rms, over 120 at
   the next best place in the pattern and over 120 from an even beat. With the old code each has to
   be even within 45 µs. If not, the script stops, and a file without the proof is NOT MEASURED.
-- **The meeting is sought, not awaited.** The script starts the neighbour again, up to 250 times,
+  Stamps that the stick got wrong are left out and counted (section 7).
+- **The meeting is sought, not awaited.** The script starts the neighbour again, up to 40 times,
   until the stick says that the two grids will lie on one another while a press is due. The
-  same rule holds for both codes. After the segment the stick looks again whether the grids moved
-  as expected; if they are 100 µs off, the segment is invalid.
+  same rule holds for both codes. After the segment the stick looks again. The line from the first
+  look to the last says which press met the neighbour; if the last is 200 µs off, or the stick
+  cannot tell, the segment is invalid.
 
 **How chance is counted.** The sample is a *segment*, 14 presses in about 20 seconds. Each
 segment of the new code has a twin of the old code: the same presses at the same times. If the
@@ -116,51 +120,55 @@ simulation are guesses from the runs of 2026-12-16 to 12-23.
 
 | Simulated new code | PASS | FAIL | NOT SHOWN | NOT MEASURED |
 |---|---|---|---|---|
-| Ends the collisions, costs nothing. *D* 20 with either code (section 2) | 94.9 % | 5.1 % | 0.0 % | 0.0 % |
-| The same, *D* 140 with the old code | 94.8 % | 5.1 % | 0.0 % | 0.1 % |
-| The same, *D* 140 with the new code | 94.7 % | 5.3 % | 0.0 % | 0.0 % |
-| The first, 15 % of all frames lost in the room | 94.0 % | 5.3 % | 0.0 % | 0.7 % |
-| The first, and 0.5 ms later: the offset's mean | 92.4 % | 7.6 % | 0.0 % | 0.0 % |
-| The first, and 1 ms later: the offset's most | 87.9 % | 12.1 % | 0.0 % | 0.0 % |
-| **Our offset does nothing,** the neighbour's works | 0.0 % | 0.0 % | 0.0 % | 100.0 % |
-| The same, if nobody had looked on the air | 95.7 % | 4.0 % | 0.0 % | 0.3 % |
+| Ends the collisions, costs nothing. *D* -112 with either code (section 2) | 94.9 % | 5.1 % | 0.0 % | 0.0 % |
+| The same, *D* -60 with the old code | 95.0 % | 4.7 % | 0.0 % | 0.3 % |
+| The same, *D* -60 with the new code | 94.2 % | 5.5 % | 0.0 % | 0.3 % |
+| The first, 15 % of all frames lost in the room | 93.8 % | 5.5 % | 0.0 % | 0.7 % |
+| The first, and 0.5 ms later: the offset's mean | 92.8 % | 7.2 % | 0.0 % | 0.0 % |
+| The first, and 1 ms later: the offset's most | 88.2 % | 11.8 % | 0.0 % | 0.0 % |
+| **Our offset does nothing,** the neighbour's works: *D* +8.5 | 0.0 % | 0.0 % | 0.0 % | 100.0 % |
+| The same, if nobody had looked on the air | 0.0 % | 4.2 % | 0.0 % | 95.8 % |
 | **The offset changes only the rate,** of both | 0.0 % | 0.0 % | 0.0 % | 100.0 % |
-| The same, not looked: *D* 140 old, 20 new | 0.0 % | 100.0 % | 0.0 % | 0.0 % |
-| The same, not looked: 20 old, 140 new | 0.0 % | 43.1 % | 56.6 % | 0.3 % |
-| The same, not looked: 20 old, 260 new | 0.0 % | 91.4 % | 8.5 % | 0.1 % |
-| The neighbour is too weak to cover the rear | 0.0 % | 8.3 % | 0.0 % | 91.7 % |
-| Costs nothing, but both codes double 1 press in 1000 | 46.5 % | 5.5 % | 48.0 % | 0.0 % |
-| Loses 1 % more presses | 70.2 % | 29.6 % | 0.0 % | 0.2 % |
+| The same, not looked | 0.0 % | 8.5 % | 91.5 % | 0.0 % |
+| The same, not looked: *D* -60 new | 0.0 % | 99.9 % | 0.0 % | 0.1 % |
+| The same, not looked: -200 new | 0.0 % | 6.8 % | 92.9 % | 0.3 % |
+| The neighbour is too weak to cover the rear | 0.0 % | 4.9 % | 0.0 % | 95.1 % |
+| Costs nothing, but both codes double 1 press in 1000 | 47.1 % | 5.2 % | 47.7 % | 0.0 % |
+| Loses 1 % more presses | 71.0 % | 29.0 % | 0.0 % | 0.0 % |
 | Loses 3 % more | 2.7 % | 97.1 % | 0.0 % | 0.2 % |
-| Loses 5 % more | 0.0 % | 99.8 % | 0.0 % | 0.2 % |
-| Loses 8 % more of the forwarded shifts | 0.8 % | 99.1 % | 0.0 % | 0.1 % |
-| Doubles 1 % | 0.0 % | 98.6 % | 1.4 % | 0.0 % |
-| 4 ms later | 37.0 % | 63.0 % | 0.0 % | 0.0 % |
-| 6 ms later | 14.6 % | 85.4 % | 0.0 % | 0.0 % |
-| One press in ten 20 ms later | 1.0 % | 99.0 % | 0.0 % | 0.0 % |
-| 8.3 ms later (one beacon) | 0.3 % | 99.7 % | 0.0 % | 0.0 % |
-| 8.3 ms later on one radio only | 6.9 % | 93.1 % | 0.0 % | 0.0 % |
-| 4 % of the presses 0.1 to 0.6 s late | 1.0 % | 99.0 % | 0.0 % | 0.0 % |
-| Displays miss 1 point more | 46.6 % | 53.2 % | 0.1 % | 0.1 % |
+| Loses 5 % more | 0.1 % | 99.8 % | 0.0 % | 0.1 % |
+| Loses 8 % more of the forwarded shifts | 0.4 % | 99.3 % | 0.0 % | 0.3 % |
+| Doubles 1 % | 0.0 % | 98.4 % | 1.6 % | 0.0 % |
+| 4 ms later | 36.4 % | 63.6 % | 0.0 % | 0.0 % |
+| 6 ms later | 14.4 % | 85.6 % | 0.0 % | 0.0 % |
+| One press in ten 20 ms later | 1.3 % | 98.7 % | 0.0 % | 0.0 % |
+| 8.3 ms later (one beacon) | 0.5 % | 99.5 % | 0.0 % | 0.0 % |
+| 8.3 ms later on one radio only | 6.8 % | 93.2 % | 0.0 % | 0.0 % |
+| 4 % of the presses 0.1 to 0.6 s late | 3.0 % | 97.0 % | 0.0 % | 0.0 % |
+| Displays miss 1 point more | 48.2 % | 51.8 % | 0.0 % | 0.0 % |
 | Displays miss 3 points more | 0.0 % | 99.9 % | 0.0 % | 0.1 % |
-| Displays lose track in one segment of five | 11.3 % | 88.7 % | 0.0 % | 0.0 % |
+| Displays lose track in one segment of five | 10.4 % | 89.6 % | 0.0 % | 0.0 % |
 
-**The two codes that must not pass never did.** An offset of ours that does nothing, or that
-changes the rate and moves no beacon, has no pattern on the air, and the proof stops the run. That proof
-is the only guard against the first: without it 96 % would pass. The second would not pass without it
-either, whichever way it changes the rate. The simulation takes the proof itself for granted. On the
-nRF5340 it left much room (section 8); beside Bluetooth's scheduler it is untried.
+**The two codes that must not pass never did.** An offset of ours that does nothing, or that changes
+the rate and moves no beacon, has no pattern on the air, and the proof stops the run. If nobody had
+looked, the first would slide by 8.5 µs a second and not by 112, so that hardly a press would meet the
+neighbour; the script stops at such a rate too. The second would show no help. The simulation takes the
+proof itself for granted. On the bench it left much room, also beside Bluetooth (section 8).
+
+The table was computed again on 2026-12-26 with the *D* of this bench. The first form of it had 20 and
+140 µs a second; no line that both have moved by more than about two points, but for a neighbour too weak and
+for *D* itself.
 
 So a PASS excludes 3 % more lost shifts, 1 % doubled, one beacon more delay and 3 points more missed
 frames, about nine times in ten or better. The report says beside `RESULT: PASS`:
 
-> It does not exclude a small harm: of simulated new codes that lose 1 % more shifts a run fails 30 %,
-> of those 4 ms later 63 %, of those whose displays miss 1 point more frames 53 %.
+> It does not exclude a small harm: of simulated new codes that lose 1 % more shifts a run fails 29 %,
+> of those 4 ms later 64 %, of those whose displays miss 1 point more frames 52 %.
 > Nor does it show that our offset would do alone: the neighbour had one too.
 
 It may not be quoted for more.
 
-**A faultless new code fails 5 % of the runs, and 8 to 12 % if the offset costs its designed delay,**
+**A faultless new code fails 5 % of the runs, and 7 to 12 % if the offset costs its designed delay,**
 0 to 1 ms, on every press. What the delay adds is `p95`. Two gentler rules were tried on 500 to 600
 simulated runs each, on the first form of this run. One that also asks for a mean delay of 2 ms caught
 4 ms as often, but one press in ten 20 ms late only 39 % of the time, not 93 %. A mix of both brought
@@ -186,40 +194,47 @@ trouble comes as a few long meetings or as many short ones.
 
 What sets *D*, in millionths (ppm), which is also µs a second:
 
-- **The crystals.** On one stick's clock the nRF5340 and the nRF54L15 of 2026-12-18 were 17 apart.
-  Two good crystals of 20 ppm each are up to 40 apart. The Feather's is not known.
+- **The crystals.** Two good ones of 20 ppm each are up to 40 apart. On the stick's clock the
+  Feather's is 8.5 faster than the nRF5340's.
 - **The old code's grid runs fast.** It sets each beacon from the time of the last one, and
-  that comes out a whole number of microseconds early: 1 µs a beacon on the nRF5340 (120 ppm,
-  measured 119.9 to 120.1 in five changes), 2 µs on the nRF54L15 (240). **On the nRF52840 it is
-  not measured,** nor beside Bluetooth's scheduler.
+  that comes out a whole number of microseconds early: 1 µs a beacon (120 ppm) on the nRF5340 and,
+  measured on 2026-12-26, on the nRF52840 too; 2 µs on the nRF54L15 (240).
 - **The new code's does not.** Both boards run the same library code for this; the neighbour's
   application is another one, its grid is not.
 
-| Offset of the rear / the neighbour | *D*, if the nRF52840 loses 1 µs a beacon, as the nRF5340 does | if it loses 0 or 2 |
+| Measured on 2026-12-26, ppm fast on the stick's clock | Old code | New code |
 |---|---|---|
-| off / off | the crystals, 0 to 40 | 80 to 160 |
-| on / on | the crystals, 0 to 40 | the crystals, 0 to 40 |
-| on / off, as it was planned | 80 to 160 | 80 to 160 |
+| The rear, Feather, direct radio | 156.0 to 156.1 | 36.0 to 36.1 |
+| The rear beside Bluetooth | 139 to 147, see below | 33.9 to 36.0 |
+| The neighbour | 147.5 | 27.4 |
+| *D* | +8.5 | +8.7 |
 
-| *D*, µs a second | A meeting lasts | Segments of 20 s that see one, started by chance | of 32 | Starts until one is found, old / new code |
-|---|---|---|---|---|
-| 5 | 58 s, longer than a segment | 5 % | 2 | half of the segments find none / 19 |
-| 20 | 14 s | 8 % | 3 | 16 / 13 |
-| 40 | 7 s | 13 % | 4 | 9 / 8 |
-| 100 | 2.9 s | 27 % | 9 | 4 / 4 |
-| 140 | 2.1 s | 37 % | 12 | 3 / 3 |
-| 260 | 1.1 s | 66 % | 21 | 3 / 3 |
+So the two slide by 8.5 µs a second with either code, and that is too slow for this bench: the stick
+is deaf to the second of two frames up to 0.45 ms apart, and can place two even grids only when they
+are over 0.6 ms apart. From there to a meeting takes a minute, and a segment has 20 seconds.
 
-So on/on against off/off is free of the rate only if the nRF52840 loses what the nRF5340 does.
-Nobody knows that yet, and the count of lost shifts depends on it: a lever gives up after a
-second, so a long meeting loses shifts and one of 1.1 s mostly delays them. Two things follow:
+**So the neighbour gets a rate of its own:** `act rate -1` in its shell makes each of its periods
+1 µs shorter, 120 ppm. It is a switch of the bench spike (`archive/spikes/act_latency`), and no
+product image has it. *D* is then -112 with either code on the direct radio. A meeting lasts 2.6 s, comes again after
+75 s, and it took 1 to 21 starts to find one, 7 on average.
 
+Why that is fair:
+
+- **It is the same for both codes,** and the script stops if *D* is not between 60 and 200.
 - **`helps` counts one press a meeting,** one that has at least 0.25 s of the meeting still
   before it. With even beacons such a press is lost or late at any rate. With a pattern on
   either side at most 29 % of the beacons are covered, seldom several in a row.
-- **The rates are measured,** before each block, and stand in the report. Below about 5 µs a
-  second the old code finds too few meetings, since the stick hears only one of two even beacons
-  that lie on one another, and the run is NOT MEASURED.
+- Such a rate is real: an nRF54L15 with the old code beside one of these boards slides by 120 more
+  than their crystals do, and old beside new by the same.
+
+What it cannot show: a **long** meeting. At 8.5 µs a second the old code loses every shift for
+half a minute, and here only for the 1.6 s that a lever does not outwait. So the harm of the old code
+beside a neighbour comes out too small, never too large. The new code's harm in a slow meeting is not
+measured either: its pattern then meets the other's at the same few places of the cycle for
+minutes, so a display can lose the rear for that long (one beacon in 30, always the same).
+
+Beside Bluetooth the old code's rate depends on how many of its beacons the scheduler refuses,
+since only a sent one comes out early: 139 ppm where 15 % were refused, 147 where 7 % were. There *D* is up to 20 more than -112.
 
 **Can be shown:**
 
@@ -238,6 +253,10 @@ second, so a long meeting loses shifts and one of 1.1 s mostly delays them. Two 
   lever and a second gear changer that both run the apps.
 - The neighbour beside Bluetooth's scheduler. The network core has only the direct radio.
 - **How often two bicycles meet.** The meetings are made. By chance they take 3.5 % of the time.
+- **A long meeting,** as said above.
+- What a good display loses beside the neighbour. This stick is deaf for 0.45 ms after any frame, so it
+  loses the rear longer than the two frames touch, with either code. The displays without a neighbour
+  are not touched by that.
 - **A new bicycle beside an old one.** That was arm 3 of 2026-12-18.
 - How much of the help is ours. The neighbour's pattern alone would do nearly as much. That ours is
   there is shown by the stamps, not by the shifts.
@@ -255,10 +274,11 @@ second, so a long meeting loses shifts and one of 1.1 s mostly delays them. Two 
 ## 3. What to expect
 
 - On the air: the rear 12 to 25 µs rms off its pattern with the new code, off an even beat with the
-  old. *D* as in the table above, alike in all blocks of one code and radio within 5.
+  old, on both radios. *D* -112, alike in all blocks within 5; beside Bluetooth with the old code
+  up to 20 off that.
 - Old code: 14 to 16 of the 16 presses that meet the neighbour lost or late, on each radio.
 - New code: 0 or 1 of 16.
-- All shifts beside the neighbour: the old code loses 10 to 40 % at a slow *D*, a few percent at 140.
+- All shifts beside the neighbour: the old code loses a few percent.
   That is far more than a rider would see, since each segment holds a meeting. The new code: as
   without a neighbour, P95 some milliseconds worse.
 - Displays: the plan's limit is fair again and stays. A display hears one beacon in 30, always at the
@@ -289,8 +309,8 @@ the Garmin stick and, as an ANT stick, the nRF5340 DK. The steps below begin whe
 Feather runs a strap image that answers `hrm uf2`.
 
 **Time** (estimated, no run has been timed): about 25 minutes of preparation, steps 1 to 8, then
-1 hour 45 minutes (*D* over 100) to 2 hours (*D* of 20) without anybody. Each start of the
-neighbour takes 1.25 s, measured. Somebody has to be at the bench for step 4 only: an image
+about 1 hour 30 minutes without anybody: a trial of three blocks took 15 min 40 s. Each start of
+the neighbour takes 1.25 s, measured. Somebody has to be at the bench for step 4 only: an image
 that does not let go of its board needs a double-tap on RESET. Building takes about 25 minutes
 before that and needs no board. The images of `46beb81e` are too old: they do not say whether
 they advertise.
@@ -313,10 +333,10 @@ other one on this PC.
    image shows its name in its shell prompt, such as `on.m.1a2b3c4d:~$`: code, radio (`d` direct,
    `m` MPSL, `x` neither), commit. The script refuses boards that do not belong together.
 
-   **Commit of the images (the runner fills this in): `________`**
+   **Commit of the images: `22e51d60`,** built on 2026-12-26, both gear changers proven (step 4)
 
    ```powershell
-   $c   = '________'                          # the 8 characters
+   $c   = '22e51d60'                          # the 8 characters
    $img = "build\offset_bench\$c"
    $day = Get-Date -Format yyyyMMdd_HHmm
    $out = "build\offset_bench\run_$day.jsonl"
@@ -406,15 +426,13 @@ other one on this PC.
    & $py tools\offset_bench.py run @a --trial --out build\offset_bench\trial_$day.jsonl
    ```
 
-   About 25 minutes: one block with the old code, one with the new, and one with the new beside
+   About 16 minutes: one block with the old code, one with the new, and one with the new beside
    Bluetooth. Look for: three lines `on the air`, thirty lines without INVALID or RESTART, few lost in the segments marked `alone`, and in
    those marked `near` a press that met it: lost or over 200 ms with the old code. If it is not,
    the neighbour is too weak: move it now. The trial never counts.
 
-   It stops when the two slide past each other by under 5 us a second with the old code: they
-   would hardly ever meet, and the run would end as NOT MEASURED after two hours. Then the two
-   boards' crystals are too alike. Do not start the run: another nRF52840 as the rear, or a
-   warmer or colder neighbour, is needed first. Otherwise:
+   It stops when the two do not slide past each other by 60 to 200 µs a second. Then the
+   neighbour does not hold its rate, or a board has another crystal than in section 2. Else:
 
    ```powershell
    & $py tools\offset_bench.py run @a --out $out
@@ -456,13 +474,17 @@ of the lever or the neighbour went away. The debug
 probe can do that alone, so it does not count as a restart. Look whether the board still runs
 before you unplug it: `kernel uptime` in its shell, if the console comes back.
 
-**Changed on the evening of 2026-12-26, before any run or whole trial.** The Feather and the nRF5340 slide by 7.2 to
-8.6 µs a second only (the old code on the nRF52840 runs 156 ppm fast, so it loses 1 µs a beacon as the
-nRF5340 does). When the two lie on one another already, the stick hears one of them and cannot place
-the other, so the script needs a pair that is about to meet: 1.3 to 1.8 % of the starts at that rate. With 60
-starts two segments of two found none. So it may now start the neighbour 250 times (96 to 99 % find one), and
-stops under 5 µs a second instead of 8. No limit of section 1 changed. The run takes about 50 minutes longer.
-The script also counted the rear's `0x22` beacon for stock displays as one of its own; it no longer does.
+**Changed on 2026-12-26, before any counted run.** Trials found these faults, and no block that
+counts has been run. **No limit of section 1 changed, nor those of the proof on the air.**
+
+| What the trials showed | What it was | What changed |
+|---|---|---|
+| Beside Bluetooth the rear was 59 µs rms off its pattern, limit 45 | The stick: a frame followed by another after 0.45 to 0.56 ms can get the time of that other one, about 0.47 ms late. 1 to 2 % of the stamps were wrong, those of the neighbour too, on either radio. The rear itself keeps its times (section 8) | Stamps that late are left out, at most 15 %, and the report says how many. The price: a gear changer that moved up to one beacon in seven by just that much would pass, and the count would show it |
+| Old code: "starts" found no meeting, or one where the press took its usual 97 ms | The same wrong stamps. Two grids 0.47 ms apart looked as if they lay on one another | Starts and last looks closer than 0.6 ms are refused |
+| New code: "the two grids did not end where they should" | The same | The last look waits until the two are 0.8 ms apart |
+| Hardly a meeting in 250 starts | The stick's deaf time is 0.45 ms and not 0.15, and *D* was 8.5 µs a second | The neighbour's own rate, `act rate -1` (section 2). 40 starts, not 250 |
+| | The old code's grid jumps by up to 80 µs now and then while shifts run | The press that met the neighbour is found from the look before and the one after. They may differ by 200 µs from what was expected, not 100 |
+| | The rear's `0x22` beacon for stock displays was counted as one of its own | No longer |
 
 ## 7. Traps
 
@@ -478,8 +500,11 @@ The script also counted the rear's `0x22` beacon for stock displays as one of it
   script sets it up. The script switches it on and off and checks the 120 beacons a second.
 - **`act offset on|off` is refused while the neighbour is stopped** (`rc 21`), and the setting is
   kept all the same for the next start. The script asks for it after every start.
-- **Two even gear changers that lie on one another look like one** to the stick. The script then
-  starts the neighbour again.
+- **Two frames close together spoil the stick's scan.** If the second begins under 0.45 ms after
+  the first, the stick does not hear it. At 0.45 to 0.56 ms it often gives the first one the time of
+  the second. From 0.6 ms on both are right. The script then starts the neighbour again.
+- **Do not kill the script while the stick scans,** and do not use `fo_stamps.py` before a run: the
+  stick stopped answering after it on 2026-12-26 and had to be plugged in again.
 - **The stick only listens,** so its transmit level does not matter. For anything that sends, use
   level 3: level 4 is the weakest on that stick.
 - **A session number is no restart detector:** the gear changers keep it over a warm restart.
@@ -521,7 +546,23 @@ The script also counted the rear's `0x22` beacon for stock displays as one of it
 `archive\spikes\act_latency\tools\fo_stamps.py --dev 30003 --secs 25` made the lines on the
 air. The bike light #23199 was sending at the time, and a trainer (type `0x11`) too.
 
-**Not tried on hardware:** the rear, the front and the lever with these images, `prove`, `run`,
-two displays with two gear changers, whether the images advertise, the search for a meeting (it takes
-two gear changers), the rate of an nRF52840 with either code, and a collision of the neighbour with
-anything.
+**On the evening of 2026-12-26, all five boards,** nobody at the bench. Images of `1360aa12` and, for the
+last two trials, `22e51d60`:
+
+| What | Result |
+|---|---|
+| The rear beside Bluetooth, new code, no neighbour, 40, 150 and 100 s | 15.1 to 15.2 µs rms off its pattern, no stamp out of 29743 over 75 µs off. The same as the direct image (15.1), and half of it is the tick of the stick's clock |
+| The rear beside Bluetooth, old code, 40 s | 15.4 µs rms off an even beat |
+| The rear's beacons that were heard | 99 % direct. 85 % beside Bluetooth in these scans, with either code; 93 % after the lever was paired again and in the trials. [Known](2026-12-20-mpsl-120hz-master.md): the scheduler refuses the slots that Bluetooth advertising takes. Why it was 85 and then 93 was not looked into |
+| The same with the neighbour, both patterns, six proofs of 12 s | Two failed, both on the *neighbour*, 70 µs rms: 27 of 1323 stamps were 0.39 to 0.51 ms late. Without those it is 15, and so is the 59 of the rear's |
+| What the stick hears of two frames, by the time between their starts (the same six proofs) | Under 0.45 ms the first alone. At 0.45 to 0.55 a third of the second ones, and a third of the first ones have the time of the second. From 0.6 ms both, with the right time |
+| What the front hears of the rear, old code, by where the neighbour lies (5 min, *D* -116) | Under 7 % from -160 to +160 µs, nothing in the middle of it, over 80 % from ±240 on. So the neighbour covers the rear fully, before and after it alike |
+| Shifts in that run | 210, 17 lost: those that met it, and some with the neighbour 2.0 to 2.4 or 3.8 to 4.2 ms after the rear, on the lever's packet or on the acknowledgement |
+| `prove`, both gear changers | All eight images let themselves be flashed away |
+| Trial 5, three blocks | Three proofs passed: 15 µs rms each, *D* -111.4 to -111.7. No INVALID, no restart. Every segment beside the neighbour had a press that met it. Old code: 3 of 4 lost, one 1128 ms. New code direct: 102, 129, 191 and 192 ms; beside Bluetooth: 95, 100, 110 and 117 ms. No press lost of the 252 without a neighbour |
+| Trial 6, the old code beside Bluetooth | Proof passed, *D* -120. The 4 presses that met the neighbour: 1156 ms, lost, lost, lost |
+| What the front hears of the rear without a neighbour | 95 to 96 % direct. Beside Bluetooth 76 % with the old code and 72 % with the new, one block each. The run asks for 70 % with the old code |
+
+The stamps are in `archive/benchmarks/2026-12-26-offset-bench-trials/`, with the files of the trials.
+
+**Not tried on hardware:** the counted run, and a connected phone.

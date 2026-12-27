@@ -1572,7 +1572,7 @@ so the RadiANT command link matters as much.
   On the nRF5340's network core on 2026-12-26 the two rates were 120.0 ppm apart, not 240
   ([runbook, section 8](docs/evidence/bench/2026-12-26-timing-offset-runbook.md)): one whole
   microsecond a slot, against two on the nRF54L15. So look at the whole microseconds between the time a
-  transmit asks for and the one it reports (`T_SYNC_CAL_TX_US`). Not measured on an nRF52840.
+  transmit asks for and the one it reports (`T_SYNC_CAL_TX_US`). An nRF52840 loses one too, measured the same day.
 - [ ] **Still to measure: a RadiANT-only lever with a BLE link between the gear changers.** The rear
   one then runs its 120 Hz beacon beside the BLE link.
 - [ ] **Still to measure for the BLE link**: two pairs side by side, charge with a current meter,
