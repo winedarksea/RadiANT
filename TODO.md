@@ -1293,40 +1293,18 @@ group.
 
 ## Low
 
-- [ ] **Private-mode receiver accepts a replayed SWITCH/RETURN announcement for
-  the rest of the Tier I interval** (library). `rx_take()`
-  (`radiant_profile_private.c` ~:768) has no floor on the last verified announcement,
-  and `radiant_sec_compat_announce_verify()` checks only the interval index.
-  With a long interval (up to 3600 s) a recorded pair sends every keyed
-  receiver to the empty locator again; at any interval a late replay moves
-  `act_at` later. An injected frame A between a genuine A and B also discards
-  the genuine pair. On the node, a verified but refused command (-EBUSY,
-  -EAGAIN) is not recorded in the replay floor (~:505). Fix: refuse a repeated
-  frame A within an interval, let `act_at` only decrease once armed, hold two
-  candidate frame A's, and record refused-but-verified command tags.
-- [ ] **Reliable-command backoff lets a peer without the key lock out the
-  owner** (library). `radiant_profile_command.c` (~:366) drops every command
-  unverified while `now < blocked_until`, genuine ones included, and only an
-  accepted fresh command clears the ladder. One forged frame after each expiry
-  keeps the node deaf, at up to 819 s per frame. Fix: cap the ladder near 1 s
-  when the tag is 64-bit (the backoff buys nothing there), and document the
-  trade for 16-bit tags.
-- [ ] **A replayed command keeps the response windows and acks running**
-  (library). A duplicate (~:406) and a 0x02 answer (~:422) each top
-  `expect_left` back up and send a tagged ack, so one replay per window keeps a
-  coin-cell receiver armed indefinitely. The 2026-11-20 fix bounded banking,
-  not this. Fix: top up on a fresh accept and on the first one or two
-  duplicates of a sequence only.
-- [ ] **Compat Tier I, locked receiver: an unauthenticated page moves `wraps`,
-  the epoch and `K_auth` before its MAC is checked** (library).
-  `rx_tier1()` (`radiant_sec_compat.c` ~:1053) calls `apply_wraps()` on the
-  counter from the page's own bytes when `rx_t1_any` is set; the comment below
-  it (~:1078) is true on first contact only. A forged page in the upper half
-  of an epoch shifts wraps by one until the next call that re-applies them from
-  time, which can be a whole interval on a Tier I-only receiver. No forgery
-  follows. Fix: use the trial-key path for the locked branch too, and commit
-  wraps only on a matching tag. Extend
-  `test_a_forged_first_page_fails_once_and_moves_nothing` to a locked receiver.
+- [ ] **Private-mode replays: what is left** (library,
+  `radiant_profile_private.c`). A receiver refuses a replay of a switch it has
+  followed, and one that would put the retune off. Open:
+  1. A frame A injected between a genuine frame A and its frame B costs the
+     receiver that copy (`rx_take()` holds one frame A). Fix: hold two.
+  2. A command the node verified but refused with `-EBUSY` or `-EAGAIN` is not
+     in the replay floor (`radiant_profile_private_on_command()`), so a
+     recording of it can work later in the same interval. Recording its tag
+     would also block the owner's own resend, which is byte-identical. Needs a
+     decision.
+  3. A receiver that did not follow the first announcement can still be moved
+     once by a replay in the same interval. It comes back by re-acquisition.
 - [ ] **`radiant_node_ident_wipe()` deletes K_dev but does not erase it**
   (review 2026-11-24; owner call). On NVS a delete appends a deletion entry,
   so the old key stays in flash until garbage collection erases its sector,
