@@ -76,6 +76,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <radiant/radiant_count.h>
 #include <radiant/radiant_frame.h>
 #include <radiant/radiant_radio_hal.h>
 
@@ -689,7 +690,9 @@ struct radiant_search {
 	struct radiant_search_seen seen[RADIANT_SEARCH_SEEN_ENTRIES];
 	uint8_t                seen_next;
 
+#if RADIANT_COUNTERS
 	struct radiant_search_stats stats;
+#endif
 };
 
 /* ---------------------------------------------------------------------------

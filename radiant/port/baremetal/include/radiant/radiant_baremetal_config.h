@@ -56,6 +56,12 @@
 #define CONFIG_RADIANT_LOG_LEVEL 0
 #endif
 
+/* The core's counters (radiant_count.h): off, for no console here prints them.
+ * An image that reads them sets 1. */
+#ifndef RADIANT_COUNTERS
+#define RADIANT_COUNTERS 0
+#endif
+
 /* CONFIG_HWINFO is left undefined: radiant_ant_serial_number_get() then
  * answers INVALID_MESSAGE, as it does when there is no id to give. An image
  * that calls it, on a port with a radiant_port_device_id(), defines

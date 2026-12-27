@@ -82,7 +82,8 @@ own work in it short too, and print through a buffer.
    what the product changes and then includes
    [`radiant_baremetal_config.h`](baremetal/include/radiant/radiant_baremetal_config.h)
    for the rest. Set `CONFIG_RADIANT_MAX_CHANNELS` to what the product opens: the
-   default, 32, is a dongle's. An example:
+   default, 32, is a dongle's. The core's counters are off here; an image that
+   prints them sets `RADIANT_COUNTERS` to 1. An example:
    [`light/light_radiant_config.h`](light/light_radiant_config.h).
 4. **Start-up, clocks and a link** for the chip, as for any bare-metal image.
 
@@ -113,6 +114,8 @@ backend, takes 57,152 B, code and data together, with link-time optimisation
 `baremetal/include/zephyr/` holds the Zephyr headers the core includes,
 reduced to what it uses. `k_mutex` and `k_sem` only count, because nothing
 ever waits: the main loop is the only thread. `k_sem_take()` with a timeout
-other than `K_NO_WAIT` returns at once. The Zephyr-only features stay off in a
-bare-metal build: the security layer, the Bluetooth bridge, Matter, and the
-event thread itself.
+other than `K_NO_WAIT` returns at once. The settings a USB host writes and reads
+back (advanced burst, selective data update masks, encryption info) are not in a
+bare-metal build, so a burst block is always 8 bytes. The Zephyr-only features
+stay off in a bare-metal build: the security layer, the Bluetooth bridge, Matter,
+and the event thread itself.

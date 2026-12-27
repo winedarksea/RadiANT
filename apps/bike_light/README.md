@@ -51,6 +51,11 @@ The fixture's console prints it at start and in `light status`.
   that [the registry's rule](../../docs/profile-registry.md#device-numbers-the-provisioning-rule)
   asks for: a new owner cannot get another one.
 
+**RAM.** `CONFIG_RADIANT_MAX_CHANNELS` is 3 here: the light's own channel, the
+shared one and the group sync scan. The stack's default of 32 is for a dongle and
+takes about 16 KB more RAM (added up from the stack's object files, not measured on
+an image). At 16 channels or fewer the event queue also drops from 64 to 32 slots.
+
 ## The starter light
 
 ```
