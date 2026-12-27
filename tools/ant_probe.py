@@ -364,6 +364,29 @@ def _backends():
     return [b for b in candidates if b is not None]
 
 
+def ensure_configured(dev) -> None:
+    """Select the device's configuration, unless it is already the active one.
+
+    Linux turns a SET_CONFIGURATION for the current value into
+    usb_reset_configuration(), which resets the host's data toggles. A dongle
+    on Zephyr's new USB stack ignores the repeat and keeps its own, so it drops
+    the first request after the open as a duplicate (9 of 10 opens on the
+    bench, 0 of 10 without the call; TODO.md, USB_NEXT).
+
+    Unchanged on Windows: libusb-win32 needs a known configuration before it
+    lets a claim through, and itself sends nothing when the value is already
+    set. Also set when the active one cannot be read.
+    """
+    if not sys.platform.startswith("win"):
+        try:
+            active = dev.get_active_configuration()
+            if active.bConfigurationValue == dev[0].bConfigurationValue:
+                return
+        except (usb.core.USBError, NotImplementedError):
+            pass  # not configured, or this backend cannot say
+    dev.set_configuration()
+
+
 def open_device(verbose: bool, wait_s: float = 0.0, serial: str | None = None,
                 port: str | None = None, baud: int = 115200):
     if port is not None:
@@ -441,7 +464,7 @@ def open_device(verbose: bool, wait_s: float = 0.0, serial: str | None = None,
             pass
 
     try:
-        dev.set_configuration()
+        ensure_configured(dev)
     except usb.core.USBError as exc:
         # WinUSB has already configured the device and refuses a redundant
         # SET_CONFIGURATION; the handle is still usable, so carry on.

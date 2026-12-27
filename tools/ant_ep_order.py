@@ -51,6 +51,7 @@ try:
 except ImportError:  # pragma: no cover - user-facing guidance
     sys.exit("pyusb is not installed. Run: pip install pyusb")
 
+from ant_probe import ensure_configured  # noqa: E402
 from ant_wire import (  # noqa: E402
     MESG_CAPABILITIES_ID,
     MESG_REQUEST_ID,
@@ -258,7 +259,7 @@ def main() -> int:
     except (NotImplementedError, usb.core.USBError):
         pass
 
-    dev.set_configuration()
+    ensure_configured(dev)
     print()
 
     run_both = not (args.by_address or args.positional)
