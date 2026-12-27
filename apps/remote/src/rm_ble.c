@@ -335,12 +335,24 @@ static void expire_head(struct rm_ble *b)
 	}
 }
 
+/* How long an input may wait for its write. A *released* that reaches the head has
+ * waited for its *pressed*, which was written (one that was not takes it along,
+ * expire_head()): the component may hold that press open, so its end goes even late,
+ * and its press age says how late (send_head()). The time is what a full queue can
+ * take, so that a write the stack keeps refusing has an end. */
+static int64_t max_wait(const struct rm_ble_item *it)
+{
+	return RM_INPUT_MAX_AGE_MS +
+	       (it->action == RADIANT_ACT_ACTION_RELEASED ? (int64_t)RM_BLE_QUEUE * RM_RETRY_MS
+							  : 0);
+}
+
 /* Every input at the head past its age. */
 static void expire_old(struct rm_ble *b, int64_t now)
 {
 	struct rm_ble_item *it;
 
-	while ((it = head(b)) != NULL && it->input && now - it->t0 >= RM_INPUT_MAX_AGE_MS) {
+	while ((it = head(b)) != NULL && it->input && now - it->t0 >= max_wait(it)) {
 		expire_head(b);
 	}
 }
@@ -392,16 +404,30 @@ static bool down_any(const struct rm_ble *b)
 static void send_head(struct rm_ble *b, int64_t now)
 {
 	struct rm_ble_item *it;
+	uint8_t body[RM_BLE_BODY];
 
 	expire_old(b, now);
 	it = head(b);
 	if (it == NULL || b->resetting || flight_full(b)) {
 		return;
 	}
+	memcpy(body, it->body, sizeof(body));
 	if (it->input) {
 		reserve(b, it);
+		if (it->action == RADIANT_ACT_ACTION_RELEASED) {
+			/* the time since the press began, the wait here included. From
+			 * the maximum age on it reads past it: the press may have been
+			 * shown as failed, so its *released* must not run as the tap
+			 * (shifting 3.4 rule 5) */
+			int64_t age = 10 * (int64_t)it->body[6] + (now - it->t0);
+
+			if (age >= RM_INPUT_MAX_AGE_MS) {
+				age += 10;
+			}
+			body[6] = (uint8_t)(age / 10 > 0xFC ? 0xFC : age / 10);
+		}
 	}
-	if (b->io.write_cp(b->io.user, it->body, it->len) == 0) {
+	if (b->io.write_cp(b->io.user, body, it->len) == 0) {
 		b->out = true;
 		b->out_t = now;
 		b->n.writes++;
@@ -482,7 +508,7 @@ static void join_next(struct rm_ble *b, int64_t now)
 	size_t len;
 	uint8_t step;
 	struct rm_ble_item save[RM_BLE_QUEUE];
-	uint8_t n = b->q_n;
+	uint8_t n;
 
 	if (b->out || b->plan_i >= b->plan_n) {
 		return;
@@ -497,20 +523,20 @@ static void join_next(struct rm_ble *b, int64_t now)
 	} else {
 		len = description(b, step, body);
 	}
+	/* full: the oldest input goes, a *pressed* with its *released* (alone it would
+	 * run as the tap), so a newest release is kept */
+	if (b->q_n == RM_BLE_QUEUE) {
+		expire_head(b);
+	}
 	/* put it at the head: the inputs queued wait for the join */
+	n = b->q_n;
 	for (uint8_t k = 0; k < n; k++) {
 		save[k] = b->q[(b->q_head + k) % RM_BLE_QUEUE];
-	}
-	if (n == RM_BLE_QUEUE) {
-		item_fails(b, &save[0]);
 	}
 	b->q_head = 0u;
 	b->q_n = 0u;
 	(void)enqueue(b, body, len, now);
-	/* full: the oldest input goes, so a newest release is kept */
-	for (uint8_t k = n > (uint8_t)(RM_BLE_QUEUE - 1u)
-				 ? (uint8_t)(n - (RM_BLE_QUEUE - 1u)) : 0u;
-	     k < n && b->q_n < RM_BLE_QUEUE; k++) {
+	for (uint8_t k = 0; k < n; k++) {
 		b->q[b->q_n++] = save[k];
 	}
 	send_head(b, now);

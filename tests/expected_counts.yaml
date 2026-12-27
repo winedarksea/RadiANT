@@ -994,7 +994,8 @@ min_scenarios: 133
 # 2026-12-26 (wip/lr-twice-test): fast taps with losses, remote.link +1 in both.
 # 2026-12-26 (cassandra, wip/sp-lever): +5 (remote.radio, all five).
 # Then remote.ble +2, radiant.ble_ecomp +1.
-min_testcases: 36831
+# Then remote.ble +4.
+min_testcases: 36835
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2705,8 +2706,8 @@ min_cases.remote.multi: 14
 # already makes the component give up the old bond.
 # 2026-12-26 (cassandra, wip/lr-ble-answer): +4, the lever listens while an answer is awaited.
 # 2026-12-26 (cassandra, wip/sp-lever): +1, a join refused every time has an end. Then +1, an answer
-# past the press's second still counts.
-min_cases.remote.ble: 54
+# past the press's second still counts. Then +4, a tap written late keeps its *released*.
+min_cases.remote.ble: 58
 # dongle_thread.act_ctrl (2026-12-19, bluefin dng, EC plan 5a): the dongle's component
 # kinds (page values, records, gear changer included; commands and page 1 against the
 # tools' own encoder and decoder), the coordinator's group outcome, the brake-light relay
