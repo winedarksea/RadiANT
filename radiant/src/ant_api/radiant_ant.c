@@ -332,8 +332,6 @@ struct api_chan {
 	uint8_t id_list_size;
 	bool    id_list_exclude;
 
-	uint8_t crypto_mode;
-
 	/* radiant_ant_channel_burst_air_set(): the packets of a burst a tracked
 	 * window holds air for, 0 none. Cleared by unassign. */
 	uint8_t burst_air;
@@ -391,6 +389,9 @@ static uint8_t api_net_addr[API_NETWORKS][RADIANT_NET_ADDR_LEN];
  * an unset network is accepted with a note (radiant_ant_channel_assign()). */
 static bool api_net_valid[API_NETWORKS];
 
+/* What a USB host sets and reads back. A bare-metal image has no such host, so
+ * it has neither these nor the functions that set and get them. */
+#if !defined(CONFIG_RADIANT_PORT_BAREMETAL)
 /* [enable, rf payload size, required modes, 0, 0, optional modes, 0, 0,
  *  stall count lsb, stall count msb, retry extension] */
 static uint8_t api_adv_burst[11];
@@ -399,7 +400,10 @@ static uint8_t api_sdu_mask[API_SDU_MASKS][RADIANT_WIRE_ANT_MAX_PAYLOAD_SIZE];
 
 static uint8_t api_crypto_id[API_CRYPTO_ID_SIZE];
 static uint8_t api_crypto_user[RADIANT_WIRE_ENCRYPTION_USER_DATA_SIZE];
-static uint8_t api_crypto_key[API_CRYPTO_KEYS][RADIANT_WIRE_ENCRYPTION_KEY_SIZE];
+#define API_ADV_BURST_ON() (api_adv_burst[0] != 0u)
+#else
+#define API_ADV_BURST_ON() false
+#endif
 
 static uint32_t api_op_next = 1u;
 static uint8_t  api_search_slot = RADIANT_SCHED_CH_NONE;
@@ -5162,11 +5166,12 @@ static void api_reset_state(void)
 		api_net_addr[i][1] = RADIANT_NET_ADDR_PUBLIC_1;
 	}
 	memset(api_net_valid, 0, sizeof(api_net_valid));
+#if !defined(CONFIG_RADIANT_PORT_BAREMETAL)
 	memset(api_adv_burst, 0, sizeof(api_adv_burst));
 	memset(api_sdu_mask, 0, sizeof(api_sdu_mask));
 	memset(api_crypto_id, 0, sizeof(api_crypto_id));
 	memset(api_crypto_user, 0, sizeof(api_crypto_user));
-	memset(api_crypto_key, 0, sizeof(api_crypto_key));
+#endif
 
 	for (i = 0u; i < API_CHANNELS; i++) {
 		memset(&api_xfer[i], 0, sizeof(api_xfer[i]));
@@ -6082,6 +6087,7 @@ radiant_ant_err_t radiant_ant_event_filtering_get(uint16_t *filter)
 	return radiant_event_filter_get(filter);
 }
 
+#if !defined(CONFIG_RADIANT_PORT_BAREMETAL)
 radiant_ant_err_t radiant_ant_adv_burst_config_set(const uint8_t *config, uint8_t size)
 {
 	/* Size 8 minimum, 11 maximum. Reject rather than pad, so a bridge bug is visible. */
@@ -6138,6 +6144,7 @@ radiant_ant_err_t radiant_ant_sdu_mask_get(uint8_t mask_index, uint8_t *mask)
 	memcpy(mask, api_sdu_mask[mask_index], RADIANT_WIRE_ANT_MAX_PAYLOAD_SIZE);
 	return (radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR;
 }
+#endif /* !CONFIG_RADIANT_PORT_BAREMETAL */
 
 radiant_ant_err_t radiant_ant_sdu_mask_config(uint8_t channel, uint8_t mask_config)
 {
@@ -6585,9 +6592,9 @@ radiant_ant_err_t radiant_ant_burst_tx(uint8_t channel, uint16_t size, uint8_t *
 	if (size != 8u && size != 16u && size != 24u) {
 		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_MESSAGE;
 	}
-	/* Refuse blocks over 8 bytes until advanced burst is enabled
-	 * (api_adv_burst[0]): accepting and never sending is worse. */
-	if (size > 8u && api_adv_burst[0] == 0u) {
+	/* Refuse blocks over 8 bytes until advanced burst is enabled:
+	 * accepting and never sending is worse. */
+	if (size > 8u && !API_ADV_BURST_ON()) {
 		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_MESSAGE;
 	}
 	if (!radiant_channel_is_open(channel)) {
@@ -6843,7 +6850,8 @@ radiant_ant_err_t radiant_ant_channel_radio_crc_mode_get(uint8_t channel, uint8_
 }
 
 /*
- * Encryption stubs: reads succeed, writes are held, and encrypted modes are refused.
+ * Encryption stubs: reads succeed, the crypto ID and user data are held, a key is
+ * accepted and dropped (nothing would use it), and encrypted modes are refused.
  * ANT+'s AES-CTR is malleable and unauthenticated; see docs/radiant-security.md.
  */
 
@@ -6860,7 +6868,6 @@ radiant_ant_err_t radiant_ant_crypto_channel_enable(uint8_t channel, uint8_t ena
 		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_PARAMETER_PROVIDED;
 	}
 
-	api_ch[channel].crypto_mode = 0u;
 	return (radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR;
 }
 
@@ -6869,10 +6876,10 @@ radiant_ant_err_t radiant_ant_crypto_key_set(uint8_t key_num, const uint8_t *key
 	if (key_num >= API_CRYPTO_KEYS || key == NULL) {
 		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_PARAMETER_PROVIDED;
 	}
-	memcpy(api_crypto_key[key_num], key, RADIANT_WIRE_ENCRYPTION_KEY_SIZE);
 	return (radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR;
 }
 
+#if !defined(CONFIG_RADIANT_PORT_BAREMETAL)
 radiant_ant_err_t radiant_ant_crypto_info_set(uint8_t type, const uint8_t *info)
 {
 	if (info == NULL) {
@@ -6920,6 +6927,7 @@ radiant_ant_err_t radiant_ant_crypto_info_get(uint8_t type, uint8_t *info)
 	}
 	return (radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR;
 }
+#endif /* !CONFIG_RADIANT_PORT_BAREMETAL */
 
 /* ---------------------------------------------------------------------------
  * Inspection

@@ -112,6 +112,8 @@ backend: about 47 KB of code and 7 KB of data with link-time optimisation
 `baremetal/include/zephyr/` holds the Zephyr headers the core includes,
 reduced to what it uses. `k_mutex` and `k_sem` only count, because nothing
 ever waits: the main loop is the only thread. `k_sem_take()` with a timeout
-other than `K_NO_WAIT` returns at once. The Zephyr-only features stay off in a
-bare-metal build: the security layer, the Bluetooth bridge, Matter, and the
-event thread itself.
+other than `K_NO_WAIT` returns at once. The settings a USB host writes and reads
+back (advanced burst, selective data update masks, encryption info) are not in a
+bare-metal build, so a burst block is always 8 bytes. The Zephyr-only features
+stay off in a bare-metal build: the security layer, the Bluetooth bridge, Matter,
+and the event thread itself.
