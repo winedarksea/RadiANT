@@ -129,6 +129,84 @@ class TestRaceWeighIn(unittest.TestCase):
             self.fail(f"unexpected scale request {op}")
         self.on_air.extend(self.active)
 
+    def challenge(self):
+        """Request a weigh-in with the certificate already held; the
+        statement request has gone out. Returns the genuine statement."""
+        self.server.scales["E1"].cert = self.ident.certificate
+        self.server.scales["E1"].cert_bytes = self.ident.cert_bytes
+        nonce = self.server.request_weigh_in("E1", self.now)
+        while self.incoming:
+            self.server.handle_line("relay", self.incoming.popleft(), self.now)
+        self.server.poll(self.now)
+        self.now += 2 * srv.US           # the last frame's wait
+        self.server.poll(self.now)
+        return self.scale.request_statement(nonce, self.now * 64 // srv.US)
+
+    def deliver(self, obj, toggle=1):
+        """Send one statement through the relay; the P-256 checks it cost."""
+        with patch.object(pv, "verify", wraps=pv.verify) as verify:
+            for page in self.scale.statement_frames(obj, toggle=toggle):
+                self.link.on_broadcast(self.ch, page)
+            while self.incoming:
+                self.server.handle_line("relay", self.incoming.popleft(),
+                                        self.now)
+        return verify.call_count
+
+    def weigh_again(self):
+        """The rider steps off and on: a new reading, the scale awake."""
+        at = self.now * 64 // srv.US
+        self.scale.step_off(at)
+        self.scale.step_on(7500, at)
+        self.scale.set_stable(True, at)
+        self.scale.wake(at)
+
+    @staticmethod
+    def forged(obj, i):
+        return obj[:-1] + bytes([obj[-1] ^ (i + 1)])
+
+    def test_a_failed_statement_costs_one_check_per_challenge(self):
+        """An invalid statement sent again and again is checked once, and
+        a valid one after it is still accepted."""
+        good = self.challenge()
+        bad = self.forged(good, 0)
+        self.assertEqual([self.deliver(bad) for _ in range(5)],
+                         [1, 0, 0, 0, 0])
+        self.assertIsNone(self.server.weigh_in_receipt("E1"))
+        self.assertGreater(self.deliver(good), 0)
+        self.assertTrue(self.server.weigh_in_receipt("E1")["verified"])
+
+    def test_distinct_failed_statements_are_capped_per_challenge(self):
+        """Different invalid statements stop being checked at the cap, the
+        valid one included; the next challenge starts afresh."""
+        good = self.challenge()
+        cost = [self.deliver(self.forged(good, i)) for i in range(20)]
+        self.assertEqual(cost, [1] * srv.SCALE_FAILED_MAX +
+                         [0] * (20 - srv.SCALE_FAILED_MAX))
+        self.assertEqual(self.deliver(good), 0)
+        self.assertIsNone(self.server.weigh_in_receipt("E1"))
+        self.now = self.server.scales["E1"].deadline_us + 1
+        self.server.race.weigh_in_window_us = (srv.US, 400 * srv.US)
+        self.weigh_again()
+        good = self.challenge()
+        self.assertGreater(self.deliver(good), 0)
+        self.assertTrue(self.server.weigh_in_receipt("E1")["verified"])
+
+    def test_a_new_challenge_gets_a_fresh_certificate_budget(self):
+        """Failed certificates in one challenge neither use up the chain
+        checks of the next nor time it out."""
+        self.server.race.weigh_in_window_us = (srv.US, 400 * srv.US)
+        self.server.request_weigh_in("E1", self.now)
+        scale = self.server.scales["E1"]
+        cert = self.ident.cert_bytes
+        for i in range(srv.RacePolicy().cert_checks_per_fetch + 1):
+            self.server._on_cert(scale, self.forged(cert, i), self.now)
+        self.assertEqual(scale.stats["cert_unchecked"], 1)
+        self.now += 120 * srv.US
+        self.weigh_again()
+        _nonce, reading = self.fetch()
+        self.assertIsNotNone(reading)
+        self.assertTrue(reading["verified"], reading)
+
     def test_signed_weight_with_loss_and_platform_weight(self):
         nonce, reading = self.fetch()
         self.assertTrue(self.gap_dropped)

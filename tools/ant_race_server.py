@@ -114,6 +114,9 @@ WKG_VERIFIED = "verified W/kg"
 EXPECTED_FRAMES = {"cert": 21, "plain": 20, "close": 22, "open": 26}
 SCALE_CERT_FIRST_PASS_S = 15
 SCALE_EXCHANGE_TIMEOUT_S = 60
+# Distinct statement objects that may fail one weigh-in challenge; past
+# this no more are checked until the next challenge.
+SCALE_FAILED_MAX = 8
 
 # R175: the most frames any defined object of a kind has, and the frames a
 # RESEND mask can name (a u32).
@@ -869,6 +872,9 @@ class ScaleState(EntrantState):
         self.reading: WeighInReceipt | None = None
         self.requested_at_us: int | None = None
         self.platform_weight_centi_kg: int | None = None
+        # Digests of the statements that failed this challenge: each costs
+        # its signature check once.
+        self.failed_statements: set[bytes] = set()
 
 
 # ── The scored feed (12.4.4) ───────────────────────────────────────────────
@@ -1447,6 +1453,10 @@ class RaceServer:
         scale.no_provenance = False
         scale.probes = scale.probe_failures = 0
         scale.probe_at = None
+        # A new challenge starts with fresh check budgets.
+        scale.failed_statements.clear()
+        scale.cert_checks = 0
+        scale.cert_failed_since = None
         scale.cert_wanted = scale.cert is None
         return scale.challenge
 
@@ -2249,6 +2259,12 @@ class RaceServer:
         if (req is None or req.purpose != "weigh-in" or
                 req.next_index < len(req.frames)):
             return
+        digest = _digest(obj)
+        if digest in scale.failed_statements or \
+                len(scale.failed_statements) >= SCALE_FAILED_MAX:
+            scale.stats["weigh_in_unchecked"] += 1
+            scale.completed.clear()
+            return
         # The weigh-in's time is its request's, on the server clock: trust
         # is judged there, at intake and again at adjudication
         # (_weigh_in_trust), never at the (later) arrival.
@@ -2258,6 +2274,7 @@ class RaceServer:
             now_us=req.issued, unix_s=self.race.unix_s(req.issued),
             replay=self.event.weight_replay)
         if not receipt.authenticated:
+            scale.failed_statements.add(digest)
             scale.completed.clear()
             return
         receipt = replace(receipt, received_at_us=now)

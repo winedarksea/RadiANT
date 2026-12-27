@@ -3353,7 +3353,9 @@ interprets it.
 Configure an entrant's `scale_channel` and the race's
 `weigh_in_window_us`. The race server's `request_weigh_in(entrant, now)`
 starts a one-off exchange on that channel. An optional `scale_cert` skips
-the initial certificate fetch. The server derives the 16-byte challenge from
+the initial certificate fetch. A statement that fails authentication is
+checked once per challenge, and after 8 different failed statements the server
+checks no more until the next challenge. The server derives the 16-byte challenge from
 SHA-256 over `radiant-weigh-in/1` followed by a zero byte, 32 random bytes,
 and the compact JSON array `[race, entrant, server_time_us]`. The challenge
 is the first 16 digest bytes. Server times are monotonic microseconds.
