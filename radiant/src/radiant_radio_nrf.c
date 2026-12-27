@@ -3898,6 +3898,9 @@ static int rx_arm(const struct radiant_rx_req *req, uint32_t *op)
 	 * abort included) can report the previous window's close. */
 	radiant_op.rx_t_open = req->t_open;
 	radiant_op.rx_t_close = req->t_close;
+	/* Here too, not only in program_rx(): a window that ends before its grant
+	 * must not count the previous window's frame (0xF7 page 3). */
+	radiant_op.rx_any = false;
 	CLAIM_TERMINAL();
 	ARM_GUARD_ONLY(ARM_CLAIM());
 	ARM_GUARD_ONLY(radiant_swi_zli_unlock(claim_key));
@@ -3945,7 +3948,7 @@ static int rx_arm(const struct radiant_rx_req *req, uint32_t *op)
 		 */
 		radiant_staged.rx = *req;
 		radiant_staged.rx_prep = prep;
-		/* The arm-time contents (see radiant_staged). n_filters <= caps.max_filters, checked by rx_prepare(). */
+		/* The arm-time contents (see radiant_staged). n_filters <= caps.max_filters, checked by radiant_hal_check_rx(). */
 		__ASSERT_NO_MSG(req->n_filters <=
 				ARRAY_SIZE(radiant_staged.rx_filters));
 		radiant_staged.rx_fmt = *req->fmt;

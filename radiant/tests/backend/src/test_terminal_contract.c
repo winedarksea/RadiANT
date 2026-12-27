@@ -422,20 +422,24 @@ ZTEST(radiant_backend_terminal, test_every_window_counts_one_terminal)
 	zassert_true(ok == 1u && empty == 0u && error == 0u, "a STOP_ON_FIRST frame: %u %u %u",
 		     ok, empty, error);
 
+	/* Aborted while it waits for its grant: it heard nothing, whatever the
+	 * window before it did. */
+	t_open = backend_now() + 10000u;
+	zassert_equal(RADIANT_RADIO_OK_RC,
+		      backend_rx_window_staged(t_open, t_open + 1000u, &op));
+	zassert_equal(RADIANT_RADIO_OK_RC, backend_abort());
+	backend_dispatch();
+	backend_terminals(&ok, &empty, &error);
+	zassert_true(ok == 1u && empty == 0u && error == 1u, "an aborted window: %u %u %u",
+		     ok, empty, error);
+
+	backend_reset();
 	t_open = backend_now() + 10000u;
 	zassert_equal(RADIANT_RADIO_OK_RC, backend_rx_window(t_open, t_open + 1000u, 0u, &op));
 	backend_window_close();
 	backend_dispatch();
 	backend_terminals(&ok, &empty, &error);
-	zassert_true(ok == 1u && empty == 1u && error == 0u, "an empty window: %u %u %u",
-		     ok, empty, error);
-
-	t_open = backend_now() + 10000u;
-	zassert_equal(RADIANT_RADIO_OK_RC, backend_rx_window(t_open, t_open + 1000u, 0u, &op));
-	zassert_equal(RADIANT_RADIO_OK_RC, backend_abort());
-	backend_dispatch();
-	backend_terminals(&ok, &empty, &error);
-	zassert_true(ok == 1u && empty == 1u && error == 1u, "an aborted window: %u %u %u",
+	zassert_true(ok == 0u && empty == 1u && error == 0u, "an empty window: %u %u %u",
 		     ok, empty, error);
 }
 
