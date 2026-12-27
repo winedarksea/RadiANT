@@ -800,6 +800,67 @@ ZTEST(rm_link, test_hold_then_release)
 	zassert_equal(l.n.expired, 0u);
 }
 
+static bool component_holds(void)
+{
+	for (uint8_t i = 0; i < RADIANT_ACT_GESTURES; i++) {
+		if (g.core.gestures[i].used) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Control 0 goes down and stays down. After hold_max_ms the lever has nothing left to do,
+ * and the component's gesture is over with no step of its own. Then it is let go. */
+static void stuck(int steps)
+{
+	int64_t t0 = now;
+	uint32_t frames;
+
+	zassert_equal(l.hold_max_ms, 60000u);
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	while (!rm_link_idle(&l)) {
+		zassert_true(now - t0 < 60000 + 4 * PERIOD_MS, "it has no end");
+		period(true);
+	}
+	zassert_true(now - t0 >= 60000, "%d ms", (int)(now - t0));
+	zassert_equal(stub_state()->position, steps, "%d", stub_state()->position);
+	frames = l.n.frames;
+	periods(8);
+	zassert_false(component_holds());
+	periods(240);
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	periods(8);
+	zassert_equal(l.n.frames, frames, "nothing more goes for that press");
+	zassert_equal(air.released_frames, 0);
+	zassert_equal(stub_state()->position, steps, "%d", stub_state()->position);
+	zassert_false(rm_link_take_failed(&l));
+}
+
+ZTEST(rm_link, test_a_stuck_button_has_an_end)
+{
+	pair();
+	stuck(3);               /* the most one hold gives */
+	zassert_ok(press(1, 0));
+	zassert_equal(stub_state()->position, 2);
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 3, "let go: it works again");
+}
+
+/* With a double press entry the component waits for the *released*, however long, and
+ * would then run the short press. */
+ZTEST(rm_link, test_a_stuck_button_is_no_short_press)
+{
+	pair();
+	memcpy(g.core.input_map[0],
+	       ((const uint8_t[5]){ (uint8_t)(l.p.slot | RADIANT_ACT_PAT_DOUBLE << 6),
+				    CONTROLS[0].id, 0xFF, RADIANT_ACT_A_STEP, 0xFF }), 5);
+	g.core.map_used = 1u;
+	stuck(0);
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 1, "let go: it works again");
+}
+
 /* The component loses power inside the window: the pairing fails, nothing
  * is stored, and inputs are refused. */
 ZTEST(rm_link, test_pairing_fails_when_window_lost)

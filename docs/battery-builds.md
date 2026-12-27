@@ -393,10 +393,14 @@ wakes.
    step 2 comes back within 20 s. This is the rejoin that had no end before.
 6. The same with `ec_rm_lever_ble_lp_<board>`: unpaired, then while its link is up and
    quiet, then 20 minutes later when the link has ended.
-7. Repeat step 2 with `ec_rm_shift_lever_<board>` (console on, no preset) as the baseline.
+7. Hold one button down, on each lever, with a clamp or tape. The RadiANT lever: 60 s later its
+   radio is off, and only the pull-up of that button is above step 2. The Bluetooth lever: the
+   same 20 minutes after the press. The gear changer goes back to standby by its own rule. Let
+   go: nothing shifts. Press: it shifts.
+8. Repeat step 2 with `ec_rm_shift_lever_<board>` (console on, no preset) as the baseline.
 
-Pass, fixed here before any run: step 2 under 10 µA, no step that stays above it for good,
-and every press of step 3 shifts.
+Pass, fixed here before any run: step 2 under 10 µA, no step that stays above it for good
+(step 7: above it by more than the pull-up), and every press of steps 3 and 7 shifts.
 
 ### P6: a lever's press latency and loss
 
@@ -504,7 +508,7 @@ between presses:
 | The radio library's thread (`CONFIG_RADIANT_API_IDLE_WAKE_MS`) | every 60 s | none |
 | The Bluetooth controller | none | none, when it neither advertises nor has a link |
 | The 32 kHz counter's overflow | nRF52840: every 512 s | the same |
-| A button | its edge, 15 ms later its debounce, and every 25 ms while it is held | the same |
+| A button | its edge and, 15 ms later, its debounce. While a hold can still pair or forget, every 25 ms | the same |
 
 **Estimates, not measured:**
 
@@ -522,6 +526,24 @@ the board itself draws. The charge of a press is not estimated either.
 A Bluetooth lever keeps its link for 20 minutes after the last press
 (`CONFIG_REMOTE_BLE_IDLE_S`). In that time its radio wakes for every 31st connection event
 and its thread still looks every 20 ms. Neither is in the numbers above.
+
+**A button held down in a bag** (by a strap, by a tool beside it) would keep the lever sending
+*held* ten times a second, and the gear changer awake to hear it, until a battery is empty. So
+a hold ends after 60 s (`CONFIG_REMOTE_HOLD_MAX_S`), on both levers. The lever sends nothing
+more for that button until it has been let go. The RadiANT channel then closes, and the
+Bluetooth link ends 20 minutes after the press. What is left is the current of the pull-up
+(about 0.23 mA at 3 V with the nRF52840's 13 kΩ, from the datasheet, not measured) for as long as
+the button stays down.
+
+- No *released* goes. The gear changer ends the press itself 300 ms after the last *held*
+  ([actuator section 16.2](radiant-actuator.md)). A *released* would run the short press of a
+  button that also has a double press.
+- Who holds a button for 60 s on purpose notices it: a dropper post stops where it is and
+  locks, as when the lever is let go, and a button with the *adjust* function stops trimming.
+  A held shift has long ended its repeats by then (three gears as delivered).
+- A lever with one button sends *released* after 2.9 s already.
+- Two buttons held together end after 0.4 s, but they pair after 3 s, and after 20 s
+  the lever forgets its pairing (ruling 124). A strap over both does that too.
 
 Bench recipes P5 and P6 (section 8) are to measure all of this. Until they have run, treat
 this build as untested on hardware.

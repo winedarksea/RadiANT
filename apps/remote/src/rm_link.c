@@ -812,6 +812,7 @@ void rm_link_init(struct rm_link *l, const struct rm_io *io,
 	l->manufacturer = 255u; /* the development id, as page 80's */
 	l->model = 0u;
 	l->keepalive_ms = 100u;
+	l->hold_max_ms = 60000u;
 	memset(l->known, (uint8_t)-RM_KNOWN_FAR, sizeof(l->known)); /* nothing, yet */
 	if (restored != NULL && restored->version == RM_PAIRING_VERSION && restored->valid) {
 		l->p = *restored;
@@ -1667,6 +1668,20 @@ int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
 	return rc;
 }
 
+/* A control held for hold_max_ms: something presses it in a bag, and the *held* would keep
+ * both radios on. It counts as up from here, so nothing goes for it until its next press.
+ * The component ends the gesture three intervals after the last *held* (16.2). It gets no
+ * *released*: that would run the short press of a control that waits for a double press. */
+static void end_stuck(struct rm_link *l, int64_t now)
+{
+	for (uint8_t i = 0; i < l->ncontrols; i++) {
+		if (l->down[i] && now - l->press_t0[i] >= (int64_t)l->hold_max_ms) {
+			l->down[i] = false;
+			drop_held(l, i);
+		}
+	}
+}
+
 void rm_link_tick(struct rm_link *l, int64_t now)
 {
 #if defined(CONFIG_RADIANT_SEC_X25519)
@@ -1699,6 +1714,7 @@ void rm_link_tick(struct rm_link *l, int64_t now)
 	}
 #endif
 	blank_again(l, now);
+	end_stuck(l, now);
 	if (l->state == RM_LEAVING && now - l->leave_t >= RM_LEAVE_MS) {
 		leave_end(l, RM_LEFT_UNHEARD);
 	}

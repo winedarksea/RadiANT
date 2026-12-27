@@ -31,6 +31,18 @@ config REMOTE_KEEPALIVE_MS
 	  *held*, a hold that began in standby can run as a tap, and after
 	  three any hold ends (docs/radiant-actuator.md section 16.2).
 
+config REMOTE_HOLD_MAX_S
+	int "a control held longer than this is stuck, seconds"
+	range 10 3600
+	default 60
+	help
+	  A button that something presses in a bag would keep the lever's and the
+	  component's radio on until a battery is empty. After this time its
+	  *held* stop and nothing more goes for it until it has been let go. The
+	  component ends the press after three keep-alive intervals, as when a
+	  link is lost (docs/radiant-actuator.md section 16.2). No default
+	  function needs so long a hold but the dropper's: its post stops there.
+
 config REMOTE_LINGER_MS
 	int "the channel stays open this long after the last activity, ms"
 	range 0 600000

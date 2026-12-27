@@ -1545,6 +1545,31 @@ ZTEST(rm_radio, test_a_press_out_of_a_long_sleep)
 	}
 }
 
+/* Something holds a button down in a bag: the radio goes off after REMOTE_HOLD_MAX_S and
+ * the lever sleeps, with the button still down. Let go and pressed again, it shifts. */
+ZTEST(rm_radio, test_a_button_held_in_a_bag)
+{
+	uint8_t at;
+
+	paired_and_asleep();
+	(void)app_counts(&at);
+	zassert_ok(gpio_emul_input_set(sw[0].port, sw[0].pin, 1));
+	run_ms(1000);
+	zassert_equal(open_chans(), 1u);
+	run_ms(CONFIG_REMOTE_HOLD_MAX_S * 1000);
+	a_minute("a button held down");
+	memset(runs, 0, sizeof(runs));
+	zassert_ok(gpio_emul_input_set(sw[0].port, sw[0].pin, 0));
+	run_ms(1000);
+	zassert_equal(open_chans(), 0u, "nothing goes");
+	comps[0].gc.gear = 4;
+	zassert_ok(gpio_emul_input_set(sw[0].port, sw[0].pin, 1));
+	run_ms(80);
+	zassert_ok(gpio_emul_input_set(sw[0].port, sw[0].pin, 0));
+	run_ms(500);
+	zassert_equal(runs[at], 1u, "%u", runs[at]);
+}
+
 /* What the shell and the buttons ask for out of a sleep happens now, not at the next wake
  * of the watchdog. Nothing here takes the lock to look: that would wake the thread. */
 ZTEST(rm_radio, test_what_wakes_a_sleeping_lever)

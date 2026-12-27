@@ -631,6 +631,7 @@ void rm_ble_init(struct rm_ble *b, const struct rm_ble_io *io,
 	b->identity = identity;
 	b->manufacturer = 255u;
 	b->keepalive_ms = 100u;
+	b->hold_max_ms = 60000u;
 	b->idle_ms = idle_ms;
 	b->r.version = RM_BLE_RECORD_VERSION;
 	if (record != NULL && record->version == RM_BLE_RECORD_VERSION) {
@@ -1026,6 +1027,13 @@ void rm_ble_tick(struct rm_ble *b, int64_t now)
 	 * press refused at the ATT layer and given up keeps its release (expire_head) */
 	if (!b->out) {
 		expire_old(b, now);
+	}
+	/* a stuck button, as rm_link.c's end_stuck(): no *held*, and no *released* */
+	for (uint8_t i = 0; i < b->ncontrols; i++) {
+		if (b->down[i] && now - b->press_t0[i] >= (int64_t)b->hold_max_ms) {
+			b->down[i] = false;
+			(void)filter(b, is_held_of, i);
+		}
 	}
 	if (b->state == RM_BLE_READY) {
 		for (uint8_t i = 0; i < b->ncontrols; i++) {

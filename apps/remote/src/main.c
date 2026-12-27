@@ -884,6 +884,9 @@ static void rm_thread_fn(void *a, void *b, void *c_)
 				to = place < RM_PLACES ? multi.at[place] : RM_LINK_NONE;
 			} else if (e.a < RM_CONTROLS_MAX) {
 				to = multi.pressed_to[e.a];
+				if (to < RM_LINKS && !multi.link[to].down[e.a]) {
+					to = RM_LINK_NONE; /* it was stuck: nothing goes */
+				}
 			}
 			if (to < RM_LINKS) {
 				chans[to].linger_until = now + CONFIG_REMOTE_LINGER_MS;
@@ -1041,6 +1044,7 @@ int main(void)
 		      identity(), restored, route, &mio);
 	for (uint8_t i = 0; i < RM_LINKS; i++) {
 		multi.link[i].keepalive_ms = CONFIG_REMOTE_KEEPALIVE_MS;
+		multi.link[i].hold_max_ms = CONFIG_REMOTE_HOLD_MAX_S * 1000u;
 		multi.link[i].side = CONFIG_REMOTE_SIDE;
 	}
 	rm_unlock();

@@ -882,6 +882,48 @@ ZTEST(rm_ble, test_held_keepalives)
 	zassert_equal(b.q_n, 0u, "all sent");
 }
 
+/* A button that something holds down in a bag: after hold_max_ms its *held* stop, the link
+ * ends as with nobody there, and the lever sleeps with the button still down. No *released*
+ * goes: with a double press entry it would run the short press. */
+ZTEST(rm_ble, test_a_stuck_button_has_an_end)
+{
+	int64_t t0;
+	int writes;
+
+	pair();
+	memcpy(g.core.input_map[0],
+	       ((const uint8_t[5]){ (uint8_t)(radiant_act_ble_slot(&g.core, LEVER_ADDR) |
+					      RADIANT_ACT_PAT_DOUBLE << 6), 0, 0xFF,
+				    RADIANT_ACT_A_STEP, 0xFF }), 5);
+	g.core.map_used = 1u;
+	t0 = now;
+	zassert_equal(b.hold_max_ms, 60000u);
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	run(59900);
+	zassert_true(air.connected && b.down[0]);
+	zassert_true(air.helds > 500, "%d", air.helds);
+	while (!rm_ble_idle(&b)) {
+		zassert_true(now - t0 < 60000 + IDLE_MS, "it has no end");
+		step();
+	}
+	run(100);
+	zassert_false(air.connected);
+	writes = air.writes;
+	run(60000);
+	zassert_ok(rm_ble_input(&b, now, 0, false));
+	run(1000);
+	zassert_equal(air.writes, writes);
+	zassert_equal(air.released_of[0], 0);
+	zassert_false(air.advertising);
+	zassert_equal(stub_state()->position, 0);
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	zassert_ok(connect());
+	run(50);
+	zassert_ok(rm_ble_input(&b, now, 0, false));
+	run(1000);
+	zassert_equal(stub_state()->position, 1, "let go: it works again");
+}
+
 /* No window: the component takes no bond, and the call ends at 30 s. */
 ZTEST(rm_ble, test_call_without_window)
 {

@@ -997,7 +997,9 @@ min_scenarios: 133
 # 2026-12-26 (cassandra, wip/sp-levbat): a lever that sleeps, +29 (remote.radio +4 in all five, remote.link
 # +4 in both, remote.ble +1).
 # Then remote.ble +4.
-min_testcases: 36864
+# 2026-12-26 (cassandra, wip/sp-levbat): a stuck button has an end, +10 (remote.link +2 in both, remote.ble +1,
+# remote.radio +1 in all five).
+min_testcases: 36874
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2651,8 +2653,8 @@ min_cases.equipment.slots.rear.no_offset: 2
 # 2026-12-26 (cassandra, wip/lr-late-long): +3, taps and holds awake and in standby, a lost long press is shown.
 # 2026-12-26 (wip/lr-twice-test): +1, fast taps with losses.
 # 2026-12-26 (cassandra, wip/sp-levbat): +4, a rejoin without its component has an end (3), a link with nothing to do.
-min_cases.remote.link: 80
-min_cases.remote.link.quiet: 81
+min_cases.remote.link: 82
+min_cases.remote.link.quiet: 83
 # remote.radio, remote.radio.multi (2026-12-22, wip/ec-9r): src/main.c and src/main_multi.c on a
 # simulated radio with two gear changers: one without a window, or with an app's, is left (channel
 # closed, its number on the radio's list) and the right one paired in the 30 s; a candidate that
@@ -2669,13 +2671,13 @@ min_cases.remote.link.quiet: 81
 # 2026-12-26 (cassandra, wip/sp-lever): +1 in all, acknowledged data is no page of the component.
 # 2026-12-26 (cassandra, wip/sp-levbat): +4 in all, the rm thread sleeps, what wakes it, and a component that
 # goes in the rejoin.
-min_cases.remote.radio: 24
-min_cases.remote.radio.no_offset: 24
-min_cases.remote.radio.quiet: 24
+min_cases.remote.radio: 25
+min_cases.remote.radio.no_offset: 25
+min_cases.remote.radio.quiet: 25
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +3, as remote.radio.
-min_cases.remote.radio.multi: 23
+min_cases.remote.radio.multi: 24
 # remote.radio.one_button (2026-12-23, wip/ec-11l): the same with one button, which never forgets.
-min_cases.remote.radio.one_button: 23
+min_cases.remote.radio.one_button: 24
 # remote.replace (2026-12-23, wip/ec-11l, owner rulings 119 and 120): a new pairing over an old one with
 # three gear changers: a failed one, a full component, the same one again, the oldest of a full pod, a
 # power cut at every write, records from before.
@@ -2714,7 +2716,7 @@ min_cases.remote.multi: 14
 # past the press's second still counts.
 # 2026-12-26 (cassandra, wip/sp-levbat): +1, when the lever has nothing to do.
 # past the press's second still counts. Then +4, a tap written late keeps its *released*.
-min_cases.remote.ble: 59
+min_cases.remote.ble: 60
 # dongle_thread.act_ctrl (2026-12-19, bluefin dng, EC plan 5a): the dongle's component
 # kinds (page values, records, gear changer included; commands and page 1 against the
 # tools' own encoder and decoder), the coordinator's group outcome, the brake-light relay

@@ -239,6 +239,7 @@ struct rm_ble {
 	uint32_t identity;
 	uint8_t side;
 	uint32_t keepalive_ms;
+	uint32_t hold_max_ms;    /* a control held longer is stuck: no *held*, no release */
 	uint32_t idle_ms;
 
 	bool pairing;            /* the call is on (or the bond is new) */

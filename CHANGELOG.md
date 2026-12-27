@@ -28,7 +28,8 @@ reads.
 - `ble_central.ps1 -Mode ftms-conformance -NoEncryption` tests a device that is not paired.
 - A battery build of the levers (`apps/remote/lowpower.conf`), and in every build their
   thread sleeps between presses. The current is an estimate ([docs](docs/battery-builds.md),
-  section 11), and nothing of it has run on a board.
+  section 11), and nothing of it has run on a board. A button held for 60 s counts as stuck,
+  and the lever sleeps until it is let go.
 - A small controller that holds a target power with a brake
   (`apps/trainer/src/trainer_erg.h`), for real smart-trainer drivers too. It eases
   off when the rider slows instead of stalling them. Tried in simulation only.

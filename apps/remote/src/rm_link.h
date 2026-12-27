@@ -244,6 +244,7 @@ struct rm_link {
 	uint8_t side;            /* record 0 byte 3 bits 0-1: 0 none, 1 left,
 				  * 2 right (a one-button gear lever) */
 	uint32_t keepalive_ms;
+	uint32_t hold_max_ms;    /* a control held longer is stuck (rm_link_tick()) */
 
 	/* the join: steps of 0xFF Request Control, or a record number */
 	uint8_t plan[RM_JOIN_STEPS];

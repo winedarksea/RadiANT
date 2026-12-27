@@ -146,6 +146,8 @@ What is an input (`src/rm_btn.h` has the rules):
   while both are held, nor after the 3 s until every button is up.
 - A button that has been down for 1 s or longer goes on when another is pressed.
 - One button sends *released* just before 3 s.
+- A button held for 60 s (`CONFIG_REMOTE_HOLD_MAX_S`) counts as stuck, by a strap in a bag for
+  example. Nothing more is sent for it until it has been let go, and the lever sleeps.
 - A button that is down at power-on does nothing until it has been let go.
 - A *released* that finds the queue to the radio's thread full goes a little later.
 

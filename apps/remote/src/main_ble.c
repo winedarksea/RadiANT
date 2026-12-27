@@ -1014,6 +1014,7 @@ int main(void)
 	rm_ble_init(&ble, &io, controls, ARRAY_SIZE(controls), RM_REVISION, identity(),
 		    (uint32_t)CONFIG_REMOTE_BLE_IDLE_S * 1000u, restored);
 	ble.keepalive_ms = CONFIG_REMOTE_KEEPALIVE_MS;
+	ble.hold_max_ms = CONFIG_REMOTE_HOLD_MAX_S * 1000u;
 	ble.side = CONFIG_REMOTE_SIDE;
 	bonds_tidy();           /* the power went in the middle of a pairing */
 	rm_buttons_state(ble.r.joined != 0u, false);
