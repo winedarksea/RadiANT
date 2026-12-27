@@ -1301,11 +1301,14 @@ interval, phase and dwell; this section is what opens it.
   set (section 6).
 - **The node listens only when it expects a command.** An always-open window at
   the announced cadence is the receive duty this design exists to avoid, so
-  arming is explicit and consumable (`radiant_profile_cmd_expect()`). A
-  received command keeps at least two further windows open
+  arming is explicit and consumable (`radiant_profile_cmd_expect()`). An
+  accepted command keeps at least two further windows open
   (`RADIANT_PROFILE_CMD_RETRY_WINDOWS`), which is what makes a retry free in
   the sense the idempotency rule means: a receiver whose acknowledgement was
-  lost retries into a window that is still open.
+  lost retries into a window that is still open. A repeat (or a stale command
+  answered `0x02`) opens them again, but only twice per accepted command
+  (`RADIANT_PROFILE_CMD_RETRY_TOP_UPS`). Otherwise a stranger replaying one
+  recorded command could keep a coin-cell node listening and answering forever.
 - **The cost is node receive current and nothing else.** No extra transmission,
   no extra airtime, and no change to any other channel's window. 500 µs of
   listening every 2 s is 0.025 % duty.

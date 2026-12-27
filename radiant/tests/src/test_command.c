@@ -1174,11 +1174,21 @@ ZTEST(command, test_a_fresh_command_after_a_replay_still_clears_the_backoff)
 	zassert_equal(6u, n.last_ext);
 }
 
+/* What is left after the i-th replay when each one spends the window it landed
+ * in: two top-ups, then the last two windows run out and the node is deaf. */
+static uint32_t left_after_replay(uint32_t i)
+{
+	return (i < RADIANT_PROFILE_CMD_RETRY_TOP_UPS)    ? RADIANT_PROFILE_CMD_RETRY_WINDOWS
+	       : (i == RADIANT_PROFILE_CMD_RETRY_TOP_UPS) ? 1u
+							  : 0u;
+}
+
 /* Duplicates and 0x02s top the windows up to RADIANT_PROFILE_CMD_RETRY_WINDOWS
- * rather than adding to them. Adding let anyone with one recorded command
- * bank windows while the ladder was clear (spend one, buy two), then forge
- * into them, and kept the receiver on for as long as the replays went on. */
-ZTEST(command, test_replays_cannot_bank_windows_past_the_retry_allowance)
+ * rather than adding to them, and only RADIANT_PROFILE_CMD_RETRY_TOP_UPS times per
+ * accepted command. Adding let anyone with one recorded command bank windows
+ * while the ladder was clear (spend one, buy two), then forge into them;
+ * topping up without end kept the receiver on for as long as the replays did. */
+ZTEST(command, test_replays_cannot_bank_windows_or_keep_them_open)
 {
 	struct radiant_profile_cmd_node n;
 	uint8_t dup[RADIANT_PROFILE_TLM_CMD_LEN_STD];
@@ -1195,26 +1205,27 @@ ZTEST(command, test_replays_cannot_bank_windows_past_the_retry_allowance)
 
 	/* Ten duplicates, each landing in a window it spends. */
 	for (i = 0u; i < 10u; i++) {
-		n.expect_left--;
+		n.expect_left -= (n.expect_left != 0u) ? 1u : 0u;
 		zassert_true(radiant_profile_cmd_on_command(&n, dup, sizeof(dup),
 						    2000u + i, ack,
 						    sizeof(ack)) > 0);
-		zassert_equal(RADIANT_PROFILE_CMD_RETRY_WINDOWS, n.expect_left);
+		zassert_equal(left_after_replay(i), n.expect_left, "replay %u", i);
 	}
 	zassert_equal(10u, radiant_profile_cmd_stats(&n)->repeats);
 
-	/* Seq 6 makes seq 5 stale; ten 0x02s bank nothing either. */
+	/* Seq 6 opens the windows again and makes seq 5 stale; ten 0x02s do no
+	 * more than ten duplicates did. */
 	(void)build_command(&n, 6u, RADIANT_PROFILE_TLM_CMD_NOP, RADIANT_PROFILE_TLM_TARGET_NODE,
 			    0u, next, sizeof(next));
 	zassert_true(radiant_profile_cmd_on_command(&n, next, sizeof(next), 3000u, ack,
 					    sizeof(ack)) > 0);
 	zassert_equal(RADIANT_PROFILE_CMD_RETRY_WINDOWS, n.expect_left);
 	for (i = 0u; i < 10u; i++) {
-		n.expect_left--;
+		n.expect_left -= (n.expect_left != 0u) ? 1u : 0u;
 		zassert_true(radiant_profile_cmd_on_command(&n, dup, sizeof(dup),
 						    4000u + i, ack,
 						    sizeof(ack)) > 0);
-		zassert_equal(RADIANT_PROFILE_CMD_RETRY_WINDOWS, n.expect_left);
+		zassert_equal(left_after_replay(i), n.expect_left, "replay %u", i);
 	}
 	zassert_equal(10u, radiant_profile_cmd_stats(&n)->bad_seq);
 	zassert_equal(2u, g_exec_calls);
@@ -1223,7 +1234,7 @@ ZTEST(command, test_replays_cannot_bank_windows_past_the_retry_allowance)
 	radiant_profile_cmd_expect(&n, 5u);
 	zassert_true(radiant_profile_cmd_on_command(&n, dup, sizeof(dup), 5000u, ack,
 					    sizeof(ack)) > 0);
-	zassert_equal(RADIANT_PROFILE_CMD_RETRY_WINDOWS + 5u, n.expect_left);
+	zassert_equal(5u, n.expect_left);
 }
 
 /* ---------------------------------------------------------------------------

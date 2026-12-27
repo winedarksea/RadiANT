@@ -51,9 +51,8 @@
  * would run the receiver at full announced duty forever. So arming is
  * explicit and consumable: radiant_profile_cmd_expect() buys windows,
  * radiant_profile_cmd_arm_listen() spends one, and a node expecting nothing arms
- * nothing. Any authenticated answer (accepted, duplicate or 0x02) leaves at
- * least RADIANT_PROFILE_CMD_RETRY_WINDOWS windows open, so a lost-ack retry lands in
- * a window that's still open.
+ * nothing. An accepted command leaves at least RADIANT_PROFILE_CMD_RETRY_WINDOWS
+ * windows open, so a lost-ack retry lands in a window that's still open.
  *
  * THE TAG, AND THE ONE THING THE LONG-RANGE PHY CHANGED. Section 9 fixed the
  * inline tag at 16 bits pending a measured way to put a longer frame on the
@@ -180,11 +179,16 @@ int radiant_profile_cmd_channel_check(const struct radiant_profile_schedule *s,
 #define RADIANT_PROFILE_CMD_BACKOFF_SHIFT_MAX    13u
 #define RADIANT_PROFILE_CMD_BACKOFF_SHIFT_MAX_LR 3u
 
-/* Windows left open after any authenticated answer, so a retry lands unasked.
+/* Windows left open after an accepted command, so a retry lands unasked.
  * Two, not one, because the lost ack may be lost again. The answer raises
  * expect_left to this count and never adds to it, so replays cannot bank
  * windows. */
 #define RADIANT_PROFILE_CMD_RETRY_WINDOWS 2u
+
+/* How often a duplicate or a 0x02 may raise expect_left again before the next
+ * accepted command. Anyone can replay those, so without a limit one recorded
+ * command per window would keep the receiver on and the acks going forever. */
+#define RADIANT_PROFILE_CMD_RETRY_TOP_UPS 2u
 
 /* The node. */
 
@@ -269,6 +273,7 @@ struct radiant_profile_cmd_node {
 	radiant_time_t          anchor;
 	bool                    have_window;
 	uint32_t                expect_left;
+	uint8_t                 top_ups; /* RADIANT_PROFILE_CMD_RETRY_TOP_UPS left */
 	radiant_time_t          armed_open;
 	radiant_time_t          armed_close;
 
