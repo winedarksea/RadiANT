@@ -437,6 +437,106 @@ ZTEST(act_shifting, test_a_step_after_stop_follows_the_stopped_move)
 	zassert_equal(fx.gc.target, -1);
 }
 
+/* 3.2: the gear changer at `gear`, then its count set below that by a
+ * configuration app, which is accepted. */
+static void outside(uint8_t gear, uint8_t count)
+{
+	defaults();
+	fx.sc.gear = gear;
+	begin();
+	radiant_act_confirm_stationary(&fx.core, fx.now);
+	fx.slot = pair(RADIANT_ACT_WINDOW_APP, ADDR);
+	set_param(fx.slot, RADIANT_ACT_SHIFTING_P_GEAR_COUNT, count,
+		  RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+	zassert_equal(radiant_act_shifting_count(&fx.core), count);
+}
+
+ZTEST(act_shifting, test_steps_from_above_the_gear_count)
+{
+	struct radiant_act_proc *p;
+
+	outside(4, 2);
+	zassert_equal(page1().gear, 4, "the gear it has");
+	zassert_equal(page1().gear_count, 2);
+	/* away from the range: refused, a press is counted */
+	expect(shift(1), RADIANT_ACT_REJECTED, RADIANT_ACT_R_OUT_OF_RANGE);
+	tap(0, RADIANT_ACT_SHIFTING_FN_HARDER, 1);
+	zassert_equal(page2().refused_harder, 1);
+	/* towards it: one gear, still outside */
+	p = shift(-1);
+	expect(p, RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+	advance(300);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED);
+	zassert_equal(fx.gc.gear, 3);
+	tap(0, RADIANT_ACT_SHIFTING_FN_EASIER, 2);
+	advance(300);
+	zassert_equal(fx.gc.gear, 2);
+	zassert_equal(page2().refused_easier, 0);
+	/* past the easiest gear is no way back */
+	expect(shift(-3), RADIANT_ACT_REJECTED, RADIANT_ACT_R_OUT_OF_RANGE);
+	(void)shift(-1);
+	advance(300);
+	zassert_equal(fx.gc.gear, 1);
+	expect(shift(1), RADIANT_ACT_REJECTED, RADIANT_ACT_R_OUT_OF_RANGE);
+
+	/* quick taps: the one that waits is checked again, and ends outside */
+	outside(5, 2);
+	(void)shift(-1);
+	expect(shift(-1), RADIANT_ACT_ACCEPTED, RADIANT_ACT_R_NONE);
+	advance(500);
+	zassert_equal(fx.gc.gear, 3);
+	zassert_equal(page1().shift_count, 2);
+}
+
+/* 3.2: the count set while a shift runs. The move ends at its gear, a step
+ * that waits to go further is refused, and one towards the range runs. */
+ZTEST(act_shifting, test_gear_count_lowered_during_a_shift)
+{
+	struct radiant_act_proc *w;
+
+	outside(4, 11);
+	(void)set_gear(6);
+	w = shift(1);
+	expect(w, RADIANT_ACT_ACCEPTED, RADIANT_ACT_R_NONE);
+	set_param(fx.slot, RADIANT_ACT_SHIFTING_P_GEAR_COUNT, 3,
+		  RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+	advance(500);
+	expect(w, RADIANT_ACT_BLOCKED, RADIANT_ACT_R_AT_LIMIT);
+	zassert_equal(fx.gc.gear, 6);
+	expect(shift(-1), RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+	advance(300);
+	zassert_equal(fx.gc.gear, 5);
+}
+
+/* 3.2: TOGGLE from above two gears goes to gear 0. It went to 1 - gear, which
+ * no gear is: the shift never ended. */
+ZTEST(act_shifting, test_toggle_from_above_the_gear_count)
+{
+	struct radiant_act_proc *p;
+	uint8_t b[3];
+
+	outside(4, 2);
+	p = cmd(b, radiant_act_shifting_toggle_body(1, 0xFF, b));
+	expect(p, RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+	advance(30000);   /* less than the app's 60 s of *stationary* */
+	zassert_false(page1().moving, "at gear %u, for gear %d after 30 s",
+		      fx.gc.gear, p->data[0]);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED);
+	zassert_equal(fx.gc.gear, 0);
+	p = cmd(b, radiant_act_shifting_toggle_body(2, 0xFF, b));
+	expect(p, RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+	advance(300);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED);
+	zassert_equal(fx.gc.gear, 1);
+
+	/* the target decides, as for any toggle: here gear 3, on its way */
+	outside(4, 2);
+	(void)shift(-1);
+	(void)cmd(b, radiant_act_shifting_toggle_body(3, 0xFF, b));
+	advance(500);
+	zassert_equal(fx.gc.gear, 0);
+}
+
 /* ── TOGGLE, RECOVER, TRIM ──────────────────────────────────────────────── */
 
 ZTEST(act_shifting, test_toggle_needs_two_gears)
