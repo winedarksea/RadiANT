@@ -39,11 +39,14 @@
  *     switch_at = messages_sent_after_this_one + c * 8
  *
  * Rounded UP rather than down, since down would retune a receiver LATE (up
- * to seven messages late) instead of early. K = 64 is ~16 s at 4 Hz, eight
- * promoted beacon slots (two complete announcement pairs; four at K = 128);
- * at the characterised ~0.4% loss floor, losing both is not worth designing
- * around, so the fallback is the derived locator, which does not depend on
- * hearing anything.
+ * to seven messages late) instead of early. The node sends no further copy in
+ * the last eight messages: frame B would come too late to verify it, so only
+ * the node would move.
+ *
+ * K = 64 is ~16 s at 4 Hz, eight promoted beacon slots (two complete
+ * announcement pairs; four at K = 128); at the characterised ~0.4% loss floor,
+ * losing both is not worth designing around, so the fallback is the derived
+ * locator, which does not depend on hearing anything.
  *
  * `silent` announce mode emits no announcement frame, publishes no locator,
  * never promotes the beacon - the channel just closes and keyholders
@@ -580,12 +583,16 @@ int radiant_profile_private_rx_init(struct radiant_profile_private_rx *rx, uint8
  * Returns 1 when an announcement has just been VERIFIED and the receiver is now
  * armed, 0 for anything else, -EACCES for a frame whose tag did not verify (it
  * is counted and IGNORED, which is the rule: the cost of ignoring it is the
- * re-acquisition path, and that is already built), -EALREADY for a move this
- * receiver already followed in the same Tier I interval (a replay looks exactly
- * like it, so it is counted and ignored the same way), or -EINVAL.
+ * re-acquisition path, and that is already built), -EALREADY for a replay
+ * (counted and ignored the same way), or -EINVAL.
  *
- * While armed, another copy of the same announcement can bring the retune
- * forward but never put it off.
+ * Two things count as a replay. A move this receiver already followed in the
+ * same Tier I interval, because a replay looks exactly like it. And, while
+ * armed, a copy of the same announcement whose count is not lower than the last
+ * copy's, or which puts the retune off by eight messages or more: the node's
+ * own copies count down and move the switch by at most seven each. At K = 128
+ * a receiver that lost a copy can, rarely, see two such moves at once and refuse
+ * a genuine one; it then retunes 8 to 16 messages early.
  */
 int radiant_profile_private_rx_message(struct radiant_profile_private_rx *rx,
 			       const uint8_t *body, uint8_t len,

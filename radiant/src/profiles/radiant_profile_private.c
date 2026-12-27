@@ -657,9 +657,14 @@ static bool build_frame_a(struct radiant_profile_private *pp, uint8_t *payload)
 	 * gone out - the same instant a receiver's count reaches on taking it
 	 * in, so both sides measure from the same message. The node then
 	 * moves its target to exactly what it just said, so a receiver that
-	 * heard only an earlier copy is at most seven messages late. */
+	 * misses this copy leaves at most seven messages before the node. */
 	after = pp->msgs + 1u;
 	remaining = (pp->switch_at > after) ? (pp->switch_at - after) : 0u;
+	/* Too late for another copy: frame B is at least one unit behind, so
+	 * the switch would move and nobody could verify that it had. */
+	if (pp->have_frame_a && remaining <= RADIANT_PROFILE_PRIVATE_COUNTDOWN_UNIT) {
+		return false;
+	}
 	/* Rounded up, not down: rounding down would shorten the countdown by
 	 * up to seven messages per off-quantum announcement and leave a
 	 * receiver retuning LATE, after the node had already gone. Rounding
@@ -829,23 +834,32 @@ static int rx_take(struct radiant_profile_private_rx *rx, uint8_t which,
 		return -EALREADY;
 	}
 
+	/* Act on expiry, not receipt: a receiver joining mid-countdown reads
+	 * the remaining count out of the frame, so every keyed receiver
+	 * retunes on the same message. */
+	count = (uint8_t)(rx->frame_a[7] & RADIANT_PROFILE_PRIVATE_COUNTDOWN_MAX);
+	act_at = rx->a_at + (uint32_t)count * RADIANT_PROFILE_PRIVATE_COUNTDOWN_UNIT;
+
+	/* Another copy of the armed announcement. The node's own copies always
+	 * count down, and each moves the switch by less than one unit
+	 * (build_frame_a() rounds up); lost messages move it earlier. Anything
+	 * else is an old copy played back to put the retune off. It leaves no
+	 * trace, so the next one is still measured against a genuine copy. */
+	if (rx->armed && same_target(rx->heard[0], rx->frame_a) &&
+	    (count >= (rx->heard[0][7] & RADIANT_PROFILE_PRIVATE_COUNTDOWN_MAX) ||
+	     act_at >= rx->act_at + RADIANT_PROFILE_PRIVATE_COUNTDOWN_UNIT)) {
+		rx->rejected++;
+		rx->have_a = false;
+		return -EALREADY;
+	}
+
 	rx->target_type = (uint8_t)(rx->frame_a[2] & RADIANT_PROFILE_COMPAT_PAGE_MASK);
 	rx->target_devnum = (uint16_t)((uint16_t)rx->frame_a[3] |
 				       ((uint16_t)rx->frame_a[4] << 8));
 	rx->target_period = (uint16_t)((uint16_t)rx->frame_a[5] |
 				       ((uint16_t)rx->frame_a[6] << 8));
 	rx->target_reason = (uint8_t)(rx->frame_a[7] >> 6);
-	count = (uint8_t)(rx->frame_a[7] & RADIANT_PROFILE_PRIVATE_COUNTDOWN_MAX);
-
-	/* Act on expiry, not receipt: a receiver joining mid-countdown reads
-	 * the remaining count out of the frame, so every keyed receiver
-	 * retunes on the same message. Another copy of the same announcement
-	 * only moves it earlier (messages were lost): later is a replay. */
-	act_at = rx->a_at + (uint32_t)count * RADIANT_PROFILE_PRIVATE_COUNTDOWN_UNIT;
-	if (!rx->armed || !same_target(rx->heard[0], rx->frame_a) ||
-	    act_at < rx->act_at) {
-		rx->act_at = act_at;
-	}
+	rx->act_at = act_at;
 	memcpy(rx->heard[0], rx->frame_a, RADIANT_PROFILE_COMPAT_FRAME_LEN);
 	memcpy(&rx->heard[0][RADIANT_PROFILE_COMPAT_FRAME_LEN], &body[2],
 	       RADIANT_PROFILE_PRIVATE_FRAME_PAYLOAD);

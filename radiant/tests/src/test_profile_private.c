@@ -87,6 +87,9 @@ static uint64_t period_us(uint16_t counts)
 	return ((uint64_t)counts * US_PER_S) / 32768u;
 }
 
+/* When the epoch began, which is what Tier I's intervals are counted from. */
+static uint64_t g_anchor;
+
 static uint64_t at(uint32_t step)
 {
 	return T_ORIGIN + (uint64_t)step * period_us(RADIANT_PROFILE_HR_PERIOD);
@@ -405,7 +408,7 @@ static void keys_up(void)
 		      radiant_sec_compat_configure(NODE_CH, TX_SWITCHES, TEST_N,
 						   TEST_T_S));
 	zassert_equal(RADIANT_SEC_OK,
-		      radiant_sec_compat_set_epoch(NODE_CH, TEST_EPOCH, T_ORIGIN,
+		      radiant_sec_compat_set_epoch(NODE_CH, TEST_EPOCH, g_anchor,
 						   0u, RADIANT_PROFILE_HR_PERIOD));
 
 	for (i = 0u; i < FOLLOWERS; i++) {
@@ -421,7 +424,7 @@ static void keys_up(void)
 							   TEST_N, TEST_T_S));
 		zassert_equal(RADIANT_SEC_OK,
 			      radiant_sec_compat_set_epoch(ch, TEST_EPOCH,
-							   T_ORIGIN, 0u,
+							   g_anchor, 0u,
 							   RADIANT_PROFILE_HR_PERIOD));
 	}
 }
@@ -534,6 +537,7 @@ static void private_before(void *f)
 	memset(&g_hr, 0, sizeof(g_hr));
 	memset(g_f, 0, sizeof(g_f));
 
+	g_anchor = T_ORIGIN;
 	g_enter_calls = 0u;
 	g_leave_calls = 0u;
 	g_enter_rc = 0;
@@ -1050,30 +1054,90 @@ ZTEST(radiant_profile_private, test_a_move_already_followed_is_refused_for_the_i
 	zassert_equal(1, hear_pair(&rx, late_a, late_b, next));
 }
 
-/* A copy heard early in the countdown, replayed late in it, says "32 more
- * messages" and must not hold the receiver back. A genuine later copy may only
- * bring the retune forward, which is how lost messages are made up for. */
+/* Not every pair of frame A's is 32 messages apart: slots 119 and 120 are never
+ * offered (33), and a Tier I page can take a frame's slot (31). The node then
+ * moves its switch later by 1 or 7, and every receiver has to move with it. It
+ * must not move at the very end, when frame B would come too late to say so. So
+ * start a countdown on every slot of the cycle and compare the two. */
+ZTEST(radiant_profile_private, test_receivers_follow_the_node_when_it_moves_the_switch)
+{
+	static const uint16_t ks[] = { 32u, 64u, 128u };
+	uint32_t c, start, i;
+
+	for (c = 0u; c < 2u * ARRAY_SIZE(ks); c++) {
+		uint16_t k = ks[c / 2u];
+		uint32_t back = (c % 2u) * 10u;
+		uint32_t moved = 0u;   /* bit n: a switch moved n later in all */
+
+		for (start = 0u; start < 121u; start++) {
+			uint32_t first = 0u;
+
+			private_before(NULL);
+			/* 10 messages back puts Tier I pages on messages 72 and
+			 * 153, which are two of the frames' slots. */
+			g_anchor = T_ORIGIN - back * period_us(RADIANT_PROFILE_HR_PERIOD);
+			node_up(RADIANT_PROFILE_PRIVATE_PHYSICAL,
+				RADIANT_PROFILE_PRIVATE_BROADCAST, k);
+			run(start);
+			zassert_equal(0, radiant_profile_private_physical_action(
+						 &g_pp, at(g_stream)));
+			while (!g_switched) {
+				run(1u);
+				if (first == 0u && g_f[0].rx.armed) {
+					first = g_f[0].rx.act_at;
+				}
+			}
+
+			/* act_at counts messages, g_switch_msg is an index. */
+			zassert_between_inclusive(g_switch_msg + 1u - first, 0u, 31u);
+			moved |= BIT(g_switch_msg + 1u - first);
+			for (i = 0u; i < FOLLOWERS; i++) {
+				zassert_true(g_f[i].saw_target,
+					     "K %u, back %u, start %u: still waiting",
+					     k, back, start);
+				zassert_equal(g_switch_msg, g_f[i].due_at,
+					      "K %u, back %u, start %u: %u, node %u",
+					      k, back, start, g_f[i].due_at, g_switch_msg);
+				zassert_equal(0u, g_f[i].rx.rejected);
+			}
+		}
+		/* The cases this is about did come up. */
+		if (k >= 64u) {
+			zassert_true((moved & BIT(1)) != 0u, "K %u: %x", k, moved);
+			zassert_true((moved & BIT(7)) != 0u, "K %u: %x", k, moved);
+		}
+	}
+}
+
+/* A copy heard early in the countdown, replayed later in it, says "32 more
+ * messages" and must not hold the receiver back: not by 22 messages, and not by
+ * the 2 that a genuine copy could also ask for. */
 ZTEST(radiant_profile_private, test_a_replayed_copy_cannot_put_off_the_retune)
 {
 	struct radiant_profile_private_rx rx;
 	static const uint8_t data[8];
-	uint8_t  a[8], b[8], later_a[8], later_b[8];
+	uint8_t  a[8], b[8], mid_a[8], mid_b[8], later_a[8], later_b[8];
 	uint64_t now = at(40u);
 	uint32_t i;
 
 	keys_up();
 	build_announcement(PRIVATE_DEVICE_TYPE, 0x1234u, 4u, now, a, b);
+	build_announcement(PRIVATE_DEVICE_TYPE, 0x1234u, 3u, now, mid_a, mid_b);
 	build_announcement(PRIVATE_DEVICE_TYPE, 0x1234u, 1u, now, later_a, later_b);
 
 	/* 32 messages after frame A, which frame B is the first of. */
 	zassert_equal(0, radiant_profile_private_rx_init(&rx, RX_A,
 						 period_us(RADIANT_PROFILE_HR_PERIOD)));
 	zassert_equal(1, hear_pair(&rx, a, b, now));
-	for (i = 0u; i < 20u; i++) {
+	zassert_equal(-EALREADY, hear_pair(&rx, a, b, now));
+	for (i = 0u; i < 18u; i++) {
 		(void)radiant_profile_private_rx_message(&rx, data, 8u, now);
 	}
-	zassert_equal(1, hear_pair(&rx, a, b, now));
-	zassert_equal(32u - 1u - 20u - 2u, hear_out_the_countdown(&rx, now));
+	zassert_equal(-EALREADY, hear_pair(&rx, a, b, now));
+	/* A copy this receiver missed, played back 16 messages late. */
+	zassert_equal(-EALREADY, hear_pair(&rx, mid_a, mid_b, now));
+	zassert_equal(3u, rx.rejected);
+	zassert_equal(32u - 1u - 18u - 6u, hear_out_the_countdown(&rx, now));
 
 	/* 8 after the later copy's frame A: 11 of the 32 were never heard. */
 	zassert_equal(0, radiant_profile_private_rx_init(&rx, RX_A,
@@ -1083,7 +1147,9 @@ ZTEST(radiant_profile_private, test_a_replayed_copy_cannot_put_off_the_retune)
 		(void)radiant_profile_private_rx_message(&rx, data, 8u, now);
 	}
 	zassert_equal(1, hear_pair(&rx, later_a, later_b, now));
-	zassert_equal(8u - 1u, hear_out_the_countdown(&rx, now));
+	/* And the older copy is refused against this one too. */
+	zassert_equal(-EALREADY, hear_pair(&rx, a, b, now));
+	zassert_equal(8u - 1u - 2u, hear_out_the_countdown(&rx, now));
 }
 
 ZTEST(radiant_profile_private, test_a_replayed_announcement_fails_in_another_window)

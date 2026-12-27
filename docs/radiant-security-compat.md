@@ -433,8 +433,10 @@ Six rules, each load-bearing:
   refuses a move it has already followed.** The tag binds Tier I's counter, so a
   recorded pair goes on verifying until its interval ends, up to an hour. A
   receiver that has retuned therefore ignores another announcement of the same
-  destination for the rest of that interval, and one still counting down lets a
-  further copy bring the retune forward but never put it off. The cost: a second
+  destination for the rest of that interval. One still counting down takes a
+  further copy only if its count is lower than the last copy's and it puts the
+  retune off by less than eight messages, because the node's own copies always
+  count down and rounding moves the switch by at most seven. The cost: a second
   genuine switch to the same place in one interval looks the same as a replay,
   so receivers find the node by re-acquisition instead. Not covered: a receiver
   that never heard the first announcement can still be moved by a replay, and
@@ -451,7 +453,9 @@ Six rules, each load-bearing:
 - **Receivers act on countdown expiry, not on receipt.** A late-joining receiver
   reads the remaining count out of the frame, so every keyed receiver retunes on
   the same message. That is what makes a handover look like a handover rather
-  than N independent dropouts.
+  than N independent dropouts. Each new frame A may move the switch by a few
+  messages, so the node sends none in the last eight, where its frame B would
+  come too late.
 - **The return trip is announced the same way.** The revert paths that cannot
   announce — power cycle, crash — are exactly the ones where the receiver
   searches anyway, and the compat channel is what it finds.
