@@ -1147,6 +1147,9 @@ static void join_step(struct rm_link *l, int64_t now)
  * control session. */
 static void rejoin(struct rm_link *l, int64_t now)
 {
+	if (l->step_out) {
+		drop_command(l, l->step_counter); /* of the session before */
+	}
 	l->plan[0] = STEP_RC;
 	l->plan_n = 1u;
 	l->plan_i = 0u;

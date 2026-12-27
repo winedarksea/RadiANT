@@ -1685,9 +1685,9 @@ ZTEST(rm_ble, test_idle_only_with_nothing_to_do)
 	zassert_false(rm_ble_idle(&b), "advertising");
 	run(RM_BLE_RECONNECT_MS + 100);
 	zassert_equal(b.state, RM_BLE_IDLE);
-	zassert_false(rm_ble_idle(&b), "still down");
+	zassert_true(rm_ble_idle(&b), "given up, with its button still down");
 	(void)rm_ble_input(&b, now, 0, false);
-	run(RM_BLE_RECONNECT_MS + 1000);
+	run(100);
 	zassert_true(rm_ble_idle(&b));
 
 	/* a press after a long time */
