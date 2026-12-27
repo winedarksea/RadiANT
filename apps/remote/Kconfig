@@ -22,11 +22,14 @@ config REMOTE_PERIOD
 
 config REMOTE_KEEPALIVE_MS
 	int "keep-alive of a held control, milliseconds"
-	range 20 2000
+	range 20 100
 	default 100
 	help
-	  A held control sends *held* this often (section 16.2); the
-	  component's own interval is its declaration 17.
+	  A held control sends *held* this often. Every kind of component here
+	  declares 100 ms (its declaration 17), and faster does no harm. Slower
+	  does: after one and a half of the component's intervals without a
+	  *held*, a hold that began in standby can run as a tap, and after
+	  three any hold ends (docs/radiant-actuator.md section 16.2).
 
 config REMOTE_LINGER_MS
 	int "the channel stays open this long after the last activity, ms"
