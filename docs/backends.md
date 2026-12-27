@@ -869,7 +869,15 @@ constant is measured per backend with a **wired two-board trigger**: one board
 pulses a GPIO from its own address-sent event, the other captures that pulse on
 the same timer it timestamps `t_sync` with, and the difference minus the known
 cable and air delay is the constant. Re-measured for every new part and every
-PHY, and each backend records its measured value and the date next to it.
+PHY, and each backend records its measured value and the date next to it. The
+constants of two backends cannot be compared: nRF's is a delay in its transmit
+chain and is taken off the start time, cc26xx's is how early its frame was and is
+added. Both put the last address bit at the antenna at the requested `t_sync`.
+
+**Rules both backends share** are in `radiant/src/radiant_hal_shared.h`: the
+refusal of malformed requests, the next operation id, which windows give way to
+the arbiter, the nearest transmit power and two groups of diagnostic counters.
+Register access and timing stay in each backend.
 
 **The failure mode, which is silent — this is why the contract is written
 down.** The channel state machine predicts the next master transmission from
