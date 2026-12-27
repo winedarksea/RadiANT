@@ -59,7 +59,7 @@ This is the recipe `.github/workflows/release.yml`'s "dongle_thread: Matter
   reads exactly like a broken toolchain. `scripts/build_p4.ps1` says the same at
   length.
 - **`-d` cannot be a deep path on this machine.** A build directory under
-  `AppData\Local\Temp\claude\...\scratchpad\` overruns `MAX_PATH` twice over:
+  `AppData\Local\Temp\...` overruns `MAX_PATH` twice over:
   first as `ninja: error: mkdir(...): No such file or directory` inside
   `cracen_psa_driver`, then — for the Matter arm specifically, which survives
   that — as `fatal error: .../CHIPConfig.h: Invalid argument` out of
@@ -549,7 +549,7 @@ independent ways rather than inferred from `BYPASS_IDL`:
 1. The three committed `.cpp` files compile from this repository's path into the
    `matter-data-model` target — `callback-stub.cpp.obj`,
    `CodeDrivenInitShutdown.cpp.obj`, `IMClusterCommandHandler.cpp.obj` under
-   `modules/connectedhomeip/CMakeFiles/matter-data-model.dir/C_/Users/Colin/ant_dongle/apps/dongle_thread/src/matter/default_zap/zap-generated/`.
+   `modules/connectedhomeip/CMakeFiles/matter-data-model.dir/<repo>/apps/dongle_thread/src/matter/default_zap/zap-generated/`.
 2. CHIP's own `attribute-storage.cpp` does
    `#include <zap-generated/endpoint_config.h>`, and its compile line in
    `build.ninja` carries `-I.../src/matter/default_zap` and

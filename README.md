@@ -256,16 +256,26 @@ command and a sensor sample through the individual source files, and
 
 **Nothing private is needed.** The shipping radio is `radiant`, the clean-room
 stack in this repository, so a fresh clone builds every released image with no
-token or secret. Build against NCS **v3.4.3**, then flash:
+token or secret. On Windows, install the
+[nRF Connect SDK](https://docs.nordicsemi.com/bundle/ncs-latest/page/nrf/installation/install_ncs.html)
+(NCS) **v3.4.3** with its toolchain in `C:\ncs`. Then build the Feather's image
+and flash it, from this repository's folder:
 
 ```powershell
 . .\scripts\env.ps1 -NcsVersion v3.4.3
-.\scripts\build_all.ps1                      # -Backend core default; writes dist\
-.\scripts\flash_uf2.ps1 -TimeoutSeconds 30   # double-tap RESET when prompted
+.\scripts\build_all.ps1 -Only radiant_dongle.uf2   # writes dist\radiant_dongle.uf2
+.\scripts\flash_uf2.ps1 -Uf2Path dist\radiant_dongle.uf2 -TimeoutSeconds 30   # double-tap RESET when prompted
 ```
 
-`build_all.ps1` builds every target in one pass. To build one, pass the board
-argument and conf file below; the commands and the reasoning behind each board
+For the Nordic dongle, use `-Only radiant_dongle_nrf52840dongle.zip` and
+[flash the ZIP](#flash-the-nordic-nrf52840-dongle) from `dist\`. Always name the
+file: without `-Uf2Path`, `flash_uf2.ps1` takes the newest `zephyr.uf2` of any
+build. The PowerShell scripts are for Windows. On Linux and macOS, run
+`west build` from the SDK's folder with the board and conf file below, then
+`scripts/flash_uf2.sh path/to/zephyr.uf2`.
+
+Without `-Only`, `build_all.ps1` builds every target in one pass. To build one
+by hand, pass the board argument and conf file below; the commands and the reasoning behind each board
 are in [Build targets](docs/backends.md#build-targets).
 
 | Target | Board argument | Extra conf |
