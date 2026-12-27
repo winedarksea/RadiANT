@@ -219,7 +219,7 @@
 # CONFIG_REMOTE_QUIET_LEVER, off as shipped).
 # 2026-12-26 (wip/lr-sec-fixes): 130, radiant.act.sec_lock.
 # 2026-12-26 (wip/lr-standby): 129, equipment.slots.rear and .rear.no_offset (the rear beside its 0x22 leader).
-min_scenarios: 133
+min_scenarios: 134
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -992,7 +992,7 @@ min_scenarios: 133
 # 2026-12-26 (cassandra, wip/lr-ble-answer): +4 (remote.ble).
 # 2026-12-26 (cassandra, wip/lr-pair-again): radiant.ble_ecomp +3, one lever, one slot.
 # 2026-12-26 (wip/lr-twice-test): fast taps with losses, remote.link +1 in both.
-min_testcases: 36823
+min_testcases: 36825
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1758,6 +1758,9 @@ min_cases.dongle_thread.factory_reset_hold: 11
 # restarting that clock.
 # 2026-12-21 (bluefin e8o1, wip/ec-8o): +3 (avail.c, src/mqtt_avail.h: a STALE burst publishes "offline" once; a presence 0 is "offline"; unknown owes both - bench B2).
 min_cases.dongle_thread.mqtt_backoff: 14
+# dongle_thread.uart_tx (2026-12-26, wip/sp-small): apps/common/ant_uart_transport.c on an emulated
+# UART that stops reading: a frame is sent whole or not at all, and waits for room.
+min_cases.dongle_thread.uart_tx: 2
 # dongle_thread.light_ctrl_cmd (2026-12-11): the bike light command text -
 # four commands, mode bounds, topics for this bridge only, op names.
 min_cases.dongle_thread.light_ctrl_cmd: 4

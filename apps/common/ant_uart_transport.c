@@ -325,42 +325,44 @@ static inline void ant_uart_hw_fifo_enable(void)
 
 /* ── Transmit ──────────────────────────────────────────────────────────────── */
 
+/* Longest wait for the ISR to take anything at all from a full ring. */
+#define ANT_UART_TX_STALL_MS 1000
+
+/* A longer frame than the ring would wait for room that never comes. */
+BUILD_ASSERT(ANT_TX_FRAME_MAX <= ANT_UART_TX_BUF_BYTES);
+
+/* Queues the whole frame or none of it. The next frame after a fragment would
+ * be read as its tail, and a host may then resynchronise on a 0xA4 inside a
+ * payload. */
 static int ant_uart_write(const uint8_t *buf, size_t len)
 {
-	size_t off = 0;
-
 	if (!transport_up) {
 		return -ENODEV;
 	}
 
 	k_mutex_lock(&tx_mutex, K_FOREVER);
 
-	while (off < len) {
-		uint32_t put = ring_buf_put(&ant_uart_tx_ring, buf + off,
-					    (uint32_t)(len - off));
-
-		off += put;
-
-		if (put > 0) {
-			uart_irq_tx_enable(ant_uart_dev);
+	for (;;) {
+		/* Reset before the check, so room made after it still wakes
+		 * the wait. Only the ISR frees space and only this function,
+		 * under tx_mutex, uses it: room seen here is there at the put. */
+		k_sem_reset(&tx_space_sem);
+		if (ring_buf_space_get(&ant_uart_tx_ring) >= len) {
+			break;
 		}
 
-		if (off < len) {
-			/* Ring buffer full - wait for the ISR to drain some.
-			 * Bounded, so a wedged UART cannot park the bridge
-			 * thread indefinitely.
-			 */
-			k_sem_reset(&tx_space_sem);
-			uart_irq_tx_enable(ant_uart_dev);
-
-			if (k_sem_take(&tx_space_sem, K_MSEC(1000)) != 0) {
-				k_mutex_unlock(&tx_mutex);
-				LOG_WRN("UART TX stalled, dropped %zu bytes",
-					len - off);
-				return -ETIMEDOUT;
-			}
+		/* Bounded, so a wedged UART cannot park the bridge thread
+		 * indefinitely. */
+		uart_irq_tx_enable(ant_uart_dev);
+		if (k_sem_take(&tx_space_sem, K_MSEC(ANT_UART_TX_STALL_MS)) != 0) {
+			k_mutex_unlock(&tx_mutex);
+			LOG_WRN("UART TX stalled, dropped a %zu-byte frame", len);
+			return -ETIMEDOUT;
 		}
 	}
+
+	(void)ring_buf_put(&ant_uart_tx_ring, buf, (uint32_t)len);
+	uart_irq_tx_enable(ant_uart_dev);
 
 	k_mutex_unlock(&tx_mutex);
 
