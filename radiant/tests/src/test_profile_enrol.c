@@ -57,6 +57,7 @@
 #include <radiant/radiant_profile_hr.h>
 #include <radiant/radiant_profile_private.h>
 #include <radiant/radiant_profile_sched.h>
+#include "rx_sweep.h"
 
 #if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
 
@@ -1745,6 +1746,56 @@ ZTEST(radiant_profile_enrol, test_a_countdown_refuses_a_window_and_is_refused_by
 
 	zassert_equal(-EBUSY, radiant_profile_enrol_physical_action(&pe, T_ORIGIN));
 	zassert_false(radiant_profile_enrol_is_open(&pe));
+}
+
+/* An open window against arbitrary answers: no key is taken from them, the
+ * window stays open, and the real peer's set still is. */
+ZTEST(radiant_profile_enrol, test_arbitrary_answers_enrol_nobody)
+{
+	static uint8_t frame[8];
+	struct radiant_profile_compat pc;
+	struct radiant_profile_enrol pe;
+	uint8_t frames[RADIANT_PROFILE_ENROL_FRAMES][8];
+	uint8_t peer_pub[32];
+	uint32_t seed = 0xE42u;
+	uint32_t fp;
+	int rc = 0;
+
+	give_id(NODE_CH, NODE_DEVNUM);
+	keys_up(RADIANT_PROFILE_HR_PERIOD);
+	compat_up(&pc);
+	enrol_up(&pe, RADIANT_PROFILE_ENROL_PHYSICAL, node_scalar);
+	zassert_equal(0, radiant_profile_enrol_attach(&pe, &pc));
+	zassert_equal(0, radiant_profile_enrol_physical_action(&pe, T_ORIGIN));
+
+	for (uint32_t i = 0u; i < 20000u; i++) {
+		uint8_t len = (i & 7u) != 0u ? 8u : (uint8_t)(sweep_rnd(&seed) % 9u);
+		uint8_t *b = &frame[sizeof(frame) - len];
+		int took;
+
+		sweep_at(i);
+		sweep_bytes(&seed, frame, sizeof(frame));
+		if (len > 1u && (i & 3u) != 0u) {
+			b[1] = (uint8_t)(((sweep_rnd(&seed) % 7u) << 4) |
+					 (RADIANT_PROFILE_ENROL_FRAMES - 1u));
+		}
+		took = radiant_profile_enrol_on_ack_data(&pe, b, len);
+		zassert_not_equal(1, took);
+		(void)sweep_took("frame kept", 0u, took == 0);
+		(void)sweep_took("whole set refused", 0u, took == -EBADMSG);
+	}
+	sweep_reached(100u);
+	zassert_true(pe.rx_rejected > 1000u, "%u refused", pe.rx_rejected);
+	zassert_true(radiant_profile_enrol_is_open(&pe));
+	zassert_not_equal(0, radiant_profile_enrol_fingerprint(&pe, &fp));
+
+	peer_up(peer_scalar, peer_pub);
+	peer_set(peer_pub, frames);
+	for (uint8_t k = 0u; k < 2u * RADIANT_PROFILE_ENROL_FRAMES && rc != 1; k++) {
+		rc = radiant_profile_enrol_on_ack_data(
+			&pe, frames[k % RADIANT_PROFILE_ENROL_FRAMES], 8u);
+	}
+	zassert_equal(1, rc, "the real peer");
 }
 
 #endif /* CONFIG_RADIANT_SEC_COMPAT */

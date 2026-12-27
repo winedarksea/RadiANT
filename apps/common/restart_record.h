@@ -20,6 +20,10 @@ enum restart_kind {
 	RESTART_LOCKUP,          /* a fault inside the fault handler */
 };
 
+/* `reason` of an assert in MPSL or the SoftDevice Controller, above every
+ * K_ERR_*. `thread` then holds the library and its file and line. */
+#define RESTART_REASON_ASSERT 0x100u
+
 /* In RAM the C runtime does not clear; `check` tells it from noise. */
 struct restart_record {
 	uint32_t magic;

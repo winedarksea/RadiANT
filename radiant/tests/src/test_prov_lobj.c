@@ -28,6 +28,7 @@
 #include "fake_nvm.h"
 #include "fake_prov_crypto.h"
 #include "prov_test_util.h"
+#include "rx_sweep.h"
 
 extern bool fake_ant_radio_open;
 
@@ -209,6 +210,38 @@ ZTEST(provenance_lobj, test_8kb_object_repaired_through_segment_loss)
 	zassert_equal(have, (UINT64_C(1) << NSEG) - 1u, "not whole after %u rounds", round);
 	zassert_equal(round, 3u, "segment 7 needed exactly two repairs");
 	zassert_mem_equal(got, obj, OBJ_LEN);
+}
+
+/* Arbitrary segment requests: what goes out is a segment of the object, never
+ * one past it (pump() checks each). */
+ZTEST(provenance_lobj, test_arbitrary_segment_requests)
+{
+	static uint8_t pl[5];
+	uint32_t seed = 0x10B1u;
+	uint32_t taken = 0u;
+
+	for (uint32_t obj_no = 0u; obj_no < 40u; obj_no++) {
+		uint8_t toggle = start_and_read_descriptor();
+
+		for (uint32_t i = 0u; i < 100u; i++) {
+			uint32_t r = sweep_rnd(&seed);
+
+			sweep_at(obj_no * 100u + i);
+			sweep_bytes(&seed, pl, sizeof(pl));
+			if ((r & 3u) != 0u) {
+				pl[0] = (uint8_t)((RADIANT_SEC_PROV_KIND_CERT << 6) |
+						  (toggle << 5));
+				pl[1] = (uint8_t)((r >> 2) % 70u);
+			}
+			taken += radiant_sec_prov_lobj_request(k_uptime_get_32(),
+							       (uint8_t)(r >> 16) & 15u, pl) ==
+				 RADIANT_SEC_PROV_LOBJ_OK;
+			(void)pump(NULL, 0u, toggle);
+		}
+		k_sleep(K_SECONDS(31)); /* the hold ends */
+	}
+	sweep_end();
+	zassert_true(taken > 100u, "%u taken", taken);
 }
 
 ZTEST(provenance_lobj, test_refusals_repeat_cap_and_hold)

@@ -17,6 +17,7 @@
 #include <radiant/radiant_profile_actuator.h>
 
 #include "test_kind.h"
+#include "../../act_rx_sweep.h"
 
 #define PERIOD_MS 250    /* kind 0: 8192 counts, 4 Hz */
 
@@ -1019,6 +1020,118 @@ ZTEST(act_core, test_failed_terminal_answer_goes_again_once)
 	zassert_equal(fx.core.tagged_resent, 1u);
 }
 
+/* The answer that never went on the air, the radio having no slot for it: it goes in
+ * a later message, however often that happens and whatever its state, and has its one
+ * resend still. Not when a newer command came. */
+ZTEST(act_core, test_unsent_answer_goes_again)
+{
+	struct radiant_act_tx lost;
+	struct radiant_act_tx tx;
+	uint32_t n;
+
+	start(false);
+	slot_paired();
+	request_control();
+	n = move_to(40);
+	lose_until(n, false, &lost);
+	zassert_true(radiant_act_tagged_unsent(&fx.core, &lost));
+	message_lost(&tx);
+	zassert_mem_equal(tx.packets[0], lost.packets[0], 7, "a state that is not the last one");
+
+	lose_until(n, true, &lost);
+	for (int i = 0; i < 5; i++) {
+		zassert_true(radiant_act_tagged_unsent(&fx.core, &lost));
+		zassert_equal(fx.core.tagged_q.n, 1u);
+		message_lost(&tx);
+		zassert_mem_equal(tx.packets[0], lost.packets[0], 7, "the same answer");
+	}
+	zassert_equal(fx.core.tagged_resent, 0u, "not the one resend");
+	zassert_true(radiant_act_tagged_failed(&fx.core, &tx), "that one is still there");
+	zassert_true(next_tagged(8, &tx));
+	zassert_equal(fx.kind.handled, 1, "never run again");
+
+	tx.npackets = 1u;
+	zassert_false(radiant_act_tagged_unsent(&fx.core, &tx), "not tagged");
+	zassert_false(radiant_act_tagged_unsent(&fx.core, NULL));
+	(void)move_to(50);
+	zassert_false(radiant_act_tagged_unsent(&fx.core, &lost), "a newer command");
+}
+
+/* The answer that was taken for the next slot and not tried goes back, though a newer
+ * command came since: the queue held it rightly. No answer that waits is lost for it when
+ * the queue is full. The one the radio was refused has no room then. */
+ZTEST(act_core, test_untried_answer_goes_back)
+{
+	struct radiant_act_queue *q = &fx.core.tagged_q;
+	struct radiant_act_tx first;
+	struct radiant_act_tx tx;
+	uint32_t dropped;
+	uint32_t n;
+
+	start(false);
+	slot_paired();
+	request_control();
+	n = move_to(40);
+	(void)move_to(50);
+	message_lost(&first);
+	zassert_equal(first.npackets, 2u);
+	zassert_equal(first.counter, n);
+	zassert_false(radiant_act_tagged_unsent(&fx.core, &first), "superseded");
+	zassert_true(radiant_act_tagged_back(&fx.core, &first));
+	message_lost(&tx);
+	zassert_mem_equal(tx.packets[0], first.packets[0], 7, "the same one, first again");
+
+	zassert_true(q->n > 0u);
+	for (; q->n < RADIANT_ACT_TAGGED_Q; q->n++) {
+		fx.core.tagged[(q->head + q->n) % RADIANT_ACT_TAGGED_Q] =
+			fx.core.tagged[q->head];
+	}
+	dropped = fx.core.dropped;
+	message_lost(&tx);
+	zassert_equal(tx.npackets, 2u);
+	zassert_true(radiant_act_tagged_back(&fx.core, &tx), "there is room for it");
+	zassert_equal(q->n, RADIANT_ACT_TAGGED_Q);
+	zassert_equal(fx.core.dropped, dropped);
+	tx.counter = fx.core.slots[tx.tagged_to].last_counter;
+	zassert_false(radiant_act_tagged_unsent(&fx.core, &tx), "full");
+	zassert_equal(fx.core.dropped, dropped + 1u);
+	tx.npackets = 1u;
+	zassert_false(radiant_act_tagged_back(&fx.core, &tx), "not tagged");
+}
+
+/* On the standby grid too, ahead of the answers that wait. The second copy of an
+ * answer that failed on the air keeps to the slot its controller listens to. */
+ZTEST(act_core, test_unsent_answer_on_the_grid)
+{
+	struct radiant_act_tx lost;
+	struct radiant_act_tx tx;
+	struct radiant_act_slot *s;
+	uint32_t n;
+
+	start(false);
+	s = &fx.core.slots[slot_paired()];
+	request_control();
+	n = move_to(40);
+	lose_until(n, true, &lost);
+	fx.core.slot_index = 1u;
+	zassert_true(radiant_act_tagged_unsent(&fx.core, &lost));
+	zassert_false(s->late, "it need not wait");
+	zassert_equal(fx.core.tagged_q.n, 1u);
+	zassert_true(next_tagged(1, &tx));
+	zassert_mem_equal(tx.packets[0], lost.packets[0], 7);
+
+	zassert_true(radiant_act_tagged_failed(&fx.core, &tx));
+	zassert_true(s->late);
+	s->late = false;                /* taken for its slot, and refused */
+	zassert_true(radiant_act_tagged_unsent(&fx.core, &tx));
+	zassert_true(s->late);
+	s->late = false;                /* or not tried */
+	zassert_true(radiant_act_tagged_back(&fx.core, &tx));
+	zassert_true(s->late);
+	zassert_equal(fx.core.tagged_q.n, 0u);
+	zassert_equal(fx.core.tagged_resent, 1u);
+}
+
 /* A non-terminal answer is not sent again (the terminal one follows), nor
  * an untagged page, nor a tagged page other than page 33. */
 ZTEST(act_core, test_failed_nonterminal_answer_not_resent)
@@ -1089,6 +1202,193 @@ ZTEST(act_core, test_failed_answer_already_asked_not_resent)
 	zassert_equal(tagged, 1, "tagged %d", tagged);
 	zassert_equal(fx.kind.handled, 1);
 	wait_result(n, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+}
+
+/* Arbitrary frames and arbitrary commands (act_rx_sweep.h), with and without
+ * the broadcast's authentication. */
+ZTEST(act_core, test_arbitrary_input)
+{
+	start(false);
+	act_rx_sweep(&fx.core, &fx.now, 6000u, NULL);
+	start(true);
+	act_rx_sweep(&fx.core, &fx.now, 6000u, NULL);
+}
+
+/* What a controller and a pairer hear, from any sender: no page without a good
+ * tag gives a command a result, and no page 60 joins a pairing. */
+ZTEST(act_core, test_controller_hears_anything)
+{
+	static const uint8_t pages_heard[] = {
+		RADIANT_ACT_PAGE_STATUS, RADIANT_ACT_PAGE_STATUS, RADIANT_ACT_PAGE_DISCOVERY,
+		RADIANT_ACT_PAGE_PAIRING, 49u,
+	};
+	/* page 60, byte 1: the beacon, a result, a key frame, a root frame */
+	static const uint8_t frames[] = { 0x06u, 0x06u, 0x00u, 0x16u, 0x04u };
+	static uint8_t data[16];
+	static struct radiant_act_pairer p;
+	uint8_t scalar[32];
+	uint32_t seed = 0xC71u;
+	uint32_t n = 0u;
+
+	start(false);
+	slot_paired();
+	memset(scalar, 0x42, sizeof(scalar));
+	for (unsigned int i = 0u; i < 20000u; i++) {
+		size_t len = (sweep_rnd(&seed) & 1u) != 0u ? 16u : 8u;
+		uint8_t *d = &data[sizeof(data) - len];
+		uint8_t out[24];
+		uint8_t reply[8];
+		uint8_t state = 0u;
+		uint8_t reason = 0u;
+		enum radiant_act_pair_state st;
+
+		sweep_at(i);
+		if (i % 64u == 0u) {
+			(void)radiant_act_ctl_command(&fx.ctl, fx.now, RC, sizeof(RC), 0, out, &n);
+		}
+		if (i % 128u == 0u) {
+			zassert_ok(radiant_act_pairer_init(&p, fx.now, RADIANT_ACT_WINDOW_REMOTE,
+							   0, scalar, NULL, NULL));
+			(void)radiant_act_pairer_candidate(&p, fx.now, 0x1234u);
+		}
+		sweep_bytes(&seed, data, sizeof(data));
+		sweep_body(&seed, pages_heard, ARRAY_SIZE(pages_heard), d);
+		if (d[0] == RADIANT_ACT_PAGE_STATUS && (i & 3u) != 0u) {
+			radiant_act_put_le(&d[2], n, 2u); /* our procedure */
+			d[1] = (uint8_t)((d[1] & 0x0Fu) | (fx.ctl.slot << 4));
+		}
+		if (d[0] == RADIANT_ACT_PAGE_PAIRING && (i & 3u) != 0u) {
+			d[1] = frames[sweep_rnd(&seed) % ARRAY_SIZE(frames)];
+		}
+		zassert_equal(radiant_act_ctl_hear(&fx.ctl, fx.now, d, len, NULL), 0);
+		/* a forged page 48 may end it, with *restart* and nothing else */
+		zassert_true(!radiant_act_ctl_result(&fx.ctl, n, &state, &reason) ||
+				     (state == RADIANT_ACT_FAILED &&
+				      reason == RADIANT_ACT_R_RESTART),
+			     "a forged result %u/%u", state, reason);
+		(void)sweep_took("restart", 0u, state == RADIANT_ACT_FAILED);
+		(void)sweep_took("asked again", 0u,
+				 radiant_act_ctl_ask(&fx.ctl, fx.now, &n) == 0);
+		(void)radiant_act_ctl_ask_burst(&fx.ctl, fx.now, n, out);
+		if (i % 256u == 255u) {
+			zassert_ok(radiant_act_ctl_set_session(&fx.ctl, fx.core.session_id));
+		}
+
+		st = p.state;
+		(void)radiant_act_pairer_hear(&p, fx.now, 0x1234u, d);
+		(void)sweep_took("beacon wanted", 0u, st == RADIANT_ACT_PAIRER_MATCHING &&
+						      p.state == RADIANT_ACT_PAIRER_KEYS);
+		(void)sweep_took("table full", 0u, st == RADIANT_ACT_PAIRER_MATCHING &&
+						   p.state == RADIANT_ACT_PAIRER_TABLE_FULL);
+		(void)radiant_act_pairer_next_reply(&p, reply);
+		zassert_not_equal(radiant_act_pairer_tick(&p, fx.now), RADIANT_ACT_PAIRER_JOINED);
+		zassert_false(p.root.have, "a root from nobody");
+		fx.now += 7;
+	}
+	sweep_reached(3u);
+}
+
+/* The decoders alone, each at every length it may be handed. Three pages in
+ * four carry the header of one of them, and three bodies in four an opcode. */
+ZTEST(act_core, test_decoders_take_anything)
+{
+	static const uint8_t pages[] = {
+		RADIANT_ACT_PAGE_STATUS, RADIANT_ACT_PAGE_EVENT, RADIANT_ACT_PAGE_INPUT,
+		RADIANT_ACT_PAGE_DISCOVERY, RADIANT_ACT_PAGE_DISCOVERY_2,
+		RADIANT_ACT_PAGE_DESCRIPTOR, RADIANT_ACT_PAGE_REQUEST,
+	};
+	static uint8_t buf[RADIANT_ACT_BURST_BYTES];
+	static uint8_t pg[8];
+	struct radiant_act_burst_asm a;
+	uint32_t seed = 0xDECu;
+	unsigned int whole = 0u;
+
+	radiant_act_burst_asm_reset(&a);
+	for (unsigned int i = 0u; i < 60000u; i++) {
+		size_t len = sweep_rnd(&seed) % (sizeof(buf) + 1u);
+		uint8_t *b = &buf[sizeof(buf) - len];
+		struct radiant_act_cmd_head h;
+		struct radiant_act_fields f;
+		struct radiant_act_p33 p33;
+		struct radiant_act_p34 p34;
+		struct radiant_act_p35 p35;
+		struct radiant_act_p48 p48;
+		struct radiant_act_p49 p49;
+		struct radiant_act_p50_form p50;
+		struct radiant_act_p70 p70;
+		struct radiant_act_record rec;
+		struct radiant_act_pair_decoded pd;
+		uint32_t r;
+		uint8_t seq;
+		size_t got;
+		bool ok;
+
+		sweep_at(i);
+		sweep_bytes(&seed, buf, sizeof(buf));
+		if (len != 0u && (i & 1u) != 0u) {
+			b[0] = RADIANT_ACT_PAGE_COMMAND;
+		}
+		(void)sweep_took("command head", 0u, radiant_act_cmd_decode(b, len, &h) == 0);
+		len = len > 20u ? 20u : len;
+		b = &buf[sizeof(buf) - len];
+		if (len != 0u && (sweep_rnd(&seed) & 3u) != 0u) {
+			b[0] = (uint8_t)(sweep_rnd(&seed) % (RADIANT_ACT_OP_HOLD + 1u));
+		}
+		ok = radiant_act_body_decode(b, len, (i & 1u) != 0u, NULL, NULL, NULL, &f) == 0;
+		for (uint8_t op = 0u; op <= RADIANT_ACT_OP_HOLD; op++) {
+			if (op < RADIANT_ACT_OP_KIND_FIRST || op > RADIANT_ACT_OP_KIND_LAST) {
+				(void)sweep_took("whole body", op, ok && f.opcode == op &&
+								   !f.no_layout && !f.incomplete);
+			}
+		}
+		if (ok) {
+			zassert_true(f.count <= RADIANT_ACT_FIELDS_MAX && f.value_len <= 5u,
+				     "opcode 0x%02x count %u value %u", f.opcode, f.count,
+				     f.value_len);
+		}
+		sweep_body(&seed, pages, ARRAY_SIZE(pages), pg);
+		pg[1] &= (i & 2u) != 0u ? 3u : 0xFFu;
+		if ((i & 4u) != 0u) {
+			pg[7] = (i & 8u) != 0u ? RADIANT_ACT_REQ_DATA_PAGE
+					       : RADIANT_ACT_REQ_RECORDS;
+		}
+		(void)sweep_took("page", 33u, radiant_act_p33_decode(pg, &p33) == 0);
+		(void)sweep_took("page", 34u, radiant_act_p34_decode(pg, &p34) == 0);
+		(void)sweep_took("page", 35u, radiant_act_p35_decode(pg, &p35) == 0);
+		(void)sweep_took("page", 48u, radiant_act_p48_decode(pg, &p48) == 0);
+		ok = radiant_act_p49_decode(pg, &p49) == 0;
+		for (uint8_t sub = 0u; sub < 4u; sub++) {
+			(void)sweep_took("page 49 subpage", sub, ok && p49.subpage == sub);
+		}
+		(void)sweep_took("page", 50u, radiant_act_p50_form_decode(pg, &p50) == 0);
+		ok = radiant_act_p70_decode(pg, &p70) == 0;
+		(void)sweep_took("page 70 type", RADIANT_ACT_REQ_DATA_PAGE,
+				 ok && p70.command_type == RADIANT_ACT_REQ_DATA_PAGE);
+		(void)sweep_took("page 70 type", RADIANT_ACT_REQ_RECORDS,
+				 ok && p70.command_type == RADIANT_ACT_REQ_RECORDS);
+		(void)radiant_act_record_decode(pg, &rec);
+		pg[0] = (uint8_t)(RADIANT_ACT_PAGE_PAIRING + (i & 1u));
+		if ((i & 6u) != 0u) { /* a count some frame has, a low index */
+			r = sweep_rnd(&seed);
+			pg[1] = (uint8_t)(((r % 8u) << 4) | ((r & 0x100u) != 0u ? 6u
+							     : (r & 0x200u) != 0u ? 4u
+							     : (r & 0x400u) != 0u ? 5u : 0u));
+		}
+		radiant_act_pair_decode(pg, &pd);
+		zassert_true(pd.frame <= RADIANT_ACT_PF_ROOT);
+		for (uint8_t fr = RADIANT_ACT_PF_BEACON; fr <= RADIANT_ACT_PF_ROOT; fr++) {
+			(void)sweep_took("pairing frame", fr, pd.frame == fr);
+		}
+		/* mostly in order, else any sequence and any end */
+		r = sweep_rnd(&seed);
+		seq = (r & 0x30u) != 0u ? (uint8_t)(i % 3u) : (uint8_t)(r & 3u);
+		got = radiant_act_burst_asm_feed(
+			&a, seq, (r & 0xC0u) != 0u ? seq == 2u : (r & 0x100u) != 0u, pg);
+		zassert_true(got <= RADIANT_ACT_BURST_BYTES && a.n <= RADIANT_ACT_BURST_BYTES);
+		whole += got == RADIANT_ACT_BURST_BYTES;
+	}
+	sweep_reached(10u);
+	zassert_true(whole > 100u, "%u whole bursts", whole);
 }
 
 ZTEST_SUITE(act_core, NULL, NULL, NULL, NULL, NULL);

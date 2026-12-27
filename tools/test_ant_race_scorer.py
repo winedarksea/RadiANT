@@ -917,6 +917,69 @@ class TestOutputSchema(unittest.TestCase):
                 proc.stdout.close()
                 proc.stderr.close()
 
+    def test_cli_stops_reading_while_its_output_is_stalled(self):
+        """A consumer that stops taking the feed: the scorer reads at
+        most LINES_MAX lines ahead, and scores every page, in order, once
+        the consumer goes on."""
+        import io
+        import threading
+        import time
+        from types import SimpleNamespace
+        from unittest import mock
+        total, limit = 1000, 50
+        stream = io.BytesIO(b"".join(json.dumps(r).encode() + b"\n" for r in
+                            [HELLO] + [page(i, BP, bp_page(i % 256, 0, 200))
+                                       for i in range(total)]))
+        read, handled, written = [0], [0], []
+        stalled, go = threading.Event(), threading.Event()
+
+        def readline(n):
+            read[0] += 1
+            if read[0] % 50 == 0:
+                time.sleep(0.001)       # so that arrival times differ
+            return stream.readline(n)
+
+        def write(text):
+            if len(written) == 1:       # the first sample
+                stalled.set()
+                go.wait(30)
+            written.append(text)
+
+        class Counting(rs.Scorer):
+            def handle_line(self, *a, **kw):
+                handled[0] += 1
+                return super().handle_line(*a, **kw)
+
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "issued.json"
+            path.write_text(json.dumps(ISSUED), encoding="utf-8")
+            fake = SimpleNamespace(
+                stdin=SimpleNamespace(buffer=SimpleNamespace(
+                    readline=readline)),
+                stdout=SimpleNamespace(write=write, flush=lambda: None),
+                stderr=err)
+            with mock.patch.object(rs, "sys", fake), \
+                    mock.patch.object(rs, "Scorer", Counting), \
+                    mock.patch.object(rs, "LINES_MAX", limit):
+                t = threading.Thread(target=rs.main, args=([
+                    "--channel", "4660,11,5", "--method", "instantaneous",
+                    "--entrant", "E1", "--issued", str(path)],), daemon=True)
+                t.start()
+                try:
+                    self.assertTrue(stalled.wait(30))
+                    time.sleep(1)           # time to read every line
+                    ahead = read[0] - handled[0]
+                finally:
+                    go.set()
+                    t.join(60)
+        self.assertLessEqual(ahead, limit + 1)
+        stats = json.loads(err.getvalue().splitlines()[-1])
+        self.assertEqual(stats["pages"], total)
+        self.assertEqual((stats["out_of_order"], stats["relay_lost"]), (0, 0))
+        seqs = [json.loads(x)["seq"] for x in written[1:]]
+        self.assertEqual(seqs, list(range(len(seqs))))
+
     def test_cli_refuses_a_duplicate_key_in_the_issued_file(self):
         dup = '{"%s":"E1","%s":"E2"}' % (TOKEN, TOKEN)
         proc = run_cli([], issued=dup)

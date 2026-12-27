@@ -40,7 +40,10 @@
  *     keep-alive interval while a control is down. The age is checked at
  *     the one write boundary (send_head), whatever asks for the write: an
  *     input past it is given up, never written; a press given up before it
- *     was ever written takes its keep-alives and release with it.
+ *     was ever written takes its keep-alives and release with it. The
+ *     *released* of a press that was written goes past its age too: the
+ *     component may still hold that press. Its press age counts to the write,
+ *     so a late one can end its press, and never run as a tap of its own.
  *   - A write not answered in RM_RETRY_MS is a miss (owner ruling 28). An
  *     INPUT missed is never written again (owner ruling 23: it may have run
  *     with its answer lost; the rider taps again): it is dropped and the
@@ -71,6 +74,19 @@
  *     is at most RM_BLE_PRESS_BLOCK ahead of the component's newest however
  *     many restarts come between (the forward half of the 8-bit window,
  *     actuator 16.2).
+ *   - A press that failed is shown (rm_ble_take_failed()), as on RadiANT
+ *     (actuator 14.4.1): it was refused, its answer did not come, or it was
+ *     never written. *Blocked: at limit* is none. The response says only
+ *     Operation Failed for both; the Status record behind it has the reason
+ *     (15.3), so with no such record nothing is shown. A press that was taken
+ *     stays confirmed when its movement ends *blocked* or *failed* later, as on
+ *     RadiANT; the one exception is an *expired* answer to its *released*.
+ *   - Listening: the link has peripheral latency, so the lever sleeps through most
+ *     connection events, and the answer to a write waits at the component until the
+ *     lever listens again. io.listen(true) has it listen at every event from the
+ *     connection until the join is done and while an item is queued or unanswered;
+ *     then io.listen(false). A late answer to an item given up is not waited for:
+ *     it may never come.
  *   - The end: RM_BLE_READY with nothing queued, nothing held and no input
  *     for idle_ms (CONFIG_REMOTE_BLE_IDLE_S) asks io.disconnect(). A press
  *     after that advertises again, its INPUT queued until the link is
@@ -96,6 +112,13 @@ extern "C" {
  * the component has not connected. 10 s covers a component scanning every
  * 2 s several times over; the press itself is dropped at its maximum age. */
 #define RM_BLE_RECONNECT_MS  10000
+/* Outside the call, a link not encrypted and subscribed by then is ended: a stranger
+ * could else hold the lever's only link. An input is given up at 1 s, so a later link
+ * is of no use to it. */
+#define RM_BLE_SECURE_MS     3000
+/* And one not joined by then: a component may refuse a join write every time, and the
+ * lever writes it again and listens at every event meanwhile. */
+#define RM_BLE_JOIN_MS       10000
 #define RM_BLE_QUEUE         8u
 #define RM_BLE_BODY          8u
 #define RM_BLE_CALL_ALIAS    0x0007u
@@ -150,6 +173,10 @@ struct rm_ble_io {
 	int (*write_cp)(void *user, const uint8_t *body, size_t len);
 	/* Store the record. 0, or a negative errno: a new pairing then fails. */
 	int (*persist)(void *user, const struct rm_ble_record *r);
+	/* Listen at every connection event (true), or sleep as the peripheral latency
+	 * allows (false), which is how a new link starts. Only on a change. It may fail
+	 * or be left out (NULL): the answers then come later, nothing else. */
+	void (*listen)(void *user, bool on);
 };
 
 enum rm_ble_state {
@@ -193,7 +220,8 @@ struct rm_ble_counts {
 	uint32_t lost;         /* links ended by the other side or the air */
 	uint32_t drained;      /* late responses to writes no longer the head's */
 	uint32_t resets;       /* links reset: RM_BLE_MISSES_RESET misses in a
-				* row, or the writes in flight full */
+				* row, the writes in flight full, not secure in
+				* RM_BLE_SECURE_MS or not joined in RM_BLE_JOIN_MS */
 	uint32_t missed;       /* writes with no response in RM_RETRY_MS */
 	uint32_t unknown;      /* INPUTs written, unanswered and dropped, never
 				* written again (fate unknown, ruling 23) */
@@ -211,6 +239,7 @@ struct rm_ble {
 	uint32_t identity;
 	uint8_t side;
 	uint32_t keepalive_ms;
+	uint32_t hold_max_ms;    /* a control held longer is stuck: no *held*, no release */
 	uint32_t idle_ms;
 
 	bool pairing;            /* the call is on (or the bond is new) */
@@ -218,7 +247,12 @@ struct rm_ble {
 	uint8_t peer[RM_BLE_PEER_LEN]; /* of this link */
 	int64_t pair_until;
 	int64_t adv_until;
+	int64_t link_t;          /* this link began */
 	int64_t last_input;
+	bool listening;          /* the last io.listen() on this link */
+	/* Listen until then too: the glue waits for an answer of its own (a GATT
+	 * discovery). The glue sets it, and 0 when it has it. */
+	int64_t listen_until;
 
 	/* the join: steps of 0xFF Request Control, or a record number */
 	uint8_t plan[RM_JOIN_STEPS];
@@ -251,6 +285,15 @@ struct rm_ble {
 	bool down[RM_CONTROLS_MAX];
 	int64_t press_t0[RM_CONTROLS_MAX];
 	int64_t held_t[RM_CONTROLS_MAX];
+
+	/* how the newest press of each control stands (enum press_end) */
+	uint8_t press_state[RM_CONTROLS_MAX];
+	bool press_failed;       /* rm_ble_take_failed() */
+	/* an INPUT answered Operation Failed: its Status record is to come */
+	bool why;
+	uint8_t why_control;
+	uint8_t why_action;
+	uint8_t why_press;
 
 	uint8_t store_tries;     /* the record forgotten could not be written */
 	int64_t store_t;
@@ -285,12 +328,19 @@ void rm_ble_ready(struct rm_ble *b, int64_t now, bool bonded_now,
 void rm_ble_written(struct rm_ble *b, int64_t now, bool ok);
 /* A Control Point indication. */
 void rm_ble_cp_response(struct rm_ble *b, int64_t now, const uint8_t *v, size_t len);
+/* An Equipment Component Status record (23.4): the reason behind a response. */
+void rm_ble_status(struct rm_ble *b, const uint8_t *v, size_t len);
+/* Once for each time presses failed: the rider is to see it. */
+bool rm_ble_take_failed(struct rm_ble *b);
 /* The link ended (either side). */
 void rm_ble_disconnected(struct rm_ble *b, int64_t now);
 
 /* Control `index` pressed or released. -ENOTCONN: not joined. */
 int rm_ble_input(struct rm_ble *b, int64_t now, uint8_t index, bool pressed);
 void rm_ble_tick(struct rm_ble *b, int64_t now);
+/* True when rm_ble_tick() has nothing to do, however late it comes, until another call:
+ * no link, no advertising, nothing queued, no control down, no record to store again. */
+bool rm_ble_idle(const struct rm_ble *b);
 
 /* The INPUT body (actuator 15.1): `age_ms` saturates at 0xFC x 10 ms. */
 size_t rm_ble_input_body(uint8_t seq, const struct rm_control *c, uint8_t action,

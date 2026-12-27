@@ -72,6 +72,23 @@ ZTEST(restart, test_a_hang_names_who_did_not_answer)
 	zassert_not_null(strstr(say(), "lockup"));
 }
 
+/* MPSL or the SoftDevice Controller: the site, no address. */
+ZTEST(restart, test_an_assert_names_its_file_and_line)
+{
+	restart_record_fatal(&r, RESTART_REASON_ASSERT, 0, 0, "MPSL 69:108", 41);
+	zassert_true(restart_record_boot(&r, RESTART_NONE, 0, 0));
+	zassert_str_equal(say(), "restarts since power-up: 1 crashes, 0 hangs\n"
+			  "last: assert in MPSL 69:108, after 41 s");
+}
+
+/* A dongle does not keep the time of a lockup: none is claimed. */
+ZTEST(restart, test_a_lockup_at_an_unknown_time)
+{
+	zassert_true(restart_record_boot(&r, RESTART_LOCKUP, 0, 0));
+	zassert_str_equal(say(), "restarts since power-up: 1 crashes, 0 hangs\n"
+			  "last: CPU lockup (a fault in a fault)");
+}
+
 /* RAM lost or overwritten, but the reset cause says watchdog: still a fault,
  * so the retained session is not used. */
 ZTEST(restart, test_a_hang_with_the_record_lost_is_a_fault)

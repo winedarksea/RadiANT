@@ -19,6 +19,7 @@
 #include <radiant/radiant_ble_ecomp.h>
 
 #include "fixture.h"
+#include "../../act_rx_sweep.h"
 
 #define CHR(x) RADIANT_BLE_ECOMP_CHR_##x
 #define ATT(x) RADIANT_BLE_ECOMP_ATT_##x
@@ -657,6 +658,28 @@ ZTEST(ecomp_flow, test_deleted_bond_removes_its_slot)
 	zassert_equal(radiant_ble_ecomp_link_slot(&fx.e, 0), -1);
 }
 
+/* A bond deleted for a new pairing: the slot waits for the same remote, which gets it
+ * back though a lower one is free. Until then the old link may do nothing. */
+ZTEST(ecomp_flow, test_renewed_bond_keeps_its_slot)
+{
+	uint8_t a1[6];
+	uint8_t a2[6];
+
+	fx_init(NULL);
+	fx_addr(1, a1);
+	fx_addr(2, a2);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 0);
+	zassert_equal(fx_pair(1, 2, RADIANT_ACT_WINDOW_REMOTE), 1);
+	radiant_ble_ecomp_bond_deleted(&fx.e, fx.now, a1);
+	radiant_ble_ecomp_bond_renewed(&fx.e, fx.now, a2);
+	(void)fx_drain();
+	zassert_equal(radiant_act_ble_slot(&fx.core, a2), 1, "the slot stays");
+	zassert_equal(radiant_ble_ecomp_link_slot(&fx.e, 1), -1, "its link has none");
+	radiant_ble_ecomp_disconnected(&fx.e, fx.now, 1);
+	zassert_equal(fx_pair(1, 2, RADIANT_ACT_WINDOW_REMOTE), 1, "the same slot");
+	zassert_equal(radiant_ble_ecomp_link_slot(&fx.e, 1), 1);
+}
+
 ZTEST(ecomp_flow, test_same_identity_keeps_its_new_bond)
 {
 	uint8_t a1[6];
@@ -672,6 +695,175 @@ ZTEST(ecomp_flow, test_same_identity_keeps_its_new_bond)
 	zassert_equal(fx.nunpaired, 0);
 	zassert_equal(fx.core.slots[0].role, RADIANT_ACT_ROLE_CONFIG_APP);
 	zassert_true(radiant_ble_ecomp_protected(&fx.e, a1));
+}
+
+/* 16.4: record 7 is only declared. It frees the old slot of a controller that bonded
+ * anew, and no slot of another role. */
+ZTEST(ecomp_flow, test_record_7_replaces_its_own_role_only)
+{
+	static const uint8_t ident[] = { RADIANT_ACT_OP_DESCRIBE, 7, 0x11, 0x22, 0x33, 0x44,
+					 0xFF, 0xFF };
+	uint8_t lever[6], app[6], anew[6];
+
+	fx_init(NULL);
+	fx_addr(1, lever);
+	fx_addr(2, app);
+	fx_addr(3, anew);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 0);
+	zassert_equal(fx_write(0, CHR(CP), ident, sizeof(ident)), ATT(OK));
+	(void)fx_drain();
+	zassert_true(fx_pair(1, 2, RADIANT_ACT_WINDOW_APP) >= 0);
+	zassert_equal(fx_write(1, CHR(CP), ident, sizeof(ident)), ATT(OK));
+	(void)fx_drain();
+	zassert_true(radiant_act_ble_slot(&fx.core, lever) >= 0, "the rider's lever stays");
+	zassert_true(radiant_act_ble_slot(&fx.core, app) >= 0);
+
+	/* the lever, its keys and address lost, in a remote window */
+	radiant_ble_ecomp_disconnected(&fx.e, fx.now, 0);
+	zassert_true(fx_pair(0, 3, RADIANT_ACT_WINDOW_REMOTE) >= 0);
+	zassert_equal(fx_write(0, CHR(CP), ident, sizeof(ident)), ATT(OK));
+	(void)fx_drain();
+	zassert_true(radiant_act_ble_slot(&fx.core, lever) < 0, "its old slot goes");
+	zassert_true(radiant_act_ble_slot(&fx.core, anew) >= 0);
+	zassert_true(radiant_act_ble_slot(&fx.core, app) >= 0);
+}
+
+/* The BLE slots of `id`, as bits. */
+static uint32_t slots_of(uint8_t id)
+{
+	uint8_t a[6];
+	uint32_t m = 0u;
+
+	fx_addr(id, a);
+	for (uint8_t i = 0; i < fx.cfg.table_size; i++) {
+		if (fx.core.slots[i].used && memcmp(fx.core.slots[i].address, a, 6) == 0) {
+			m |= 1u << i;
+		}
+	}
+	return m;
+}
+
+/* A join as the lever's: records 0, 1 and 7, then Request Control. */
+static void join(uint8_t link)
+{
+	static const uint8_t rec[][8] = {
+		{ RADIANT_ACT_OP_DESCRIBE, 0, 1, 1u << 2, 0xFF, 0xFF, 1, 0 },
+		{ RADIANT_ACT_OP_DESCRIBE, 1, 1, 0, 0xFF, 0xFF, 0xFF, 0xFF },
+		{ RADIANT_ACT_OP_DESCRIBE, 7, 0x11, 0x22, 0x33, 0x44, 0xFF, 0xFF },
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(rec); i++) {
+		zassert_equal(fx_write(link, CHR(CP), rec[i], sizeof(rec[i])), ATT(OK));
+	}
+	(void)fx_drain();
+	zassert_equal(fx_request_control(link), RADIANT_ACT_CP_SUCCESS);
+}
+
+/* The slots as stored, a new core, and the bonds of the ids in `bonds` (bits). */
+static uint32_t restart(uint32_t bonds)
+{
+	struct radiant_act_slot kept[RADIANT_ACT_SLOTS];
+	uint32_t have = 0u, gone;
+
+	memcpy(kept, fx.core.slots, sizeof(kept));
+	fx_init(NULL);
+	memcpy(fx.core.slots, kept, sizeof(kept));
+	radiant_ble_ecomp_attach(&fx.e, &fx.core);
+	for (uint8_t id = 1; id < 8u; id++) {
+		have |= (bonds & (1u << id)) != 0u ? slots_of(id) : 0u;
+	}
+	gone = radiant_ble_ecomp_tidy(&fx.e, fx.now, have);
+	(void)fx_drain();
+	return gone;
+}
+
+static void again(uint8_t link, uint8_t id)
+{
+	uint8_t a[6];
+
+	fx_addr(id, a);
+	radiant_ble_ecomp_bond_renewed(&fx.e, fx.now, a);
+	radiant_ble_ecomp_disconnected(&fx.e, fx.now, link);
+	zassert_true(fx_pair(link, id, RADIANT_ACT_WINDOW_REMOTE) >= 0);
+	join(link);
+}
+
+/* Measured on air, 2026-12-26: a lever that had sent record 7 was not known by its
+ * address any more, and each second pairing left it two slots. */
+ZTEST(ecomp_flow, test_described_remote_pairs_again_in_its_slot)
+{
+	fx_init(NULL);
+	zassert_equal(fx_pair(1, 2, RADIANT_ACT_WINDOW_REMOTE), 0);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 1);
+	join(0);
+	for (int round = 0; round < 2; round++) {
+		for (int i = 0; i < 3; i++) {
+			again(0, 1);
+			zassert_equal(slots_of(1), BIT(1), "round %d, %d", round, i);
+			zassert_true(fx.core.slots[1].session_active);
+			zassert_true(fx.core.slots[1].has_desc_rev);
+			zassert_equal(fx.nunpaired, 0, "its new bond stays");
+		}
+		zassert_equal(restart(BIT(1) | BIT(2)), 0u);
+		zassert_equal(slots_of(1), BIT(1));
+		zassert_equal(slots_of(2), BIT(0));
+	}
+	/* the bond kept at the component, a new one all the same */
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 1);
+	zassert_equal(slots_of(1), BIT(1));
+	/* a stranger gets a slot of its own */
+	join(0);
+	zassert_equal(fx_pair(2, 3, RADIANT_ACT_WINDOW_REMOTE), 2);
+	zassert_equal(slots_of(1), BIT(1));
+}
+
+/* A start: a described slot without a bond goes too; and of two slots with one address,
+ * stored by an older version, the one without a description goes and the bond stays. */
+ZTEST(ecomp_flow, test_start_tidies_the_slots)
+{
+	fx_init(NULL);
+	zassert_equal(fx_pair(1, 2, RADIANT_ACT_WINDOW_REMOTE), 0);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 1);
+	join(0);
+	fx.core.slots[2] = fx.core.slots[1];
+	fx.core.slots[2].index = 2;
+	fx.core.slots[2].id_type = RADIANT_ACT_ID_ADDRESS;
+	fx.core.slots[2].has_desc_rev = false;
+	zassert_equal(restart(BIT(1) | BIT(2)), BIT(2));
+	zassert_equal(slots_of(1), BIT(1));
+	zassert_true(fx.core.slots[1].has_desc_rev);
+	zassert_equal(fx.nunpaired, 0, "the bond is slot 1's");
+	zassert_equal(restart(BIT(2)), BIT(1), "described, and no bond");
+	zassert_equal(slots_of(2), BIT(0));
+}
+
+/* The old bond is gone and the new pairing does not come: the slot goes with the
+ * window, and only that slot. */
+ZTEST(ecomp_flow, test_renewed_slot_goes_with_the_window)
+{
+	uint8_t a1[6];
+
+	fx_init(NULL);
+	fx_addr(1, a1);
+	zassert_equal(fx_pair(1, 2, RADIANT_ACT_WINDOW_REMOTE), 0);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 1);
+	join(0);
+	zassert_ok(radiant_act_open_window(&fx.core, fx.now, RADIANT_ACT_WINDOW_REMOTE,
+					   RADIANT_ACT_LOCAL));
+	radiant_ble_ecomp_bond_renewed(&fx.e, fx.now, a1);
+	radiant_ble_ecomp_disconnected(&fx.e, fx.now, 0);
+	radiant_ble_ecomp_renew_check(&fx.e, fx.now);
+	zassert_equal(slots_of(1), BIT(1), "the window is open");
+	fx_advance(RADIANT_ACT_WINDOW_MS + 10);
+	radiant_ble_ecomp_renew_check(&fx.e, fx.now);
+	zassert_equal(slots_of(1), 0u);
+	zassert_equal(slots_of(2), BIT(0));
+	/* paired in time: nothing goes later */
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_REMOTE), 1);
+	again(0, 1);
+	fx_advance(RADIANT_ACT_WINDOW_MS + 10);
+	radiant_ble_ecomp_renew_check(&fx.e, fx.now);
+	zassert_equal(slots_of(1), BIT(1));
 }
 
 static void small_table(struct radiant_act_config *cfg)
@@ -818,6 +1010,54 @@ ZTEST(ecomp_flow, test_two_centrals_and_a_radiant_controller)
 	zassert_equal(fx.e.dropped, 0);
 }
 
+/* An app adds a lever on RadiANT, the lever describes itself, and the app adds it again
+ * with the same key, as after a lost answer: one slot, with its description and its
+ * counters. Another key is another lever. */
+ZTEST(ecomp_flow, test_add_controller_twice_is_one_slot)
+{
+	static const uint8_t rec[][8] = {
+		{ RADIANT_ACT_OP_DESCRIBE, 0, 1, 1u << 2, 0xFF, 0xFF, 1, 0 },
+		{ RADIANT_ACT_OP_DESCRIBE, 1, 1, 0, 0xFF, 0xFF, 0xFF, 0xFF },
+		{ RADIANT_ACT_OP_DESCRIBE, 7, 0x11, 0x22, 0x33, 0x44, 0xFF, 0xFF },
+	};
+	uint8_t add[19] = { RADIANT_ACT_OP_ADD_CONTROLLER, RADIANT_ACT_ROLE_RIDER,
+			    RADIANT_ACT_TRANSPORT_RADIANT };
+	const struct radiant_act_slot *s = &fx.core.slots[1];
+	uint32_t counter;
+	int cp;
+
+	fx_init(NULL);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_APP), 0);
+	zassert_equal(fx_request_control(0), RADIANT_ACT_CP_SUCCESS);
+	radiant_ble_ecomp_security(&fx.e, 0, 4, true, true);
+	memcpy(&add[3], K_SLOT, sizeof(K_SLOT));
+	zassert_equal(fx_write(0, CHR(CP), add, sizeof(add)), ATT(OK));
+	zassert_equal(radiant_act_used_slots(&fx.core), 2);
+	for (size_t i = 0; i < ARRAY_SIZE(rec); i++) {
+		radiant_command(1, rec[i], sizeof(rec[i]));
+	}
+	zassert_true(s->has_desc_rev);
+	counter = s->last_counter;
+	zassert_true(s->has_last_counter);
+
+	add[1] = RADIANT_ACT_ROLE_HEAD_UNIT;
+	fx_clear();
+	zassert_equal(fx_write(0, CHR(CP), add, sizeof(add)), ATT(OK));
+	(void)fx_drain();
+	cp = fx_find(0, CHR(CP), 0);
+	zassert_true(cp >= 0);
+	zassert_equal(fx.out[cp].data[2], RADIANT_ACT_CP_SUCCESS);
+	zassert_equal(fx.out[cp].data[3], 1, "the slot it has");
+	zassert_equal(radiant_act_used_slots(&fx.core), 2);
+	zassert_equal(s->role, RADIANT_ACT_ROLE_HEAD_UNIT);
+	zassert_true(s->has_desc_rev && s->has_last_counter);
+	zassert_equal(s->last_counter, counter, "no old frame counts as new");
+
+	add[3] ^= 1u;
+	zassert_equal(fx_write(0, CHR(CP), add, sizeof(add)), ATT(OK));
+	zassert_equal(radiant_act_used_slots(&fx.core), 3);
+}
+
 /* A burst of commands from one central: every one answered in order, each
  * a procedure of its own, nothing dropped. */
 ZTEST(ecomp_flow, test_command_burst)
@@ -891,6 +1131,43 @@ ZTEST(ecomp_flow, test_repeat_by_request_sequence)
 	again_id = first_proc_id(0, RADIANT_ACT_OP_INPUT);
 	zassert_true(again_id == -1 || again_id == first_id,
 		     "the repeat made procedure %d (first %d)", again_id, first_id);
+}
+
+/* 10.2: a central that never encrypts gets nothing but Feature, and holds a link: it is
+ * ended after RADIANT_BLE_ECOMP_OPEN_MS. One that can still pair is not. */
+ZTEST(ecomp_flow, test_a_link_never_encrypted_is_ended)
+{
+	uint8_t a[6];
+
+	fx_init(NULL);
+	fx_addr(1, a);
+	fx_link(0, 9, false, 1);
+	fx_link(1, 1, true, 2);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
+	fx_advance(RADIANT_BLE_ECOMP_OPEN_MS - 100);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
+	fx_advance(100);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 1u,
+		      "the open link, never the encrypted one");
+	radiant_ble_ecomp_disconnected(&fx.e, fx.now, 0);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
+
+	/* its time starts at the end of the pairing window */
+	fx_link(0, 9, false, 1);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u, "a new link");
+	zassert_ok(radiant_act_open_window(&fx.core, fx.now, RADIANT_ACT_WINDOW_APP,
+					   RADIANT_ACT_LOCAL));
+	fx_addr(9, a);
+	while (radiant_ble_ecomp_may_pair(&fx.e, fx.now, a) == 0) {
+		zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
+		fx_advance(1000);
+	}
+	fx_advance(RADIANT_BLE_ECOMP_OPEN_MS - 2000);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
+	fx_advance(2000);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 1u);
+	radiant_ble_ecomp_security(&fx.e, 0, 2, true, true);
+	zassert_equal(radiant_ble_ecomp_stale_links(&fx.e, fx.now), 0u);
 }
 
 /* A disconnect is not a revocation: the link is unbound once, the slot
@@ -1119,6 +1396,71 @@ ZTEST(ecomp_flow, test_send_wait_follows_the_slowest_link)
 	zassert_equal(radiant_ble_ecomp_send_wait_ms(&fx.e), 5000);
 	radiant_ble_ecomp_disconnected(&fx.e, fx.now, 1);
 	zassert_equal(radiant_ble_ecomp_send_wait_ms(&fx.e), 1060);
+}
+
+static void sweep_drain(void)
+{
+	(void)fx_drain();
+	fx.n = 0;
+	fx.nunpaired = 0;
+}
+
+/* Arbitrary commands with this binding behind the core, then arbitrary writes
+ * to every characteristic from links at each level: one that is not
+ * encrypted never starts a procedure. */
+ZTEST(ecomp_flow, test_arbitrary_writes)
+{
+	static uint8_t v[RADIANT_BLE_ECOMP_VALUE_MAX];
+	uint32_t seed = 0xB1Eu;
+	unsigned int ok = 0u;
+
+	fx_init(NULL);
+	act_rx_sweep(&fx.core, &fx.now, 3000u, sweep_drain);
+
+	fx_init(NULL);
+	zassert_true(fx_pair(0u, 1u, RADIANT_ACT_WINDOW_APP) >= 0);
+	fx_link(1u, 2u, false, 1u);
+	fx_link(2u, 3u, false, 2u);
+	for (unsigned int i = 0u; i < 20000u; i++) {
+		uint8_t link = (uint8_t)(sweep_rnd(&seed) % 4u);
+		uint8_t chr = (uint8_t)(sweep_rnd(&seed) % (RADIANT_BLE_ECOMP_CHR_COUNT + 1u));
+		uint8_t len = (uint8_t)(sweep_rnd(&seed) % (sizeof(v) + 1u));
+		uint8_t *b = &v[sizeof(v) - len];
+		uint32_t serial = fx.core.proc_serial;
+		uint8_t rc;
+
+		sweep_at(i);
+		if (i % 512u == 511u) { /* a command may have removed the slot */
+			fx_init(NULL);
+			zassert_true(fx_pair(0u, 1u, RADIANT_ACT_WINDOW_APP) >= 0);
+			fx_link(1u, 2u, false, 1u);
+			fx_link(2u, 3u, false, 2u);
+			serial = fx.core.proc_serial;
+		}
+		if ((i & 1u) == 0u) {
+			chr = (i & 2u) != 0u ? RADIANT_BLE_ECOMP_CHR_CP
+					     : RADIANT_BLE_ECOMP_CHR_RACP;
+		}
+		sweep_bytes(&seed, v, sizeof(v));
+		if (len != 0u && (i & 4u) != 0u) {
+			b[0] = (uint8_t)(sweep_rnd(&seed) % 0x30u);
+		}
+		rc = fx_write(link, chr, b, len);
+		ok += rc == RADIANT_BLE_ECOMP_ATT_OK;
+		(void)sweep_took("command", 0u,
+				 chr == CHR(CP) && rc == RADIANT_BLE_ECOMP_ATT_OK);
+		(void)sweep_took("record request", 0u,
+				 chr == CHR(RACP) && rc == RADIANT_BLE_ECOMP_ATT_OK);
+		if (link == 1u || link == 3u) {
+			zassert_not_equal(rc, RADIANT_BLE_ECOMP_ATT_OK, "link %u", link);
+			zassert_equal(fx.core.proc_serial, serial, "link %u ran a command", link);
+		}
+		act_rx_check(&fx.core);
+		fx_advance(sweep_rnd(&seed) % 100u);
+		sweep_drain();
+	}
+	sweep_reached(500u);
+	zassert_true(ok > 1000u, "%u writes taken", ok);
 }
 
 ZTEST_SUITE(ecomp_flow, NULL, NULL, NULL, NULL, NULL);

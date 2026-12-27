@@ -292,7 +292,8 @@ ZTEST(radiant_ble_source, test_power_matches_ant_meter)
 	zassert_equal(last(src, RADIANT_POWER_FIELD_EVENT_COUNT), 2);
 	/* 210 W for 1 s + 190 W for 1 s, right-hand sum, in uJ. */
 	zassert_equal(last(src, RADIANT_POWER_FIELD_ENERGY), 400000000);
-	/* Cadence stays reserved: the ANT+ adapter posts none, nor does BLE. */
+	/* No crank data in the notification: no cadence, as on an ANT+ meter
+	 * that sends 0xFF. */
 	zassert_equal(count(src, RADIANT_POWER_FIELD_CADENCE), 0u);
 }
 
@@ -302,13 +303,15 @@ ZTEST(radiant_ble_source, test_power_negative_and_crank_data)
 								 RADIANT_BLE_SOURCE_POWER);
 	uint32_t src = radiant_ble_source_binding(s);
 
-	/* Crank data rides along (into the page's cadence byte, which the
-	 * adapter does not publish) and changes nothing that is posted. */
+	/* Crank data goes into the page's cadence byte from the second
+	 * notification on: 1 revolution in 1024/1024 s is 60 rpm. */
 	zassert_equal(ble_power(s, 150, true, 10u, 1024u, 1000000u), 1);
-	zassert_equal(ble_power(s, 150, true, 11u, 2048u, 2000000u), 3);
+	zassert_equal(ble_power(s, 150, true, 11u, 2048u, 2000000u), 4);
 	/* CPS power is sint16; ANT+'s is unsigned. */
-	zassert_equal(ble_power(s, -20, true, 12u, 3072u, 3000000u), 3);
+	zassert_equal(ble_power(s, -20, true, 12u, 3072u, 3000000u), 4);
 	radiant_bridge_drain();
+	zassert_equal(count(src, RADIANT_POWER_FIELD_CADENCE), 2u);
+	zassert_equal(last(src, RADIANT_POWER_FIELD_CADENCE), 60);
 	zassert_equal(last(src, RADIANT_POWER_FIELD_INST_POWER), 0);
 	zassert_equal(last(src, RADIANT_POWER_FIELD_ENERGY), 150000000);
 }

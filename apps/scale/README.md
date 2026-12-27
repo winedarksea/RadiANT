@@ -16,6 +16,15 @@ unchanged by BLE; an indication is sent only when a bonded/encrypted central
 has enabled indications, and a reading without a time stamp is held for five
 minutes for a late subscriber.
 
+**An idle scale does not advertise.** It advertises while it is awake, while a
+pairing window is open, and until the held reading expires, so a phone that
+connects within five minutes of the weigh-in still gets it. Then it stops until
+the next weigh-in, or until `scale pair`, and a phone cannot find it in between.
+The Weight Scale Profile (section 5.1) allows this: a scale may stop advertising
+when nobody connects, and starts again when it has new data. A collector that is
+still connected keeps its link and gets the next reading over it. The current
+saved, and how long phones take to reconnect, have not been measured.
+
 Build with the optional overlay:
 
 ```text

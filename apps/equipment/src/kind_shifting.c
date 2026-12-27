@@ -21,6 +21,8 @@
  *   eq gear protect <mask>         gears the protection refuses (bit n: gear n)
  *   eq gear hear <gear> [age ms]   a member's page 1 heard (front trim, 3.7)
  *   eq gear wake                   a motion wake (the optional IMU)
+ *   eq gear time                   when the last step of one gear began, by this
+ *                                  board's clock
  *   eq gear link on|off            the in-process front member reachable
  *
  * Device 4 with CONFIG_EQUIPMENT_SHIFTING_LISTEN hears the rear's page 1 on
@@ -274,6 +276,13 @@ static void lst_open_fn(struct k_work *w)
 	if (rc == 0) {
 		rc = radiant_ant_channel_period_set(LST_CH, lst_want);
 	}
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	if (rc == 0 && lst_want == RADIANT_ACT_PERIOD_AWAKE) {
+		/* the rear's every slot; at 8190 counts it hears one slot of the
+		 * pattern again and again, which needs nothing */
+		rc = radiant_ant_fast_offset_set(LST_CH, true);
+	}
+#endif
 	if (rc == 0) {
 		rc = radiant_ant_channel_radio_freq_set(LST_CH, EQ_RF_CHANNEL);
 	}
@@ -1534,8 +1543,8 @@ bool eq_kind_burst_take(int64_t now, uint8_t out[24])
 {
 	bool have;
 
-	if (eq_lock()->every > 1u) {
-		eq_fwd_primary_standby(&fwd, now); /* this slot is a kept one */
+	if (eq_glue_kept(eq_lock(), now)) {
+		eq_fwd_primary_standby(&fwd, now);
 	}
 	eq_unlock();
 	if (IS_ENABLED(CONFIG_EQUIPMENT_SHIFTING_RELAY)) {
@@ -1810,6 +1819,11 @@ static int gp_chan_open(void)
 		rc = radiant_ant_channel_period_set(GP_CH,
 						    RADIANT_ACT_PERIOD_AWAKE);
 	}
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	if (rc == 0) {
+		rc = radiant_ant_fast_offset_set(GP_CH, true); /* as the front */
+	}
+#endif
 	if (rc == 0) {
 		rc = radiant_ant_channel_radio_freq_set(GP_CH, EQ_RF_CHANNEL);
 	}
@@ -3276,6 +3290,12 @@ static bool ant_message(const struct radiant_ant_msg *msg)
 
 static void ant_opened(void)
 {
+#if defined(FWD_PRIMARY)
+	/* the member listens to the standby beacon, and the 0x22 leader keeps
+	 * clear of it: the same slots each time */
+	eq_lock()->keeps_slot = true;
+	eq_unlock();
+#endif
 #if defined(CONFIG_EQUIPMENT_SHIFTING_LINK) && defined(CONFIG_EQUIPMENT_SHIFTING_FRONT)
 	/* the primary's commands come on its own channel */
 	eq_lock()->coordinator_elsewhere = true;
@@ -3670,6 +3690,30 @@ static int cmd_heard(const struct shell *sh, size_t argc, char **argv)
 }
 #endif
 
+/* One short line, so that a script that asks can tell this clock's time from
+ * when the line comes (tools/offset_bench.py). */
+static int cmd_time(const struct shell *sh, size_t argc, char **argv)
+{
+	int64_t now;
+	int64_t began;
+	bool none;
+
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	(void)eq_lock();
+	now = eq_now();
+	/* once it has ended, step_t is one gear's time after it began */
+	began = gc.step_t - (gc.has_step_t ? 0 : (int64_t)gc.cfg.shift_time_ms);
+	none = !gc.has_step_t && gc.step_t == 0;
+	eq_unlock();
+	if (none) {
+		shell_print(sh, "no shift since the start, now %lld ms", (long long)now);
+		return 0;
+	}
+	shell_print(sh, "began %lld now %lld ms", (long long)began, (long long)now);
+	return 0;
+}
+
 static int cmd_impact(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
@@ -3998,6 +4042,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(gear_cmds,
 	SHELL_CMD_ARG(hear, NULL, "<gear> [age ms]: a member's page 1 heard",
 		      cmd_hear, 2, 1),
 	SHELL_CMD(wake, NULL, "a motion wake (IMU)", cmd_wake),
+	SHELL_CMD(time, NULL, "when the last step of one gear began", cmd_time),
 #if defined(CONFIG_EQUIPMENT_SHIFTING_SIM_FRONT)
 	SHELL_CMD_ARG(link, NULL, "on|off: the front member reachable",
 		      cmd_link, 2, 0),

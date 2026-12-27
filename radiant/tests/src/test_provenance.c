@@ -31,6 +31,7 @@
 #include "fake_nvm.h"
 #include "fake_prov_crypto.h"
 #include "prov_test_util.h"
+#include "rx_sweep.h"
 
 extern uint32_t fake_ant_lock_takes;
 extern bool fake_ant_radio_open;
@@ -2851,6 +2852,106 @@ ZTEST(provenance, test_get_cert_selector_0_and_1_serve_suite_1_others_are_malfor
 				       RADIANT_SEC_PROV_NS_MALFORMED));
 		zassert_equal(n, 1u);
 	}
+}
+
+/* Arbitrary request frames of every op, in and out of order, and now and then
+ * a whole request of any content, while pages go out: only provenance pages are sent, and a certificate request is still
+ * answered whole afterwards. */
+ZTEST(provenance, test_arbitrary_requests)
+{
+	static uint8_t f[8];
+	uint32_t seed = 0xF6u;
+	uint32_t taken = 0u;
+	uint32_t opened = 0u;
+	uint32_t n;
+
+	for (uint32_t i = 0u; i < 8000u; i++) {
+		uint32_t r = sweep_rnd(&seed);
+
+		sweep_at(i);
+		if (i % 64u == 0u) {
+			static const uint8_t ops[] = { RADIANT_SEC_PROV_OP_GET_CERT,
+						       RADIANT_SEC_PROV_OP_GET_STATEMENT,
+						       RADIANT_SEC_PROV_OP_OPEN_SESSION };
+			static const uint8_t frames[] = { 1u, 4u, 16u };
+			const bool ble = IS_ENABLED(CONFIG_RADIANT_SEC_PROVENANCE_BLE) &&
+					 (i & 64u) != 0u;
+			static uint8_t pl[80];
+			struct radiant_sec_prov_stats before;
+			struct radiant_sec_prov_stats now;
+			uint8_t k = (uint8_t)((i / 64u) % ARRAY_SIZE(ops));
+			bool started;
+
+			k_sleep(K_SECONDS(40)); /* the frame and signature limits end */
+			(void)drain_all();
+			sweep_bytes(&seed, pl, sizeof(pl));
+			if ((r & 3u) != 0u) { /* the bytes that are checked: in order */
+				if (ops[k] == RADIANT_SEC_PROV_OP_OPEN_SESSION) {
+					pl[64] &= 3u;
+				} else {
+					pl[0] &= 1u;
+					memset(&pl[1], 0, 4u);
+				}
+			}
+			radiant_sec_prov_get_stats(&before);
+			if (!ble) {
+				pt_send_range(ops[k], (uint8_t)(r >> 8) & 15u, frames[k], pl, 0u,
+					      (uint8_t)(frames[k] - 1u));
+			}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+			if (ble) {
+				(void)radiant_node_provenance_ble_request(
+					ops[k], (uint8_t)(r >> 8) & 15u, pl, 5u * frames[k]);
+			}
+#endif
+			k_sleep(K_MSEC(20)); /* the worker signs */
+			radiant_sec_prov_get_stats(&now);
+			started = now.objects_started != before.objects_started;
+			opened += k == 2u && started;
+			for (uint8_t o = 0u; o < 2u; o++) {
+				(void)sweep_took(ble ? "whole BLE request, op"
+						     : "whole request, op",
+						 ops[o], o == k && started);
+			}
+		}
+		sweep_bytes(&seed, f, sizeof(f));
+		if ((r & 7u) != 0u) {
+			f[0] = 0xF6u;
+			f[2] = (uint8_t)((((r >> 3) % 7u) << 4) | ((r >> 8) & 3u));
+		}
+		if ((r & 0x3000u) != 0u) { /* the frames of one request in order */
+			uint8_t count = (f[2] >> 4) == RADIANT_SEC_PROV_OP_OPEN_SESSION ? 16u : 4u;
+
+			f[1] = (uint8_t)(((i % count) << 4) | (count - 1u));
+		}
+		taken += pt_send(f);
+		n = pt_drain(pages, r % 4u);
+		for (uint32_t k = 0u; k < n; k++) {
+			zassert_true(pages[k][0] == 0xF5u || pages[k][0] == 0xF6u);
+		}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+		{
+			static uint8_t body[84];
+			size_t len = sweep_rnd(&seed) % (sizeof(body) + 1u);
+
+			sweep_bytes(&seed, body, sizeof(body));
+			(void)radiant_node_provenance_ble_request((uint8_t)(r >> 16) & 15u,
+								  (uint8_t)(r >> 20) & 15u,
+								  &body[sizeof(body) - len], len);
+		}
+#endif
+		k_sleep(K_MSEC(sweep_rnd(&seed) % 200u));
+	}
+	sweep_reached(10u);
+	zassert_true(opened >= 2u, "%u sessions opened, of two slots", opened);
+	zassert_true(taken > 6000u, "%u taken", taken);
+
+	k_sleep(K_SECONDS(600)); /* holds, partial requests and rate limits end */
+	(void)drain_all();
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 1u, NULL);
+	(void)pt_send(f);
+	n = drain_all();
+	zassert_equal(n, 21u, "%u pages", n);
 }
 
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE && !CONFIG_RADIANT_SEC_PROVENANCE_PSA */

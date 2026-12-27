@@ -264,8 +264,20 @@ Field id `0x02` is unused. The naming table keys suffixes on (type, id), and
 on id 2 would be named wrong.
 
 Cadence uses the existing FREQUENCY type in mHz rather than a new rpm unit.
-This is an owner decision (2026-12-09). The power adapter's reserved cadence
-id could adopt the same choice later. That is a follow-up only, not done here.
+This is an owner decision (2026-12-09), older than the `0x29` cadence type.
+
+An ANT+ Bicycle Power page `0x10` and a Fitness Equipment page `0x19` become up
+to four bus records each (`radiant_power_adapter.h`):
+
+| ANT+ field | Vocabulary type | Kind |
+|---|---|---|
+| instantaneous power, field `0x00` | `0x1C` active power, W | instantaneous |
+| update event count, field `0x01` | `0x36` event count | **accumulating**, u8 on the wire |
+| power integrated over time, field `0x02` | `0x30` energy, J, exp -6 | **accumulating** |
+| instantaneous cadence, field `0x03` | `0x29` cadence, 1/min (crank rpm) | instantaneous; not posted when the sensor sends `0xFF` |
+
+A Bluetooth power meter goes the same way, with the cadence worked out from its
+crank revolution data.
 
 The accumulators grow only by intervals the calculator accepted. A rejected or
 re-baselined interval adds nothing, so a counter reset or a gap past the 64 s
@@ -693,8 +705,9 @@ documented property rather than an error.
 
 ### Publish pacing
 
-Never at the rate the strap transmits. Every sink obeys a
-change-or-heartbeat contract — `publish if (changed by more than deadband) or
+Never at the rate the strap transmits: that is the rule, and the Matter sink
+keeps it. The MQTT sink does not yet, and publishes every sample it is given. A
+sink should obey a change-or-heartbeat contract — `publish if (changed by more than deadband) or
 (max_interval elapsed)`, floored by `min_interval`. ~4 Hz into MQTT is 345,000
 messages a day per strap, and Matter's attribute reporting has its own
 minimum-interval negotiation that a 4 Hz writer simply violates.
@@ -744,8 +757,10 @@ window = 2 x guard  +  frame airtime  +  ramp-up
 ```
 
 `RADIANT_CHANNEL_GUARD_MAX_US` is 400 µs (`radiant_channel.h`), and that is the
-*widest* the guard ever gets — the residual estimator narrows it on a
-well-behaved link. ~150 µs is the 8-byte airtime at 1 M that
+*widest* the guard gets at these rates, except in the one window after two misses
+in a row (up to 800 µs) — the residual estimator narrows it on a well-behaved
+link. (A period above 8192 counts gets more, but only after lost slots.) ~150 µs
+is the 8-byte airtime at 1 M that
 `radiant-telemetry.md` section 6 already uses to budget a coding rate. So, at
 the ~4 Hz ANT+ profiles run (8182 counts, ~250 ms, the one period this project
 records because it is the one it has implemented):
@@ -799,8 +814,9 @@ radio left for Thread. These are both true, so a sparse node and Thread cannot
 share one chip today. A bridge that reads the sparse flag must refuse the node
 and say so — which is section 8's existing rule, reached for a new reason.
 
-The escape is already specified and not yet built: the **sync handoff page
-`0x12`** lets a second, ANT-only receiver hand over every parameter, so the
+The escape is specified, and its codec and the function that applies it are built
+(`radiant_profile_handoff.c`), but no application sends or receives it yet: the **sync handoff
+page `0x12`** lets a second, ANT-only receiver hand over every parameter, so the
 bridge never sweeps at all. That turns sparse-plus-Thread from impossible into
 a two-box deployment, and it is the strongest argument yet for building the
 handoff sender.
@@ -1995,7 +2011,7 @@ count after which the ANT channel itself raises `RX_FAIL_GO_TO_SEARCH`
 (`RADIANT_CHANNEL_RX_FAIL_TO_SEARCH`), so "gone" means the same thing above and
 below the bus. A strap out of range is reported after 2.0 s at 4 Hz.
 
-`RADIANT_LIVENESS_FIELDS_PER_SOURCE` is 8, above the six fields
+`RADIANT_LIVENESS_FIELDS_PER_SOURCE` is 8, above the seven fields
 `radiant_power_adapter.c` publishes on one FE-C source, and `bridge_pump.c`
 logs the `no_slot` counter beside `tracked` every sweep, so a field that is not
 being watched shows up as a number. A refused sample still counts as heard for

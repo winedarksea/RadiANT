@@ -368,13 +368,13 @@ static void select_next_set(struct radiant_search *s)
 
 	if (take_steer(s, &set)) {
 		steered = true;
-		s->stats.cache_steers++;
+		RADIANT_COUNT(s->stats.cache_steers++);
 	} else {
 		set = s->next_set;
 		s->next_set = (uint16_t)(s->next_set + 1u);
 		if (s->next_set >= s->n_sets) {
 			s->next_set = 0u;
-			s->stats.sweeps++;
+			RADIANT_COUNT(s->stats.sweeps++);
 			s->pass_done = true;
 		}
 		tick_revisits(s, set);
@@ -382,7 +382,7 @@ static void select_next_set(struct radiant_search *s)
 
 	build_set(s, set);
 	s->cur_from_cache = steered;
-	s->stats.sets_advanced++;
+	RADIANT_COUNT(s->stats.sets_advanced++);
 }
 
 /* ---------------------------------------------------------------------------
@@ -567,10 +567,12 @@ uint16_t radiant_search_set_for_devnum(const struct radiant_search *s, uint16_t 
 	return (uint16_t)((devnum & 0xFFu) / s->n_filters);
 }
 
+#if RADIANT_COUNTERS
 const struct radiant_search_stats *radiant_search_get_stats(const struct radiant_search *s)
 {
 	return (s == NULL) ? NULL : &s->stats;
 }
+#endif
 
 /* ---------------------------------------------------------------------------
  * Channels joining and leaving
@@ -1063,7 +1065,7 @@ static void lane_switch(struct radiant_search *s, const uint8_t *to,
 			break;
 		}
 	}
-	s->stats.lane_switches++;
+	RADIANT_COUNT(s->stats.lane_switches++);
 }
 
 /*
@@ -1170,7 +1172,7 @@ int radiant_search_window(struct radiant_search *s, radiant_time_t t_earliest,
 #if defined(CONFIG_RADIANT_SEARCH_COVERAGE)
 		/* The set just finished: did its credit touch every phase? */
 		if (s->set_valid && s->phase_mask != UINT32_MAX) {
-			s->stats.sets_advanced_uncovered++;
+			RADIANT_COUNT(s->stats.sets_advanced_uncovered++);
 		}
 #endif
 #if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
@@ -1199,7 +1201,7 @@ int radiant_search_window(struct radiant_search *s, radiant_time_t t_earliest,
 	out->set_index = s->cur_set;
 	out->from_cache = s->cur_from_cache;
 
-	s->stats.windows++;
+	RADIANT_COUNT(s->stats.windows++);
 	return RADIANT_SEARCH_OK;
 }
 
@@ -1252,16 +1254,16 @@ static void handle_ok(struct radiant_search *s, const struct radiant_rx_event *e
 	 * confirmed this by putting the real device in slot 5 and decoys in
 	 * the other seven; RXMATCH read 5 on all 750 CRC-valid frames. */
 	if (filter_index >= s->cur_n_filters) {
-		s->stats.bad_filter_index++;
+		RADIANT_COUNT(s->stats.bad_filter_index++);
 		return;
 	}
 	if (s->cfg.min_rssi_dbm != 0 && evt->has_rssi &&
 	    evt->rssi_dbm < s->cfg.min_rssi_dbm) {
-		s->stats.rssi_rejected++;
+		RADIANT_COUNT(s->stats.rssi_rejected++);
 		return;
 	}
 	if (evt->body == NULL || evt->body_len > (uint8_t)RADIANT_FRAME_BODY_MAX) {
-		s->stats.decode_failed++;
+		RADIANT_COUNT(s->stats.decode_failed++);
 		return;
 	}
 
@@ -1278,7 +1280,7 @@ static void handle_ok(struct radiant_search *s, const struct radiant_rx_event *e
 	rc = radiant_frame_addr(RADIANT_FRAME_CFG_SEARCH, s->cfg.net_addr, &lo_id, w.addr,
 			    sizeof(w.addr));
 	if (rc != (int)RADIANT_FRAME_ADDR_LEN_SEARCH) {
-		s->stats.decode_failed++;
+		RADIANT_COUNT(s->stats.decode_failed++);
 		return;
 	}
 	w.addr_len = (uint8_t)rc;
@@ -1292,11 +1294,11 @@ static void handle_ok(struct radiant_search *s, const struct radiant_rx_event *e
 	 * nothing to check against. */
 	rc = radiant_frame_decode(RADIANT_FRAME_CFG_SEARCH, &w, RADIANT_FRAME_TRUSTED_CRC, &f);
 	if (rc != RADIANT_FRAME_OK) {
-		s->stats.decode_failed++;
+		RADIANT_COUNT(s->stats.decode_failed++);
 		return;
 	}
 
-	s->stats.frames_ok++;
+	RADIANT_COUNT(s->stats.frames_ok++);
 	seen_note_full(s, &f.id, evt->t_sync, s->cfg.rf_index, LANE_ADDR(s));
 #if defined(CONFIG_RADIANT_SEARCH_PHASE_DIAG)
 	for (uint8_t c = 0; c < (uint8_t)RADIANT_SEARCH_MAX_CHANNELS; c++) {
@@ -1366,7 +1368,7 @@ static void handle_ok(struct radiant_search *s, const struct radiant_rx_event *e
 		 * carries the opener bit (radiant_ctrl_is_slot_opener()). */
 		if (ch->mode == RADIANT_SEARCH_MODE_ACQUIRE &&
 		    !radiant_ctrl_is_master_opener(f.ctrl_byte)) {
-			s->stats.non_opener_skipped++;
+			RADIANT_COUNT(s->stats.non_opener_skipped++);
 			continue;
 		}
 		if (ch->mode == RADIANT_SEARCH_MODE_ACQUIRE && acquire_claimed) {
@@ -1377,11 +1379,11 @@ static void handle_ok(struct radiant_search *s, const struct radiant_rx_event *e
 		 * claim, so the next ACQUIRE channel may still take it. */
 		if (ch->mode == RADIANT_SEARCH_MODE_ACQUIRE && ch->want.min_rssi_dbm != 0 &&
 		    (!evt->has_rssi || evt->rssi_dbm < ch->want.min_rssi_dbm)) {
-			s->stats.prox_rejected++;
+			RADIANT_COUNT(s->stats.prox_rejected++);
 			continue;
 		}
 		if (!chan_permits(s, c, &f.id)) {
-			s->stats.permit_rejected++;
+			RADIANT_COUNT(s->stats.permit_rejected++);
 			continue;
 		}
 #if defined(CONFIG_RADIANT_SEARCH_PAST_UNANSWERED)
@@ -1398,12 +1400,12 @@ static void handle_ok(struct radiant_search *s, const struct radiant_rx_event *e
 		}
 		if (ch->mode == RADIANT_SEARCH_MODE_ACQUIRE) {
 			memset(ch, 0, sizeof(*ch));
-			s->stats.acquired++;
+			RADIANT_COUNT(s->stats.acquired++);
 			if (r.from_cache) {
-				s->stats.cache_acquires++;
+				RADIANT_COUNT(s->stats.cache_acquires++);
 			}
 		} else {
-			s->stats.scan_reports++;
+			RADIANT_COUNT(s->stats.scan_reports++);
 		}
 #if defined(CONFIG_RADIANT_SEARCH_PHASE_DIAG)
 		diag_claim = (int)c;
@@ -1482,7 +1484,7 @@ static void on_event(struct radiant_search *s, const struct radiant_rx_event *ev
 		 * evidence about the noise floor and nothing else; ranking on
 		 * match count instead would acquire a device number out of
 		 * thermal noise within seconds. */
-		s->stats.crc_fail++;
+		RADIANT_COUNT(s->stats.crc_fail++);
 		break;
 
 	case RADIANT_RADIO_STATUS_TIMEOUT:
@@ -1516,7 +1518,7 @@ void radiant_search_on_rx(struct radiant_search *s, const struct radiant_rx_even
 		/* The race the op id exists for: a frame already in the pipeline
 		 * when the scheduler aborted the window arrives after we moved
 		 * on. Counted, never acted on. */
-		s->stats.late_events++;
+		RADIANT_COUNT(s->stats.late_events++);
 		return;
 	}
 	on_event(s, evt, evt->filter_index);
@@ -1529,7 +1531,7 @@ void radiant_search_on_rx_indexed(struct radiant_search *s, const struct radiant
 		return;
 	}
 	if (!op_matches(s, evt->op)) {
-		s->stats.late_events++;
+		RADIANT_COUNT(s->stats.late_events++);
 		return;
 	}
 	on_event(s, evt, filter_index);
@@ -1568,7 +1570,7 @@ void radiant_search_on_done(struct radiant_search *s, bool ran_to_close,
 	/* Heard nothing: no dwell, no coverage, and not real listening, so the
 	 * denial run is not reset either. */
 	if (chunk_was_reclaimed(s, ran_to_close, opened, ended_at)) {
-		s->stats.reclaimed_chunks++;
+		RADIANT_COUNT(s->stats.reclaimed_chunks++);
 		s->op = 0u;
 		return;
 	}
@@ -1636,7 +1638,7 @@ void radiant_search_tick(struct radiant_search *s, radiant_time_t now)
 			continue;
 		}
 		memset(ch, 0, sizeof(*ch));
-		s->stats.timeouts++;
+		RADIANT_COUNT(s->stats.timeouts++);
 		if (s->cbs.timeout != NULL) {
 			s->cbs.timeout(c, s->user);
 		}
@@ -1712,7 +1714,7 @@ static void denial_escape(struct radiant_search *s)
 	s->set_dwell_us = (total > (uint64_t)UINT32_MAX) ? UINT32_MAX
 							 : (uint32_t)total;
 	s->denied_run = 0u;
-	s->stats.denial_escapes++;
+	RADIANT_COUNT(s->stats.denial_escapes++);
 }
 #endif /* CONFIG_RADIANT_SEARCH_DENIAL_ESCAPE */
 

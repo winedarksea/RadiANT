@@ -54,6 +54,12 @@ static const uint32_t SystemCoreClock = 64000000u;
 #if defined(BACKEND_LR_CODED)
 #define CONFIG_RADIANT_PHY_LR_CODED 1
 #define RADIO_MODE_MODE_Ble_LR125Kbit 1
+/* nRF52840 erratum 191, on a register in RAM. */
+#define NRF52_ERRATA_191_PRESENT 1
+static bool fake_errata_191 = true;
+static uint32_t fake_errata_191_reg;
+static inline bool nrf52_errata_191(void) { return fake_errata_191; }
+#define RADIANT_NRF_ERRATA_191_REG fake_errata_191_reg
 #endif
 
 /* -DBACKEND_CC4=1 (scenario radiant.backend.cc4): a TIMER with four compare
@@ -393,6 +399,15 @@ uint32_t backend_torn_air_us(void) { return rx_torn_air_us(); }
 void backend_set_sw_addr_len(uint8_t n) { radiant_op.sw_addr_len = n; }
 void backend_set_report_crc_fail(void) { radiant_op.report_crc_fail = true; }
 uint32_t backend_late_isr_drops(void) { return nrf_diag.late_isr_drops; }
+void backend_terminals(uint32_t *ok, uint32_t *empty, uint32_t *error)
+{
+	struct radiant_radio_diag d;
+
+	(void)radiant_radio_diag_get(&d);
+	*ok = d.v[RADIANT_RADIO_DIAG_TERM_OK];
+	*empty = d.v[RADIANT_RADIO_DIAG_TERM_EMPTY];
+	*error = d.v[RADIANT_RADIO_DIAG_TERM_ERROR];
+}
 
 /* Two filters: logical address 0 is filter 0, logical address 3 is filter 1. */
 void backend_two_filters(void)
@@ -1331,6 +1346,16 @@ int backend_signal_abort_staged(int kind, bool request_placed, uint32_t *aborted
 	*still_staged = radiant_staged.pending && radiant_op.kind != OP_NONE;
 	return rc;
 }
+
+#if defined(BACKEND_LR_CODED)
+void backend_errata_191_set(bool affected, uint32_t reg)
+{
+	fake_errata_191 = affected;
+	fake_errata_191_reg = reg;
+}
+
+uint32_t backend_errata_191_reg(void) { return fake_errata_191_reg; }
+#endif
 
 /* ---- Caps parity (test_caps_parity.c) ---- */
 

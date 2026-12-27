@@ -10,6 +10,10 @@
  *   0x2A53 RSC Measurement                 (RSCS 1.0)
  *   0x2AD2 Indoor Bike Data                (GSS 3.127)
  *   0x2ACD Treadmill Data                  (GSS 3.241)
+ *   0x2ACE Cross Trainer Data              (GSS cross_trainer_data)
+ *   0x2ACF Step Climber Data               (GSS step_climber_data)
+ *   0x2AD0 Stair Climber Data              (GSS stair_climber_data)
+ *   0x2AD1 Rower Data                      (GSS rower_data)
  *
  * FTMS field types are the GATT Specification Supplement's (2025-01-15),
  * which FTMS 1.0.1 defers to, with ONE exception: Indoor Bike Resistance
@@ -20,10 +24,20 @@
  * on the air (owner decision 2026-12-09). Treadmill Pace is the GSS's uint16
  * seconds per 500 m (FTMS 1.0: uint8 0.1 km/min).
  *
+ * Rower and Cross Trainer Resistance Level get the same exception, for the
+ * same reason: sint16 in the SIG's characteristic files of FTMS 1.0 (2017)
+ * and in the open-source receivers that work with deployed machines, uint8
+ * x10 in the GSS. The two differ in resolution: 1 for the rower, 0.1 for the
+ * cross trainer.
+ *
  * BOTH WIDTHS. When the chosen width runs short and the packet ends exactly
  * where the narrow width (GSS uint8 x10 resistance, FTMS 1.0 uint8 pace)
  * would end it, the narrow reading is kept, scaled to the same units, and
  * resistance_narrow / pace_narrow is set. Any other length is -EMSGSIZE.
+ *
+ * A SPLIT RECORD (FTMS 4.19) arrives as several notifications, and each one
+ * decodes on its own: more_data is set on all but the last. Joining them is
+ * the caller's job.
  *
  * PURE. No kernel, no Bluetooth host: bytes in, a struct out. They build on
  * stock Zephyr and on a host with no Bluetooth at all, and radiant/tests/
@@ -68,6 +82,10 @@ extern "C" {
 #define RADIANT_BLE_UUID16_RSC_MEAS          0x2A53u
 #define RADIANT_BLE_UUID16_INDOOR_BIKE_DATA  0x2AD2u
 #define RADIANT_BLE_UUID16_TREADMILL_DATA    0x2ACDu
+#define RADIANT_BLE_UUID16_CROSS_TRAINER_DATA 0x2ACEu
+#define RADIANT_BLE_UUID16_STEP_CLIMBER_DATA 0x2ACFu
+#define RADIANT_BLE_UUID16_STAIR_CLIMBER_DATA 0x2AD0u
+#define RADIANT_BLE_UUID16_ROWER_DATA        0x2AD1u
 
 /* ── Heart Rate Measurement (0x2A37, HRS 1.0 3.1.1) ──────────────────────── */
 
@@ -232,7 +250,7 @@ int radiant_ble_decode_rsc(const uint8_t *buf, size_t len,
 
 /* ── FTMS shared pieces ──────────────────────────────────────────────────── */
 
-/* Expended Energy, one flag for three fields (GSS 3.127 / 3.241):
+/* Expended Energy, one flag for three fields (all six records):
  * Total Energy uint16 kcal, Energy Per Hour uint16 kcal, Energy Per Minute
  * uint8 kcal. FTMS has the server send 0xFFFF / 0xFF for a sub-field it does
  * not support; they are passed through as is. */
@@ -379,6 +397,256 @@ struct radiant_ble_dec_ftms_treadmill {
 
 int radiant_ble_decode_ftms_treadmill(const uint8_t *buf, size_t len,
 				      struct radiant_ble_dec_ftms_treadmill *out);
+
+/* ── Cross Trainer Data (0x2ACE) ────────────────────────────────────────── */
+
+/* Flag bits. The Flags field is 24 BITS, 3 bytes, unlike the other five
+ * records; bits 16..23 RFU. Bit 0 is INVERTED: clear means Instantaneous Speed
+ * is present. Bit 3 gates the step rate AND its average, bit 5 both elevation
+ * gains, bit 6 Inclination AND Ramp Angle Setting. Bit 15 is the movement
+ * direction and gates no field. */
+#define RADIANT_BLE_DEC_CTD_MORE_DATA     (1u << 0)
+#define RADIANT_BLE_DEC_CTD_AVG_SPEED     (1u << 1)
+#define RADIANT_BLE_DEC_CTD_DISTANCE      (1u << 2)
+#define RADIANT_BLE_DEC_CTD_STEP_RATE     (1u << 3)
+#define RADIANT_BLE_DEC_CTD_STRIDES       (1u << 4)
+#define RADIANT_BLE_DEC_CTD_ELEVATION     (1u << 5)
+#define RADIANT_BLE_DEC_CTD_INCLINATION   (1u << 6)
+#define RADIANT_BLE_DEC_CTD_RESISTANCE    (1u << 7)
+#define RADIANT_BLE_DEC_CTD_POWER         (1u << 8)
+#define RADIANT_BLE_DEC_CTD_AVG_POWER     (1u << 9)
+#define RADIANT_BLE_DEC_CTD_ENERGY        (1u << 10)
+#define RADIANT_BLE_DEC_CTD_HEART_RATE    (1u << 11)
+#define RADIANT_BLE_DEC_CTD_MET           (1u << 12)
+#define RADIANT_BLE_DEC_CTD_ELAPSED       (1u << 13)
+#define RADIANT_BLE_DEC_CTD_REMAINING     (1u << 14)
+#define RADIANT_BLE_DEC_CTD_BACKWARD      (1u << 15)
+
+struct radiant_ble_dec_ftms_cross_trainer {
+	uint32_t flags;
+	bool more_data;
+	/* Movement Direction, flag bit 15: true = backward. */
+	bool backward;
+	/* Instantaneous / Average Speed, uint16 in 0.01 km/h. */
+	bool has_speed;
+	uint16_t speed_centi_kph;
+	bool has_avg_speed;
+	uint16_t avg_speed_centi_kph;
+	/* Total Distance, uint24 m. */
+	bool has_distance;
+	uint32_t distance_m;
+	/* Steps Per Minute and Average Step Rate, uint16. FTMS sends 0xFFFF
+	 * for one the machine does not support. */
+	bool has_step_rate;
+	uint16_t step_rate_spm;
+	uint16_t avg_step_rate_spm;
+	/* Stride Count, uint16 in 0.1 stride (a stride is two steps). */
+	bool has_strides;
+	uint16_t stride_tenths;
+	/* Positive / Negative Elevation Gain, uint16 in WHOLE metres (Treadmill
+	 * Data: 0.1 m). */
+	bool has_elevation;
+	uint16_t pos_elevation_m;
+	uint16_t neg_elevation_m;
+	/* Inclination sint16 in 0.1 %, Ramp Angle Setting sint16 in 0.1
+	 * degree. FTMS sends 0x7FFF for one the machine does not support. */
+	bool has_inclination;
+	int16_t inclination_tenth_pct;
+	int16_t ramp_angle_tenth_deg;
+	/* Resistance Level, sint16 in 0.1 as sent (see the header comment).
+	 * Some deployed machines send whole levels here instead; the record
+	 * does not say which. */
+	bool has_resistance;
+	int16_t resistance_tenths;
+	/* The packet carried the GSS's uint8 x10, converted to tenths. */
+	bool resistance_narrow;
+	/* Instantaneous / Average Power, sint16 W. */
+	bool has_power;
+	int16_t power_w;
+	bool has_avg_power;
+	int16_t avg_power_w;
+	bool has_energy;
+	struct radiant_ble_dec_ftms_energy energy;
+	/* Heart Rate, uint8 bpm. */
+	bool has_heart_rate;
+	uint8_t heart_rate_bpm;
+	/* Metabolic Equivalent, uint8 in 0.1 MET. */
+	bool has_met;
+	uint8_t met_tenths;
+	/* Elapsed / Remaining Time, uint16 s. */
+	bool has_elapsed;
+	uint16_t elapsed_s;
+	bool has_remaining;
+	uint16_t remaining_s;
+};
+
+int radiant_ble_decode_ftms_cross_trainer(const uint8_t *buf, size_t len,
+					  struct radiant_ble_dec_ftms_cross_trainer *out);
+
+/* ── Step Climber Data (0x2ACF) ─────────────────────────────────────────── */
+
+/* Flag bits (uint16); bits 9..15 RFU. Bit 0 is INVERTED: clear means Floors
+ * AND Step Count are present. */
+#define RADIANT_BLE_DEC_STEP_MORE_DATA    (1u << 0)
+#define RADIANT_BLE_DEC_STEP_STEP_RATE    (1u << 1)
+#define RADIANT_BLE_DEC_STEP_AVG_RATE     (1u << 2)
+#define RADIANT_BLE_DEC_STEP_ELEVATION    (1u << 3)
+#define RADIANT_BLE_DEC_STEP_ENERGY       (1u << 4)
+#define RADIANT_BLE_DEC_STEP_HEART_RATE   (1u << 5)
+#define RADIANT_BLE_DEC_STEP_MET          (1u << 6)
+#define RADIANT_BLE_DEC_STEP_ELAPSED      (1u << 7)
+#define RADIANT_BLE_DEC_STEP_REMAINING    (1u << 8)
+
+struct radiant_ble_dec_ftms_step_climber {
+	uint16_t flags;
+	bool more_data;
+	/* Floors and Step Count, uint16 each: one flag, both or neither. */
+	bool has_floors;
+	uint16_t floors;
+	uint16_t step_count;
+	/* Steps Per Minute / Average Step Rate, uint16. */
+	bool has_step_rate;
+	uint16_t step_rate_spm;
+	bool has_avg_step_rate;
+	uint16_t avg_step_rate_spm;
+	/* Positive Elevation Gain, uint16 in whole metres. */
+	bool has_elevation;
+	uint16_t pos_elevation_m;
+	bool has_energy;
+	struct radiant_ble_dec_ftms_energy energy;
+	/* Heart Rate, uint8 bpm. */
+	bool has_heart_rate;
+	uint8_t heart_rate_bpm;
+	/* Metabolic Equivalent, uint8 in 0.1 MET. */
+	bool has_met;
+	uint8_t met_tenths;
+	/* Elapsed / Remaining Time, uint16 s. */
+	bool has_elapsed;
+	uint16_t elapsed_s;
+	bool has_remaining;
+	uint16_t remaining_s;
+};
+
+int radiant_ble_decode_ftms_step_climber(const uint8_t *buf, size_t len,
+					 struct radiant_ble_dec_ftms_step_climber *out);
+
+/* ── Stair Climber Data (0x2AD0) ────────────────────────────────────────── */
+
+/* Flag bits (uint16); bits 10..15 RFU. Bit 0 is INVERTED: clear means Floors
+ * is present. No Step Count, and a Stride Count at bit 4, so every later bit
+ * is one higher than in Step Climber Data. */
+#define RADIANT_BLE_DEC_STAIR_MORE_DATA   (1u << 0)
+#define RADIANT_BLE_DEC_STAIR_STEP_RATE   (1u << 1)
+#define RADIANT_BLE_DEC_STAIR_AVG_RATE    (1u << 2)
+#define RADIANT_BLE_DEC_STAIR_ELEVATION   (1u << 3)
+#define RADIANT_BLE_DEC_STAIR_STRIDES     (1u << 4)
+#define RADIANT_BLE_DEC_STAIR_ENERGY      (1u << 5)
+#define RADIANT_BLE_DEC_STAIR_HEART_RATE  (1u << 6)
+#define RADIANT_BLE_DEC_STAIR_MET         (1u << 7)
+#define RADIANT_BLE_DEC_STAIR_ELAPSED     (1u << 8)
+#define RADIANT_BLE_DEC_STAIR_REMAINING   (1u << 9)
+
+struct radiant_ble_dec_ftms_stair_climber {
+	uint16_t flags;
+	bool more_data;
+	/* Floors, uint16. */
+	bool has_floors;
+	uint16_t floors;
+	/* Steps Per Minute / Average Step Rate, uint16. */
+	bool has_step_rate;
+	uint16_t step_rate_spm;
+	bool has_avg_step_rate;
+	uint16_t avg_step_rate_spm;
+	/* Positive Elevation Gain, uint16 in whole metres. */
+	bool has_elevation;
+	uint16_t pos_elevation_m;
+	/* Stride Count, uint16 in WHOLE strides (Cross Trainer Data: 0.1). */
+	bool has_strides;
+	uint16_t stride_count;
+	bool has_energy;
+	struct radiant_ble_dec_ftms_energy energy;
+	/* Heart Rate, uint8 bpm. */
+	bool has_heart_rate;
+	uint8_t heart_rate_bpm;
+	/* Metabolic Equivalent, uint8 in 0.1 MET. */
+	bool has_met;
+	uint8_t met_tenths;
+	/* Elapsed / Remaining Time, uint16 s. */
+	bool has_elapsed;
+	uint16_t elapsed_s;
+	bool has_remaining;
+	uint16_t remaining_s;
+};
+
+int radiant_ble_decode_ftms_stair_climber(const uint8_t *buf, size_t len,
+					  struct radiant_ble_dec_ftms_stair_climber *out);
+
+/* ── Rower Data (0x2AD1) ────────────────────────────────────────────────── */
+
+/* Flag bits (uint16); bits 13..15 RFU. Bit 0 is INVERTED: clear means Stroke
+ * Rate AND Stroke Count are present. */
+#define RADIANT_BLE_DEC_RWD_MORE_DATA     (1u << 0)
+#define RADIANT_BLE_DEC_RWD_AVG_RATE      (1u << 1)
+#define RADIANT_BLE_DEC_RWD_DISTANCE      (1u << 2)
+#define RADIANT_BLE_DEC_RWD_PACE          (1u << 3)
+#define RADIANT_BLE_DEC_RWD_AVG_PACE      (1u << 4)
+#define RADIANT_BLE_DEC_RWD_POWER         (1u << 5)
+#define RADIANT_BLE_DEC_RWD_AVG_POWER     (1u << 6)
+#define RADIANT_BLE_DEC_RWD_RESISTANCE    (1u << 7)
+#define RADIANT_BLE_DEC_RWD_ENERGY        (1u << 8)
+#define RADIANT_BLE_DEC_RWD_HEART_RATE    (1u << 9)
+#define RADIANT_BLE_DEC_RWD_MET           (1u << 10)
+#define RADIANT_BLE_DEC_RWD_ELAPSED       (1u << 11)
+#define RADIANT_BLE_DEC_RWD_REMAINING     (1u << 12)
+
+struct radiant_ble_dec_ftms_rower {
+	uint16_t flags;
+	bool more_data;
+	/* Stroke Rate, uint8 in HALF strokes per minute, and Stroke Count,
+	 * uint16: one flag, both or neither. Some deployed rowers send whole
+	 * strokes per minute instead; the record does not say so. */
+	bool has_stroke;
+	uint8_t stroke_rate_half_spm;
+	uint16_t stroke_count;
+	/* Average Stroke Rate, uint8 in half strokes per minute. */
+	bool has_avg_stroke_rate;
+	uint8_t avg_stroke_rate_half_spm;
+	/* Total Distance, uint24 m. */
+	bool has_distance;
+	uint32_t distance_m;
+	/* Instantaneous / Average Pace, uint16 seconds per 500 m. Machines send
+	 * 0 or 0xFFFF when nobody rows. */
+	bool has_pace;
+	uint16_t pace_s_per_500m;
+	bool has_avg_pace;
+	uint16_t avg_pace_s_per_500m;
+	/* Instantaneous / Average Power, sint16 W. */
+	bool has_power;
+	int16_t power_w;
+	bool has_avg_power;
+	int16_t avg_power_w;
+	/* Resistance Level, sint16, resolution 1 (see the header comment). */
+	bool has_resistance;
+	int16_t resistance;
+	/* The packet carried the GSS's uint8 x10; resistance is that x10. */
+	bool resistance_narrow;
+	bool has_energy;
+	struct radiant_ble_dec_ftms_energy energy;
+	/* Heart Rate, uint8 bpm. */
+	bool has_heart_rate;
+	uint8_t heart_rate_bpm;
+	/* Metabolic Equivalent, uint8 in 0.1 MET. */
+	bool has_met;
+	uint8_t met_tenths;
+	/* Elapsed / Remaining Time, uint16 s. */
+	bool has_elapsed;
+	uint16_t elapsed_s;
+	bool has_remaining;
+	uint16_t remaining_s;
+};
+
+int radiant_ble_decode_ftms_rower(const uint8_t *buf, size_t len,
+				  struct radiant_ble_dec_ftms_rower *out);
 
 #ifdef __cplusplus
 }

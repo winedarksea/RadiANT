@@ -362,6 +362,8 @@ static int command(struct comp *c, const char *text, uint32_t tag)
 	return act_link_command(&c->l, now, r.body, r.len, tag);
 }
 
+static void works(struct comp *c, const char *text, uint32_t tag);
+
 static void wait_final(struct comp *c, int max_ticks)
 {
 	for (int i = 0; i < max_ticks && !c->final_seen; i++) {
@@ -1290,6 +1292,69 @@ ZTEST(act_link, test_stored_pairing_resumes)
 	zassert_ok(command(c, "move_to 60", 42));
 	wait_final(c, 200);
 	zassert_equal(c->state, RADIANT_ACT_COMPLETED);
+}
+
+/* Page 48 has no tag: a forged session id costs no flash write, the component's own
+ * new one is stored once an answer has confirmed it, and a restart before that loses
+ * nothing. */
+ZTEST(act_link, test_forged_page_48_wears_no_flash)
+{
+	struct comp *c = &comps[0];
+	struct radiant_act_p48 p48 = { .kind = RADIANT_ACT_KIND_FAN };
+	struct act_pairing before_it;
+	struct eq_nvm_slot rec;
+	uint8_t page[8];
+	int stored;
+
+	pair(c, RADIANT_ACT_ROLE_HEAD_UNIT);
+	stored = c->persists;
+	before_it = c->stored;
+	c->on = false;
+	for (uint32_t i = 1; i <= 50u; i++) {
+		p48.session_id = c->g.core.session_id ^ i;
+		radiant_act_p48_encode(&p48, page);
+		act_link_hear(&c->l, now, c->devnum, page, 8u);
+	}
+	zassert_equal(c->persists, stored, "%d writes", c->persists - stored);
+	c->on = true;
+	c->next = now;
+	ticks(60);              /* the component's own page 48, and the join */
+	works(c, "move_to 25", 140);
+	/* the join after each forgery writes nothing either, but for a counter block */
+	for (uint32_t i = 1; i <= 10u; i++) {
+		p48.session_id = c->g.core.session_id ^ i;
+		radiant_act_p48_encode(&p48, page);
+		act_link_hear(&c->l, now, c->devnum, page, 8u);
+		ticks(60);
+		zassert_equal(c->l.step, ACT_STEP_DONE);
+	}
+	zassert_true(c->persists - stored <= 2, "%d writes", c->persists - stored);
+
+	/* the component restarts: its new session */
+	eq_nvm_slot_pack(&c->g.core.slots[c->l.p.slot], &rec);
+	comp_start(c);
+	zassert_ok(eq_nvm_slot_apply(&c->g.core, c->l.p.slot, &rec));
+	c->on = false;
+	before_it = c->stored;
+	stored = c->persists;
+	p48.session_id = c->g.core.session_id;
+	radiant_act_p48_encode(&p48, page);
+	act_link_hear(&c->l, now, c->devnum, page, 8u);
+	zassert_equal(c->persists, stored, "not confirmed yet");
+	for (int pass = 0; pass < 2; pass++) {
+		c->on = true;
+		c->next = now;
+		for (int i = 0; i < 1200 && c->stored.session_id != c->g.core.session_id;
+		     i++) {
+			ticks(1);
+		}
+		zassert_equal(c->stored.session_id, c->g.core.session_id, "stored now");
+		works(c, "move_to 40", 141u + (uint32_t)pass);
+		c->burst = false;
+		c->frame = false;
+		c->stored = before_it;          /* a restart before it was stored */
+		link_start(c, &before_it);
+	}
 }
 
 /* A fan-sink burst made on the link's controller and queued raw while the

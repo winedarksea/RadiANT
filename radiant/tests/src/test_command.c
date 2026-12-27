@@ -47,6 +47,7 @@
 #include <radiant/radiant_profile_sched.h>
 #include <radiant/radiant_profile_schedule.h>
 #include <radiant/radiant_profile_telemetry.h>
+#include "rx_sweep.h"
 
 /* ---------------------------------------------------------------------------
  * Fixture
@@ -527,6 +528,56 @@ ZTEST(command, test_failed_verifications_back_off_and_a_success_clears_the_ladde
 	zassert_equal(0u, n.fails);
 	zassert_equal(1u, g_exec_calls);
 	zassert_equal(3u, radiant_profile_cmd_stats(&n)->bad_tag);
+}
+
+/* The ladder's top depends on the tag. At 16 bits it is what stops guessing, so
+ * it climbs to 819.2 s. At 64 bits guessing is hopeless without it, and a high
+ * ladder would only let one forged frame keep the owner out for as long. */
+ZTEST(command, test_the_backoff_stays_under_a_second_when_the_tag_is_64_bits)
+{
+	static const struct {
+		uint8_t        tag_len;
+		radiant_time_t top;
+	} cases[] = {
+		{ RADIANT_PROFILE_TLM_CMD_TAG_STD, 819200000u },
+		{ RADIANT_PROFILE_TLM_CMD_TAG_LR, 800000u },
+	};
+	uint32_t i;
+	uint32_t f;
+
+	for (i = 0u; i < ARRAY_SIZE(cases); i++) {
+		struct radiant_profile_cmd_node n;
+		uint8_t body[RADIANT_PROFILE_TLM_CMD_LEN_LR];
+		uint8_t ack[RADIANT_PROFILE_TLM_CMD_LEN_LR];
+		uint8_t len = RADIANT_PROFILE_TLM_CMD_COVERED + cases[i].tag_len;
+		radiant_time_t t = 1000000u;
+
+		g_exec_calls = 0u;
+		node_init(&n, cases[i].tag_len, EPOCH_A);
+		zassert_equal(len, build_command(&n, 5u, RADIANT_PROFILE_TLM_CMD_SET_BOOL,
+						 0x01u, 1u, body, sizeof(body)));
+
+		/* One forged frame as each block ends. */
+		body[RADIANT_PROFILE_TLM_CMD_COVERED] ^= 0xFFu;
+		for (f = 0u; f < 20u; f++) {
+			zassert_true(radiant_profile_cmd_on_command(&n, body, len, t, ack,
+								    sizeof(ack)) >= 0);
+			zassert_equal(f + 1u, radiant_profile_cmd_stats(&n)->bad_tag);
+			zassert_true(n.blocked_until - t <= cases[i].top);
+			t = n.blocked_until;
+		}
+		(void)radiant_profile_cmd_on_command(&n, body, len, t, ack, sizeof(ack));
+		zassert_equal(t + cases[i].top, n.blocked_until);
+
+		/* The owner is heard as soon as that block ends. */
+		body[RADIANT_PROFILE_TLM_CMD_COVERED] ^= 0xFFu;
+		zassert_equal((int)len,
+			      radiant_profile_cmd_on_command(&n, body, len,
+							     t + cases[i].top, ack,
+							     sizeof(ack)));
+		zassert_equal(1u, g_exec_calls);
+		zassert_equal(0u, n.fails);
+	}
 }
 
 ZTEST(command, test_a_command_captured_in_a_previous_epoch_never_verifies)
@@ -1124,11 +1175,21 @@ ZTEST(command, test_a_fresh_command_after_a_replay_still_clears_the_backoff)
 	zassert_equal(6u, n.last_ext);
 }
 
+/* What is left after the i-th replay when each one spends the window it landed
+ * in: two top-ups, then the last two windows run out and the node is deaf. */
+static uint32_t left_after_replay(uint32_t i)
+{
+	return (i < RADIANT_PROFILE_CMD_RETRY_TOP_UPS)    ? RADIANT_PROFILE_CMD_RETRY_WINDOWS
+	       : (i == RADIANT_PROFILE_CMD_RETRY_TOP_UPS) ? 1u
+							  : 0u;
+}
+
 /* Duplicates and 0x02s top the windows up to RADIANT_PROFILE_CMD_RETRY_WINDOWS
- * rather than adding to them. Adding let anyone with one recorded command
- * bank windows while the ladder was clear (spend one, buy two), then forge
- * into them, and kept the receiver on for as long as the replays went on. */
-ZTEST(command, test_replays_cannot_bank_windows_past_the_retry_allowance)
+ * rather than adding to them, and only RADIANT_PROFILE_CMD_RETRY_TOP_UPS times per
+ * accepted command. Adding let anyone with one recorded command bank windows
+ * while the ladder was clear (spend one, buy two), then forge into them;
+ * topping up without end kept the receiver on for as long as the replays did. */
+ZTEST(command, test_replays_cannot_bank_windows_or_keep_them_open)
 {
 	struct radiant_profile_cmd_node n;
 	uint8_t dup[RADIANT_PROFILE_TLM_CMD_LEN_STD];
@@ -1145,26 +1206,27 @@ ZTEST(command, test_replays_cannot_bank_windows_past_the_retry_allowance)
 
 	/* Ten duplicates, each landing in a window it spends. */
 	for (i = 0u; i < 10u; i++) {
-		n.expect_left--;
+		n.expect_left -= (n.expect_left != 0u) ? 1u : 0u;
 		zassert_true(radiant_profile_cmd_on_command(&n, dup, sizeof(dup),
 						    2000u + i, ack,
 						    sizeof(ack)) > 0);
-		zassert_equal(RADIANT_PROFILE_CMD_RETRY_WINDOWS, n.expect_left);
+		zassert_equal(left_after_replay(i), n.expect_left, "replay %u", i);
 	}
 	zassert_equal(10u, radiant_profile_cmd_stats(&n)->repeats);
 
-	/* Seq 6 makes seq 5 stale; ten 0x02s bank nothing either. */
+	/* Seq 6 opens the windows again and makes seq 5 stale; ten 0x02s do no
+	 * more than ten duplicates did. */
 	(void)build_command(&n, 6u, RADIANT_PROFILE_TLM_CMD_NOP, RADIANT_PROFILE_TLM_TARGET_NODE,
 			    0u, next, sizeof(next));
 	zassert_true(radiant_profile_cmd_on_command(&n, next, sizeof(next), 3000u, ack,
 					    sizeof(ack)) > 0);
 	zassert_equal(RADIANT_PROFILE_CMD_RETRY_WINDOWS, n.expect_left);
 	for (i = 0u; i < 10u; i++) {
-		n.expect_left--;
+		n.expect_left -= (n.expect_left != 0u) ? 1u : 0u;
 		zassert_true(radiant_profile_cmd_on_command(&n, dup, sizeof(dup),
 						    4000u + i, ack,
 						    sizeof(ack)) > 0);
-		zassert_equal(RADIANT_PROFILE_CMD_RETRY_WINDOWS, n.expect_left);
+		zassert_equal(left_after_replay(i), n.expect_left, "replay %u", i);
 	}
 	zassert_equal(10u, radiant_profile_cmd_stats(&n)->bad_seq);
 	zassert_equal(2u, g_exec_calls);
@@ -1173,7 +1235,7 @@ ZTEST(command, test_replays_cannot_bank_windows_past_the_retry_allowance)
 	radiant_profile_cmd_expect(&n, 5u);
 	zassert_true(radiant_profile_cmd_on_command(&n, dup, sizeof(dup), 5000u, ack,
 					    sizeof(ack)) > 0);
-	zassert_equal(RADIANT_PROFILE_CMD_RETRY_WINDOWS + 5u, n.expect_left);
+	zassert_equal(5u, n.expect_left);
 }
 
 /* ---------------------------------------------------------------------------
@@ -1745,4 +1807,62 @@ ZTEST(command, test_a_received_command_buys_the_windows_a_retry_needs)
 	zassert_true(radiant_profile_cmd_on_command(&n, body, sizeof(body), 3000u, ack,
 					    sizeof(ack)) > 0);
 	zassert_equal(RADIANT_PROFILE_CMD_RETRY_WINDOWS, n.expect_left);
+}
+
+/* Arbitrary pages at both tag widths, and keyholders' commands of arbitrary
+ * content. With the 64-bit tag nothing forged runs; a command runs once. */
+ZTEST(command, test_arbitrary_commands)
+{
+	static const uint8_t widths[] = { RADIANT_PROFILE_TLM_CMD_TAG_STD,
+					  RADIANT_PROFILE_TLM_CMD_TAG_LR };
+	static uint8_t frame[RADIANT_PROFILE_TLM_CMD_LEN_LR + 4u];
+	uint32_t seed = 0xC3Du;
+
+	for (size_t w = 0u; w < ARRAY_SIZE(widths); w++) {
+		struct radiant_profile_cmd_node n;
+		uint8_t ack[RADIANT_PROFILE_TLM_CMD_LEN_LR];
+		radiant_time_t now = 1000u;
+		uint32_t sent = 0u;
+
+		node_init(&n, widths[w], EPOCH_A);
+		g_exec_calls = 0u;
+		for (uint32_t i = 0u; i < 6000u; i++) {
+			uint8_t len = (i & 3u) != 0u
+					      ? (uint8_t)(RADIANT_PROFILE_TLM_CMD_COVERED + widths[w])
+					      : (uint8_t)(sweep_rnd(&seed) % (sizeof(frame) + 1u));
+			uint8_t *b = &frame[sizeof(frame) - len];
+			uint32_t calls = g_exec_calls;
+			int rc;
+
+			sweep_at((uint32_t)w * 6000u + i);
+			now += 60000000u; /* past any backoff */
+			sweep_bytes(&seed, frame, sizeof(frame));
+			if (len != 0u && (i & 1u) != 0u) {
+				b[0] = RADIANT_PROFILE_TLM_PAGE_COMMAND;
+			}
+			rc = radiant_profile_cmd_on_command(&n, b, len, now, ack, sizeof(ack));
+			zassert_true(rc <= (int)sizeof(ack), "%d", rc);
+			if (widths[w] == RADIANT_PROFILE_TLM_CMD_TAG_LR) {
+				zassert_equal(calls, g_exec_calls, "a forged command ran");
+			}
+			if (i % 4u != 0u || n.last_ext >= RADIANT_PROFILE_CMD_EXT_LAST) {
+				continue;
+			}
+			len = (uint8_t)build_command_ext(&n, (uint16_t)(n.last_ext + 1u),
+							 (uint8_t)sweep_rnd(&seed),
+							 (uint8_t)sweep_rnd(&seed),
+							 (uint16_t)sweep_rnd(&seed), frame,
+							 sizeof(frame));
+			calls = g_exec_calls;
+			now += 60000000u;
+			rc = radiant_profile_cmd_on_command(&n, frame, len, now, ack, sizeof(ack));
+			(void)sweep_took("command acknowledged, tag", widths[w], rc > 0);
+			rc = radiant_profile_cmd_on_command(&n, frame, len, now, ack, sizeof(ack));
+			(void)sweep_took("repeat acknowledged, tag", widths[w], rc > 0);
+			zassert_true(g_exec_calls <= calls + 1u, "ran twice");
+			sent += g_exec_calls - calls;
+		}
+		zassert_true(sent > 100u, "%u commands ran", sent);
+	}
+	sweep_reached(500u);
 }

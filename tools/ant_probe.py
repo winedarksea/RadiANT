@@ -19,6 +19,7 @@ request version (0x3E). Exit status is 0 only if every step succeeded.
 from __future__ import annotations
 
 import argparse
+import getpass
 import sys
 import time
 
@@ -288,6 +289,29 @@ class SerialDevice:
         self._port.close()
 
 
+def read_root_key(arg: str) -> bytes:
+    """The 16-byte root key a tool's --compat-key names: hex, or "-" to keep
+    it out of the shell history and the process list. "-" asks at the terminal
+    without echo, or takes a line from standard input when that is redirected.
+    Git Bash's own window looks redirected too, and shows what is typed.
+    """
+    if arg == "-":
+        if sys.stdin.isatty():
+            arg = getpass.getpass("root key (32 hex digits, not shown): ")
+        else:
+            print("reading the root key from standard input (typed here, it "
+                  "will be visible)", file=sys.stderr)
+            arg = sys.stdin.readline()
+    try:
+        root = bytes.fromhex(arg)
+    except ValueError:
+        root = b""
+    if len(root) != 16:
+        # The text itself is not repeated: it may be most of a real key.
+        sys.exit("the root key must be 32 hex digits")
+    return root
+
+
 def close_device(dev) -> None:
     """Release whichever kind of device open_device() handed back."""
     if isinstance(dev, SerialDevice):
@@ -362,6 +386,29 @@ def _backends():
                   usb.backend.libusb0.get_backend(),
                   _pip_libusb1()]
     return [b for b in candidates if b is not None]
+
+
+def ensure_configured(dev) -> None:
+    """Select the device's configuration, unless it is already the active one.
+
+    Linux turns a SET_CONFIGURATION for the current value into
+    usb_reset_configuration(), which resets the host's data toggles. A dongle
+    on Zephyr's new USB stack ignores the repeat and keeps its own, so it drops
+    the first request after the open as a duplicate (9 of 10 opens on the
+    bench, 0 of 10 without the call; TODO.md, USB_NEXT).
+
+    Unchanged on Windows: libusb-win32 needs a known configuration before it
+    lets a claim through, and itself sends nothing when the value is already
+    set. Also set when the active one cannot be read.
+    """
+    if not sys.platform.startswith("win"):
+        try:
+            active = dev.get_active_configuration()
+            if active.bConfigurationValue == dev[0].bConfigurationValue:
+                return
+        except (usb.core.USBError, NotImplementedError):
+            pass  # not configured, or this backend cannot say
+    dev.set_configuration()
 
 
 def open_device(verbose: bool, wait_s: float = 0.0, serial: str | None = None,
@@ -441,7 +488,7 @@ def open_device(verbose: bool, wait_s: float = 0.0, serial: str | None = None,
             pass
 
     try:
-        dev.set_configuration()
+        ensure_configured(dev)
     except usb.core.USBError as exc:
         # WinUSB has already configured the device and refuses a redundant
         # SET_CONFIGURATION; the handle is still usable, so carry on.

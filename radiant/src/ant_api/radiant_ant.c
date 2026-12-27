@@ -61,6 +61,7 @@
 #include "radiant_ant_internal.h"
 #include "radiant_ant_priv.h"
 #include <radiant/radiant_channel.h>
+#include <radiant/radiant_count.h>
 #include <radiant/radiant_crc_repair.h>
 #include <radiant/radiant_diag.h>
 #include <radiant/radiant_event.h>
@@ -332,8 +333,6 @@ struct api_chan {
 	uint8_t id_list_size;
 	bool    id_list_exclude;
 
-	uint8_t crypto_mode;
-
 	/* radiant_ant_channel_burst_air_set(): the packets of a burst a tracked
 	 * window holds air for, 0 none. Cleared by unassign. */
 	uint8_t burst_air;
@@ -344,36 +343,41 @@ struct api_chan {
 
 	/* Master turnaround, deferred from api_sched_tx() to api_sched_done().
 	 * Posting it from the TX callback reuses the slot still in flight and
-	 * swallows that TX's own done(). */
-	bool           turn_pending;
+	 * swallows that TX's own done(). The TX's time is turn_t_sync. */
+	bool    turn_pending;
 
 	/* A tracked RX window is armed and the channel owes its next one on
 	 * completion. Bounds the re-post to depth one (see api_sched_done()). Also
 	 * set for a master's next TX slot after MISSED/DENIED MASTER_TX. */
-	bool           track_repost;
-	radiant_time_t turn_t_sync;
+	bool    track_repost;
 
 	/* Watchdog state for api_housekeep(): xfer_stuck_since is when the engine
 	 * was first seen busy with nothing armed; in_last is the last inbound
 	 * packet. Each has a validity flag, since zero is a valid time. */
-	bool           xfer_stuck_valid;
-	radiant_time_t xfer_stuck_since;
-	bool           in_last_valid;
-	radiant_time_t in_last;
+	bool    xfer_stuck_valid;
+	bool    in_last_valid;
 
 	/* Told once per assignment that its search is on a network address the
 	 * sweep does not hear (api_search_begin()). offaddr_acquire: it searches
 	 * in ACQUIRE mode there, so api_search_permit() refuses every claim.
 	 * Written in thread context before the search record is published, read
 	 * in the radio interrupt. */
-	bool           offaddr_logged;
-	bool           offaddr_acquire;
+	bool    offaddr_logged;
+	bool    offaddr_acquire;
 
 #if defined(CONFIG_RADIANT_SEARCH_PAST_UNANSWERED)
-	/* This search passed over an exchange, and when it did first
-	 * (api_search_takes()). Cleared in thread context before the search
-	 * record is published, written in the radio interrupt. */
-	bool           passed;
+	/* This search passed over an exchange, and in passed_since when it did
+	 * first (api_search_takes()). Cleared in thread context before the
+	 * search record is published, written in the radio interrupt. */
+	bool    passed;
+#endif
+
+	/* The times that go with the flags above. Last and together, because
+	 * each needs 8-byte alignment: next to its flag it costs 7 bytes. */
+	radiant_time_t turn_t_sync;
+	radiant_time_t xfer_stuck_since;
+	radiant_time_t in_last;
+#if defined(CONFIG_RADIANT_SEARCH_PAST_UNANSWERED)
 	radiant_time_t passed_since;
 #endif
 };
@@ -391,6 +395,9 @@ static uint8_t api_net_addr[API_NETWORKS][RADIANT_NET_ADDR_LEN];
  * an unset network is accepted with a note (radiant_ant_channel_assign()). */
 static bool api_net_valid[API_NETWORKS];
 
+/* What a USB host sets and reads back. A bare-metal image has no such host, so
+ * it has neither these nor the functions that set and get them. */
+#if !defined(CONFIG_RADIANT_PORT_BAREMETAL)
 /* [enable, rf payload size, required modes, 0, 0, optional modes, 0, 0,
  *  stall count lsb, stall count msb, retry extension] */
 static uint8_t api_adv_burst[11];
@@ -399,7 +406,10 @@ static uint8_t api_sdu_mask[API_SDU_MASKS][RADIANT_WIRE_ANT_MAX_PAYLOAD_SIZE];
 
 static uint8_t api_crypto_id[API_CRYPTO_ID_SIZE];
 static uint8_t api_crypto_user[RADIANT_WIRE_ENCRYPTION_USER_DATA_SIZE];
-static uint8_t api_crypto_key[API_CRYPTO_KEYS][RADIANT_WIRE_ENCRYPTION_KEY_SIZE];
+#define API_ADV_BURST_ON() (api_adv_burst[0] != 0u)
+#else
+#define API_ADV_BURST_ON() false
+#endif
 
 static uint32_t api_op_next = 1u;
 static uint8_t  api_search_slot = RADIANT_SCHED_CH_NONE;
@@ -437,7 +447,14 @@ static void api_repair_forget(uint8_t ch)
 #define api_repair_forget(ch) ((void)(ch))
 #endif
 
+#if RADIANT_COUNTERS
 static struct radiant_api_stats api_stats;
+#else
+/* Each use is a zeroed object of its own, gone after the block it is in, so the
+ * compiler drops `api_stats.x++` and a read is 0. The lines that count need no
+ * RADIANT_COUNT() this way. Never take its address. */
+#define api_stats ((struct radiant_api_stats){0})
+#endif
 
 /*
  * Serialises thread-context scheduling passes (the parser and event threads).
@@ -467,6 +484,19 @@ void radiant_sec_port_lock_check(const char *who)
 		__ASSERT(false, "radiant_sec: %s without api_lock", who);
 	}
 	ARG_UNUSED(who);
+}
+#endif
+
+#if defined(CONFIG_RADIANT_ACT_SEC_LOCK)
+/* See src/profiles/radiant_act_sec_lock.h. */
+void radiant_act_port_sec_lock(void)
+{
+	(void)k_mutex_lock(&api_lock, K_FOREVER);
+}
+
+void radiant_act_port_sec_unlock(void)
+{
+	(void)k_mutex_unlock(&api_lock);
 }
 #endif
 
@@ -4024,9 +4054,8 @@ static void api_sched_tx(uint8_t ch, const struct radiant_tx_event *evt, void *u
 			const uint8_t *sent =
 				radiant_transfer_cur_payload(&api_xfer[ch]);
 
-			/* Only packet 0's first attempt occupies the master's slot.
-			 * Re-anchoring on continuation packets or retries would walk the
-			 * grid by the burst length. */
+			/* Only packet 0's first attempt occupies the master's slot:
+			 * continuation packets and retries go out between slots. */
 			if (radiant_transfer_cur_is_slot(&api_xfer[ch])) {
 				radiant_channel_on_slot(ch, evt->t_sync);
 			}
@@ -5149,11 +5178,12 @@ static void api_reset_state(void)
 		api_net_addr[i][1] = RADIANT_NET_ADDR_PUBLIC_1;
 	}
 	memset(api_net_valid, 0, sizeof(api_net_valid));
+#if !defined(CONFIG_RADIANT_PORT_BAREMETAL)
 	memset(api_adv_burst, 0, sizeof(api_adv_burst));
 	memset(api_sdu_mask, 0, sizeof(api_sdu_mask));
 	memset(api_crypto_id, 0, sizeof(api_crypto_id));
 	memset(api_crypto_user, 0, sizeof(api_crypto_user));
-	memset(api_crypto_key, 0, sizeof(api_crypto_key));
+#endif
 
 	for (i = 0u; i < API_CHANNELS; i++) {
 		memset(&api_xfer[i], 0, sizeof(api_xfer[i]));
@@ -5192,7 +5222,7 @@ radiant_ant_err_t radiant_ant_init(void)
 	k_mutex_lock(&api_lock, K_FOREVER);
 	api_reset_state();
 	k_mutex_unlock(&api_lock);
-	memset(&api_stats, 0, sizeof(api_stats));
+	RADIANT_COUNT(memset(&api_stats, 0, sizeof(api_stats)));
 #if defined(CONFIG_RADIANT_DIAG_CRC_BITS)
 	memset(&api_crc_bits, 0, sizeof(api_crc_bits));
 #endif
@@ -6069,6 +6099,7 @@ radiant_ant_err_t radiant_ant_event_filtering_get(uint16_t *filter)
 	return radiant_event_filter_get(filter);
 }
 
+#if !defined(CONFIG_RADIANT_PORT_BAREMETAL)
 radiant_ant_err_t radiant_ant_adv_burst_config_set(const uint8_t *config, uint8_t size)
 {
 	/* Size 8 minimum, 11 maximum. Reject rather than pad, so a bridge bug is visible. */
@@ -6125,6 +6156,7 @@ radiant_ant_err_t radiant_ant_sdu_mask_get(uint8_t mask_index, uint8_t *mask)
 	memcpy(mask, api_sdu_mask[mask_index], RADIANT_WIRE_ANT_MAX_PAYLOAD_SIZE);
 	return (radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR;
 }
+#endif /* !CONFIG_RADIANT_PORT_BAREMETAL */
 
 radiant_ant_err_t radiant_ant_sdu_mask_config(uint8_t channel, uint8_t mask_config)
 {
@@ -6291,9 +6323,8 @@ static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t after, radiant_time_t
 
 		/* Whole steps of the channel's own grid (radiant_channel_slot_after()):
 		 * a thinned master slips to the next slot it keeps, since one period
-		 * on is a slot its standby listeners do not hear and the send would
-		 * re-anchor the thinned grid there; and a slot with a fast-beacon
-		 * offset has its own. A loop, since one step may not clear the arm
+		 * on is a slot its standby listeners do not hear; and a slot with a
+		 * fast-beacon offset has its own. A loop, since one step may not clear the arm
 		 * lead at a short period. Bounded: radiant_time_t wraps, so the
 		 * comparison is not a true ordering near the wrap. */
 		for (n = 1u; n <= API_XFER_SLIP_MAX && slot < earliest; n++) {
@@ -6572,9 +6603,9 @@ radiant_ant_err_t radiant_ant_burst_tx(uint8_t channel, uint16_t size, uint8_t *
 	if (size != 8u && size != 16u && size != 24u) {
 		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_MESSAGE;
 	}
-	/* Refuse blocks over 8 bytes until advanced burst is enabled
-	 * (api_adv_burst[0]): accepting and never sending is worse. */
-	if (size > 8u && api_adv_burst[0] == 0u) {
+	/* Refuse blocks over 8 bytes until advanced burst is enabled:
+	 * accepting and never sending is worse. */
+	if (size > 8u && !API_ADV_BURST_ON()) {
 		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_MESSAGE;
 	}
 	if (!radiant_channel_is_open(channel)) {
@@ -6830,7 +6861,8 @@ radiant_ant_err_t radiant_ant_channel_radio_crc_mode_get(uint8_t channel, uint8_
 }
 
 /*
- * Encryption stubs: reads succeed, writes are held, and encrypted modes are refused.
+ * Encryption stubs: reads succeed, the crypto ID and user data are held, a key is
+ * accepted and dropped (nothing would use it), and encrypted modes are refused.
  * ANT+'s AES-CTR is malleable and unauthenticated; see docs/radiant-security.md.
  */
 
@@ -6847,7 +6879,6 @@ radiant_ant_err_t radiant_ant_crypto_channel_enable(uint8_t channel, uint8_t ena
 		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_PARAMETER_PROVIDED;
 	}
 
-	api_ch[channel].crypto_mode = 0u;
 	return (radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR;
 }
 
@@ -6856,10 +6887,10 @@ radiant_ant_err_t radiant_ant_crypto_key_set(uint8_t key_num, const uint8_t *key
 	if (key_num >= API_CRYPTO_KEYS || key == NULL) {
 		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_PARAMETER_PROVIDED;
 	}
-	memcpy(api_crypto_key[key_num], key, RADIANT_WIRE_ENCRYPTION_KEY_SIZE);
 	return (radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR;
 }
 
+#if !defined(CONFIG_RADIANT_PORT_BAREMETAL)
 radiant_ant_err_t radiant_ant_crypto_info_set(uint8_t type, const uint8_t *info)
 {
 	if (info == NULL) {
@@ -6907,16 +6938,19 @@ radiant_ant_err_t radiant_ant_crypto_info_get(uint8_t type, uint8_t *info)
 	}
 	return (radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR;
 }
+#endif /* !CONFIG_RADIANT_PORT_BAREMETAL */
 
 /* ---------------------------------------------------------------------------
  * Inspection
  * ---------------------------------------------------------------------------
  */
 
+#if RADIANT_COUNTERS
 const struct radiant_api_stats *radiant_api_stats_get(void)
 {
 	return &api_stats;
 }
+#endif
 
 #if defined(CONFIG_RADIANT_DIAG_COUNTERS)
 /* One 0xF7 page: see radiant_diag.h and ADR 0023 for the layout. */

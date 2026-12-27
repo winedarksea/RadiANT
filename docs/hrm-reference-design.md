@@ -18,8 +18,8 @@ them.
 layer, a real profile with page 0x00's event count and event time, the common
 pages 0x50/0x51 a head unit reads, the hostless identity record of ADR 0009, and
 — optionally — the SIG Heart Rate Service over BLE on the same radio, arbitrated
-through MPSL timeslots. It is the first and still the only image in this
-repository where RadiANT transmits as a **master** with a profile on top.
+through MPSL timeslots. It was the first image in this repository where RadiANT
+transmits as a **master** with a profile on top.
 
 **What it is not.**
 
@@ -30,8 +30,9 @@ repository where RadiANT transmits as a **master** with a profile on top.
   node whose ANT+ side is a master; a dongle, being a slave, cannot stand in.
   The intervals in §3 serve that purpose and are load-bearing, not vestigial.
 - **It is not Garmin-compatible beyond ANT+.** The BLE half is the standard SIG
-  service, not Garmin's proprietary Multi-Link/GFDI, and there is no running
-  dynamics. See `docs/evidence/notes/ble-running-dynamics-notes.md`.
+  service, not Garmin's proprietary Multi-Link/GFDI, and it carries no running
+  dynamics. See `docs/evidence/notes/ble-running-dynamics-notes.md`. Over ANT+,
+  `rd.conf` adds running dynamics (`0x1E`) on a second channel.
 - **It carries no RadiANT extension pages.** The compat layer is linked and
   inert: `radiant_profile_hr_set_compat()` is never called, so on the air this is a plain
   ANT+ 0x78 sensor. A strap that measures BLE coexistence must broadcast
@@ -616,12 +617,13 @@ fresh assign, for the stale-buffer reason `ant_reopen()` gives.
 **Cost** on the nRF52840: 3.8 KB of flash and 384 B of RAM, and one more ANT
 channel for the MPSL gate to arbitrate (no extra timeslot session).
 
-**Not with `ble.conf` until the bench has passed it.** The RD slots followed
-the heart-rate slots by a few milliseconds, and under the MPSL gate the
-heart-rate master then heard nothing a display sent: 0 of 200 requests on the
-nRF54L15 (`docs/evidence/bench/2026-12-26-two-masters-ble.md`). The core now
-opens the RD channel in the middle between the heart-rate slots (ADR 0024
-decision 6). That is simulated only.
+**With `ble.conf`.** The RD slots used to follow the heart-rate slots by a few
+milliseconds, and under the MPSL gate the heart-rate master then heard nothing
+a display sent: 0 of 200 requests on the nRF54L15. The core now opens the RD
+channel in the middle between the heart-rate slots (ADR 0024 decision 6), and
+180 of 200 are answered, as many as without RD
+(`docs/evidence/bench/2026-12-26-two-masters-ble.md`). Beside Bluetooth more RD
+messages are lost than without it; the record has the numbers.
 
 **Bench.** `tools/rd_display.py --hrrd --device <n>` is an active HR-RD
 display on a transparent dongle; `--passive` only listens. A Garmin watch

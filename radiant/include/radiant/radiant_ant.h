@@ -510,7 +510,7 @@ radiant_ant_err_t radiant_ant_channel_burst_air_set(uint8_t channel, uint8_t pac
 #if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
 /**
  * The fast-beacon timing offset on one channel (CONFIG_RADIANT_FAST_SLOT_OFFSET,
- * radiant_fast_offset.h). An experiment, off unless an app turns it on.
+ * radiant_fast_offset.h). Off unless an app turns it on.
  *
  * On a master: each slot of the every-slot grid goes out 0 to 1 ms late, by a
  * 30-slot pattern from the channel's device number; slot 0 of the pattern,

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The crash record of the dongles (CONFIG_APP_RESTART). Reached by the ztest
+# job's `-T app/apps/dongle_thread/tests`.
+tests:
+  dongle_thread.crash:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags:
+      - radiant
+      - bridge

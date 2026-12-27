@@ -87,7 +87,11 @@ extern "C" {
  *
  *   NULL op, req, fmt, filters or body; n_filters 0;   EINVAL
  *   a fixed-length format with body_len 0;
- *   t_close < t_open; rf_index > RADIANT_RF_INDEX_MAX
+ *   t_close < t_open; rf_index > RADIANT_RF_INDEX_MAX;
+ *   t_open, t_close or t_sync_at RADIANT_TIME_NEVER;
+ *   an addr_len that is not the format's; a transmit
+ *   body_len that is not the fixed format's (the
+ *   simple and phy62xx backends: ENOTSUP)
  *   n_filters > caps.max_filters                        ENOTSUP
  *   a format, CRC or PHY this backend cannot express    ENOTSUP
  *     (a CRC of width_bits 0 is legal, see struct
@@ -335,7 +339,11 @@ struct radiant_rx_filter {
  *
  * CALIBRATION: each backend's correction constant is measured with a wired
  * two-board GPIO trigger against its own timestamp, per part and per PHY, and
- * recorded next to the constant with its date.
+ * recorded next to the constant with its date. What the constant measures, and
+ * so its sign, is the backend's own: nRF's is a delay in its transmit chain, so
+ * the frame starts earlier by it; cc26xx's is how early its frame was, so the
+ * frame starts later by it. The contract is only that the last address bit is
+ * at the antenna at t_sync_at.
  *
  * FAILURE MODE IS SILENT: a *constant* t_sync error cancels out of the drift
  * PLL's period estimate (so it still locks) but shifts every window, eating
@@ -626,9 +634,11 @@ struct radiant_rx_event {
 struct radiant_tx_event {
 	uint32_t              op;
 	enum radiant_radio_status status;
-	/* Actual t_sync of the frame that went out, for closing the loop on
-	 * master slot phase. Equals the requested value on every backend that
-	 * can schedule exactly; a backend that cannot must report what it did.
+	/* Actual t_sync of the frame that went out: what the reply or the
+	 * acknowledgement after it is timed from. A master's slot grid does
+	 * not follow it (radiant_channel_on_slot()). Equals the requested
+	 * value on every backend that can schedule exactly; a backend that
+	 * cannot must report what it did.
 	 *
 	 * Meaningful ONLY on RADIANT_RADIO_STATUS_OK. On any other status
 	 * nothing went out, and every backend reports the requested t_sync_at

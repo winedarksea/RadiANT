@@ -46,6 +46,8 @@ uint32_t backend_torn_air_us(void);
 void     backend_set_sw_addr_len(uint8_t n);
 void     backend_set_report_crc_fail(void);
 uint32_t backend_late_isr_drops(void);
+/* 0xF7 page 3's receive terminals. */
+void     backend_terminals(uint32_t *ok, uint32_t *empty, uint32_t *error);
 void     backend_two_filters(void);
 int      backend_program_rx(void);
 void     backend_tx_end(void);
@@ -120,6 +122,9 @@ uint32_t backend_errata_reg(void);
 int      backend_filters(const struct radiant_rx_filter *f, uint8_t n, uint8_t hw_len,
 			 uint8_t slot[8]);
 int      backend_rx(const struct radiant_rx_req *req);
+/* radiant.backend.lr_coded only: the nRF52840 erratum 191 register. */
+void     backend_errata_191_set(bool affected, uint32_t reg);
+uint32_t backend_errata_191_reg(void);
 int      backend_tx(const struct radiant_tx_req *req);
 int      backend_grant_rx(const struct radiant_rx_req *req);
 void     backend_grant_end(void);

@@ -12,6 +12,7 @@
 #include <zephyr/ztest.h>
 
 #include <radiant/radiant_act_aero.h>
+#include "../../act_rx_sweep.h"
 
 #define ST(x) RADIANT_ACT_##x
 #define R(x)  RADIANT_ACT_R_##x
@@ -835,7 +836,7 @@ ZTEST(aero_kind, test_undecided_press_and_the_lock)
 			}
 			zassert_equal(fx.core.locked, lock != 0);
 			advance(400);
-			input(s, RADIANT_ACT_ACTION_RELEASED, 50);
+			input(s, RADIANT_ACT_ACTION_RELEASED, 45);
 			zassert_equal(fx.core.mode, lock == 0 ? ST(MODE_AUTOMATIC)
 							      : ST(MODE_MANUAL),
 				      "lock %d wait %d", lock, (int)wait);
@@ -1979,6 +1980,30 @@ ZTEST(aero_kind, test_d55671e7_08_stop_after_an_interrupted_return)
 	stop_override = RADIANT_ACT_STOP_RETURN;
 	expect(op(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED), ST(BASIS_MEASURED));
 	zassert_equal(fx.aero.target, 0);
+}
+
+static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
+{
+	ACT_RX_PAGE(page, radiant_act_aero_page1, radiant_act_aero_page1_decode,
+		    radiant_act_aero_page1_encode);
+	ACT_RX_PAGE(page, radiant_act_aero_decl16, radiant_act_aero_decl16_decode,
+		    radiant_act_aero_decl16_encode);
+	ACT_RX_DATA(data, len, 2, radiant_act_aero_data, radiant_act_aero_data_decode,
+		    radiant_act_aero_data_encode);
+}
+
+ZTEST(aero_kind, test_arbitrary_pages_to_the_decoders)
+{
+	act_rx_decode(decode_all);
+}
+
+/* Arbitrary frames and arbitrary commands (act_rx_sweep.h). */
+ZTEST(aero_kind, test_arbitrary_input)
+{
+	start(vent, NULL);
+	act_rx_sweep(&fx.core, &fx.now, 6000u, NULL);
+	start(panel, NULL);
+	act_rx_sweep(&fx.core, &fx.now, 6000u, NULL);
 }
 
 ZTEST_SUITE(aero_kind, NULL, NULL, NULL, no_override, NULL);

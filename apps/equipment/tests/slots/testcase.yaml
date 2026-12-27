@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The slots of a component's own beacon: a kind on the standby grid with the
+# timing offset, one that is not on it, and a build without the option; the rear
+# gear changer with its 0x22 leader; an answer whose slot Bluetooth has. Reached
+# by the ztest job's `-T app/apps/equipment/tests`.
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - radiant
+    - equipment
+tests:
+  equipment.slots.grid:
+    extra_configs:
+      - CONFIG_EQUIPMENT_STUB_GRID=y
+  equipment.slots.other_kind:
+    extra_configs:
+      - CONFIG_EQUIPMENT_STUB_GRID=n
+  equipment.slots.no_offset:
+    extra_configs:
+      - CONFIG_EQUIPMENT_STUB_GRID=y
+      - CONFIG_RADIANT_FAST_SLOT_OFFSET=n
+  equipment.slots.bluetooth:
+    extra_configs:
+      - CONFIG_EQUIPMENT_STUB_GRID=y
+      - CONFIG_SLOTS_STUB_BURST=y
+      - CONFIG_RADIANT_ACT_CONTROLLER=y
+      - CONFIG_RADIANT_SCHED_BOOKING=y
+      - CONFIG_RADIANT_SCHED_TX_SHORT_LEAD=y
+      - CONFIG_RADIANT_SCHED_RX_SHORT_LEAD=y
+      # the kernel in step with the radio, which the test moves by 0.5 ms
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=1000000
+  equipment.slots.rear:
+    extra_args: EXTRA_CONF_FILE=rear.conf
+  equipment.slots.rear.no_offset:
+    extra_args: EXTRA_CONF_FILE=rear.conf
+    extra_configs:
+      - CONFIG_RADIANT_FAST_SLOT_OFFSET=n

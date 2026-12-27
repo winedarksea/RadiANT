@@ -1,0 +1,25 @@
+"new" is the new code with CONFIG_REMOTE_QUIET_LEVER
+invalid: 4 rows, the gear could not be read
+pair old lever a: presses 300, executed 300, doubled 0, lost 0, expired 0, unconfirmed 0, given_up 0, refused 0, not_shown 0, shown_but_ran 0, timed 300, p50 206.8, p95 216.8, clean 132, clean_p50 205.8, clean_p95 214.6
+pair old lever b: presses 300, executed 225, doubled 0, lost 75, expired 0, unconfirmed 0, given_up 0, refused 0, not_shown 75, shown_but_ran 0, timed 225, p50 209.6, p95 310.1, clean 91, clean_p50 208.7, clean_p95 219.2
+pair new lever a: presses 300, executed 300, doubled 0, lost 0, expired 0, unconfirmed 0, given_up 0, refused 0, not_shown 0, shown_but_ran 0, timed 300, p50 207.4, p95 217.2, clean 165, clean_p50 206.2, clean_p95 217.0
+pair new lever b: presses 300, executed 243, doubled 0, lost 57, expired 0, unconfirmed 57, given_up 0, refused 0, not_shown 0, shown_but_ran 0, timed 243, p50 209.8, p95 309.9, clean 102, clean_p50 209.3, clean_p95 218.0
+lone old lever a: presses 149, executed 149, doubled 0, lost 0, expired 0, unconfirmed 0, given_up 0, refused 0, not_shown 0, shown_but_ran 0, timed 149, p50 206.4, p95 210.5, clean 108, clean_p50 206.2, clean_p95 210.3
+lone old lever b: presses 149, executed 149, doubled 0, lost 0, expired 0, unconfirmed 0, given_up 0, refused 0, not_shown 0, shown_but_ran 0, timed 149, p50 206.7, p95 211.1, clean 113, clean_p50 206.6, clean_p95 211.0
+lone new lever a: presses 150, executed 150, doubled 0, lost 0, expired 0, unconfirmed 0, given_up 0, refused 0, not_shown 0, shown_but_ran 0, timed 150, p50 205.7, p95 209.7, clean 116, clean_p50 205.9, clean_p95 209.7
+lone new lever b: presses 148, executed 148, doubled 0, lost 0, expired 0, unconfirmed 0, given_up 0, refused 0, not_shown 0, shown_but_ran 0, timed 148, p50 207.4, p95 212.1, clean 109, clean_p50 207.5, clean_p95 212.0
+PASS: fewer presses lost with the new code than with the old, by more than chance
+PASS: no press runs twice with the new code
+PASS: every press that did not run is shown by its lever (new code)
+PASS: a lone press that lost no frame is no slower: no P50 or P95 of a lever over 1 ms above the old code by more than chance
+PASS: at most 2 % of the presses that ran are shown as failed (new code; pairs, and lone)
+PASS: at most 5 % of the pair presses of a lever run over 150 ms later than 95 % of its lone presses, or without a time (new code)
+PASS: a lone press pays for a lost frame with its retry only: at most 5 % run over 50 ms + 2 beacons a lost frame late, and at most 10 points more of them lose one than with the old
+PASS: no board restarts while the levers run the new code
+so few lost by chance: 4.7%
+ran and shown as failed: pair 0.0%, lone 0.0%
+late: pair a 0 of 300, pair b 0 of 243, lone a 0 of 150, lone b 0 of 148
+lone presses that lost a frame: old 25.8%, new 24.5%
+lost: old 12.5%, new 9.5%
+lone and no frame lost, new less old: -0.3, -0.6, +0.9, +1.0 ms (a P50, P95, b P50, P95); 9% of the swaps give as much
+unconfirmed with the new code: 57 of 600 (9.5%)

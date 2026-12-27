@@ -13,6 +13,11 @@ reads.
 
 ### Added
 
+- The Matter and MQTT bridges (`apps/dongle_thread`) say after a crash what it
+  was, in the log of the next start. A Matter controller can read it too, as the
+  *SoftwareFault* event. *BootReason* no longer says "power on" after every start.
+  The gear changer, lever and bike light apps now also restart at once after an
+  assert of Nordic's radio library, instead of waiting for the watchdog.
 - RadiANT on WCH's CH572 (`radiant/port/ch572`), a RISC-V chip with 12 KB of
   SRAM: a heart-rate sensor and a bike light that joins a light network, a USB
   console, and a resident loader, so the board is flashed and recovered with no
@@ -26,6 +31,10 @@ reads.
   `-DBLE_PAIR_BUTTON=<pin> -DBLE_PAIR_LIGHT=<pin>`: a new app can then start to pair only for 60 s after a
   3 s hold, and a 15 s hold erases every paired app. Not tried on a board.
 - `ble_central.ps1 -Mode ftms-conformance -NoEncryption` tests a device that is not paired.
+- A battery build of the levers (`apps/remote/lowpower.conf`), and in every build their
+  thread sleeps between presses. The current is an estimate ([docs](docs/battery-builds.md),
+  section 11), and nothing of it has run on a board. A button held for 60 s counts as stuck,
+  and the lever sleeps until it is let go.
 - A small controller that holds a target power with a brake
   (`apps/trainer/src/trainer_erg.h`), for real smart-trainer drivers too. It eases
   off when the rider slows instead of stalling them. Tried in simulation only.
@@ -49,6 +58,10 @@ reads.
 - The PB-03F light (`radiant/port/phy62xx/light`) has the same button, off, last
   mode and watchdog. Its button was tested only from the console.
 
+- Bluetooth FTMS data records for cross trainers, step climbers, stair climbers
+  and rowers: encoder, splitting and decoder (`radiant_ble_ftms_data.h`,
+  `radiant_ble_decode.h`). Library only, not tried on air: no app sends them.
+
 - Two radio core options for MPSL builds, off by default and simulated only:
   `CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS` (a refused slot is tried again
   every 1 ms with a second channel too) and
@@ -64,6 +77,10 @@ reads.
 - The ANT+ bike light can offer mode 61, dark except when braking
   (`brake_only_mode`, `CONFIG_BIKE_LIGHT_BRAKE_ONLY_MODE`, default n). Mode 0
   stays truly off: no brake lights it.
+
+- The MQTT bridge publishes crank cadence from a power meter or a smart trainer.
+  Cadence from a running-dynamics sensor now has its unit too, `1/min`; Home
+  Assistant may say once that the unit has changed.
 
 - The MQTT bridge can pair an ANT+ bike speed sensor (`0x7B`):
   `CONFIG_ANT_DONGLE_BIKE_SPEED`, default n.
@@ -237,6 +254,11 @@ reads.
 - The dimmable bike light no longer dims its steady modes twice: 100, 80, 60,
   40 and 20 % are now those duties. `apps/bike_light` on the Feather and the
   Pro Micro has `light uf2` only with the shell.
+- **`apps/bike_light` and the CH572 light make their device number from the chip's
+  ID**, so a batch needs one build. A light built without a number of its own (it
+  was #23001, or #23171 on the CH572) gets another one and must be paired again;
+  `CONFIG_BIKE_LIGHT_DEVICE_NUMBER` or `LIGHT_DEVICE_NUMBER` still sets it.
+  The PB-03F light has no chip ID to use and keeps its setting.
 
 - The MQTT bridge's pairing window searches in the order of the bridge's
   role, a sensor hub: the sensor rows first, then (on the controller dongle)
@@ -268,6 +290,26 @@ reads.
 
 ### Fixed
 
+- A heart-rate strap that shifts its beacons when a watch asks it for a page no
+  longer drops out for seconds: after two missed messages in a row the receiver
+  listens 0.4 ms longer on each side once. Simulated from a recording, not yet on air.
+- nRF52840: Nordic's workaround for lost packets on the long-range radio mode
+  (erratum 191). Not yet on air.
+- **The heart-rate adapter skips pages without a heart rate.** The common pages
+  and RadiANT's own compat pages have other data where the rate is. The Matter
+  bridge filtered them. The MQTT bridge, the dual receiver sample and the example
+  in the integration guide did not, and read 0 bpm and a jump in the beat count
+  from a strap's common pages, about every 30 s.
+- **A heart-rate receiver at half the rate hears the strap's background pages.**
+  Our strap sent one every 64 data pages, so such a receiver heard all of them or
+  none (maker, model, battery). It is every 65 now, as in our other profiles.
+- **A channel with a long period keeps its master through lost messages.** The
+  receive window now grows with the drift of a period over 1/4 s. Before, a
+  heart-rate receiver at a quarter of the rate could lose a strap after four lost
+  messages in a row, when both clocks are at the limit of their tolerance (by
+  calculation; not measured on air).
+- **An idle weight scale stops advertising over Bluetooth.** It advertises while
+  it is awake, while a pairing window is open, and until the last reading expires.
 - **A second master channel no longer starves the first.** Two masters of one
   period keep the phase they open with. Opened a few milliseconds behind heart
   rate, running dynamics made a strap with Bluetooth deaf: 0 of 200 requests
@@ -275,12 +317,19 @@ reads.
   middle of the gap between our other masters' slots, up to one period later. An
   offset you give is kept. On the bench with the fix: 180 of 200, as many as with one
   channel (ADR 0024 decision 6, ADR 0021 decision 19; the latter only simulated).
+- **A master on an nRF chip no longer runs slightly fast.** Each slot was set from
+  the time the last transmit reported, 1 or 2 µs early: up to 240 millionths at
+  120 Hz, under 10 at 4 Hz. Two masters of one period also slipped against each other when
+  one was refused a slot. A master now keeps the grid it opened with.
 - **One-bit CRC repair no longer trusts a frame it cannot compare.** Three
   wrong bits look like one 1 time in 138 (not 1 in 341, as the docs said), and
   the repair then handed the host wrong data. A repaired frame must now agree
   with the bytes that stood still in the sensor's clean frames. New sensors,
   pages heard rarely and encrypted payloads get no repair, unless the payload
   repeats the page's last clean one exactly. Refusals are counted in `0xF7` page 13 (`xfer_crc_repair_unproven`).
+- A gear changer whose gear count was set below its current gear can be shifted
+  back into the range. A step that ended still above the count was refused, and with a count
+  of 2 a toggle from gear 2 or higher never stopped shifting.
 - An Equipment Component keeps a RadiANT controller paired in a window across a
   reboot. It stored the slot as not yet confirmed, and without the controller's
   description, so after a reboot it refused every press. A slot stored that way

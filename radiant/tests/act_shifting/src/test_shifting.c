@@ -15,6 +15,7 @@
 #include <radiant/radiant_act_core.h>
 #include <radiant/radiant_act_shifting.h>
 #include <radiant/radiant_profile_actuator.h>
+#include "../../act_rx_sweep.h"
 
 static const uint8_t ADDR[6] = { 1, 2, 3, 4, 5, 0xC0 };
 static const uint8_t ADDR2[6] = { 6, 7, 8, 9, 10, 0xC0 };
@@ -41,6 +42,7 @@ struct fx {
 	uint8_t note[RADIANT_ACT_SHIFTING_DATA_MAX];
 	size_t note_len;
 	uint32_t protect_mask;
+	int params_saved;       /* times the parameters were to be stored */
 	uint8_t seq;
 	int slot;
 	struct fake_member member;
@@ -74,7 +76,18 @@ static bool protect(void *user, uint8_t g)
 	return g < 32u && ((f->protect_mask >> g) & 1u) != 0u;
 }
 
-static const struct radiant_act_io IO = { .user = &fx, .random = rnd };
+static int nvm(void *user, uint8_t record, uint8_t index)
+{
+	struct fx *f = user;
+
+	(void)index;
+	f->params_saved += record == RADIANT_ACT_NVM_PARAMS;
+	return 0;
+}
+
+static const struct radiant_act_io IO = {
+	.user = &fx, .random = rnd, .nvm_write = nvm,
+};
 
 static bool m_send(void *user, const uint8_t *body, size_t len,
 		   int64_t max_age_ms, uint32_t *handle)
@@ -424,6 +437,107 @@ ZTEST(act_shifting, test_a_step_after_stop_follows_the_stopped_move)
 	zassert_equal(fx.gc.target, -1);
 }
 
+/* 3.2: the gear changer at `gear`, then its count set below that by a
+ * configuration app, which is accepted. */
+static void outside(uint8_t gear, uint8_t count)
+{
+	defaults();
+	fx.sc.gear = gear;
+	begin();
+	radiant_act_confirm_stationary(&fx.core, fx.now);
+	fx.slot = pair(RADIANT_ACT_WINDOW_APP, ADDR);
+	set_param(fx.slot, RADIANT_ACT_SHIFTING_P_GEAR_COUNT, count,
+		  RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+	zassert_equal(radiant_act_shifting_count(&fx.core), count);
+}
+
+ZTEST(act_shifting, test_steps_from_above_the_gear_count)
+{
+	struct radiant_act_proc *p;
+
+	outside(4, 2);
+	zassert_equal(page1().gear, 4, "the gear it has");
+	zassert_equal(page1().gear_count, 2);
+	/* away from the range: refused, a press is counted */
+	expect(shift(1), RADIANT_ACT_REJECTED, RADIANT_ACT_R_OUT_OF_RANGE);
+	tap(0, RADIANT_ACT_SHIFTING_FN_HARDER, 1);
+	zassert_equal(page2().refused_harder, 1);
+	/* towards it: one gear, still outside */
+	p = shift(-1);
+	expect(p, RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+	advance(300);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED);
+	zassert_equal(fx.gc.gear, 3);
+	tap(0, RADIANT_ACT_SHIFTING_FN_EASIER, 2);
+	advance(300);
+	zassert_equal(fx.gc.gear, 2);
+	zassert_equal(page2().refused_easier, 0);
+	/* past the easiest gear is no way back */
+	expect(shift(-3), RADIANT_ACT_REJECTED, RADIANT_ACT_R_OUT_OF_RANGE);
+	(void)shift(-1);
+	advance(300);
+	zassert_equal(fx.gc.gear, 1);
+	expect(shift(1), RADIANT_ACT_REJECTED, RADIANT_ACT_R_OUT_OF_RANGE);
+
+	/* quick taps: the one that waits is checked again, and ends outside */
+	outside(5, 2);
+	(void)shift(-1);
+	expect(shift(-1), RADIANT_ACT_ACCEPTED, RADIANT_ACT_R_NONE);
+	advance(500);
+	zassert_equal(fx.gc.gear, 3);
+	zassert_equal(page1().shift_count, 2);
+}
+
+/* 3.2: the count set while a shift runs. The move ends at its gear, a step
+ * that waits to go further is refused, and one towards the range runs. */
+ZTEST(act_shifting, test_gear_count_lowered_during_a_shift)
+{
+	struct radiant_act_proc *w;
+
+	outside(4, 11);
+	(void)set_gear(6);
+	w = shift(1);
+	expect(w, RADIANT_ACT_ACCEPTED, RADIANT_ACT_R_NONE);
+	set_param(fx.slot, RADIANT_ACT_SHIFTING_P_GEAR_COUNT, 3,
+		  RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+	advance(500);
+	expect(w, RADIANT_ACT_BLOCKED, RADIANT_ACT_R_AT_LIMIT);
+	zassert_equal(fx.gc.gear, 6);
+	expect(shift(-1), RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+	advance(300);
+	zassert_equal(fx.gc.gear, 5);
+}
+
+/* 3.2: TOGGLE from above two gears goes to gear 0. It went to 1 - gear, which
+ * no gear is: the shift never ended. */
+ZTEST(act_shifting, test_toggle_from_above_the_gear_count)
+{
+	struct radiant_act_proc *p;
+	uint8_t b[3];
+
+	outside(4, 2);
+	p = cmd(b, radiant_act_shifting_toggle_body(1, 0xFF, b));
+	expect(p, RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+	advance(30000);   /* less than the app's 60 s of *stationary* */
+	zassert_false(page1().moving, "at gear %u, for gear %d after 30 s",
+		      fx.gc.gear, p->data[0]);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED);
+	zassert_equal(fx.gc.gear, 0);
+	zassert_equal(page1().shift_count, 4);   /* straight down */
+	p = cmd(b, radiant_act_shifting_toggle_body(2, 0xFF, b));
+	expect(p, RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
+	advance(300);
+	zassert_equal(p->state, RADIANT_ACT_COMPLETED);
+	zassert_equal(fx.gc.gear, 1);
+
+	/* the target decides, as for any toggle: here gear 3, on its way */
+	outside(4, 2);
+	(void)shift(-1);
+	(void)cmd(b, radiant_act_shifting_toggle_body(3, 0xFF, b));
+	advance(500);
+	zassert_equal(fx.gc.gear, 0);
+}
+
 /* ── TOGGLE, RECOVER, TRIM ──────────────────────────────────────────────── */
 
 ZTEST(act_shifting, test_toggle_needs_two_gears)
@@ -577,6 +691,86 @@ ZTEST(act_shifting, test_trim_parameter_is_the_trim)
 	set_param(app, RADIANT_ACT_SHIFTING_P_TRIM, 1, RADIANT_ACT_REJECTED,
 		  RADIANT_ACT_R_NOT_SUPPORTED);
 	zassert_equal(page2().trim, -126, "0x82: no trim (5.2)");
+}
+
+/* 5.5: a restored parameter 18 is the trim, on page 2 too. One beyond the trim
+ * steps of this gear changer, or at one without trim, is 0 in all of them. */
+ZTEST(act_shifting, test_a_restored_trim_is_the_trim)
+{
+	static const struct {
+		uint8_t steps;
+		int8_t stored;
+		int8_t want;
+	} T[] = { { 3, 2, 2 }, { 3, -3, -3 }, { 3, 4, 0 }, { 3, -4, 0 }, { 0, 2, 0 } };
+
+	for (size_t i = 0; i < ARRAY_SIZE(T); i++) {
+		int64_t v = 99;
+
+		defaults();
+		fx.sc.trim_steps = T[i].steps;
+		zassert_ok(radiant_act_shifting_init(&fx.gc, &fx.sc));
+		radiant_act_config_defaults(&fx.cfg, RADIANT_ACT_KIND_GEAR_CHANGER);
+		radiant_act_shifting_configure(&fx.sc, &fx.cfg);
+		zassert_ok(radiant_act_core_init(&fx.core, &fx.cfg,
+						 &radiant_act_shifting_ops, &fx.gc,
+						 &IO, fx.now));
+		/* as eq_nvm_params_apply(): parameter 18 is the kind's third */
+		fx.core.params[10 + 2] = T[i].stored;
+		radiant_act_shifting_start(&fx.core);
+		zassert_true(radiant_act_param(&fx.core, RADIANT_ACT_SHIFTING_P_TRIM,
+					       &v));
+		zassert_equal(v, T[i].want, "%zu: parameter 18 is %d", i, (int)v);
+		zassert_equal(fx.gc.trim, T[i].want, "%zu: trim %d", i, fx.gc.trim);
+		zassert_equal(page2().trim, T[i].steps != 0u ? T[i].want : -126,
+			      "%zu: page 2 %d", i, page2().trim);
+	}
+}
+
+/* 5.5: the steps of one adjustment are stored once, 5 s after the last, in
+ * standby too. A parameter write is stored at once and leaves nothing waiting. */
+ZTEST(act_shifting, test_trim_is_stored_once_after_the_last_step)
+{
+	uint8_t b[4];
+	int app;
+
+	defaults();
+	fx.sc.trim_steps = 3;
+	begin();
+	fx.core.cfg.awake_ms = 1000;
+	radiant_act_confirm_stationary(&fx.core, fx.now);
+	app = pair(RADIANT_ACT_WINDOW_APP, ADDR);
+	fx.slot = app;
+	fx.params_saved = 0;
+	for (uint8_t i = 1; i <= 3u; i++) {
+		expect(cmd(b, radiant_act_shifting_trim_body(i, 1, 0xFF, b)),
+		       RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+		if (i < 3u) {
+			advance(4000);
+		}
+	}
+	advance(4990);
+	zassert_equal(fx.params_saved, 0, "stored while the rider may go on");
+	zassert_true(radiant_act_standby(&fx.core));
+	advance(20);
+	zassert_equal(fx.params_saved, 1, "%d", fx.params_saved);
+	advance(20000);
+	zassert_equal(fx.params_saved, 1, "%d", fx.params_saved);
+
+	/* refused: nothing to store */
+	expect(cmd(b, radiant_act_shifting_trim_body(4, 1, 0xFF, b)),
+	       RADIANT_ACT_REJECTED, RADIANT_ACT_R_OUT_OF_RANGE);
+	advance(10000);
+	zassert_equal(fx.params_saved, 1, "%d", fx.params_saved);
+
+	expect(cmd(b, radiant_act_shifting_trim_body(5, -1, 0xFF, b)),
+	       RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+	advance(1000);
+	set_param(app, RADIANT_ACT_SHIFTING_P_TRIM, 1, RADIANT_ACT_COMPLETED,
+		  RADIANT_ACT_BASIS_MEASURED);
+	zassert_equal(fx.params_saved, 2, "%d", fx.params_saved);
+	advance(20000);
+	zassert_equal(fx.params_saved, 2, "%d", fx.params_saved);
+	zassert_equal(page2().trim, 1);
 }
 
 ZTEST(act_shifting, test_low_battery_parameter)
@@ -957,7 +1151,7 @@ ZTEST(act_shifting, test_undecided_press_runs_at_its_release)
 		zassert_equal(fx.gc.gear, 4, "it did nothing yet");
 		(void)ri(0, RADIANT_ACT_ACTION_HELD, 5, 0);
 		advance(100);
-		zassert_equal(late_release(500), 1, "pattern %u", patterns[i]);
+		zassert_equal(late_release(400), 1, "pattern %u", patterns[i]);
 		(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 6, 0);
 		advance(80);
 		(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 6, 80);
@@ -967,7 +1161,7 @@ ZTEST(act_shifting, test_undecided_press_runs_at_its_release)
 		(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 9, 0);
 		advance(400);
 		zassert_equal(late_release(1100), 0);
-		zassert_equal(late_release(500), 0);
+		zassert_equal(late_release(400), 0);
 	}
 }
 
@@ -1093,7 +1287,7 @@ ZTEST(act_shifting, test_undecided_press_and_a_stop_or_a_gate)
 			advance(100 + wait);
 			happens((enum between)what, other);
 			advance(600);
-			moved = late_release(700);
+			moved = late_release(400);
 			zassert_equal(moved, 0, "case %d wait %d moved %d", what,
 				      (int)wait, moved);
 		}
@@ -1122,7 +1316,7 @@ ZTEST(act_shifting, test_undecided_press_with_a_chord_entry)
 		(void)ri(1, RADIANT_ACT_ACTION_RELEASED, 1, 20);
 		advance(300);
 		zassert_equal(fx.gc.gear, 3);
-		zassert_equal(late_release(700), 1, "window %u: gear %u", window,
+		zassert_equal(late_release(400), 1, "window %u: gear %u", window,
 			      fx.gc.gear);
 	}
 }
@@ -1144,7 +1338,231 @@ ZTEST(act_shifting, test_undecided_press_expired)
 	p = radiant_act_radiant_receive(&fx.core, fx.now, burst, sizeof(burst));
 	advance(400);
 	expect(p, RADIANT_ACT_EXPIRED, RADIANT_ACT_R_NONE);
-	zassert_equal(late_release(500), 0);
+	zassert_equal(late_release(400), 0);
+}
+
+/* The late *released* of a press on a control with a long press entry: from the
+ * long press time on, long and short can no longer be told apart. Nothing
+ * runs, the lever is told *expired*, and that press is used (3.4 rule 5). */
+ZTEST(act_shifting, test_late_release_past_the_long_press)
+{
+	/* the press was heard and ended undecided; it was lost; it was lost
+	 * while an older one was still open */
+	enum { UNDECIDED, LOST, OPEN, PATHS };
+	static const uint16_t ages[] = { 400, 500, 900, 1100 };
+
+	for (int path = 0; path < PATHS; path++) {
+		for (size_t i = 0; i < ARRAY_SIZE(ages); i++) {
+			uint8_t want = i == 0 ? 5 : 4;
+			struct radiant_act_proc *p;
+
+			ri_start();
+			wait_map(fx.slot, RADIANT_ACT_PAT_LONG, false);
+			if (path != LOST) {
+				(void)ri(0, RADIANT_ACT_ACTION_PRESSED,
+					 path == OPEN ? 4 : 5, 0);
+				advance(path == OPEN ? 100 : 400);
+			}
+			p = ri(0, RADIANT_ACT_ACTION_RELEASED, 5, ages[i]);
+			if (i != 0) {
+				expect(p, RADIANT_ACT_EXPIRED, RADIANT_ACT_R_NONE);
+			}
+			advance(1000);
+			zassert_equal(fx.gc.gear, want, "path %d age %u: gear %u",
+				      path, ages[i], fx.gc.gear);
+			/* nothing of that press runs later, however young its
+			 * next message says it is */
+			for (uint32_t age = 100; age <= 600; age += 250) {
+				(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 5, age);
+				advance(500);
+			}
+			(void)ri(0, RADIANT_ACT_ACTION_HELD, 5, 0);
+			advance(1000);
+			zassert_equal(fx.gc.gear, want, "path %d age %u again: gear %u",
+				      path, ages[i], fx.gc.gear);
+			/* the rider presses again */
+			(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 6, 0);
+			advance(80);
+			(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 6, 80);
+			advance(300);
+			zassert_equal(fx.gc.gear, want + 1u);
+		}
+	}
+}
+
+/* The whole press id and the 10 ms age of BLE and page 32: the limit is the
+ * long press time parameter, the BLE result *Operation Failed*, and the late
+ * *pressed* of that press is used. */
+ZTEST(act_shifting, test_late_release_and_the_long_press_time)
+{
+	static const struct {
+		uint8_t long_10ms, age_10ms;
+		bool runs;
+	} k[] = { { 50, 49, true }, { 50, 50, false }, { 80, 79, true },
+		  { 80, 80, false }, { 20, 20, false } };
+
+	for (size_t i = 0; i < ARRAY_SIZE(k); i++) {
+		uint8_t b[7];
+		uint8_t want = k[i].runs ? 5 : 4;
+		struct radiant_act_proc *p;
+
+		defaults();
+		start();
+		wait_map(fx.slot, RADIANT_ACT_PAT_LONG, false);
+		set_param(pair(RADIANT_ACT_WINDOW_APP, ADDR2),
+			  RADIANT_ACT_SHIFTING_P_LONG_PRESS, k[i].long_10ms,
+			  RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+		(void)radiant_act_shifting_input_body(
+			++fx.seq, 0, RADIANT_ACT_SHIFTING_FN_HARDER,
+			RADIANT_ACT_ACTION_RELEASED, 200, k[i].age_10ms, b);
+		p = cmd(b, sizeof(b));
+		if (!k[i].runs) {
+			expect(p, RADIANT_ACT_EXPIRED, RADIANT_ACT_R_NONE);
+			zassert_equal(radiant_act_cp_result(p->state, p->reason, false),
+				      RADIANT_ACT_CP_FAILED);
+		}
+		advance(300);
+		zassert_equal(fx.gc.gear, want, "case %u: gear %u",
+			      (unsigned int)i, fx.gc.gear);
+		(void)input(0, RADIANT_ACT_SHIFTING_FN_HARDER,
+			    RADIANT_ACT_ACTION_PRESSED, 200);
+		advance(1500);
+		zassert_equal(fx.gc.gear, want);
+	}
+}
+
+/* A press that arrives late, because it waited for a standby beacon, makes a
+ * hold look shorter. The *released* tells: its press age is the long press time
+ * or more, and the control was heard down just before. Without the second the
+ * *released* itself may be late, and a tap stays a tap (3.5). */
+ZTEST(act_shifting, test_a_hold_that_began_in_standby)
+{
+	static const struct {
+		uint16_t helds;         /* 100 ms apart, from the *pressed* on */
+		uint16_t held_age;      /* of the last one */
+		uint16_t then;          /* from it to the *released* */
+		uint16_t age;           /* the press age there */
+		uint8_t gear;
+	} k[] = {
+		{ 2, 0, 60, 510, 9 }, { 2, 0, 60, 500, 5 }, { 2, 0, 60, 460, 5 },
+		{ 2, 0, 150, 600, 9 }, { 2, 0, 170, 600, 5 }, { 2, 40, 60, 510, 5 },
+		{ 0, 0, 60, 510, 5 }, { 1, 0, 290, 900, 5 }, { 3, 0, 90, 1100, 9 },
+	};
+
+	for (int dbl = 0; dbl < 2; dbl++) {
+		for (size_t i = 0; i < ARRAY_SIZE(k); i++) {
+			ri_start();
+			wait_map(fx.slot, RADIANT_ACT_PAT_LONG, false);
+			if (dbl != 0) {
+				memcpy(fx.core.input_map[2],
+				       ((const uint8_t[5]){
+					       (uint8_t)(fx.slot | RADIANT_ACT_PAT_DOUBLE << 6),
+					       0, 0xFF, RADIANT_ACT_A_GOTO, 1 }), 5);
+				fx.core.map_used = 7u;
+			}
+			(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+			for (uint16_t h = 1; h <= k[i].helds; h++) {
+				advance(100);
+				(void)ri(0, RADIANT_ACT_ACTION_HELD, 5,
+					 h == k[i].helds ? k[i].held_age : 0);
+			}
+			advance(k[i].then);
+			zassert_equal(fx.gc.gear, 4, "not decided yet");
+			(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 5, k[i].age);
+			/* once more under a new counter: nothing more */
+			(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 5, 1200);
+			advance(2000);
+			zassert_equal(fx.gc.gear, k[i].gear, "double %d case %u: gear %u", dbl,
+				      (unsigned int)i, fx.gc.gear);
+		}
+	}
+}
+
+/* The same on BLE, where the press age is in 10 ms and not rounded up. */
+ZTEST(act_shifting, test_a_hold_that_began_in_standby_on_ble)
+{
+	for (uint8_t age = 49; age <= 50; age++) {
+		uint8_t b[7];
+
+		defaults();
+		start();
+		wait_map(fx.slot, RADIANT_ACT_PAT_LONG, false);
+		(void)input(0, RADIANT_ACT_SHIFTING_FN_HARDER, RADIANT_ACT_ACTION_PRESSED, 5);
+		advance(100);
+		(void)input(0, RADIANT_ACT_SHIFTING_FN_HARDER, RADIANT_ACT_ACTION_HELD, 5);
+		advance(90);
+		(void)radiant_act_shifting_input_body(++fx.seq, 0, RADIANT_ACT_SHIFTING_FN_HARDER,
+						      RADIANT_ACT_ACTION_RELEASED, 5, age, b);
+		(void)cmd(b, sizeof(b));
+		advance(2000);
+		zassert_equal(fx.gc.gear, age == 50 ? 9 : 5, "age %u: gear %u", age, fx.gc.gear);
+	}
+}
+
+/* A press entry that stops, and a long press entry: the late *released* still
+ * stops, past the long press time too, up to its maximum age. */
+ZTEST(act_shifting, test_a_late_stop_still_stops)
+{
+	static const uint16_t ages[] = { 400, 700, 1000, 1100 };
+	static const uint8_t gear9[] = { RADIANT_ACT_SHIFTING_OP_SET_GEAR, 9 };
+
+	for (int heard = 0; heard < 2; heard++) {
+		for (size_t i = 0; i < ARRAY_SIZE(ages); i++) {
+			struct radiant_act_proc *p;
+			int other;
+
+			ri_start();
+			other = pair(RADIANT_ACT_WINDOW_REMOTE, ADDR2);
+			wait_map(fx.slot, RADIANT_ACT_PAT_LONG, false);
+			fx.core.input_map[0][3] = RADIANT_ACT_A_STOP;
+			fx.core.input_map[0][4] = 0xFF;
+			if (heard != 0) {
+				(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+				advance(400);
+			}
+			(void)cmd_on(other, gear9, sizeof(gear9), NULL);
+			advance(30);
+			p = ri(0, RADIANT_ACT_ACTION_RELEASED, 5, ages[i]);
+			if (ages[i] > 1000) {
+				expect(p, RADIANT_ACT_EXPIRED, RADIANT_ACT_R_NONE);
+			} else {
+				zassert_not_equal(p->state, RADIANT_ACT_EXPIRED);
+			}
+			advance(2000);
+			zassert_equal(fx.gc.gear, ages[i] > 1000 ? 9 : 5, "heard %d age %u: gear %u",
+				      heard, ages[i], fx.gc.gear);
+		}
+	}
+}
+
+/* No long press entry applies to the control: as before, however long the
+ * press was inside its maximum age. And a press that was heard is timed here,
+ * not by the age it states: a tap that page 35 rounds up to 500 ms is one. */
+ZTEST(act_shifting, test_late_release_without_a_long_press)
+{
+	for (int k = 0; k < 4; k++) {
+		ri_start();
+		if (k == 1) {
+			wait_map(fx.slot, RADIANT_ACT_PAT_DOUBLE, false);
+		} else if (k >= 2) {
+			wait_map(fx.slot, RADIANT_ACT_PAT_LONG, false);
+		}
+		if (k == 2) {
+			/* another control's long press */
+			fx.core.input_map[1][1] = 1;
+		}
+		if (k == 3) {
+			(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
+			for (int i = 0; i < 4; i++) {
+				advance(100);
+				(void)ri(0, RADIANT_ACT_ACTION_HELD, 5, 0);
+			}
+			advance(20);
+		}
+		(void)ri(0, RADIANT_ACT_ACTION_RELEASED, 5, k == 3 ? 420 : 900);
+		advance(1000);
+		zassert_equal(fx.gc.gear, 5, "case %d: gear %u", k, fx.gc.gear);
+	}
 }
 
 /* A *released* whose *pressed* was lost is a newer press: it ends the gesture
@@ -1285,7 +1703,7 @@ ZTEST(act_shifting, test_undecided_press_in_automatic_mode)
 			(void)ri(0, RADIANT_ACT_ACTION_PRESSED, 5, 0);
 			zassert_equal(fx.core.override, lapsed == 0);
 			advance(400);
-			moved = late_release(500);
+			moved = late_release(400);
 			zassert_equal(moved, 1, "pattern %u lapsed %d moved %d",
 				      pattern, lapsed, moved);
 		}
@@ -1812,6 +2230,41 @@ ZTEST(act_shifting, test_leader_events_from_auxiliary_inputs)
 	e[6] = 8;
 	e[3] = RADIANT_ACT_SHIFTING_EV_BUSY;    /* another event */
 	zassert_false(radiant_act_shifting_leader_event(e, &type, &id));
+}
+
+static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
+{
+	uint8_t v[3];
+	uint16_t value;
+
+	ACT_RX_PAGE(page, radiant_act_shifting_p1, radiant_act_shifting_p1_decode,
+		    radiant_act_shifting_p1_encode);
+	ACT_RX_PAGE(page, radiant_act_shifting_p2, radiant_act_shifting_p2_decode,
+		    radiant_act_shifting_p2_encode);
+	ACT_RX_PAGE(page, radiant_act_shifting_record, radiant_act_shifting_p3_decode,
+		    radiant_act_shifting_p3_encode);
+	ACT_RX_PAGE(page, radiant_act_shifting_decl16, radiant_act_shifting_decl16_decode,
+		    radiant_act_shifting_decl16_encode);
+	ACT_RX_PAGE(page, radiant_act_shifting_decl17, radiant_act_shifting_decl17_decode,
+		    radiant_act_shifting_decl17_encode);
+	ACT_RX_ARGS(page, radiant_act_shifting_decl18_decode, radiant_act_shifting_decl18_encode,
+		    (&v[0], &v[1], &v[2], &value), (v[0], v[1], v[2], value));
+	ACT_RX_ARGS(page, radiant_act_shifting_decl19_decode, radiant_act_shifting_decl19_encode,
+		    (&v[0], &value), (v[0], value));
+	ACT_RX_DATA(data, len, 3, radiant_act_shifting_data, radiant_act_shifting_data_decode,
+		    radiant_act_shifting_data_encode);
+}
+
+ZTEST(act_shifting, test_arbitrary_pages_to_the_decoders)
+{
+	act_rx_decode(decode_all);
+}
+
+/* Arbitrary frames and arbitrary commands (act_rx_sweep.h). */
+ZTEST(act_shifting, test_arbitrary_input)
+{
+	start();
+	act_rx_sweep(&fx.core, &fx.now, 6000u, NULL);
 }
 
 ZTEST_SUITE(act_shifting, NULL, NULL, NULL, NULL, NULL);

@@ -1,8 +1,12 @@
 # Controlled shifting (`0x67`, provisional): any lever with any gear changer
 
 **Status (2026-12-18): v1 bytes frozen at Phase 1 of the Equipment
-Component Service plan, for the owner's desk review. Nothing here is built,
-and the device type is a provisional claim in the registry.** Pages 1-3,
+Component Service plan, for the owner's desk review. The device type is a
+provisional claim in the registry.** Built: the gear changer on both radios,
+with simulated rear, front and hub devices in `apps/equipment`
+(`shifting_*.conf`), and levers in `apps/remote`. Not built: *undo* while
+*joined* shows, and the *joined* light
+([radiant-dual-radio.md](radiant-dual-radio.md) section 5.5). Pages 1-3,
 declarations 16-19, the command bytes and the input-map timing defaults
 have their final v1 layouts (sections 5.2-5.5 and 10), and section 15
 lists every choice the freeze made where the draft was open. Reference
@@ -151,6 +155,13 @@ easiest gear, on head units, in training software and on hub gears
 the top of the range for *unknown* and *not available* (owner ruling
 2026-12-14).
 
+**The gear count may be set below the current gear.** The gear changer stays
+where it is and reports that gear. A step towards the range then runs as asked,
+even if it ends still above the range; a step further away is refused as at the
+limit. `TOGGLE` from a target above the range goes to gear 0, because such a gear
+counts as the harder of the two. As always it is the target that decides, not the
+gear passed on the way.
+
 A gear changer may publish its **gear table**: tooth counts for a
 derailleur, ratios for a hub. A head unit can then show a ratio or a
 development and not only "gear 7".
@@ -248,6 +259,8 @@ not ask for, or lose one the rider did.
    ...) not accepted either is lost, and so is, in one of four alignments,
    the first tap whose *pressed* was lost after a lever restarted within
    the session (coordinator's correction 2026-12-26, actuator section 14.4).
+   The lever shows such a tap as unconfirmed (proposed, actuator section
+   14.4.1).
    **A press that was seen but never ran is one tap as well**
    (coordinator's correction 2026-12-26): a control with a long press or
    double press entry waits, and if its keep-alives are lost for 3
@@ -259,6 +272,20 @@ not ask for, or lose one the rider did.
    press of this rule is the press entry's action, or the default action
    when the control has no press entry, as for a press that was heard
    (section 3.5; coordinator's correction 2026-12-26).
+   **From the long press time on, such a *released* runs nothing** (owner
+   decision 2026-12-26) when a long press entry applies to its control: the
+   gear changer can no longer tell a long press from a short one. That holds
+   for a press never seen and for one that was seen but never ran, when the
+   age in the *released* is the long press time or more. The answer is
+   *expired*, so the lever can show that the press failed, and the rider
+   presses again. The press id is used: no later message of that press runs
+   anything. With a younger age, or with no long press entry, it is the one
+   short press as above. An entry whose action is *nothing* is a long press
+   entry too. A short press that stops the motion is the exception: it runs,
+   inside the maximum age. A press whose gesture is still open is timed by
+   the gear changer (section 3.5). The one-frame RadiANT form rounds
+   the age up to the next 100 ms, so with a long press time of 500 ms it
+   runs nothing from just over 400 ms.
 6. **Order.** Outside a chord, inputs from different controls are taken in
    the order they arrive. A tie goes to the lower slot, then the lower
    control id. Two *harder* presses from two controls are two taps. A new
@@ -345,6 +372,10 @@ Rules of the map:
   cannot act until the pattern is decided: at the release, or when the
   *long press time*, the *double press window* or the *chord window* runs
   out. That wait is the price of the pattern, and the rider chooses it.
+  The *long press time* runs from the *pressed*, which can come up to a
+  standby beacon late. So a *released* that comes before its end still makes
+  a long press if its press age is the *long press time* or more and the
+  control was heard down just before it (actuator section 16.2).
 - **Hold-repeat** (default rule 2) belongs to a *press* entry. A function
   with a *long press* entry has no hold-repeat.
 - **No entry, no action.** The input is counted and becomes an event.
@@ -1022,10 +1053,11 @@ slot is what it is with bursts.
 - **The member** collects two copies side by side, for two commands in
   flight. It drops the parts of a copy 450 ms after the first of them.
 - **Slots.** Six passes of five parts go back to back. After that two slots of
-  the channel's own pages follow each pass. Of two commands in flight the older
-  goes alone until it is answered or ends, because its counter is the lower and the
-  member refuses it after the newer one. Until 2026-12-23 they took turns after
-  six passes. A member in standby needs longer than that to wake, and then often
+  the channel's own pages follow each pass, but never in the slot that standby
+  keeps (section 5.1): a member at 8190 counts may hear no other. Of two commands in
+  flight the older goes alone until it is answered or ends, because its counter is
+  the lower and the member refuses it after the newer one. Until 2026-12-23 they
+  took turns after six passes. A member in standby needs longer than that to wake, and then often
   got the newer one first: in simulation (5 to 10 % loss) 7 to 23 % of
   double presses from standby lost their first press, now 0 to 1.3 %.
 - **The end.** A press still ends after 1000 ms. Its parts stop 160 ms before
@@ -1274,6 +1306,11 @@ rate is the press latency (section 8):
   different period, which would need a close and a reopen and would lose
   every listener. The first accepted input brings every slot back, and its
   own acknowledgement goes out as usual.
+- **Awake slots may go out 0 to 1 ms late**, by a pattern from the device number
+  meant to keep two gear changers from colliding slot after slot
+  (proposed until the bench passes: [actuator section
+  13.1.1](radiant-actuator.md#1311-the-timing-offset-of-the-awake-grid)). The slot
+  that standby keeps is never late.
 - **Observers use 8190 counts**: displays, and a group member that only
   trims. That is every 30th slot awake and every slot in standby. An
   observer keeps the gear changer when it wakes. When it goes to standby,
@@ -1357,7 +1394,9 @@ reply slots of its own channel, but in a regrouping it removes its old slot on
 the member's channel, and is answered there.
 
 The times on the air, in ms after the primary's frame (period 8.33 ms; a frame
-is on the air from 0.05 before its time to 0.10 after it):
+is on the air from 0.05 before its time to 0.10 after it). All times in this
+section are without the timing offset. With it the primary's frame is up to 1 ms
+later against the member's kept slot, which is never late:
 
 | Exchange | Command or answer packets | Acknowledgements |
 |---|---|---|
@@ -1393,7 +1432,7 @@ had 7-18 together and none expired. At one slot in 30 the next try is clear.
 neighbour's for example, sends every slot while it is awake and follows nobody.
 Its frames drift through those bands with the two clocks: at 10 ppm a band of
 0.3 ms takes 30 s, at 40 ppm 7 s. In that time presses need many retries or
-expire. Only another RF channel would help (the open question below).
+expire. The timing offset is meant to break up such a run (end of this section).
 
 **A radio shared with Bluetooth (MPSL).** There the own frame is asked for
 3.6 ms ahead and its reply window ends 2.4 ms after it, so one own slot takes
@@ -1444,6 +1483,50 @@ about 14 minutes. A head unit that follows the beacon searches once each time.
 In simulation, without a Bluetooth connection, 30 of 173 presses that woke both
 gear changers were lost before the change, and 2 of 192 after it.
 
+**A press out of standby** (2026-12-26, for the owner to confirm; simulation only).
+A member that searches finds the primary by the first beacon it hears. If that is a
+page 62 or 33 it knows that the primary is awake, and listens at 273 counts. If it is any
+other page, a member in standby stays at 8190 counts, at that beacon's place in the
+grid. The primary's first slot after a wake is often the one just behind its own `0x22`
+frame. The two then meet every 250 ms, the `0x22` frame has the radio, and the member
+hears nothing for 2 s. So the primary does two things:
+
+- *It wakes with the command.* The first slot after the press has a part of it
+  (page 62), not the page prepared in standby. Only a kept slot due within one slot
+  of the press may still have the old page.
+- *It keeps the same slots in every standby*, as a member does, unless Bluetooth
+  refuses them (next paragraph). A member that
+  follows them need not search when a standby begins, and the `0x22` beacon seldom has
+  to move. Until then each standby kept the slot that was due as it began.
+
+In simulation with a Shifting beacon, no frame loss and new press times in each run,
+the presses lost out of standby fell from 89 to 0 of 11394 beside Bluetooth, and from
+31 to 0 without it (of 19321). With 5 % of the frames lost and Bluetooth, they fell
+from 51 to 5 of 3452. Presses soon after standby begins are also faster: beside
+Bluetooth 95 % arrive in 176 ms, not 655 ms. From 30 s into a standby the receivers
+are on for the same time as before.
+
+**Standby slots that Bluetooth refuses** (2026-12-26, for the owner to confirm;
+simulation only). On a shared (MPSL) radio a slot beside a Bluetooth connection event is
+refused, and the app is not told. 30 slots are 249.94 ms, 61 µs less than 250 ms. Beside
+a connection interval that divides 250 ms (12.5, 25, 31.25, 50, 62.5 or 125 ms) a kept slot
+that is refused once is therefore refused again and again, until the two have drifted
+apart: over 30 s without a beacon. So a gear changer keeps its place only while it can
+be heard there. When five kept slots in a row did not go out, the first slot that does
+is the kept one from then on, and its observers search once. Fewer than five would move it
+beside 22.5 ms too, where four in a row are refused and the fifth goes out: with three, more
+presses were lost there. The way back to the kept slot
+must not depend on a slot that goes out either. Both hold for the primary's standby beacon
+and for the own beacon of a member.
+
+Presses every 2.5 s, 138 per interval, connection events of 3 ms. For 20 intervals from 15
+to 500 ms, before and after: the longest silence of the rear was 2.41 and 1.42 s, and 56
+and 29 of 2760 presses were lost. With a press every 20 s the longest silence at the
+intervals from 25 ms that divide 250 ms was 19.6 and 1.32 s. Not cured: at 7.5, 10, 11.25 and
+12.5 ms the shared radio has little or no room for the beacon, awake as well. There the rear can be
+silent for seconds, and at 7.5 and 10 ms nearly every press is lost. 22.5 ms loses about
+15 % of the presses, before and after.
+
 **A press with a Bluetooth connection on the primary.** On the bench
 (2026-12-23, a lever on BLE) 300 of 300 presses reached the front with both gear
 changers awake, median 216 ms, and 77 of 80 from standby, median 519 ms
@@ -1484,9 +1567,12 @@ most 8.3 ms away. Otherwise the search waits up to 250 ms, and a press that
 wakes both gear changers took about 1.4 s in simulation instead of 0.36 s.
 
 One finding of the transport experiment (Phase 0B) bears on the
-channel itself: two fast gear changers sharing an RF channel collide. So the
-RF frequency probably has to be chosen per drivetrain at pairing rather than
-fixed. That is open for the owner (section 8).
+channel itself: two fast gear changers sharing an RF channel collide. The
+frequency is still not chosen per drivetrain: every drivetrain uses RF 57
+([actuator section 11.1](radiant-actuator.md#111-owner-rulings-at-the-phase-1-checkpoint-2026-12-18),
+ruling 2), and the timing offset of actuator section 13.1.1 is to keep the two
+apart. If its bench fails, the fallback is a channel move that the component
+announces.
 
 ### 5.2 State pages
 
@@ -1503,7 +1589,7 @@ an `X_AUTH` secured range (future-components section 2.4).
 | 0 | | Page number | 1 | |
 | 1 | 0-3 | SEQ | 0-15, wrapping | |
 | 1 | 4-7 | Mode | 0 manual, 1 automatic, 2 transport, 3 service, 4 degraded, 5 setup, 6-13 reserved, 14 manufacturer | 15 unknown |
-| 2 | | Current gear, from 0 at the easiest (section 3.2) | uint8, 0 to gear count - 1 | `0xFF` unknown, `0xFE` not available (between gears, or the position was lost) |
+| 2 | | Current gear, from 0 at the easiest (section 3.2) | uint8, 0 to gear count - 1; more only after the count was set below the current gear | `0xFF` unknown, `0xFE` not available (between gears, or the position was lost) |
 | 3 | | Requested gear: the target of section 3.9 | uint8. Meaningful only when byte 5 bit 5 is set; `0xFF` otherwise | |
 | 4 | | Gear count | uint8, 1-252 | `0xFF` unknown: not configured (section 3.1) |
 | 5 | 0-1 | Basis of the current gear | 0 measured, 1 estimated, 2 assumed | 3 unknown |
@@ -1639,7 +1725,9 @@ first press of each control in a new session is new, whatever its id
 older). Rule 5 of section 3.4 then reads: a
 *released* with a new press id and a press age inside the maximum age
 counts as one short press, and makes q the newest; so does one with P's own
-id when P ended undecided (rule 5). A control cannot be
+id when P ended undecided (rule 5). When a long press entry applies to the
+control and the press age is the long press time or more, q becomes the newest
+too, but nothing runs, except a stop, and the answer is *expired* (rule 5). A control cannot be
 pressed 128 times inside one maximum age, so the window never wraps onto a
 live press.
 
@@ -1649,6 +1737,7 @@ future-components section 5.6):
 | Situation | Behaviour |
 |---|---|
 | `SET_GEAR` or `SHIFT` to a gear outside the range | *Rejected: out of range*. Never clamped |
+| The current gear is above the range, because the gear count was set lower | A step towards the range runs, also when it ends still above it. A step away is refused as at the limit. `TOGGLE` goes to gear 0 if the target is above it too (section 3.2) |
 | An input with no gear left that way | *Blocked: at limit*, counted on page 2 |
 | More gears than one command may change | *Rejected: out of range* |
 | Gear count not set | *Blocked: not configured* |
@@ -1658,6 +1747,7 @@ future-components section 5.6):
 | `SET_GEAR` while a shift is running | The target is replaced. The move in progress finishes at a gear, what was waiting ends *superseded*, and the new move starts from there |
 | `TOGGLE` on a gear changer with more than two gears | *Rejected: not supported* |
 | An input older than its maximum age | *Expired*. Not executed |
+| A *released* for a press never seen, or seen but never run, with a press age of the long press time or more, on a control with a long press entry | *Expired*. Nothing runs, and the press id is used. If its short press is a stop, that runs (rule 5 of section 3.4) |
 | The mechanism refuses to protect itself (a combination the maker locks out, temperature) | *Blocked: protection*, with an event |
 | Position lost (impact release, power loss on a mechanism that may move) | *Blocked: position unknown* for shifts; `RECOVER`, and a local control where one is fitted, are obeyed |
 | A derailleur asked to shift while the chain is not moving | The cage moves and the procedure is *completed*, basis *assumed* or *estimated*: a derailleur does not know the chain has followed. A gear changer that does know reports *measured* |
@@ -1699,6 +1789,13 @@ parameters in v1, promoted once two makers have exposed them
 | 24 | Long press time | uint8, 10 ms | 20-200 (0.2-2 s) | **50 (500 ms)** |
 | 25 | Double press window: from the first press's *released* to the second *pressed* | uint8, 10 ms | 10-100 (0.1-1 s) | **30 (300 ms)** |
 | 26 | Low-battery threshold (section 6, rule 2): a warning below it; the critical threshold is half of it unless the maker set one | uint8, 1 % | 1-50 | The maker's |
+
+**The trim survives a restart** (owner ruling 2026-12-26). Parameter 18, page
+2 and the trim in use are always the same value; it is stored once no `TRIM`
+came for a few seconds (5 s in this project's code), so if it restarts
+before that, the trim stored earlier is back. A stored value beyond
+declaration 19 byte 2 counts as 0. What a front gear changer works out from
+the heard rear gear (section 3.7) is not part of it and is not stored.
 
 Every timing is measured at the gear changer, on the arrival of the
 messages. **The bold defaults are one common preset** (section 3.5), so two
@@ -1867,6 +1964,12 @@ Phase 0B of the actuator plan chooses for the dropper.
   Four, because a beacon can be missed and the acknowledgement can be lost.
   It reads the interval from the declaration when it pairs. For a gear
   changer that declares none it uses 1 s.
+- **Two levers pressed together** (proposed, 2026-12-26). The first try goes at
+  once. One that was not acknowledged goes again after a number of beacons
+  that depends on the lever's slot, and one that was acknowledged never does. A
+  press that was given up, refused or not confirmed is shown to the rider. The
+  whole rule, with vectors, is in
+  [actuator section 14.4.1](radiant-actuator.md#1441-what-a-lever-does-until-a-press-has-ended).
 - **Many systems side by side.** A start line has a hundred drivetrains in
   radio range. The SRAM patent has the lever listen first and add jitter to
   its repeats. Phase 0B runs its remote test once with several pairs on
@@ -1952,11 +2055,12 @@ Phase 0B of the actuator plan chooses for the dropper.
     446 ms at 4 Hz (0 missed of 200). Four beacons of press life are enough.
   - **Two 120 Hz gear changers on the same RF channel collide** for tens of
     seconds at a time. P99 went from 15 ms to 0.6-0.8 s and 1 % of presses
-    were lost. On separate RF channels they do not disturb each other. So
-    this link needs an RF channel per drivetrain, chosen at pairing, or a
-    rule that moves a master off a neighbour's phase. A second run with 72
-    random alignments lost the same 1 %
-    ([record](evidence/bench/2026-12-16-two-pairs.md)).
+    were lost. On separate RF channels they do not disturb each other.
+    A second run with 72 random alignments lost the same 1 %
+    ([record](evidence/bench/2026-12-16-two-pairs.md)). Every drivetrain
+    still uses RF 57 by owner ruling, and the timing offset is to keep two
+    of them apart ([actuator section 13.1.1](radiant-actuator.md), proposed
+    until its bench passes).
   - The lever's radio time per awake press is about 5 ms of receive and
     one frame of transmit.
   - No missed press, extra step or wrong direction in any arm on its own
@@ -2063,7 +2167,9 @@ battery swap (actuator section 6); send *pressed*, *held* and *released*
 with the press id, and no *held* before its *pressed* is answered; send
 its control description when it pairs; and keep a press alive for at least
 four of the gear changer's standby beacons (section 8), and no longer than
-its maximum age.
+its maximum age. On page 35 it also waits between its tries, and shows the
+rider a press that did not arrive or may not have, as actuator section 14.4.1
+says (proposed).
 
 The manual of a gear changer says: after a battery change, press until it shifts.
 
@@ -2095,7 +2201,7 @@ implementations must produce identical outcomes for every trace.
 | The answer is lost and the press is repeated; the release is lost; an old *held* arrives | A short tap gives one step. A gesture that expired never starts again |
 | A hold whose release is lost just before a repeat is due | At most one extra step (section 3.5, rule 2). The number seen is recorded |
 | A 12-speed rear is swapped for a configured 11-speed rear, and the same lever is paired again | The same controls work, with nothing changed on the lever |
-| The press is lost and its release arrives | One step, no hold |
+| The press is lost and its release arrives | One step, no hold. With a long press entry and an age of the long press time or more: no step, and the lever is answered *expired* |
 | A chord just inside the window, and just outside; then a third pod | Inside: one front change and no rear shift. Outside: two separate inputs. The third pod cannot cause a front change |
 | The member's answer is lost after the front moved | No second toggle. The recovered result, or *failed: timeout*, and never a success that was not seen |
 | The lever's battery is swapped; the gear changer restarts; it wakes from sleep | No shift nobody asked for. The outcome and the delay of the first press are recorded for each case |

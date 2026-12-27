@@ -37,7 +37,8 @@ static const uint8_t hr_background[RADIANT_PROFILE_HR_BACKGROUND_PAGES] = {
 	RADIANT_PROFILE_HR_PAGE_MANUFACTURER,
 	RADIANT_PROFILE_HR_PAGE_PRODUCT,
 	RADIANT_PROFILE_HR_PAGE_CAPABILITIES,
-	RADIANT_PROFILE_HR_PAGE_BATTERY, /* skipped while unknown */
+	RADIANT_PROFILE_HR_PAGE_BATTERY,      /* while unknown, back to the start */
+	RADIANT_PROFILE_HR_PAGE_MANUFACTURER, /* again: the number must be odd */
 };
 
 /* ── The pages ──────────────────────────────────────────────────────────── */
@@ -218,7 +219,7 @@ static bool hr_toggle_cb(void *user)
 /*
  * One data slot. `page` (what the engine's rotation offered) is ignored:
  * this profile's rotation is not round-robin - page 0x04 goes out every data
- * slot except one in 64, which takes the next background page instead.
+ * slot except one in 65, which takes the next background page instead.
  */
 /* The pages this master serves on request, WITHOUT the toggle. */
 static int hr_encode_requested(const struct radiant_profile_hr *hr, uint8_t page,
@@ -280,7 +281,7 @@ static int hr_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 	toggle = radiant_profile_hr_toggle(hr);
 
 	/* A page 70 request takes the slot BEFORE the data-page count moves,
-	 * so the one-in-64 background page is delayed, not lost. */
+	 * so the one-in-65 background page is delayed, not lost. */
 	if (hr->on_request_left != 0u) {
 		int rc = hr_encode_requested(hr, hr->on_request_page, body);
 

@@ -246,7 +246,8 @@ typedef uint8_t radiant_channel_err_t;
  *
  * +/-50 ppm at each end (any ANT datasheet) is +/-100 ppm relative; over one
  * ~249.7 ms period that's +/-25 us that period alone could add, with no
- * accumulated drift from a prior miss.
+ * accumulated drift from a prior miss. A longer period is charged more
+ * (radiant_channel_guard_us()).
  *
  * A budget, not headroom - a spec-limit master sits exactly here. Used as the
  * guard's per-miss term below: an extrapolated period's real error is
@@ -255,8 +256,10 @@ typedef uint8_t radiant_channel_err_t;
  */
 #define RADIANT_CHANNEL_DRIFT_WORST_US 25u
 
-/* Widest the guard ever gets, and its value whenever the estimator has
- * nothing to say: RX_FAIL_TO_SEARCH * DRIFT_WORST_US, with margin. */
+/* The guard's ordinary ceiling, and its value whenever the estimator has nothing
+ * to say: RX_FAIL_TO_SEARCH * DRIFT_WORST_US, with margin. Three things go past
+ * it: an announced clock, a period above 8192 counts once slots are lost, and the
+ * window after two misses in a row. */
 #define RADIANT_CHANNEL_GUARD_MAX_US 400u
 
 /*
@@ -764,7 +767,9 @@ radiant_time_t radiant_channel_next_slot(uint8_t channel);
 /*
  * How far either side of that instant this channel's receive window should
  * reach, in microseconds. Never zero; never above RADIANT_CHANNEL_GUARD_MAX_US
- * unless the master has announced a clock needing more (see below).
+ * unless the master has announced a clock needing more, the period is longer than
+ * 8192 counts and slots were lost (see below), or in the one window after two
+ * misses in a row.
  *
  * Not a constant: the spec-worst-case-over-8-misses figure is 400 us, but the
  * bench measures a 9 us residual. The channel keeps an EWMA of
@@ -776,6 +781,13 @@ radiant_time_t radiant_channel_next_slot(uint8_t channel);
  * Second is what an unmeasured extrapolated period could be doing, charged
  * at the spec bound. A well-behaved link runs narrow and widens automatically
  * as it loses slots.
+ *
+ * The window after exactly two misses reaches GUARD_MAX further on each side,
+ * past the clamp: some masters move their slots (a heart-rate strap answering a
+ * watch moves about 370 us in a second), and the miss term never catches up
+ * with that. Asked for again if it is denied, but not when three or more windows
+ * of the run were denied, so at most three times. A channel
+ * with the fast-beacon offset has its own, wider one.
  *
  * GUARD_MAX_US unconditionally whenever the estimator has nothing to say
  * (not TRACKING, just acquired, or after RX_FAIL_GO_TO_SEARCH) - narrowing on
@@ -792,6 +804,11 @@ radiant_time_t radiant_channel_next_slot(uint8_t channel);
  *
  * AN ANNOUNCEMENT NEVER NARROWS ANYTHING - only the measured residual
  * estimator does, since a claim is not a measurement.
+ *
+ * DRIFT_WORST is for one period of up to 8192 counts and grows with a longer
+ * one: 50 us at 16140, 99 us at 32280 (a receiver at a half or a quarter of a
+ * heart-rate strap's rate), 200 us at 65535. The ceiling then grows with the
+ * slots lost in a row, so every slot up to RX_FAIL_TO_SEARCH stays covered.
  *
  * No period (rate) estimator: acting on the slot clock instead of the window
  * risks walking off the master silently over minutes, and struct chan's
@@ -821,8 +838,8 @@ void radiant_channel_guard_floor_set(uint16_t us);
  * from device type 0x60's schedule block or a sync-handoff page; cleared by
  * assign/unassign so a reassigned channel doesn't inherit the old clock.
  *
- * 0 means "nothing announced", not "perfect": a silent node gets exactly the
- * guard this core computed before this field existed. Values above
+ * 0 means "nothing announced", not "perfect": a silent node gets the guard
+ * for ANT's +/-50 ppm. Values above
  * RADIANT_CHANNEL_CLOCK_PPM_MAX are clamped. An announcement may only widen
  * the window - see radiant_channel_guard_us().
  */
@@ -879,9 +896,15 @@ int radiant_channel_op_owner(uint32_t op);
 
 /*
  * A frame belonging to this channel was transmitted or received at t_sync.
- * Advances the slot clock to t_sync + one period and clears the missed-slot
- * counter - the only place the slot clock is re-anchored, keeping a slave's
- * window centred on the master it actually hears.
+ * Clears the missed-slot counter and advances the slot clock.
+ *
+ * A slave's goes to t_sync + one period: the only place a tracking slave is
+ * re-anchored, which keeps its window centred on the master it actually hears.
+ *
+ * A master's goes one period past the slot nearest to t_sync, on the grid it
+ * opened with. A t_sync a little off the instant asked for does not move the
+ * grid, so two masters of one period keep their phase whichever of them is
+ * refused a slot. If the clock is already past that slot it stays.
  *
  * Ignored unless TRACKING. A SEARCHING channel that hears something is an
  * acquisition (radiant_channel_on_acquired()); a CLOSING channel must not

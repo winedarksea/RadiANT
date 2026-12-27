@@ -13,9 +13,15 @@ a corrupted accumulator must report a continuity violation.
 
 from __future__ import annotations
 
+import contextlib
+import io
+import json
+import os
 import random
 import sys
+import tempfile
 import unittest
+import unittest.mock
 
 sys.path.insert(0, __file__.rsplit("\\", 1)[0].rsplit("/", 1)[0])
 
@@ -410,7 +416,56 @@ class TestAttestedStream(unittest.TestCase):
         self.assertEqual(verifier.feed(ap.encode_compat_announce_b(tag)),
                          ant_verify.ATTEST_UNVERIFIED)
         self.assertEqual(verifier.summary()["announce"],
-                         {"verified": 1, "unverified": 1})
+                         {"verified": 1, "unverified": 1, "unchecked": 0})
+
+
+@unittest.skipIf(ant_sim is None, "pyusb is not installed")
+class TestRootKeyOffTheCommandLine(unittest.TestCase):
+    """--compat-key - in both tools: a line of standard input, or a prompt
+    that does not echo when that is a terminal."""
+
+    KEY = "5a" * 16
+
+    def run_tool(self, tool, *args, line=None, typed=None):
+        """main() with `line` waiting on a redirected standard input, or
+        `typed` at a terminal's prompt. Returns stdout and stderr."""
+        stdin = io.StringIO(line)
+        stdin.isatty = lambda: typed is not None
+        out, err = io.StringIO(), io.StringIO()
+        with (unittest.mock.patch.object(sys, "argv", ["tool", *args]),
+              unittest.mock.patch.object(sys, "stdin", stdin),
+              unittest.mock.patch("getpass.getpass", return_value=typed),
+              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
+            tool.main()
+        return out.getvalue(), err.getvalue()
+
+    def test_a_piped_and_a_typed_key_agree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "s.antcap")
+            _, err = self.run_tool(
+                ant_sim, "--dry-run", "--attest", "--seconds", "60",
+                "--record", path, "--compat-key", "-", line=self.KEY + "\n")
+            # Git Bash's window is not a terminal to Python: say it echoes.
+            self.assertIn("visible", err)
+            for typed, verdict in ((self.KEY, ant_verify.ATTEST_VERIFIED),
+                                   ("a5" * 16, ant_verify.ATTEST_UNVERIFIED)):
+                with self.subTest(typed=typed):
+                    out, _ = self.run_tool(
+                        ant_verify, "--replay", path, "--json", "-",
+                        "--epoch", "1", "--compat-key", "-", typed=typed)
+                    channel, = json.loads(out)["channels"]
+                    self.assertEqual(channel["attestation"]["verdict"],
+                                     verdict)
+
+    def test_a_bad_key_stops_and_is_not_repeated(self):
+        for line in ("", "\n", self.KEY[:-1], self.KEY[:-2], self.KEY + "zz"):
+            with self.subTest(line=line), \
+                    self.assertRaises(SystemExit) as caught:
+                # --replay, so that no failure here can reach a real dongle.
+                self.run_tool(ant_verify, "--replay", "no-such-file",
+                              "--compat-key", "-", line=line)
+            self.assertEqual(caught.exception.code,
+                             "the root key must be 32 hex digits")
 
 
 @unittest.skipIf(ant_sim is None, "pyusb is not installed")

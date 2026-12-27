@@ -1117,6 +1117,26 @@ static int cmd_freq(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "freq %u", act_freq);
 	return 0;
 }
+/* `act rate`: see rate_shim.h. */
+int act_rate_us;
+
+static int cmd_rate(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc > 1) {
+		int us = (int)strtol(argv[1], NULL, 10);
+
+		if (us < -1 || us > 1) {
+			shell_error(sh, "rate -1, 0 or 1");
+			return -EINVAL;
+		}
+		act_rate_us = us;
+	}
+	shell_print(sh, "rate %d us", act_rate_us);
+	return 0;
+}
+SHELL_SUBCMD_ADD((act), rate, NULL, "[-1|0|1]: us added to each period of 273 counts",
+		 cmd_rate, 1, 1);
+
 SHELL_SUBCMD_ADD((act), freq, NULL, "[rf]: RF channel of the master (reopens)", cmd_freq, 1, 1);
 
 #if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)

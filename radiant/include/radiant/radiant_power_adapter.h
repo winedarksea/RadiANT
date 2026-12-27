@@ -19,7 +19,8 @@
  * of the two entry points below. They share one state struct because both
  * produce THE SAME THREE SERIES from the same two quantities - instantaneous
  * watts and an update event count - so two adapters would duplicate the
- * energy integral, the one decision in this file. FE-C additionally decodes
+ * energy integral, the one decision in this file. Both also carry crank rpm
+ * in one byte, posted as it is. FE-C additionally decodes
  * page 16, whose fields take their own block (0x08+) so (source, field_id)
  * stays stable whichever device type a binding turns out to be.
  *
@@ -112,18 +113,15 @@ extern "C" {
 #define RADIANT_POWER_FIELD_INST_POWER  0x00u /* 0x1C active power, instantaneous, W */
 #define RADIANT_POWER_FIELD_EVENT_COUNT 0x01u /* 0x36 event count, accumulating, u8 wire width */
 #define RADIANT_POWER_FIELD_ENERGY      0x02u /* 0x30 energy, accumulating, integrated, exp -6 */
+#define RADIANT_POWER_FIELD_CADENCE     0x03u /* 0x29 cadence, instantaneous, crank rpm */
 
 /*
- * RESERVED, 0x03-0x07 (decoded, not posted, so a later addition doesn't
- * renumber the three that ship today). 0x03 cadence: no vocabulary type -
- * rpm is a non-SI rate (radiant_rd_adapter.h reserves the same gap; 0x19
- * angular rate is rad/s and 1 rpm = pi/30 rad/s is irrational). 0x04 pedal
- * power balance: 0x24 percentage would fit, but the differentiation bit
- * (Rev 5.1 section 8.2.1) makes it two different numbers one series can't
- * carry. 0x05 mean power: the decoded accumulated-power field as average
+ * RESERVED, 0x04-0x07 (decoded, not posted, so a later addition doesn't
+ * renumber the ones that ship today). 0x04 pedal power balance: 0x24
+ * percentage would fit, but the differentiation bit (Rev 5.1 section 8.2.1)
+ * makes it two different numbers one series can't carry. 0x05 mean power: the decoded accumulated-power field as average
  * watts, see the 0x30 discussion above. 0x06-0x07 unallocated.
  */
-#define RADIANT_POWER_FIELD_CADENCE     0x03u /* RESERVED */
 #define RADIANT_POWER_FIELD_BALANCE     0x04u /* RESERVED */
 #define RADIANT_POWER_FIELD_MEAN_POWER  0x05u /* RESERVED */
 
@@ -221,7 +219,8 @@ void radiant_power_adapter_init(struct radiant_power_adapter *a);
  * 0 having posted nothing. `t_us` is the t_sync the message was heard at.
  *
  * Returns samples posted: 1 on the first page 0x10 an instance sees
- * (instantaneous watts, no baseline yet), 3 thereafter.
+ * (instantaneous watts, no baseline yet), 3 thereafter, and in both cases one
+ * more when the page carries a cadence (byte 3 not 0xFF).
  */
 uint32_t radiant_power_adapter_decode(struct radiant_power_adapter *a,
 				      uint32_t source, const uint8_t body8[8],
@@ -242,7 +241,7 @@ uint32_t radiant_power_adapter_decode(struct radiant_power_adapter *a,
  * speed - the speed is absent when the equipment marks it invalid; the type
  * posted is the debounced one, see RADIANT_POWER_FEC_TYPE_CONFIRM), 1 or 3 for
  * page 0x19 on the same first-call rule as above, and 0 when page 0x19 marks
- * its power fields invalid.
+ * its power fields invalid; page 0x19's cadence adds one whenever it is valid.
  */
 uint32_t radiant_power_adapter_decode_fec(struct radiant_power_adapter *a,
 					  uint32_t source,

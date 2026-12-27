@@ -1173,8 +1173,12 @@ static void handle_system_reset(void)
 	 * before the reset may follow the STARTUP. radiant_ant_stack_reset() is
 	 * synchronous on RadiANT: its channel-closed events have been raised,
 	 * the event ring flushed, and any delivery that had already left the
-	 * ring has returned. Two orderings are still open, and the two fences
-	 * close them.
+	 * ring has returned. That includes a message taken off the ring that
+	 * has not reached radiant_ant_on_message() yet, so evt_inflight does
+	 * not count it: the reset waits on radiant_event_draining(), true from
+	 * before the first message is taken until the last delivery returns
+	 * (at most 10 ms, with a warning). It is dropped by the flag set above.
+	 * Two orderings are still open, and the two fences close them.
 	 *
 	 * 1. An event inside radiant_ant_on_message() that passed its
 	 *    reset_in_progress check before the flag was set and is not yet

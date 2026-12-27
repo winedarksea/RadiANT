@@ -2,12 +2,15 @@
 #
 # apps/remote's kernel-free half against apps/equipment's. Reached by the
 # ztest job's `-T app/apps/remote/tests`.
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - radiant
+    - remote
 tests:
-  remote.link:
-    platform_allow:
-      - native_sim
-    integration_platforms:
-      - native_sim
-    tags:
-      - radiant
-      - remote
+  remote.link: {}
+  remote.link.quiet:
+    extra_args: RM_QUIET=1

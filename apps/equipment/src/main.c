@@ -113,7 +113,8 @@ static uint16_t pick_devnum(void)
 enum ev_type {
 	EV_TICK = 0,   /* eq_kick(): run the core now */
 	EV_SLOT,       /* EVENT_TX: a slot went by */
-	EV_XFER_END,   /* our burst ended (completed, or failed: `last` 1) */
+	EV_XFER_END,   /* our burst ended (completed, or failed: `last` 1); `seq` 1: it
+			* was on the air */
 	EV_NEXT_BLOCK, /* the radio took the burst's first block */
 	EV_FRAME,      /* an 8-byte frame from a controller */
 	EV_BURST,      /* one packet of a controller's burst */
@@ -139,6 +140,7 @@ void eq_kick(void)
 
 void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 {
+	static bool on_air;     /* the burst with the radio: its first packet went out */
 	struct ev e = { 0 };
 
 	app_restart_radio_seen();
@@ -159,9 +161,14 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 		case RADIANT_WIRE_EVENT_TX:
 			e.type = EV_SLOT;
 			break;
+		case RADIANT_WIRE_EVENT_TRANSFER_TX_START:
+			on_air = true;
+			return;
 		case RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED:
 		case RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED:
 			e.type = EV_XFER_END;
+			e.seq = on_air;
+			on_air = false;
 			e.last = msg->data[2] == RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED;
 			break;
 		case RADIANT_WIRE_EVENT_TRANSFER_NEXT_DATA_BLOCK:
@@ -215,6 +222,8 @@ static bool blk1_pending;
  * in flight. */
 static struct radiant_act_tx tagged_tx;
 static bool tagged_inflight;
+/* The last page the radio took. */
+static struct radiant_act_tx page_tx;
 
 #if defined(CONFIG_EQUIPMENT_KIND_BURST)
 /* The kind's 3-packet burst (eq_kind_burst_take()): the radio owns the
@@ -326,6 +335,9 @@ static void load(const struct radiant_act_tx *tx)
 		rc = -EBUSY;
 	}
 	if (rc == 0) {
+		if (tx->npackets == 1u) {
+			page_tx = *tx;
+		}
 		counts.loaded++;
 	} else {
 		counts.load_refused++;
@@ -355,6 +367,13 @@ static int open_channel(void)
 	if (rc == 0) {
 		rc = radiant_ant_channel_radio_freq_set(EQ_CH, EQ_RF_CHANNEL);
 	}
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	if (rc == 0 && glue.grid) {
+		/* 120 Hz while awake: two of these on one frequency must not
+		 * stay side by side */
+		rc = radiant_ant_fast_offset_set(EQ_CH, true);
+	}
+#endif
 	if (rc == 0) {
 		rc = radiant_ant_channel_open(EQ_CH);
 	}
@@ -420,6 +439,7 @@ static void eq_thread_fn(void *a, void *b, void *c)
 		struct radiant_act_tx tx;
 		struct radiant_act_proc *p = NULL;
 		bool have = false;
+		bool unsent = false;
 		uint8_t want;
 		uint8_t now_every;
 		int64_t now;
@@ -471,7 +491,10 @@ static void eq_thread_fn(void *a, void *b, void *c)
 #if defined(CONFIG_EQUIPMENT_ANT)
 			burst_busy = false;
 			blk1_pending = false;
-			if (tagged_inflight && e.last != 0u) {
+			unsent = tagged_inflight && e.last != 0u && e.seq == 0u;
+			if (unsent) {
+				/* below, once the next slot is filled */
+			} else if (tagged_inflight && e.last != 0u) {
 				/* a terminal answer goes again, once */
 				(void)eq_glue_tagged_failed(&glue, &tagged_tx);
 			} else if (tagged_inflight) {
@@ -513,12 +536,39 @@ static void eq_thread_fn(void *a, void *b, void *c)
 			radiant_act_advance(&glue.core, now);
 			break;
 		}
+#if defined(CONFIG_EQUIPMENT_ANT)
+		if (unsent) {
+			/* The radio was refused the slot, and can be asked for the same
+			 * one again right now: a page goes there, no other answer, and
+			 * the answers with the slot after it. When there is no new page,
+			 * the last one is written again: eq_glue_late() only watches
+			 * over a slot that has one, and without it the beacon stayed
+			 * away for up to 0.8 s. */
+			if (have && tx.npackets == 2u) {
+				(void)radiant_act_tagged_back(&glue.core, &tx);
+				tx = page_tx;
+			}
+			(void)radiant_act_tagged_unsent(&glue.core, &tagged_tx);
+		}
+#endif
 		if (p != NULL) {
 			/* A command ran: the slot's last counter moved. */
 			eq_retain();
 		}
 		want = eq_glue_every(&glue);
 		now_every = glue.every;
+#if defined(CONFIG_EQUIPMENT_KIND_BURST)
+		if (now_every > 1u && want == 1u && !have && !kb && !burst_busy) {
+			/* A wake: a forwarded command goes out from the first slot
+			 * on, in place of the page loaded in standby. A member that
+			 * is searching finds this component by that slot. The page
+			 * does not tell it that this component is awake, so it
+			 * listened at that place of the grid 250 ms later, for up to
+			 * 2 s. A second master of this component (the 0x22 leader)
+			 * can have that slot each time. */
+			have = page_slot(now, &tx);
+		}
+#endif
 		eq_unlock();
 
 #if defined(CONFIG_EQUIPMENT_ANT)
@@ -537,13 +587,22 @@ static void eq_thread_fn(void *a, void *b, void *c)
 			kb_inflight = true;
 			kb_next = 0u;
 			kb_feed();
+			/* Refused, as the channel is receiving: a page loaded before
+			 * is still the next one, and eq_glue_late() watches it. */
+			kb = kb_inflight;
+			if (!kb && e.type != EV_BURST_WAIT && page_tx.npackets == 1u) {
+				/* A slot went by, and this one has nothing: the last
+				 * page is written again, as after an unsent answer. */
+				tx = page_tx;
+				have = true;
+			}
 		}
 #endif
 		if (have) {
 			load(&tx);
 		}
 #if defined(CONFIG_EQUIPMENT_KIND_BURST)
-		if (kb || e.type == EV_SLOT || e.type == EV_XFER_END) {
+		if (kb || have || e.type == EV_SLOT || e.type == EV_XFER_END) {
 			eq_glue_loaded(&glue, now, have && tx.npackets == 1u
 							   ? tx.packets[0]
 							   : NULL);

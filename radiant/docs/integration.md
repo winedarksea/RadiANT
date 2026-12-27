@@ -290,8 +290,9 @@ void radiant_on_message(const struct radiant_msg *msg)
 `radiant_hr_adapter_decode()` (`radiant/include/radiant/radiant_hr_adapter.h`)
 reads the four bytes every ANT+ HR page carries unchanged - event time, beat
 count, computed heart rate - and posts up to three records onto the sample
-bus via `radiant_bridge_post()`. It does not care which HR page arrived,
-because those four bytes are the same on all of them.
+bus via `radiant_bridge_post()`. The caller need not look at the page: those
+four bytes are the same on every heart-rate page, and the adapter skips the
+common pages, which carry other data there.
 
 ### 4. Register a sink
 
@@ -508,12 +509,17 @@ the native_sim suites; see `docs/testing.md`, "BabbleSim GATT loop tests".
   write backs off from 1 s, doubling to 5 min), and anything
   dirty on BLE disconnect.
 - **FTMS data records** (`radiant_ble_ftms_data.h`, part of
-  `CONFIG_RADIANT_BLE_FTMS`). Pure encoders for Treadmill Data (0x2ACD) and
-  Indoor Bike Data (0x2AD2). The struct is the record: `flags` exactly as on
-  the air (bit 0 "More Data" clear = speed present) and each value already in
-  the record's unit. The app picks the fields and converts its own state; the
-  encoder writes the selected fields in order (`-ENOMEM` when `cap` is short;
-  it does not split a long record).
+  `CONFIG_RADIANT_BLE_FTMS`). Pure encoders for all six machine types:
+  Treadmill (0x2ACD), Cross Trainer (0x2ACE), Step Climber (0x2ACF), Stair
+  Climber (0x2AD0), Rower (0x2AD1) and Indoor Bike Data (0x2AD2). The struct is
+  the record: `flags` exactly as on the air (bit 0 "More Data" clear = the
+  type's main values present, such as speed or stroke rate) and each value
+  already in the record's unit. The app picks the fields and converts its own
+  state; the encoder writes the selected fields in order (`-ENOMEM` when `cap`
+  is short). For the cross trainer, climbers and rower,
+  `radiant_ble_ftms_<type>_data_part()` splits a long record into
+  notifications; `apps/treadmill` has its own. Only the treadmill and the bike
+  have a GATT service and an app here, so the other four have not been on air.
 - **Weight Scale Service** (`radiant_ble_wss.h`, `CONFIG_RADIANT_BLE_WSS`).
   Weight Measurement (0x2A9D, indicate) and Feature (0x2A9E). Call
   `radiant_ble_wss_set_feature()` once and `radiant_ble_wss_measurement()` for
@@ -529,8 +535,8 @@ the native_sim suites; see `docs/testing.md`, "BabbleSim GATT loop tests".
 - **Measurement decoders** (`radiant_ble_decode.h`,
   `CONFIG_RADIANT_BLE_DECODE`), for a receiver. Pure functions from the bytes
   of a notification to a struct: Heart Rate Measurement (0x2A37), Cycling
-  Power Measurement (0x2A63), CSC (0x2A5B), RSC (0x2A53), FTMS Indoor Bike
-  Data (0x2AD2) and Treadmill Data (0x2ACD). Every optional field has a
+  Power Measurement (0x2A63), CSC (0x2A5B), RSC (0x2A53) and the data records
+  of the six FTMS machine types (0x2ACD to 0x2AD2). Every optional field has a
   `has_*` flag and is checked against the length (`-EMSGSIZE` for a
   truncated record, never an over-read); RFU flag bits and trailing bytes are
   ignored. Values stay in the characteristic's units. HRS RR-Intervals are

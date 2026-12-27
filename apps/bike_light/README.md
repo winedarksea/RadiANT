@@ -12,8 +12,7 @@ changes its mode, and several of these flash in step.
 
 ```
 west build -b nrf54l15dk/nrf54l15/cpuapp apps/bike_light -- \
-    -DRADIANT_BACKEND=nrf -DCONFIG_BIKE_LIGHT_DEVICE_NUMBER=23002 \
-    -DCONFIG_BIKE_LIGHT_MANUFACTURER_ID=1
+    -DRADIANT_BACKEND=nrf -DCONFIG_BIKE_LIGHT_MANUFACTURER_ID=1
 ```
 
 Builds for `nrf54l15dk/nrf54l15/cpuapp`, `nrf52840dk/nrf52840` (also
@@ -24,12 +23,38 @@ is the SAMD11's serial port at 115200) (`sample.yaml`). The Pro Micro is not
 a target: it has no LED in its board file and takes only images that can
 reboot to its bootloader over USB.
 
-**Settings** (`Kconfig`): device number (one per board), transmission type
+**Settings** (`Kconfig`): [device number](#the-device-number), transmission type
 (`0x05`; the shared channel uses its upper nibble with `6`), light type
 (taillight), manufacturer ID (255; give the boards of the blink gate
 different ones), and the mode at power-up: one the light advertises (0
 off, 1, 6, 7, 62 or 63, 2–5 when it dims, and 61 when it is offered,
 `src/light_glue.h`); any other fails the build.
+
+## The device number
+
+A bike computer knows a light by its 16-bit ANT+ device number. The light makes
+it from the chip's own ID (`src/light_devnum.h`), so one build serves every
+light, and a light keeps its number through updates, resets and a full erase.
+The fixture's console prints it at start and in `light status`.
+
+- **Two lights can get the same number.** There are 55,442 to go round: numbers
+  that nRF receivers lose frames of are left out. The chance is 1 in 49,000 for
+  two lights, 2.5 % that some two of 50 share one, 10 % of 100 and half of about
+  260. It matters only when both are in range: a bike computer takes them for
+  one light.
+- **To choose it yourself**, set `CONFIG_BIKE_LIGHT_DEVICE_NUMBER` (1 to 65535).
+  Then each light needs its own build.
+- **A light built before 2026-12-26 without that setting was #23001.** With a
+  newer build it has another number and must be paired again, or set 23001. One
+  built with the setting keeps its number as long as you keep setting it.
+- Nothing is stored. The number is not the random one, drawn at the first start,
+  that [the registry's rule](../../docs/profile-registry.md#device-numbers-the-provisioning-rule)
+  asks for, but lights are its exception: a new owner cannot get another one.
+
+**RAM.** `CONFIG_RADIANT_MAX_CHANNELS` is 3 here: the light's own channel, the
+shared one and the group sync scan. The stack's default of 32 is for a dongle and
+takes about 16 KB more RAM (added up from the stack's object files, not measured on
+an image). At 16 channels or fewer the event queue also drops from 64 to 32 slots.
 
 ## The starter light
 

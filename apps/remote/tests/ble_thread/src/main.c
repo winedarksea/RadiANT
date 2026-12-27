@@ -1,0 +1,442 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * apps/remote/tests/ble_thread - main_ble.c's thread: that it sleeps with no link open, that
+ * whatever comes wakes it at once, and that the watchdog is fed meanwhile (rm_wait.h).
+ * tests/ble has the rules of the link (rm_ble.c) against a real component; this component
+ * only connects and says yes.
+ *
+ * Provenance: this project's own specification (docs/radiant-dual-radio.md 5.4). The
+ * Bluetooth calls below are stand-ins with the signatures of Zephyr's public headers.
+ */
+#include <string.h>
+
+#include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/gatt.h>
+#include <zephyr/kernel.h>
+#include <zephyr/ztest.h>
+
+#include <radiant/radiant_profile_actuator.h>
+
+#include "app_restart.h"
+#include "restart_record.h"
+#include "rm_buttons.h"
+#include "rm_wait.h"
+
+int remote_main(void);
+
+#define CONNECT_MS 60           /* from the lever's advertising to the link */
+#define END_MS     30           /* from bt_conn_disconnect() to its callback */
+
+/* ── The watchdog, as tests/radio has it ────────────────────────────────── */
+
+static struct {
+	struct restart_watch w;
+	bool started;
+	uint32_t passes;        /* of the rm thread */
+	int64_t fed;
+	int64_t longest;        /* between two feeds */
+} dog;
+
+bool app_restart_begin(void)
+{
+	return false;
+}
+
+void app_restart_wait(void)
+{
+}
+
+void app_restart_idle(void)
+{
+	zassert_unreachable();
+}
+
+void app_restart_alive(int64_t now, bool has_radio)
+{
+	if (!dog.started) {
+		dog.started = true;
+		dog.fed = now;
+		restart_watch_init(&dog.w, now);
+	}
+	dog.passes++;
+	if ((restart_watch_step(&dog.w, now, 0u, has_radio, false) & RESTART_DO_FEED) != 0u) {
+		dog.longest = MAX(dog.longest, now - dog.fed);
+		dog.fed = now;
+	}
+}
+
+/* ── The buttons: the test posts their edges ────────────────────────────── */
+
+void rm_buttons_start(void)
+{
+}
+
+void rm_buttons_state(bool paired, bool pairing)
+{
+	(void)paired;
+	(void)pairing;
+}
+
+void rm_buttons_show(enum eq_light l)
+{
+	(void)l;
+}
+
+/* ── The Bluetooth host and the component ───────────────────────────────── */
+
+struct bt_conn {
+	int refs;
+};
+
+static struct bt_conn the_conn;
+static const bt_addr_le_t component = {
+	.type = BT_ADDR_LE_RANDOM, .a = { .val = { 1, 2, 3, 4, 5, 0xC6 } },
+};
+static const struct bt_conn_auth_cb *auth;
+static bt_gatt_notify_func_t indicate;  /* the Control Point's */
+static struct bt_gatt_subscribe_params *indicate_params;
+
+static struct {
+	bool near;              /* the component connects to what it hears */
+	bool advertising;
+	bool call;
+	int adv_starts;
+	bool up;
+	bool bonded;
+	int pressed;            /* INPUT writes by action */
+	int held;
+	int released;
+} air;
+
+static void link_up_fn(struct k_work *w);
+static void link_down_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(link_up, link_up_fn);
+static K_WORK_DELAYABLE_DEFINE(link_down, link_down_fn);
+
+/* The link, the bond or the known key: what the host's thread would report. */
+static void link_up_fn(struct k_work *w)
+{
+	static const struct bt_conn_pairing_feat feat;
+
+	(void)w;
+	if (!air.advertising || !air.near) {
+		return;
+	}
+	air.advertising = false;
+	air.up = true;
+	STRUCT_SECTION_FOREACH(bt_conn_cb, cb) {
+		cb->connected(&the_conn, 0u);
+	}
+	if (!air.bonded) {
+		zassert_equal(auth->pairing_accept(&the_conn, &feat), BT_SECURITY_ERR_SUCCESS);
+		air.bonded = true;
+	}
+	STRUCT_SECTION_FOREACH(bt_conn_cb, cb) {
+		cb->security_changed(&the_conn, BT_SECURITY_L2, BT_SECURITY_ERR_SUCCESS);
+	}
+}
+
+static void link_down_fn(struct k_work *w)
+{
+	(void)w;
+	air.up = false;
+	STRUCT_SECTION_FOREACH(bt_conn_cb, cb) {
+		cb->disconnected(&the_conn, BT_HCI_ERR_LOCALHOST_TERM_CONN);
+	}
+}
+
+int bt_enable(bt_ready_cb_t cb)
+{
+	(void)cb;
+	return 0;
+}
+
+int bt_conn_auth_cb_register(const struct bt_conn_auth_cb *cb)
+{
+	auth = cb;
+	return 0;
+}
+
+int bt_conn_auth_info_cb_register(struct bt_conn_auth_info_cb *cb)
+{
+	(void)cb;
+	return 0;
+}
+
+struct bt_conn *bt_conn_ref(struct bt_conn *c)
+{
+	c->refs++;
+	return c;
+}
+
+void bt_conn_unref(struct bt_conn *c)
+{
+	c->refs--;
+	zassert_true(c->refs >= 0);
+}
+
+const bt_addr_le_t *bt_conn_get_dst(const struct bt_conn *c)
+{
+	(void)c;
+	return &component;
+}
+
+int bt_conn_le_param_update(struct bt_conn *c, const struct bt_le_conn_param *param)
+{
+	(void)c;
+	(void)param;
+	return 0;
+}
+
+int bt_conn_disconnect(struct bt_conn *c, uint8_t reason)
+{
+	(void)c;
+	(void)reason;
+	(void)k_work_schedule(&link_down, K_MSEC(END_MS));
+	return 0;
+}
+
+int bt_le_adv_start(const struct bt_le_adv_param *param, const struct bt_data *ad, size_t ad_len,
+		    const struct bt_data *sd, size_t sd_len)
+{
+	(void)ad;
+	(void)sd;
+	(void)sd_len;
+	zassert_false(air.up);
+	air.advertising = true;
+	air.call = ad_len == 2u;
+	air.adv_starts++;
+	/* outside the call only its component may connect */
+	zassert_equal((param->options & BT_LE_ADV_OPT_FILTER_CONN) != 0u, !air.call);
+	(void)k_work_reschedule(&link_up, K_MSEC(CONNECT_MS));
+	return 0;
+}
+
+int bt_le_adv_stop(void)
+{
+	air.advertising = false;
+	return 0;
+}
+
+int bt_le_filter_accept_list_clear(void)
+{
+	return 0;
+}
+
+int bt_le_filter_accept_list_add(const bt_addr_le_t *addr)
+{
+	return bt_addr_le_eq(addr, &component) ? 0 : -EINVAL;
+}
+
+bool bt_le_bond_exists(uint8_t id, const bt_addr_le_t *addr)
+{
+	(void)id;
+	return air.bonded && bt_addr_le_eq(addr, &component);
+}
+
+void bt_foreach_bond(uint8_t id, void (*func)(const struct bt_bond_info *info, void *user_data),
+		     void *user_data)
+{
+	struct bt_bond_info info = { .addr = component };
+
+	(void)id;
+	if (air.bonded) {
+		func(&info, user_data);
+	}
+}
+
+int bt_unpair(uint8_t id, const bt_addr_le_t *addr)
+{
+	(void)id;
+	(void)addr;
+	air.bonded = false;
+	return 0;
+}
+
+int bt_gatt_discover(struct bt_conn *c, struct bt_gatt_discover_params *params)
+{
+	const struct bt_gatt_chrc chrc = { .uuid = params->uuid, .value_handle = 0x20u };
+	const struct bt_gatt_attr attr = { .user_data = (void *)&chrc };
+
+	(void)params->func(c, &attr, params);
+	return 0;
+}
+
+int bt_gatt_subscribe(struct bt_conn *c, struct bt_gatt_subscribe_params *params)
+{
+	if (params->value == BT_GATT_CCC_INDICATE) {
+		indicate = params->notify;
+		indicate_params = params;
+	}
+	params->subscribe(c, 0u, params);
+	return 0;
+}
+
+int bt_gatt_write(struct bt_conn *c, struct bt_gatt_write_params *params)
+{
+	const uint8_t *v = params->data;
+	const uint8_t yes[3] = { RADIANT_ACT_CP_RESPONSE, v[0], RADIANT_ACT_CP_SUCCESS };
+
+	zassert_true(air.up);
+	if (v[0] == RADIANT_ACT_OP_INPUT) {
+		air.pressed += v[4] == RADIANT_ACT_ACTION_PRESSED;
+		air.held += v[4] == RADIANT_ACT_ACTION_HELD;
+		air.released += v[4] == RADIANT_ACT_ACTION_RELEASED;
+	}
+	params->func(c, 0u, params);
+	(void)indicate(c, indicate_params, yes, sizeof(yes));
+	return 0;
+}
+
+/* ── The tests ──────────────────────────────────────────────────────────── */
+
+static void a_minute(const char *what)
+{
+	uint32_t was = dog.passes;
+
+	dog.longest = 0;
+	k_sleep(K_SECONDS(60));
+	printk("  %s: %u wakes in 60 s, the watchdog fed every %d ms at most\n", what,
+	       dog.passes - was, (int)dog.longest);
+	zassert_false(air.up || air.advertising, "%s", what);
+	zassert_true(dog.passes - was <= 60000u / RM_SLEEP_MS + 1u, "%s: %u wakes", what,
+		     dog.passes - was);
+	zassert_true(dog.longest > 0 && dog.longest <= 2 * RM_SLEEP_MS + RESTART_ROUND_MS,
+		     "%s: %d ms", what, (int)dog.longest);
+}
+
+/* The time without an input runs out, and the link with it. */
+static void until_the_link_ends(void)
+{
+	zassert_true(air.up);
+	k_sleep(K_SECONDS(CONFIG_REMOTE_BLE_IDLE_S - 10));
+	zassert_true(air.up, "not before its time");
+	k_sleep(K_SECONDS(12));
+	zassert_false(air.up);
+}
+
+/* A tap with no link: the lever advertises at once, and the press and its release arrive. */
+static void tap_out_of_a_sleep(const char *when)
+{
+	int starts = air.adv_starts;
+	int pressed = air.pressed;
+	int released = air.released;
+
+	zassert_false(air.up || air.advertising, "%s", when);
+	rm_post_input(0u, true);
+	k_sleep(K_MSEC(1));
+	zassert_true(air.advertising && !air.call, "%s: a sleeping lever did not wake", when);
+	k_sleep(K_MSEC(79));
+	rm_post_input(0u, false);
+	k_sleep(K_MSEC(300));
+	zassert_equal(air.adv_starts, starts + 1, "%s", when);
+	zassert_equal(air.pressed, pressed + 1, "%s", when);
+	zassert_equal(air.released, released + 1, "%s", when);
+}
+
+static void *setup(void)
+{
+	air.near = true;
+	zassert_ok(remote_main());
+	return NULL;
+}
+
+/* Each test begins with a paired lever that sleeps. The first one pairs it. */
+static void before(void *f)
+{
+	(void)f;
+	air.near = true;
+	if (!air.bonded) {
+		k_sleep(K_SECONDS(10));
+		a_minute("not paired");
+		rm_button_do(RM_BTN_PAIR);
+		k_sleep(K_MSEC(1));
+		zassert_true(air.advertising && air.call, "a hold wakes it");
+		k_sleep(K_SECONDS(2));
+		zassert_true(air.up && air.bonded);
+		until_the_link_ends();
+	}
+	k_sleep(K_SECONDS(2));
+	air.held = 0;
+}
+
+ZTEST_SUITE(rm_ble_thread, NULL, setup, before, NULL, NULL);
+
+/* Bench recipe P5 step 6: after the 20 minutes, and after an hour, one press shifts. Here at
+ * other times too, so that it comes at any time between two wakes for the watchdog. */
+ZTEST(rm_ble_thread, test_a_press_out_of_a_long_sleep)
+{
+	a_minute("paired, the link has ended");
+	tap_out_of_a_sleep("after 20 minutes");
+	until_the_link_ends();
+	k_sleep(K_SECONDS(3600));
+	tap_out_of_a_sleep("after an hour");
+	until_the_link_ends();
+	for (int i = 0; i < 12; i++) {
+		k_sleep(K_MSEC(10000 + 450 * i));
+		tap_out_of_a_sleep("between two wakes");
+		until_the_link_ends();
+	}
+	a_minute("after the last one");
+}
+
+/* A press while the link of before is going down: it gets a new one. */
+ZTEST(rm_ble_thread, test_a_press_as_the_link_ends)
+{
+	int pressed;
+
+	tap_out_of_a_sleep("first");
+	k_sleep(K_SECONDS(CONFIG_REMOTE_BLE_IDLE_S - 1));
+	while (!k_work_delayable_is_pending(&link_down)) {
+		zassert_true(air.up);
+		k_sleep(K_MSEC(1));
+	}
+	pressed = air.pressed;
+	rm_post_input(0u, true);
+	k_sleep(K_MSEC(500));
+	rm_post_input(0u, false);
+	k_sleep(K_MSEC(300));
+	zassert_equal(air.pressed, pressed + 1);
+	until_the_link_ends();
+	a_minute("after it");
+}
+
+/* A press with the component away: 10 s of advertising, then it sleeps. */
+ZTEST(rm_ble_thread, test_a_press_with_nobody_there)
+{
+	int pressed = air.pressed;
+
+	air.near = false;
+	rm_post_input(0u, true);
+	k_sleep(K_MSEC(80));
+	rm_post_input(0u, false);
+	zassert_true(air.advertising);
+	k_sleep(K_SECONDS(11));
+	a_minute("nobody there");
+	zassert_equal(air.pressed, pressed);
+	air.near = true;
+	tap_out_of_a_sleep("it is back");
+	until_the_link_ends();
+}
+
+/* A button held down in a bag. */
+ZTEST(rm_ble_thread, test_a_button_held_in_a_bag)
+{
+	int released = air.released;
+	int held;
+
+	rm_post_input(0u, true);
+	k_sleep(K_SECONDS(CONFIG_REMOTE_HOLD_MAX_S + 1));
+	held = air.held;
+	zassert_true(held > 500, "%d", held);
+	k_sleep(K_SECONDS(CONFIG_REMOTE_BLE_IDLE_S));
+	a_minute("a button held down");
+	rm_post_input(0u, false);
+	k_sleep(K_SECONDS(1));
+	zassert_equal(air.held, held);
+	zassert_equal(air.released, released);
+	zassert_false(air.advertising || air.up, "nothing goes");
+	tap_out_of_a_sleep("let go");
+	until_the_link_ends();
+}

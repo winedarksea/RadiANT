@@ -187,6 +187,8 @@ struct radiant_ble_ecomp_link {
 	uint16_t mtu;         /* the ATT_MTU, RADIANT_BLE_ECOMP_MTU_MIN at first */
 	uint16_t interval;    /* connection interval, 1.25 ms units; 0 unknown */
 	uint8_t asked;        /* the last RADIANT_BLE_ECOMP_ASK_* of the central */
+	bool open_seen;       /* `open_since` is set */
+	radiant_act_ms_t open_since;
 	radiant_act_ms_t fast_until;
 	radiant_act_ms_t ask_next;
 };
@@ -267,6 +269,11 @@ struct radiant_ble_ecomp {
 	 * queued): the glue then deletes every bond that has no BLE slot */
 	bool sweep;
 
+	/* The peer whose bond was deleted for a new pairing that has not come
+	 * yet: its slot waits, until the window closes. */
+	bool renewing;
+	uint8_t renew[6];
+
 	/* The link of the Control Point write being run and the slot it
 	 * names: a procedure that removes the requester's own slot (Remove
 	 * Controller, 28.1.6) is still answered on that link, as the model
@@ -315,6 +322,11 @@ void radiant_ble_ecomp_init(struct radiant_ble_ecomp *e,
  * NVM): the bond behind each BLE slot. */
 void radiant_ble_ecomp_attach(struct radiant_ble_ecomp *e,
 			      struct radiant_act_core *core);
+/* After radiant_ble_ecomp_attach(), at a start: removes the BLE slots without a bond,
+ * and those whose address a lower slot has (an older version could make a second one).
+ * `bonds`: bit i, a bond for slot i's address is stored. Returns the slots removed. */
+uint32_t radiant_ble_ecomp_tidy(struct radiant_ble_ecomp *e, radiant_act_ms_t now,
+				uint32_t bonds);
 
 /* Links. */
 void radiant_ble_ecomp_connected(struct radiant_ble_ecomp *e, uint8_t link,
@@ -349,6 +361,14 @@ uint32_t radiant_ble_ecomp_send_wait_ms(const struct radiant_ble_ecomp *e);
 /* True when a value of `len` bytes fits one notification on the link. */
 bool radiant_ble_ecomp_fits(const struct radiant_ble_ecomp *e, uint8_t link,
 			    size_t len);
+/* The links to end, bit 1 << link: not encrypted for RADIANT_BLE_ECOMP_OPEN_MS
+ * while nothing could pair on them. Such a link gets no more than Feature (10.2),
+ * and advertising stops when the links run out. A pairing window starts the time
+ * again, so a phone that shows its pairing dialog is not cut off. Call it about
+ * once a second. */
+#define RADIANT_BLE_ECOMP_OPEN_MS 10000
+uint32_t radiant_ble_ecomp_stale_links(struct radiant_ble_ecomp *e,
+				       radiant_act_ms_t now);
 void radiant_ble_ecomp_disconnected(struct radiant_ble_ecomp *e,
 				    radiant_act_ms_t now, uint8_t link);
 /* The BLE slot of a link (a bonded link whose identity holds one), or -1. */
@@ -397,6 +417,14 @@ int radiant_ble_ecomp_bonded(struct radiant_ble_ecomp *e, radiant_act_ms_t now,
 void radiant_ble_ecomp_bond_deleted(struct radiant_ble_ecomp *e,
 				    radiant_act_ms_t now,
 				    const uint8_t address[6]);
+/* A bond deleted so that the same peer can pair anew: its links count as not
+ * bonded, and its slot stays for the new bond while the window is open. */
+void radiant_ble_ecomp_bond_renewed(struct radiant_ble_ecomp *e,
+				    radiant_act_ms_t now,
+				    const uint8_t address[6]);
+/* About once a second: the window closed without that new bond, and the slot goes. */
+void radiant_ble_ecomp_renew_check(struct radiant_ble_ecomp *e,
+				   radiant_act_ms_t now);
 /* True: the bond is tied to a slot, and radiant_ble_pairing must never
  * evict it (10.2: no silent eviction). */
 bool radiant_ble_ecomp_protected(const struct radiant_ble_ecomp *e,
@@ -479,6 +507,11 @@ void radiant_ble_ecomp_svc_unlock(void);
 void radiant_ble_ecomp_svc_kick(void);
 struct radiant_ble_ecomp *radiant_ble_ecomp_svc(void);
 int radiant_ble_ecomp_svc_open_window(uint8_t window);
+/* Deletes the bond of `identity` (a bt_addr_le_t's bytes) so that this peer can
+ * pair anew, and keeps its slot; bt_unpair() alone removes the slot too. Ends its
+ * link. Without a new pairing the slot goes when the window closes. Not from a
+ * Bluetooth callback, and not under the lock. */
+int radiant_ble_ecomp_svc_renew_bond(const uint8_t identity[7]);
 void radiant_ble_ecomp_svc_set_adv_cb(
 	void (*cb)(const uint8_t sd[RADIANT_BLE_ECOMP_ADV_LEN]));
 void radiant_ble_ecomp_svc_adv_data(uint8_t sd[RADIANT_BLE_ECOMP_ADV_LEN]);

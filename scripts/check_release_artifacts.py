@@ -2,12 +2,14 @@
 """Check the shipping images handed to release.yml's `publish` job, and stage
 exactly those files for the release.
 
-The expected names come from the shipping jobs in .github/workflows/release.yml.
-Each ship-* job names one image in its env as ARTIFACT, and may name more as
-ARTIFACT_<SUFFIX> (the Matter job ships a hex and an .ota). Each name is its
-own upload. The publisher downloads the exact uploads by ID. This script
-requires that:
+The expected names come from release/shipping.toml, one row per ship-* job of
+release.yml. A row names its file as artifact, and may name a second one as
+artifact_ota (the Matter job ships a hex and an .ota). Each name is its own
+upload. The publisher downloads the exact uploads by ID. This script requires
+that:
 
+  - release.yml's ship-* jobs and the manifest's rows are the same set, and
+    each job loads the row of its own name (SHIP_ROW);
   - the downloads directory holds exactly one `release-<artifact>` directory
     per shipping image, and no other entry;
   - each of those holds exactly `<artifact>` and `<artifact>.sha256`, as
@@ -18,8 +20,9 @@ requires that:
 Then it copies those files, and only those, into the output directory and
 (with --github-output) publishes the list of paths for the release action.
 
-The publish job runs with only the standard library, so this script reads
-the shipping jobs' literal ARTIFACT settings with a narrow line parser.
+The publish job runs with only the standard library. The manifest is TOML, which
+that reads; release.yml is YAML, which it does not, so the job names and their
+SHIP_ROW lines are found by a narrow line match.
 """
 
 import argparse
@@ -31,8 +34,11 @@ import shutil
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import ship_manifest  # noqa: E402
+
 PREFIX = "release-"
-NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 SUM_RE = re.compile(r"^([0-9a-f]{64}) [ *](.+)$")
 
 
@@ -40,45 +46,22 @@ class CheckError(Exception):
     pass
 
 
-def _value(raw):
-    v = raw.strip()
-    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
-        v = v[1:-1]
-    return v
-
-
-def shipping_jobs(workflow_text):
-    """Return {job: [artifact names]} for each ship-* job, in file order: its
-    ARTIFACT first, then any ARTIFACT_<SUFFIX> in the order written."""
+def check_jobs(workflow_text, rows):
+    """Raise CheckError unless the workflow's ship-* jobs are exactly the
+    manifest's rows and each one loads its own."""
     jobs = re.split(r"^  ([A-Za-z0-9_-]+):[ \t]*$", workflow_text, flags=re.M)
-    names = {}
-    seen = set()
-    for job, body in zip(jobs[1::2], jobs[2::2]):
-        if not job.startswith("ship-"):
-            continue
-        env = re.search(r"^    env:[ \t]*\n((?:^ {6}[^\n]*\n)*)", body, re.M)
-        keys = re.findall(r"^      (ARTIFACT(?:_[A-Z0-9]+)?):[ \t]*(.*)$", env[1], re.M) if env else []
-        main = [v for k, v in keys if k == "ARTIFACT"]
-        if len(main) != 1 or not _value(main[0]):
-            raise CheckError(f"{job}: expected exactly one ARTIFACT setting")
-        seen_keys = [k for k, _ in keys]
-        if len(set(seen_keys)) != len(seen_keys):
-            raise CheckError(f"{job}: an ARTIFACT_<SUFFIX> setting appears twice")
-        job_names = [_value(main[0])] + [_value(v) for k, v in keys if k != "ARTIFACT"]
-        for name in job_names:
-            if not name or not NAME_RE.fullmatch(name) or name.endswith(".sha256"):
-                raise CheckError(f"release artifact name {name!r} is not a plain file name")
-            if name in seen or job_names.count(name) > 1:
-                raise CheckError(f"release artifact {name!r} appears twice")
-            seen.add(name)
-        names[job] = job_names
-    if not names:
-        raise CheckError("no shipping jobs found")
-    return names
-
-
-def release_artifacts(workflow_text):
-    return [n for job in shipping_jobs(workflow_text).values() for n in job]
+    loads = {job: re.findall(r"^ +SHIP_ROW:[ \t]*(.*?)[ \t]*$", body, re.M)
+             for job, body in zip(jobs[1::2], jobs[2::2], strict=True) if job.startswith("ship-")}
+    errors = []
+    for job in sorted(set(loads) - set(rows)):
+        errors.append(f"{job} has no row in the shipping manifest")
+    for job in sorted(set(rows) - set(loads)):
+        errors.append(f"the shipping manifest's {job} has no job")
+    for job in sorted(set(loads) & set(rows)):
+        if loads[job] != [job]:
+            errors.append(f"{job}: SHIP_ROW is {loads[job]}, not its own name")
+    if errors:
+        raise CheckError("; ".join(errors))
 
 
 def _sha256(path):
@@ -164,7 +147,8 @@ def stage(pairs, out_dir):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--workflow", required=True, help="release.yml to read the shipping jobs from")
+    ap.add_argument("--manifest", required=True, help="release/shipping.toml, the files a release ships")
+    ap.add_argument("--workflow", required=True, help="release.yml, whose ship-* jobs must match it")
     ap.add_argument("--downloads", required=True,
                     help="directory download-artifact wrote the release-* artifacts into, "
                          "one subdirectory each (merge-multiple off)")
@@ -172,10 +156,12 @@ def main(argv=None):
     ap.add_argument("--github-output", help="append `files=<list>` here (GITHUB_OUTPUT)")
     args = ap.parse_args(argv)
     try:
-        names = release_artifacts(Path(args.workflow).read_text(encoding="utf-8"))
-        print(f"shipping jobs: {len(names)}: {' '.join(names)}")
+        rows = ship_manifest.load(args.manifest)
+        check_jobs(Path(args.workflow).read_text(encoding="utf-8"), rows)
+        names = ship_manifest.artifacts(rows)
+        print(f"shipping files: {len(names)}: {' '.join(names)}")
         staged = stage(verify(names, args.downloads), args.out)
-    except (CheckError, OSError) as e:
+    except (CheckError, ship_manifest.ManifestError, OSError) as e:
         print(f"::error::{e}")
         return 1
     if args.github_output:

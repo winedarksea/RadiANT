@@ -42,7 +42,6 @@ git clone https://github.com/winedarksea/RadiANT.git C:\radiant
 cd C:\ncs\v3.4.3
 west build -p always -d C:/radiant/build/light -b adafruit_feather_nrf52840/nrf52840/uf2 `
     C:/radiant/apps/bike_light -- -DRADIANT_BACKEND=nrf `
-    -DCONFIG_BIKE_LIGHT_DEVICE_NUMBER=41001 `
     "-Dbike_light_EXTRA_CONF_FILE=light.conf;module.conf"
 C:\radiant\scripts\flash_uf2.ps1 -Uf2Path C:\radiant\build\light\bike_light\zephyr\zephyr.uf2 -TimeoutSeconds 30
 ```
@@ -53,7 +52,10 @@ button controls it.
 
 - **`module.conf`** keeps the radio to what a certified BLE module may send, and the build stops if another setting breaks that.
   It does **not** read your grant.
-- **Give every light its own device number** (1 to 65535). It is built in, so each light needs its own build.
+- **One build serves every light.** Each makes its ANT+ device number from its chip's ID and keeps it for good, also after an
+  update. Two can still get the same number: in a batch of 100 the chance that some two do is 10 %. That matters only when both
+  are in range, where a bike computer takes them for one light.
+  [To choose the numbers yourself](../apps/bike_light/README.md#the-device-number), make one build for each light.
 - **Manufacturer ID:** `CONFIG_BIKE_LIGHT_MANUFACTURER_ID` stays at the development value 255. What a seller should use is
   not settled yet.
 
@@ -149,7 +151,7 @@ module's integration manual asks for. Do not use the ANT+ logo or call the light
 4. The manual has the Class B notice of [§15.105(b)](https://www.ecfr.gov/current/title-47/section-15.105).
 
 **Keep a folder for each hardware and firmware version:** the grant, integration manual and module maker's answer; drawings,
-parts list, the two `my_light` files, Git commit, firmware file and device numbers; what you check on every unit, step 4's
+parts list, the two `my_light` files, Git commit, firmware file and any device numbers you set; what you check on every unit, step 4's
 results and lab reports; and your exemption reasoning, or everything in §2.938 until two years after you stop selling the light.
 If you later change the board, driver, enclosure, antenna or radio settings, check again before you sell it.
 

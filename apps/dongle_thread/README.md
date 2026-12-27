@@ -9,6 +9,48 @@ purpose: `apps/dongle` is ANT+-only by design and carries none of this - not
 even linked-but-idle - because every byte and every interrupt priority there
 exists to answer ANT+ traffic as fast as possible.
 
+## Which build do you want?
+
+Both put ANT+ sensors on your network over Thread, so both need a Thread border
+router.
+
+| | Matter | MQTT |
+|---|---|---|
+| Also needs | a Matter controller | an MQTT broker |
+| A heart-rate strap gives | on/off sensors: worn, at rest, zone 2 or above, zone 3 or above. **No beats per minute**, because Matter has no heart-rate sensor | the same, and beats per minute |
+| Where to get it | [build it](#matter-onboarding-on-the-nrf54l15-dk) for the nRF54L15 DK. The first release after v1.3.0 has a ready image for the Seeed XIAO nRF54LM20A ([flashing](../../boards/seeed/xiao_nrf54lm20a/README.md#flashing-and-the-debugger)) | [build it](#building-the-mqtt-bridge-for-your-network): your network's key goes into the image |
+| Tested with | the Python controller that Home Assistant's is built on | an MQTT broker (Mosquitto) |
+| **Not tested** | an ordinary Home Assistant install, Apple Home, Google Home | Home Assistant |
+
+## Setup, once
+
+1. Install [nRF Util](https://www.nordicsemi.com/Products/Development-tools/nRF-Util)
+   and [SEGGER J-Link](https://www.segger.com/downloads/jlink/), which flashes the DK.
+2. Install the toolchain of nRF Connect SDK v3.4.3 and open a terminal with it. On
+   Linux and macOS, write `--shell` in place of `--terminal`.
+
+   ```sh
+   nrfutil install sdk-manager
+   nrfutil sdk-manager toolchain install --ncs-version v3.4.3
+   nrfutil sdk-manager toolchain launch --ncs-version v3.4.3 --terminal
+   ```
+
+3. In that terminal, fetch this repository and the SDK (several gigabytes). On
+   Windows do this in `C:\`: the build fails in a deep folder.
+
+   ```sh
+   west init -m https://github.com/winedarksea/RadiANT --mr master radiant-ws
+   cd radiant-ws
+   west update
+   cd ant_dongle
+   ```
+
+Run the commands below from that `ant_dongle` folder. In PowerShell, write a
+backtick in place of each `\` at the end of a line. Go on to
+[Matter](#matter-onboarding-on-the-nrf54l15-dk) or
+[MQTT](#building-the-mqtt-bridge-for-your-network); the next section is for
+bench work.
+
 ## Building
 
 A plain build with no extra configuration is an ordinary ANT+-only dongle
@@ -27,6 +69,27 @@ and why the flags above are not optional.
 `scripts/build_p4.ps1` drives the three P4 arms (`p4ctrl`, `p4med`, `p4sed`)
 end to end, including the backend read-back that catches a silent fallback to
 the null radio. `scripts/p4_bench.ps1` flashes and captures a run.
+
+## When it crashes
+
+It reboots, and the next start says why, once, as a warning in the log
+(`CONFIG_APP_RESTART`): the kind of error, the thread and the address
+(`addr2line` with the build's `zephyr.elf` gives the source line), or the file
+and line of an MPSL or SoftDevice Controller assert. A thread is given as an
+address too; `zephyr.map` names it. The record is in RAM: a loss of power
+clears it, and it says nothing about a hang.
+
+A Matter bridge also reports it on endpoint 0, so no serial console is needed:
+the *SoftwareFault* event of the Software Diagnostics cluster holds the same
+text, and *BootReason* (General Diagnostics) reads *software reset*:
+
+```
+chip-tool softwarediagnostics read-event software-fault <node> 0
+```
+
+The MQTT bridge has no topic for it: read its log. Builds with `thread.conf`
+alone halt on the error instead, for the bench. `bench_crash.conf` crashes an
+image on purpose.
 
 > **The bridge's values are not authenticated.** Every Matter value
 > (occupancy, temperature, humidity, pressure) and every MQTT value comes from
@@ -53,10 +116,12 @@ Build it with your own:
 4. Build with `network.conf` last:
 
 ```
-west build -s apps/dongle_thread -b nrf54l15dk/nrf54l15/cpuapp -- \
+west build -s apps/dongle_thread -d build/l15_mqtt -b nrf54l15dk/nrf54l15/cpuapp -- \
     -DANT_RADIO=core -DRADIANT_BACKEND=nrf \
     "-DEXTRA_CONF_FILE=thread.conf;bridge.conf;network.conf"
 ```
+
+5. Flash it: `west flash -d build/l15_mqtt`.
 
 Without `network.conf`, or with the example's placeholder key left in, the
 build stops at configure time with an error that says so. That is deliberate.
@@ -111,15 +176,23 @@ west build -s apps/dongle_thread -b nrf54l15dk/nrf54l15/cpuapp -- \
 
 ## Matter onboarding on the nRF54L15 DK
 
-Build the Matter image with the pinned NCS workspace and both configuration
-fragments:
+You get worn, at-rest and zone sensors, not beats per minute
+([which build](#which-build-do-you-want)). After the [setup](#setup-once), build
+the Matter image with both configuration fragments:
 
 ```sh
 west build --sysbuild -s apps/dongle_thread -d build/l15_matter \
     -b nrf54l15dk/nrf54l15/cpuapp -- \
     -DANT_RADIO=core -DRADIANT_BACKEND=nrf \
     '-DEXTRA_CONF_FILE=thread.conf;matter.conf' \
-    -DSB_EXTRA_CONF_FILE=matter_sysbuild.conf
+    '-DSB_EXTRA_CONF_FILE=matter_sysbuild.conf'
+```
+
+Flash it. `--erase` wipes the whole chip, so leave it out later to keep your
+pairings:
+
+```sh
+west flash -d build/l15_matter --erase
 ```
 
 Use a disposable DK with empty settings and a fresh controller store for a

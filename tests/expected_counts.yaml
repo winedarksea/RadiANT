@@ -213,7 +213,15 @@
 # 2026-12-25 (wip/ch572): 121, radiant.port_ble (the bare-metal BLE peripheral).
 # 2026-12-25 (wip/ch572-enc): 123, radiant.port_ble.security and radiant.ch572_bond.
 # 2026-12-26 (wip/ch572-pair-button): 124, radiant.port_ble.button.
-min_scenarios: 124
+# 2026-12-26 (wip/lr-offset): 127, equipment.slots.grid, .other_kind and .no_offset (which of the
+# component's own slots move) and remote.radio.no_offset (the lever built without the option).
+# 2026-12-26 (wip/lr-levers): 129, remote.link.quiet and remote.radio.quiet (levers with
+# CONFIG_REMOTE_QUIET_LEVER, off as shipped).
+# 2026-12-26 (wip/lr-sec-fixes): 130, radiant.act.sec_lock.
+# 2026-12-26 (wip/lr-standby): 129, equipment.slots.rear and .rear.no_offset (the rear beside its 0x22 leader).
+# 2026-12-26 (wip/sp-usb): 135, dongle_thread.usb_next (the class for Zephyr's new USB stack).
+# 2026-12-27 (wip/sp-late): 134, equipment.slots.bluetooth.
+min_scenarios: 137
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -950,6 +958,15 @@ min_scenarios: 124
 # 2026-12-25 (wip/ch572): +52, radiant.port_ble (new).
 # 2026-12-25 (wip/trainer-erg): +19, trainer.model and .integer 17 -> 26, smart_trainer.glue 37 -> 38.
 # 2026-12-25 (wip/ch572-enc): +101, radiant.port_ble.security 93 and radiant.ch572_bond 8 (new).
+# 2026-12-26 (wip/lr-offset): the timing offset through standby and back, a lever that opens anywhere,
+# a slave on a plain master. radiant.api.fast_offset +6: 36287 + 6.
+# The apps with it on: equipment.slots 3 and remote.radio.no_offset 13 (new), equipment.queue +1 in
+# each of three, remote.radio +1 in each of three: 36293 + 22.
+# 2026-12-26 (wip/lr-levers): two levers on one gear changer. remote.link +13, remote.radio +4 in each
+# of four: 36315 + 29.
+# 2026-12-26 (wip/lr-levers): the review of it, remote.link +8: 36344 + 8.
+# 2026-12-26 (wip/lr-levers): levers acknowledge each other's answers. remote.link +1, .quiet 64 and
+# remote.radio.quiet 17 (new), remote.multi +2: 36352 + 84.
 # 2026-12-26 (cassandra, wip/lr-late-release): a late page 35 release is no second tap.
 # radiant.act +1 in both scenarios, radiant.act_shifting +4: 36287 + 6. Then radiant.act_shifting +5.
 # 2026-12-26 (cassandra, wip/lr-late-release, review): radiant.act_shifting +4, radiant.act_aero +1.
@@ -959,7 +976,52 @@ min_scenarios: 124
 # 2026-12-26 (wip/ch572-forget-all): +10, radiant.port_ble.button +9 and radiant.ch572_bond +1.
 # 2026-12-26 (cassandra, wip/lr-small-faults): radiant.act_shifting +1.
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +85, the cases of the entries dated so below.
-min_testcases: 36538
+# 2026-12-26 (cassandra, wip/lr-late-long): radiant.act_shifting +3.
+# Merged with wip/lr-levers and what it carries of wip/lr-offset: 36340 + 149.
+# 2026-12-26 (wip/lr-levers): whose *released* an answer is about, remote.link +5 in both: 36489 + 10.
+# Merged, both: 36508 + 3. And radiant.act_shifting +3, a hold that began in standby (2), a late stop.
+# 2026-12-26 (cassandra sec1a, wip/lr-sec-fixes): +84 (radiant.act.sec_lock 79, new; remote.ble +2,
+# remote.link, remote.link.quiet and radiant.ble_ecomp +1).
+# 2026-12-26 (cassandra sec3d, wip/lr-sec-fixes): +4 (remote.multi, remote.replace,
+# dongle_thread.act_link and radiant.ble_ecomp +1).
+# 2026-12-26 (cassandra, wip/lr-pair-again): a paired remote pairs again, remote.ble +4,
+# radiant.ble_ecomp +1.
+# Merged with wip/lr-offset: 36340 + 28.
+# 2026-12-26 (wip/lr-standby): presses out of standby. equipment.slots.rear and .rear.no_offset 1 each (new).
+# Then equipment.fwd +1.
+# Then equipment.slots.rear, .rear.no_offset, equipment.glue and .l4_all +1 each.
+# Then equipment.glue and .l4_all +1 each.
+# 2026-12-26 (cassandra, wip/lr-ble-answer): +4 (remote.ble).
+# 2026-12-26 (cassandra, wip/lr-pair-again): radiant.ble_ecomp +3, one lever, one slot.
+# 2026-12-26 (wip/lr-twice-test): fast taps with losses, remote.link +1 in both.
+# 2026-12-26 (wip/sp-trim): the trim over a restart, radiant.act_shifting +2, equipment.reset +1.
+# 2026-12-26 (wip/sp-light): bike_light.clock +3, a device number from the chip's ID.
+# 2026-12-26 (cassandra, wip/sp-ftms): radiant.ftms +8, radiant.ble_decode +17.
+# 2026-12-26 (wip/sp-hal): +3, nRF52840 erratum 191 (radiant.backend.lr_coded).
+# 2026-12-26 (wip/sp-hal): +6, one receive terminal per window (test_terminal_contract.c, six radiant.backend scenarios).
+# 2026-12-26 (wip/sp-hal): +80, test_hal_shared.c, 5 cases in each of the 16 radiant/tests scenarios
+# 2026-12-26 (wip/sp-hal): +40, the refused requests' codes: 2 in each radiant/tests scenario, 1 in each nRF and cc26xx backend one
+# 2026-12-26 (cassandra, wip/sp-grid): a master's own grid, +2 in each of 16 radiant.unit builds.
+# 2026-12-26 (wip/sp-strap): radiant.unit +2 in all 16, a master that moves its slots.
+# 2026-12-26 (cassandra smallrad, wip/sp-small): +1 in each of the 17 radiant.unit rows (matter48 has no floor of its own).
+# 2026-12-26 (wip/sp-usb): +10 (dongle_thread.usb_next, new).
+# 2026-12-26 (wip/sp-scale): scale.wss +4 (when the scale advertises), +4 in each of the 17 radiant.unit rows.
+# 2026-12-27 (cassandra, wip/sp-cmd): +5 in each of the 17 radiant.unit rows.
+# 2026-12-26 (cassandra, wip/sp-lever): +5 (remote.radio, all five).
+# Then remote.ble +2, radiant.ble_ecomp +1.
+# 2026-12-26 (cassandra, wip/sp-levbat): a lever that sleeps, +29 (remote.radio +4 in all five, remote.link
+# +4 in both, remote.ble +1).
+# Then remote.ble +4.
+# 2026-12-26 (cassandra, wip/sp-levbat): a stuck button has an end, +10 (remote.link +2 in both, remote.ble +1,
+# remote.radio +1 in all five).
+# Then remote.ble_thread 4 (new), the Bluetooth lever's own thread.
+# 2026-12-27 (wip/sp-late): an answer the radio had no slot for, the three radiant.act +2 and
+# equipment.slots.bluetooth (2, new).
+# 2026-12-27 (wip/sp-late, review): the answers behind a refused one, the three radiant.act +1; and
+# a burst the radio does not take, equipment.slots.bluetooth +2.
+# Then equipment.slots.bluetooth +1: a burst not taken at a slot.
+# 2026-12-27 (wip/sp-gears): a gear above the gear count, radiant.act_shifting +3.
+min_testcases: 37634
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1054,7 +1116,12 @@ min_testcases: 36538
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit: 1805
+# 2026-12-26 (cassandra smallrad, wip/sp-small): +1 (test_power_adapter.c: cadence on type 0x29).
+# 2026-12-26 (cassandra, wip/sp-cmd): +1 (test_command.c: the backoff with a 64-bit tag).
+# 2026-12-26 (cassandra, wip/sp-cmd): +1 (test_sec_compat_attest.c: a forged page at a locked receiver).
+# 2026-12-26 (cassandra, wip/sp-cmd): +2 (test_profile_private.c: replayed announcements).
+# 2026-12-27 (cassandra, wip/sp-cmd): +1 (test_profile_private.c: the node moves its switch).
+min_cases.radiant.unit: 1843
 # 2026-11-24: raised to the observed count on 430562b (was 1163).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -1107,7 +1174,8 @@ min_cases.radiant.unit: 1805
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.sec_modes: 1805
+# 2026-12-26 (cassandra smallrad, wip/sp-small): +1 (test_power_adapter.c: cadence on type 0x29).
+min_cases.radiant.unit.sec_modes: 1843
 # 2026-11-24: raised to the observed count on 430562b (was 1099).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -1160,7 +1228,8 @@ min_cases.radiant.unit.sec_modes: 1805
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.no_pairing: 1728
+# 2026-12-26 (cassandra smallrad, wip/sp-small): +1 (test_power_adapter.c: cadence on type 0x29).
+min_cases.radiant.unit.no_pairing: 1765
 # radiant.unit.pairing_no_rng: 1218, the observed count on sec/item8-pair-rng
 # (2026-11-20), including test_pair_begin_without_an_rng_uses_the_kdf_scalar.
 # +4 (HAL drift item 5 settled, as radiant.unit).
@@ -1222,7 +1291,8 @@ min_cases.radiant.unit.no_pairing: 1728
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.pairing_no_rng: 1792
+# 2026-12-26 (cassandra smallrad, wip/sp-small): +1 (test_power_adapter.c: cadence on type 0x29).
+min_cases.radiant.unit.pairing_no_rng: 1830
 # 2026-11-24: raised to the observed count on 430562b (was 91).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
@@ -1412,7 +1482,7 @@ min_cases.radiant.gate: 112
 # +2 (item 7): the direct and MPSL caps rows of caps_presets.h.
 # 2026-11-24: raised to the observed count on 430562b (was 35).
 # 73 (2026-12-24, ADR 0032): test_tx_mode.c, the mode each direction writes.
-min_cases.radiant.backend: 73
+min_cases.radiant.backend: 75
 # radiant.backend.d2: the same suite with CONFIG_RADIANT_GATE_MPSL_D2 (the
 # staged branches run d2_settle_now()). 54, the observed count (2026-11-20).
 # 55 with the review's case (as radiant.backend).
@@ -1420,22 +1490,22 @@ min_cases.radiant.backend: 73
 # 68 with the review's search-window edge case.
 # +2 (item 7): caps parity, as radiant.backend.
 # +2 (2026-12-24): test_tx_mode.c, as radiant.backend.
-min_cases.radiant.backend.d2: 73
+min_cases.radiant.backend.d2: 75
 # radiant.backend.short_match: the same suite with CONFIG_RADIANT_SEARCH_SHORT_MATCH
 # (ADR 0022, the shipping default), so test_caps_parity.c compares the shipping
 # nRF rows (filter_wildcard_dev true). 70, the observed count (2026-11-21).
 # +2 (2026-12-24): test_tx_mode.c, as radiant.backend.
-min_cases.radiant.backend.short_match: 73
+min_cases.radiant.backend.short_match: 75
 # radiant.backend.cc4 (2026-12-16): the 70 radiant.backend cases on a four-CC TIMER,
 # plus 11 in src_cc4/test_cc4.c: the shared start compare and the nRF52832 errata.
 # +2 (2026-12-24): test_tx_mode.c, as radiant.backend.
-min_cases.radiant.backend.cc4: 84
+min_cases.radiant.backend.cc4: 86
 # radiant.backend.nrf_1mbit (2026-12-24, ADR 0032; was .ble_1mbit): the 73 radiant.backend
 # cases with CONFIG_RADIANT_NRF_TX_BLE_1MBIT off.
-min_cases.radiant.backend.nrf_1mbit: 73
+min_cases.radiant.backend.nrf_1mbit: 75
 # radiant.backend.lr_coded (2026-12-24): the 73 radiant.backend cases but the two caps
 # parity ones, plus the coded PHY's own in src_lr_coded/.
-min_cases.radiant.backend.lr_coded: 72
+min_cases.radiant.backend.lr_coded: 77
 min_cases.hrm_ble.sim_sched: 5
 # hrm_ble.publish (2026-11-27): apps/hrm_ble/tests/publish - radiant_ble_hrs_encode()
 # (flags, RR packing, MTU cap), the beat ring (N coalesced beats give N
@@ -1536,7 +1606,8 @@ min_cases.treadmill.energy: 16
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.ack_faults: 1814
+# 2026-12-26 (cassandra smallrad, wip/sp-small): +1 (test_power_adapter.c: cadence on type 0x29).
+min_cases.radiant.unit.ack_faults: 1852
 # radiant.unit.diag: the unit suites with CONFIG_RADIANT_DIAG_COUNTERS.
 # 1127 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the four page-9/page-12 scheduler cases.
@@ -1605,7 +1676,8 @@ min_cases.radiant.unit.ack_faults: 1814
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.diag: 1832
+# 2026-12-26 (cassandra smallrad, wip/sp-small): +1 (test_power_adapter.c: cadence on type 0x29).
+min_cases.radiant.unit.diag: 1870
 # 2026-11-29: 15 (pv6ac): package 6a - a late model tick credits the time
 # that passed (page 25 copied from the energy accumulator).
 # 2026-12-25: 17 (cassandra ch572phys): the tick against the floating-point solver, and
@@ -1670,7 +1742,7 @@ min_cases.radiant.gate.lp: 122
 # +1 (item 7): caps parity (src_caps/).
 # +1 (item 6): transmit power rounds to the nearest table entry (test_arm.c).
 # 2026-11-24: raised to the observed count on 430562b (was 61).
-min_cases.radiant.backend_cc26xx: 62
+min_cases.radiant.backend_cc26xx: 63
 # radiant.backend_cc26xx.coex: the same under CONFIG_RADIANT_BACKEND_CC26XX_COEX,
 # plus 5 cases on radiant_radio_cc26xx_arb.c's submit/execute hooks and the
 # diag-counter status_err case (44).
@@ -1679,7 +1751,7 @@ min_cases.radiant.backend_cc26xx: 62
 # +1 (item 7): caps parity (src_caps/), coex row.
 # +1 (item 6): transmit power rounds to the nearest table entry, coex row.
 # 2026-11-24: raised to the observed count on 430562b (was 67).
-min_cases.radiant.backend_cc26xx.coex: 68
+min_cases.radiant.backend_cc26xx.coex: 69
 # dongle_thread.matter_storage (security review 2026-11-20 item 2): the Matter
 # bridge's stored-record decoder - destination and record bounds on each
 # length-prefixed string, the SIZE_MAX wrap, upstream's user-data bounds.
@@ -1725,6 +1797,16 @@ min_cases.dongle_thread.factory_reset_hold: 11
 # restarting that clock.
 # 2026-12-21 (bluefin e8o1, wip/ec-8o): +3 (avail.c, src/mqtt_avail.h: a STALE burst publishes "offline" once; a presence 0 is "offline"; unknown owes both - bench B2).
 min_cases.dongle_thread.mqtt_backoff: 14
+# dongle_thread.uart_tx (2026-12-26, wip/sp-small): apps/common/ant_uart_transport.c on an emulated
+# UART that stops reading: a frame is sent whole or not at all, and waits for room.
+min_cases.dongle_thread.uart_tx: 2
+# dongle_thread.usb_next (2026-12-26, wip/sp-usb): apps/common/usb_ant_class_next.c on Zephyr's
+# device stack and virtual bus: one receive buffer queued, and the device still talks, after
+# suspends, late messages, a resume or a packet inside the arming, a repeated configuration.
+# dongle_thread.crash (2026-12-26, wip/sp-fault): apps/common/app_restart.c as a dongle builds
+# it, with a reset that returns to the test: what the next start says of a crash.
+min_cases.dongle_thread.usb_next: 10
+min_cases.dongle_thread.crash: 5
 # dongle_thread.light_ctrl_cmd (2026-12-11): the bike light command text -
 # four commands, mode bounds, topics for this bridge only, op names.
 min_cases.dongle_thread.light_ctrl_cmd: 4
@@ -1747,7 +1829,8 @@ min_cases.dongle_thread.light_ctrl: 9
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): 36, +9 (button.c: button, last mode, battery) +2 (duty.c:
 # steady modes dimmed once).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +2, a USB cable is no start; a press while going off.
-min_cases.bike_light.clock: 52
+# 2026-12-26 (cassandra, wip/sp-light): +3, devnum.c, the device number from the chip's ID.
+min_cases.bike_light.clock: 55
 # power_meter.idle (2026-12-05, battery mode stream C): what is motion in TIME
 # and CRANK mode, sleep 0 never sleeps, exactly N s of continuous idle, motion
 # restarting the count, the provenance hold, the uptime wrap, the hour ceiling,
@@ -1758,7 +1841,7 @@ min_cases.power_meter.idle: 13
 # SI/imperial conversions, every optional field, Measurement Unsuccessful, the
 # Feature resolution codes, and the encoder-only Body Composition record.
 # 2026-12-09 (bl5d, review 1): 13, the measurement-fits-Feature check.
-min_cases.scale.wss: 13
+min_cases.scale.wss: 17
 # radiant.unit.rules_outputs_off (2026-11-26): radiant.unit with
 # RADIANT_BRIDGE_RULES_OUT_ZONE3=n and _AT_REST=n. radiant.unit minus the 7
 # rules cases that skip for a compiled-out output, plus the scenario-only case.
@@ -1805,7 +1888,8 @@ min_cases.scale.wss: 13
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.rules_outputs_off: 1799
+# 2026-12-26 (cassandra smallrad, wip/sp-small): +1 (test_power_adapter.c: cadence on type 0x29).
+min_cases.radiant.unit.rules_outputs_off: 1837
 # radiant.ble (2026-11-27): radiant/tests/ble - advertising restart, backoff
 # and watchdog, the connection-parameter rule, the per-unit name, the pairing
 # window, pages 80/81 and the DIS strings from radiant_product, the strict
@@ -1824,7 +1908,8 @@ min_cases.radiant.ble: 74
 # 2026-11-28: 27 (mp4e), passive Start and the applied-value status.
 # 2026-12-09: 34 (bluefin bl5b, wip/ble-5): +7 Treadmill Data / Indoor Bike Data
 # encoder vectors (radiant_ble_ftms_data.c, moved out of the two apps).
-min_cases.radiant.ftms: 34
+# 2026-12-26 (cassandra, wip/sp-ftms): +8, the cross trainer, climber and rower records and their split.
+min_cases.radiant.ftms: 42
 
 # radiant.act (2026-12-19, bluefin ec3b, EC plan 3b): radiant/tests/act - every
 # tests/vectors/ecomp/common.json vector and the section 28 subset (2), the core
@@ -1855,7 +1940,8 @@ min_cases.radiant.ftms: 34
 # 2026-12-24 (wip/ec-11o): +1, key frames heard before the window's frame 0 count.
 # 2026-12-24 (wip/ec-12a, review): +2, a late answer of a removal ends with the next one; held windows refuse an app.
 # 2026-12-26 (cassandra, wip/lr-late-release): +1, how a page 35 frame's 2 press-id bits are read.
-min_cases.radiant.act: 79
+# 2026-12-27 (wip/sp-late): +2, an answer that never went on the air; +1, one that was not tried.
+min_cases.radiant.act: 85
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
@@ -1874,7 +1960,8 @@ min_cases.radiant.act: 79
 # 2026-12-24 (wip/ec-11o): +1, as radiant.act.
 # 2026-12-24 (wip/ec-12a, review): +2, as radiant.act.
 # 2026-12-26 (cassandra, wip/lr-late-release): +1, as radiant.act.
-min_cases.radiant.act.production_queues: 78
+# 2026-12-27 (wip/sp-late): +3, as radiant.act.
+min_cases.radiant.act.production_queues: 84
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
@@ -1888,7 +1975,11 @@ min_cases.radiant.act.production_queues: 78
 # connection interval, refused, late, lost, and the send wait (6).
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +1, a remote whose bond is deleted is none to lose.
 # 2026-12-24 (wip/ec-12a, review): +1, Add Controller refused while windows are held.
-min_cases.radiant.ble_ecomp: 42
+# 2026-12-26 (cassandra, wip/lr-pair-again): +1, a bond deleted for a new pairing keeps its slot.
+# 2026-12-26 (cassandra, wip/lr-pair-again): +3, a described remote pairs into its own slot,
+# a start removes doubles and slots without a bond, a renewal that fails frees the slot.
+# 2026-12-26 (cassandra, wip/sp-lever): +1, one key is one slot.
+min_cases.radiant.ble_ecomp: 50
 # radiant.fan (2026-12-19, bluefin fan, EC plan 4 wave A): radiant/tests/fan - every
 # tests/vectors/ecomp/fan.json vector byte-exact (1), the section 12 cases and
 # the fan traces hand-ported (21), and the fan model's parity transcripts on
@@ -1901,7 +1992,7 @@ min_cases.radiant.ble_ecomp: 42
 # 2026-12-22 (bluefin e9k, wip/ec-9k): +3, owner ruling 91 (no stop after T before a controller is heard; heard then lost; paired but absent after power-up).
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +1, nothing moves after a reset until a controller is heard.
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +1, a fan still stops after its last remote is removed.
-min_cases.radiant.fan: 39
+min_cases.radiant.fan: 41
 # radiant.act_brake (2026-12-19, bluefin brake, EC plan 4 wave A): radiant/tests/act_brake -
 # the brake kind on the core: the section 3 cases and its traces written out (15),
 # every brake.json vector and trace byte string (2), and the model's brake parity
@@ -1909,7 +2000,7 @@ min_cases.radiant.fan: 39
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (calibrate hook, effort unknown and count SEQ).
 # 2026-12-19 (bluefin s6r1, wip/ec-6s): +3, ABS off is the maker's choice (feature bit 20).
 # 2026-12-19 (bluefin v6v, wip/ec-6v): +1, page 1 keeps the declared refresh interval while applied (review 10).
-min_cases.radiant.act_brake: 24
+min_cases.radiant.act_brake: 26
 # radiant.act_tire (2026-12-19, bluefin tire, EC plan 4 wave A):
 # radiant/tests/act_tire - every tests/vectors/ecomp/tire.json vector, the
 # reference devices' declarations, Feature bits and Tire Data byte-exact
@@ -1921,7 +2012,7 @@ min_cases.radiant.act_brake: 24
 # 2026-12-19 (bluefin a7a, wip/ec-7a): +4, review d55671e7 02 and 07 (the leak effort on a real sensor and through a pause to cool).
 # 2026-12-19 (bluefin c7c, wip/ec-7c): +1, owner ruling 43 (the low-battery HOLD runs when a level is reached).
 # 2026-12-19 (bluefin l7l, wip/ec-7l): +1, owner ruling 44 (the rider overrides the low HOLD; CRITICAL refuses).
-min_cases.radiant.act_tire: 46
+min_cases.radiant.act_tire: 48
 # radiant.act_strength (2026-12-19, bluefin strength, EC plan 4 wave A):
 # radiant/tests/act_strength - every tests/vectors/ecomp/strength.json vector
 # byte-exact and the BLE records packed as the vectors at ATT_MTU 23 and 247
@@ -1930,7 +2021,7 @@ min_cases.radiant.act_tire: 46
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +7 (T1, T2, T3-T5, T6-T7, T8, T10, T12).
 # +4 (2026-12-19, fx1): T11, the 3.5 low-byte history.
 # 2026-12-19 (bluefin k6r2, wip/ec-6k): owner rulings R10-R16 and triage, +1 (page 1 bound outside a window).
-min_cases.radiant.act_strength: 42
+min_cases.radiant.act_strength: 44
 # radiant.act_strength.history (2026-12-22, wip/ec-9a, owner ruling 85): the same suite's
 # test_strength_history.c alone - a full store read over BLE while live values, evictions,
 # a second client and a lost link come between.
@@ -1958,7 +2049,7 @@ min_cases.radiant.act_strength.history: 20
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +1, nothing moves after a reset until a controller is heard.
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +3, nothing moves with no controller to lose.
 # 2026-12-26 (cassandra, wip/lr-late-release, review): +1, a lock and a press that ended undecided.
-min_cases.radiant.act_aero: 69
+min_cases.radiant.act_aero: 71
 # radiant.fan_sink (2026-12-19, bluefin fansink, EC plan 5b): radiant/tests/fan_sink -
 # the bridge's RadiANT fan sink end to end (bus, rules, sink, controller, the real
 # fan kind on the core, a simulated channel): command bytes, levels, rate limit,
@@ -1972,7 +2063,7 @@ min_cases.radiant.act_aero: 69
 # refusal and goes again, the keep-alive through a hold and every T/6 (bench B5 b5_s1d).
 # 2026-12-22 (wip/ec-8t): +1, a fan its own automation started again after a stop by rule.
 # 2026-12-22 (wip/ec-9b): +1, a fan the rider started at the fan after a stop by rule.
-min_cases.radiant.fan_sink: 38
+min_cases.radiant.fan_sink: 39
 # radiant.spectrum_ref (2026-12-24, wip/mod-1a): radiant/tests/spectrum_ref - the BLE
 # reference frame both spectrum_tx images send: channel index, whitening, the bytes.
 min_cases.radiant.spectrum_ref: 4
@@ -1996,7 +2087,7 @@ min_cases.radiant.act_motion: 4
 # 2026-12-19 (bluefin l7l, wip/ec-7l): +1, owner ruling 44 (LOW takes a powered move, CRITICAL refuses it, extended passes).
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +3, nothing moves after a reset until a controller is heard.
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +5, nothing moves with no controller to lose.
-min_cases.radiant.dropper: 48
+min_cases.radiant.dropper: 50
 # radiant.act_suspension (2026-12-19, bluefin susp, EC plan 4 wave B): radiant/tests/act_suspension -
 # the suspension kind on the core: the section 25 cases and its traces written out (17),
 # every suspension.json vector and trace byte string with the Data bounds (2), and the
@@ -2007,7 +2098,7 @@ min_cases.radiant.dropper: 48
 # 2026-12-22 (wip/ec-8t): +1, owner ruling 83 (the automation ends *at fallback*).
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +1, nothing moves after a reset until a controller is heard.
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +3, nothing moves with no controller to lose.
-min_cases.radiant.act_suspension: 29
+min_cases.radiant.act_suspension: 31
 # radiant.act_shifting (2026-12-19, bluefin gear, EC plan 4 wave B): radiant/tests/act_shifting -
 # the gear changer on the core: the docs/radiant-shifting.md cases written out (26),
 # every shifting.json vector and the trace byte strings, the reason in kind bodies and
@@ -2022,7 +2113,11 @@ min_cases.radiant.act_suspension: 29
 # the default action of a press that was lost.
 # 2026-12-26 (cassandra, wip/lr-power-on-standby): +4, five minutes awake from power-on without a command.
 # 2026-12-26 (cassandra, wip/lr-small-faults): +1, parameter 26 starts at the maker's threshold.
-min_cases.radiant.act_shifting: 63
+# 2026-12-26 (cassandra, wip/lr-late-long): +3, a late release past the long press time runs nothing.
+# 2026-12-26 (cassandra, wip/lr-late-long): +3, a hold that began in standby (2), a late stop.
+# 2026-12-26 (wip/sp-trim): +2, a stored trim is the trim, and when it is stored.
+# 2026-12-27 (cassandra sgear1, wip/sp-gears): +3, a gear above the gear count.
+min_cases.radiant.act_shifting: 76
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,
@@ -2115,7 +2210,8 @@ min_cases.smart_trainer.node_unprovisioned: 1
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.provenance: 2032
+# 2026-12-26 (cassandra smallrad, wip/sp-small): +1 (test_power_adapter.c: cadence on type 0x29).
+min_cases.radiant.unit.provenance: 2072
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. One
@@ -2167,7 +2263,8 @@ min_cases.radiant.unit.provenance: 2032
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.provenance_psa: 1913
+# 2026-12-26 (cassandra smallrad, wip/sp-small): +1 (test_power_adapter.c: cadence on type 0x29).
+min_cases.radiant.unit.provenance_psa: 1951
 # radiant.unit.provenance_ble (2026-12-01, bluefin m3ble, 16755/40): the unit
 # suites with the Bluetooth carriage compiled in (12.7). Every case of
 # radiant.unit.provenance (1647 on this run, with test_prov_glue.c's
@@ -2202,7 +2299,8 @@ min_cases.radiant.unit.provenance_psa: 1913
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.provenance_ble: 2033
+# 2026-12-26 (cassandra smallrad, wip/sp-small): +1 (test_power_adapter.c: cadence on type 0x29).
+min_cases.radiant.unit.provenance_ble: 2073
 # radiant.unit.provenance_lobj (2026-12-09, bluefin pq2, wip/prov-suite, ADR
 # 0030): every case of radiant.unit.provenance_ble (1731, BLE carriage on)
 # plus test_prov_lobj.c's four (bluefin pq3); five since the review fix
@@ -2228,7 +2326,8 @@ min_cases.radiant.unit.provenance_ble: 2033
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.provenance_lobj: 2039
+# 2026-12-26 (cassandra smallrad, wip/sp-small): +1 (test_power_adapter.c: cadence on type 0x29).
+min_cases.radiant.unit.provenance_lobj: 2080
 
 # radiant.sensor (2026-12-09, bluefin bl1c, wip/ble-1): radiant/tests/sensor - the HRS encoder (6,
 # moved from hrm_ble.publish), radiant_sensor_hr (20: 18 moved, plus the sequence-jump and wrap cases),
@@ -2252,7 +2351,9 @@ min_cases.radiant.sensor_settings_glue: 2
 # 2026-12-09 (bluefin bl6c): 50, +1 legacy sint16-resistance case after the GSS type fixes.
 # 2026-12-09 (bl5d, wip/ble-5): 52 - Resistance Level read as sint16 (the legacy case
 # became the smart-trainer record case), +2 encoder/decoder round trips.
-min_cases.radiant.ble_decode: 55
+# 2026-12-26 (cassandra, wip/sp-ftms): +17, the cross trainer, climber and rower decoders (13) and
+# their round trips (4).
+min_cases.radiant.ble_decode: 72
 
 # radiant.cps (2026-12-09, wip/ble-2): CPS measurement encoder, CPS control point
 # decisions/responses and the radiant_sensor_power publisher.
@@ -2283,7 +2384,8 @@ min_cases.radiant.cps: 41
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.multi_addr: 1813
+# 2026-12-26 (cassandra smallrad, wip/sp-small): +1 (test_power_adapter.c: cadence on type 0x29).
+min_cases.radiant.unit.multi_addr: 1851
 # radiant.api.multi_addr (2026-12-09, bluefin c2): radiant.api's 179 less the
 # three single-address-only cases, plus the mixed ANT+/private case.
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
@@ -2327,7 +2429,8 @@ min_cases.radiant.ble_source: 21
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.matter_bike_light: 1807
+# 2026-12-26 (cassandra smallrad, wip/sp-small): +1 (test_power_adapter.c: cadence on type 0x29).
+min_cases.radiant.unit.matter_bike_light: 1845
 # radiant.unit.ch4 (2026-12-11, bluefin csc4, wip/csc-sensor): the unit suites at
 # CONFIG_RADIANT_MAX_CHANNELS=4. test_sched.c, test_ed.c and the bridge suites
 # are left out (fixed channels above 3; the bridge asserts 32), and 17 cases
@@ -2340,7 +2443,8 @@ min_cases.radiant.unit.matter_bike_light: 1807
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +3 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.ch4: 1598
+# 2026-12-26 (cassandra smallrad, wip/sp-small): +1 (test_power_adapter.c: cadence on type 0x29).
+min_cases.radiant.unit.ch4: 1636
 # radiant.api.ch4 (2026-12-11, bluefin csc4): every radiant.api case at 4 channels,
 # without the bridge's burst-buffer ledger.
 # 2026-12-21 (bluefin e8ka, wip/ec-8k): +2 (owner ruling 75: a host write after a burst and the booked slot; an ordinary write does not rebook, test_api.c).
@@ -2361,11 +2465,12 @@ min_cases.radiant.api.ch4: 219
 # 2026-12-22 (bluefin e9n, wip/ec-9n): +1 (test_burst_pair.c: two bursts to masters 1.6 ms apart collide).
 # 2026-12-22 (cassandra e9u9, wip/ec-9u): +10 (test_burst_opener.c: a slave's transfer queued where its
 # master opens an exchange).
+# 2026-12-26 (wip/lr-offset): +6, as above min_testcases.
 # 2026-12-26 (cassandra lr2f, wip/lr-2master): +1 (two masters by phase).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +2 (two and more masters, test_two_masters.c).
 # 2026-12-26 (cassandra sc2, wip/lr-sec-core): +1 (a burst's next block on the sweep carrier).
 # 2026-12-26 (cassandra sc2, wip/lr-sec-core): +2 (a search timeout ends the channel's transfer).
-min_cases.radiant.api.fast_offset: 238
+min_cases.radiant.api.fast_offset: 244
 
 # radiant.unit.mpsl_ext (2026-12-19, bluefin ec3a, EC plan 3a): every radiant.unit
 # case with CONFIG_RADIANT_SCHED_HELD_RESERVE, _SCHED_TX_SHORT_LEAD and
@@ -2386,7 +2491,8 @@ min_cases.radiant.api.fast_offset: 238
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.mpsl_ext: 1817
+# 2026-12-26 (cassandra smallrad, wip/sp-small): +1 (test_power_adapter.c: cadence on type 0x29).
+min_cases.radiant.unit.mpsl_ext: 1855
 # radiant.unit.held_retry (2026-12-23, cassandra e11bf, wip/ec-11b): radiant.unit.mpsl_ext with
 # CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS: two cases for the option, less the one for its default.
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
@@ -2394,7 +2500,8 @@ min_cases.radiant.unit.mpsl_ext: 1817
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.held_retry: 1818
+# 2026-12-26 (cassandra smallrad, wip/sp-small): +1 (test_power_adapter.c: cadence on type 0x29).
+min_cases.radiant.unit.held_retry: 1856
 # radiant.api.held_past (2026-12-23, cassandra e11bf, wip/ec-11b): radiant.api.booking with that option
 # and CONFIG_RADIANT_SEARCH_PAST_UNANSWERED: three cases for the latter, less the one it replaces.
 # 2026-12-26 (cassandra lr2mh, wip/lr-2master): +3 (test_two_masters.c, two of them pin a known defect).
@@ -2455,7 +2562,9 @@ min_cases.radiant.gate.slrun: 123
 # floor is the count of both branches (45).
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +1, that a slot was heard is stored.
 # 2026-12-26 (wip/lr-power-on-standby): +1, the radio's rate after a power-on without a command.
-min_cases.equipment.glue: 47
+# 2026-12-26 (wip/lr-standby): +1, the rear keeps the same slot in every standby.
+# Then +1, no Bluetooth interval silences the thinned beacon.
+min_cases.equipment.glue: 49
 # equipment.glue.l4_all (2026-12-19, m6m1, wip/ec-6m): the same suite built with
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL (review finding 14: the app declares level 4).
 # +1 (2026-12-21, wip/ec-8c): the same ruling 66 case.
@@ -2470,7 +2579,9 @@ min_cases.equipment.glue: 47
 # 2026-12-23 (cassandra e11ifull1, wip/ec-11i): as equipment.glue, whose 45 cases it runs.
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +1, as equipment.glue.
 # 2026-12-26 (wip/lr-power-on-standby): +1, as equipment.glue.
-min_cases.equipment.glue.l4_all: 47
+# 2026-12-26 (wip/lr-standby): +1, as equipment.glue.
+# Then +1, as equipment.glue.
+min_cases.equipment.glue.l4_all: 49
 # equipment.fwd (2026-12-19, bluefin gcx1, wip/ec-gcx): the gear changer's forwarding link
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run
@@ -2528,7 +2639,8 @@ min_cases.equipment.glue.l4_all: 47
 # 2026-12-23 (cassandra f1, wip/ec-11i): +1, silence over the link keeps the record of a slot.
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +3, grouping again after a reset of the rear or the front, and in the middle of one.
 # 2026-12-23 (wip/ec-11g): +1, the front acknowledges only commands to its own slot.
-min_cases.equipment.fwd: 135
+# 2026-12-26 (wip/lr-standby): +1, the slot standby keeps has a part of the waiting command.
+min_cases.equipment.fwd: 136
 # equipment.grid (2026-12-22, wip/ec-9r): a component on the standby grid against a controller
 # that hears one slot in 30, at all 30 phases - a lever's pairing and join, the broadcast root,
 # presses at 8190 and 273 counts, a rear grouping with a front, no page 60 after its window.
@@ -2543,7 +2655,8 @@ min_cases.equipment.grid: 10
 min_cases.equipment.lossy: 11
 # equipment.restart (2026-12-23, wip/ec-11a): apps/common/restart_record.c, the record of a
 # crash, the wait after repeated ones and when the watchdog may be fed.
-min_cases.equipment.restart: 11
+# 2026-12-26 (wip/sp-fault): +2, an assert's file and line, a lockup at an unknown time.
+min_cases.equipment.restart: 13
 # equipment.reset (2026-12-23, wip/ec-11j, owner ruling 114): src/eq_reset.c on a store in RAM -
 # what goes and what stays, a power cut and a failed write at every write, refused in use - and
 # src/eq_hold.c: 3, 7 and 10 s, a stuck button, the light.
@@ -2551,16 +2664,30 @@ min_cases.equipment.restart: 11
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +1, nothing moves after a reset until a controller is heard.
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +4, nothing moves with no controller to lose, through the store.
 # 2026-12-23 (wip/ec-11l, owner ruling 118): +3, a short press, one unseen, other times.
-min_cases.equipment.reset: 20
+# 2026-12-26 (wip/sp-trim): +1, a gear changer's trim over a restart, through the same store.
+min_cases.equipment.reset: 21
 # equipment.queue.* (2026-12-23, wip/ec-11j): kind_shifting.c and kind_aero.c on a fake radio with a
 # busy system work queue and 0 to 40 pages before a close, a loss or the end of a transfer; and
 # eq_evq.c with any mix of events.
 # 2026-12-23 (wip/ec-11l, owner ruling 118): +5 in each of the three, src/eq_button.c on an emulated GPIO: the
 # hold is for a remote, a short press for the app or the grouping, another closes it.
 # 2026-12-24 (wip/ec-11l, front and rear): +1, the second window closes the first without the button.
-min_cases.equipment.queue.front: 11
-min_cases.equipment.queue.rear: 10
-min_cases.equipment.queue.aero: 7
+# 2026-12-26 (wip/lr-offset): +1 in each, the timing offset on a channel at 273 counts and on no other.
+min_cases.equipment.queue.front: 12
+min_cases.equipment.queue.rear: 11
+min_cases.equipment.queue.aero: 8
+# equipment.slots.* (2026-12-26, wip/lr-offset): src/main.c on a fake radio, the instant of each of its
+# own slots awake, in standby and after it: on the grid, another kind, and without the option.
+min_cases.equipment.slots.grid: 1
+min_cases.equipment.slots.other_kind: 1
+min_cases.equipment.slots.no_offset: 1
+# equipment.slots.bluetooth (2026-12-27, wip/sp-late): as .grid, and the answer to a command when
+# Bluetooth has its slot, the answers behind that one, and a burst the radio does not take.
+min_cases.equipment.slots.bluetooth: 5
+# equipment.slots.rear and .no_offset (2026-12-26, wip/lr-standby): main.c with the gear changer's rear and
+# its 0x22 leader: the first beacon after a press, and the slot each standby keeps.
+min_cases.equipment.slots.rear: 2
+min_cases.equipment.slots.rear.no_offset: 2
 # remote.link (2026-12-19, bluefin ec3d): apps/remote's rm_link against the
 # equipment glue over a simulated channel - pairing, the join, ri inputs, a lost
 # acknowledgement, a stored pairing, a new session at the component.
@@ -2581,7 +2708,18 @@ min_cases.equipment.queue.aero: 7
 # 2026-12-23 (wip/ec-11j): +1, the first answers to the removal lost.
 # 2026-12-24 (wip/ec-11l): +1, no counter goes beyond the stored block.
 # 2026-12-24 (wip/ec-11o): +1, a forgotten pairing leaves no private key.
-min_cases.remote.link: 41
+# 2026-12-26 (cassandra, wip/lr-late-long): +1, a late long press is answered expired and counted as refused.
+# 2026-12-26 (wip/lr-levers): +13, two levers pressed at once: equal strength, capture, standby, a restart.
+# 2026-12-26 (wip/lr-levers): +8, every two slots, three and four levers, refused presses, given up, no link.
+# 2026-12-26 (wip/lr-levers): +2 (the rejoin's numbers, a lone *released*), and the one that needs
+# quiet levers only in .quiet.
+# 2026-12-26 (wip/lr-levers): +5, a *released* taken for another press (4), the waits of the text.
+# 2026-12-26 (wip/lr-levers): +2, a frame the radio gives back unsent is no try, and a question ends.
+# 2026-12-26 (cassandra, wip/lr-late-long): +3, taps and holds awake and in standby, a lost long press is shown.
+# 2026-12-26 (wip/lr-twice-test): +1, fast taps with losses.
+# 2026-12-26 (cassandra, wip/sp-levbat): +4, a rejoin without its component has an end (3), a link with nothing to do.
+min_cases.remote.link: 82
+min_cases.remote.link.quiet: 83
 # remote.radio, remote.radio.multi (2026-12-22, wip/ec-9r): src/main.c and src/main_multi.c on a
 # simulated radio with two gear changers: one without a window, or with an app's, is left (channel
 # closed, its number on the radio's list) and the right one paired in the 30 s; a candidate that
@@ -2591,16 +2729,25 @@ min_cases.remote.link: 41
 # 2026-12-23 (wip/ec-11l, owner ruling 119): +3, the old pairing stays until the new one, the buttons pair and forget.
 # 2026-12-24 (wip/ec-11l, and two below): +2, a released the queue drops; the radio is off after a replaced
 # pairing left (not in .multi).
-min_cases.remote.radio: 12
+# 2026-12-26 (wip/lr-offset): +1 in all, the timing offset for a component on the standby grid only.
+# 2026-12-26 (wip/lr-levers): +4 in all, two levers with the real main, and a press shown as failed.
+# 2026-12-26 (wip/lr-levers): +1 in all, a press between two standby beacons.
+# 2026-12-26 (cassandra, wip/lr-late-long): +1 in all, an expired long press is shown.
+# 2026-12-26 (cassandra, wip/sp-lever): +1 in all, acknowledged data is no page of the component.
+# 2026-12-26 (cassandra, wip/sp-levbat): +4 in all, the rm thread sleeps, what wakes it, and a component that
+# goes in the rejoin.
+min_cases.remote.radio: 25
+min_cases.remote.radio.no_offset: 25
+min_cases.remote.radio.quiet: 25
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +3, as remote.radio.
-min_cases.remote.radio.multi: 11
+min_cases.remote.radio.multi: 24
 # remote.radio.one_button (2026-12-23, wip/ec-11l): the same with one button, which never forgets.
-min_cases.remote.radio.one_button: 11
+min_cases.remote.radio.one_button: 24
 # remote.replace (2026-12-23, wip/ec-11l, owner rulings 119 and 120): a new pairing over an old one with
 # three gear changers: a failed one, a full component, the same one again, the oldest of a full pod, a
 # power cut at every write, records from before.
 # 2026-12-24 (wip/ec-11l, review): +3, a first pairing that cannot be stored, a record that cannot be blanked.
-min_cases.remote.replace: 17
+min_cases.remote.replace: 18
 # remote.btn (2026-12-23, wip/ec-11l, owner ruling 119): src/rm_btn.c, the edges of every hold, the
 # press held back, the chord of one lever, a button down at the start.
 # 2026-12-24 (wip/ec-11l, owner rulings 123 and 124): +4, overlapping presses go, what is held together.
@@ -2609,7 +2756,8 @@ min_cases.remote.btn: 17
 # route per control across two components, the gear changer's side, the fallbacks.
 # 2026-12-19 (bluefin r6r): 10, review 09 (a release routed to a pairing that rejoins).
 # 2026-12-23 (wip/ec-11j, owner ruling 114): +1, one pairing leaves.
-min_cases.remote.multi: 11
+# 2026-12-26 (wip/lr-levers): +2, what a quiet lever leaves to others.
+min_cases.remote.multi: 14
 # remote.ble (2026-12-19, bluefin gcx1): the BLE lever link (rm_ble) and its inactivity end,
 # with the lever route vectors of tools/gen_lever_route_vectors.py.
 # 2026-12-19 (bluefin r6r): 23, review 04, 07 and 08 (the write boundary age check, sequence
@@ -2625,7 +2773,16 @@ min_cases.remote.multi: 11
 # replaces it, the old component does not take the call.
 # 2026-12-24 (wip/ec-11l, review): +3, a record that cannot be stored: a new pairing, a first one, a forget.
 # 2026-12-24 (wip/ec-12a, review): +1, a counter block that could not be stored is tried again.
-min_cases.remote.ble: 39
+# 2026-12-26 (cassandra, wip/lr-late-long): +3, a press refused, expired or dropped is shown.
+# 2026-12-26 (cassandra, wip/lr-pair-again): +4, when a call from a remote that is bonded
+# already makes the component give up the old bond.
+# 2026-12-26 (cassandra, wip/lr-ble-answer): +4, the lever listens while an answer is awaited.
+# 2026-12-26 (cassandra, wip/sp-lever): +1, a join refused every time has an end. Then +1, an answer
+# past the press's second still counts.
+# 2026-12-26 (cassandra, wip/sp-levbat): +1, when the lever has nothing to do.
+# past the press's second still counts. Then +4, a tap written late keeps its *released*.
+min_cases.remote.ble: 60
+min_cases.remote.ble_thread: 4
 # dongle_thread.act_ctrl (2026-12-19, bluefin dng, EC plan 5a): the dongle's component
 # kinds (page values, records, gear changer included; commands and page 1 against the
 # tools' own encoder and decoder), the coordinator's group outcome, the brake-light relay
@@ -2664,7 +2821,7 @@ min_cases.dongle_thread.act_ctrl: 50
 # 2026-12-22 (wip/ec-9p, bluefin e9p): 47, pairing again: the old slot removed (stored first, a
 # restart, a full table, an answer lost, a slot no longer ours, the rotated root) and the old
 # link back after a timeout or a full table.
-min_cases.dongle_thread.act_link: 47
+min_cases.dongle_thread.act_link: 48
 # dongle_thread.self_rows (2026-12-20, bluefin ec7s, wip/ec-7s): src/self_rows.h - the
 # Equipment Component rows first and the sensor rows after them in their old order, a
 # window opening restarts at row 0, the cursor's wrap, the builds without the controller,
@@ -2698,4 +2855,8 @@ min_cases.radiant.port_ble.security: 93
 min_cases.radiant.port_ble.button: 111
 # radiant.ch572_bond (2026-12-25, cassandra enc4, wip/ch572-enc): radiant/tests/ch572_bond - the
 # CH572's bond store against a model of the flash, with the power cut at every write.
+# radiant.act.sec_lock (2026-12-26, cassandra sec1a, wip/lr-sec-fixes): radiant.act.production_queues
+# with CONFIG_RADIANT_ACT_SEC_LOCK, and its own case.
 min_cases.radiant.ch572_bond: 9
+# 2026-12-27 (wip/sp-late): +3, as radiant.act.
+min_cases.radiant.act.sec_lock: 85

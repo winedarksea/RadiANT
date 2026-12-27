@@ -1,0 +1,14 @@
+no neighbour rear d off answer ?: 1 presses, mean 97.8 ms; answer 1: 156 presses, mean 100.2 ms; answer 2: 35 presses, mean 185.9 ms
+  so one answer takes about 86 ms
+no neighbour front d off answer 2: 129 presses, mean 91.0 ms; answer 3: 14 presses, mean 125.5 ms; answer 5: 1 presses, mean 203.6 ms
+no neighbour rear d on answer 1: 154 presses, mean 101.5 ms; answer 2: 38 presses, mean 191.5 ms
+  so one answer takes about 90 ms
+no neighbour front d on answer 2: 133 presses, mean 91.5 ms; answer 3: 11 presses, mean 126.7 ms
+no neighbour rear m off answer ?: 1 presses, mean 104.2 ms; answer 1: 143 presses, mean 109.8 ms; answer 2: 48 presses, mean 213.2 ms
+  so one answer takes about 103 ms
+no neighbour front m off answer 2: 70 presses, mean 95.6 ms; answer 3: 72 presses, mean 136.5 ms; answer 5: 2 presses, mean 229.8 ms
+no neighbour rear m on answer 1: 137 presses, mean 115.4 ms; answer 2: 55 presses, mean 221.1 ms
+  so one answer takes about 106 ms
+no neighbour front m on answer 2: 54 presses, mean 95.5 ms; answer 3: 87 presses, mean 137.1 ms; answer 4: 3 presses, mean 173.0 ms
+forwarded, no neighbour, direct: old 95.2, new 94.2, -1.0 ms, 95 % interval -4.1 to 2.1; by block off 94.9, off 92.3, off 97.2, off 96.1, on 96.2, on 92.4, on 93.7, on 94.5
+forwarded, no neighbour, mpsl: old 117.9, new 122.2, +4.3 ms, 95 % interval -1.4 to 9.7; by block off 116.7, off 118.9, off 119.7, off 116.4, on 122.7, on 121.6, on 120.4, on 124.3

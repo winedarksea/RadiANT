@@ -65,8 +65,8 @@ ant_radio_sdk_ant.c   ant_radio_stub.c    radiant/   (clean-room stack)
 (thin forwarders +    (the no-op radio)         |
  BUILD_ASSERTs)                        radiant_radio_hal.h
                                                 |
-                                      +---------+---------+
-                                   nRF52/54L            EFR32 (later)
+                    +-------------+-------------+----------+----------+
+                   nRF       CC13x2/26x2     PHY62xx     CH572      EFR32 (not built)
 ```
 
 | Backend | What it is | Why it exists |
@@ -485,9 +485,6 @@ callers and the ztest fakes.
   next slot and a UART rework. It is deferred.
 - **nRF5340 network-core low power.** RTC1 on the net core builds through the
   same seam but is unmeasured.
-- **Adaptive API wake.** The API thread polls at 20 Hz. Blocking on events and
-  arming a deadline only when a retry, search or watchdog is pending is left
-  for when it becomes visible next to the radio's duty.
 
 ## HAL contract
 
@@ -500,8 +497,10 @@ or writing one.
 backend decides *how*: which peripheral, which registers, which DMA, which
 interrupt. The header is the whole of the boundary between them, and it is
 written so that a second backend on a completely different vendor's radio is an
-addition rather than a redesign. Two exist (nRF, with its direct and MPSL
-gates, and CC13x2/CC26x2), one is accommodated but not built (EFR32/RAIL), and
+addition rather than a redesign. Four exist (nRF, with its direct and MPSL
+gates; CC13x2/CC26x2; PHY62xx and CH572, both without Zephyr, in
+[`radiant/port/`](../radiant/port/README.md)), one is accommodated but not built
+(EFR32/RAIL), and
 `radiant/tests/fake_radio.c` is what lets the core modules be tested with no
 hardware.
 
@@ -869,7 +868,15 @@ constant is measured per backend with a **wired two-board trigger**: one board
 pulses a GPIO from its own address-sent event, the other captures that pulse on
 the same timer it timestamps `t_sync` with, and the difference minus the known
 cable and air delay is the constant. Re-measured for every new part and every
-PHY, and each backend records its measured value and the date next to it.
+PHY, and each backend records its measured value and the date next to it. The
+constants of two backends cannot be compared: nRF's is a delay in its transmit
+chain and is taken off the start time, cc26xx's is how early its frame was and is
+added. Both put the last address bit at the antenna at the requested `t_sync`.
+
+**Rules the nRF, cc26xx and null backends share** are in `radiant/src/radiant_hal_shared.h`: the
+refusal of malformed requests, the next operation id, which windows give way to
+the arbiter, the nearest transmit power and two groups of diagnostic counters.
+Register access and timing stay in each backend.
 
 **The failure mode, which is silent — this is why the contract is written
 down.** The channel state machine predicts the next master transmission from
@@ -1002,9 +1009,10 @@ register writes `format_write()` performs on every arm anyway; the value is set
 small and non-zero (20 µs, bounded, not measured) so the scheduler's PHY
 budgeting is live code.
 
-**Open:** the nRF52840 errata 191 coded-PHY workaround is not applied in
-`format_write()`. It is latent while the PHY is default n, and it would bias an
-S=8 sensitivity gate run with an nRF52840 at one end.
+**nRF52840 erratum 191** (high packet error rate on the coded PHY): Nordic's
+register write goes with every mode write, set for the coded mode and cleared
+for any other, and it is cleared before the RADIO returns to another stack.
+Compiled only with the coded PHY. Not yet measured on air.
 
 ### Diagnostic counters (0xF7)
 
@@ -1054,13 +1062,14 @@ anomaly.
 The six rules above are what make a Silicon Labs EFR32 backend a later addition
 rather than a redesign, and three of them were written with RAIL specifically in
 view: the 32-bit `RAIL_Time_t` wrap, the two-sync-word `max_filters` limit that
-turns the 32-set sweep into 128 without touching the core, and the CRC folding
+turns the 32-set sweep of a long-match build into 128 without touching the core, and the CRC folding
 that decides whether hardware CRC is usable at all.
 
 **Three of those six are tested for real, on different silicon.** The
 CC13x2/CC26x2 backend is built, runs, and reaches all three: its timer is a
-32-bit RAT that wraps every 1073 s, it has exactly two sync words and does
-sweep 128 sets, and its CRC engine cannot express ANT's so the CRC is folded
+32-bit RAT that wraps every 1073 s, it has exactly two sync words and sweeps
+128 sets in a long-match build (the default short match needs one set,
+[ADR 0022](decisions.md#adr-0022)), and its CRC engine cannot express ANT's so the CRC is folded
 into software. All three held without a HAL change. What did *not* hold was a
 constraint none of the six anticipated — how far apart two simultaneously
 armed addresses have to be — and
@@ -1186,8 +1195,8 @@ controller, the same descriptors, the same endpoints. What it buys is that
 that does not, and that the two can be measured against each other:
 
 ```powershell
-west -z C:\ncs\v3.4.3\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
-  -d C:\Users\Colin\ant_dongle\build\feather_next `
+west -z C:\ncs\v3.4.3\zephyr build -s <repo>\apps\dongle `
+  -d <repo>\build\feather_next `
   -b adafruit_feather_nrf52840/nrf52840/uf2 -p always -- "-DEXTRA_CONF_FILE=next.conf"
 ```
 
@@ -1282,6 +1291,9 @@ lines it surrounds. Every one of these is built by
 > comparison build, needs `-NcsVersion v3.2.4`, and it needs it explicitly (see
 > [Stub build](#stub-build) for why).
 >
+> **Run the `west` commands from `C:\ncs\v3.4.3`.** `<repo>` is the full path of
+> your copy of this repository.
+>
 > **The Feather target carries the RGB activity indicator.** Its release row
 > applies `rgb.conf` together with `-DEXTRA_DTC_OVERLAY_FILE=rgb_feather.overlay`;
 > either without the other fails the build by design. There is no separate
@@ -1301,10 +1313,11 @@ lines it surrounds. Every one of these is built by
 Same source, different board target, and a DFU package instead of a UF2:
 
 ```powershell
-west -z C:\ncs\v3.4.3\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
-  -d C:\Users\Colin\ant_dongle\build\dongle `
+west -z C:\ncs\v3.4.3\zephyr build -s <repo>\apps\dongle `
+  -d <repo>\build\dongle `
   -b nrf52840dongle/nrf52840 -p always
 
+cd <repo>
 .\scripts\package_dfu.ps1     # -> dist\radiant_dongle_nrf52840dongle.zip
 ```
 
@@ -1328,12 +1341,12 @@ the Feather uses — so it shares
 no map of its own. Build two images:
 
 ```powershell
-west -z C:\ncs\v3.4.3\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
-  -d C:\Users\Colin\ant_dongle\build\promicro `
+west -z C:\ncs\v3.4.3\zephyr build -s <repo>\apps\dongle `
+  -d <repo>\build\promicro `
   -b promicro_nrf52840/nrf52840/uf2 -p always
 
-west -z C:\ncs\v3.4.3\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
-  -d C:\Users\Colin\ant_dongle\build\promicro_synth `
+west -z C:\ncs\v3.4.3\zephyr build -s <repo>\apps\dongle `
+  -d <repo>\build\promicro_synth `
   -b promicro_nrf52840/nrf52840/uf2 -p always -- "-DEXTRA_CONF_FILE=synth.conf"
 ```
 
@@ -1352,11 +1365,11 @@ Two nRF54 targets exist. Neither is a product yet — cheap nRF54 dongles are no
 on sale — and both build with the `core` radio like every other target.
 
 ```powershell
-west -z C:\ncs\v3.4.3\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
-  -d C:\Users\Colin\ant_dongle\build\l15 -b nrf54l15dk/nrf54l15/cpuapp -p always
+west -z C:\ncs\v3.4.3\zephyr build -s <repo>\apps\dongle `
+  -d <repo>\build\l15 -b nrf54l15dk/nrf54l15/cpuapp -p always
 
-west -z C:\ncs\v3.4.3\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
-  -d C:\Users\Colin\ant_dongle\build\lm20 -b nrf54lm20dk/nrf54lm20a/cpuapp -p always
+west -z C:\ncs\v3.4.3\zephyr build -s <repo>\apps\dongle `
+  -d <repo>\build\lm20 -b nrf54lm20dk/nrf54lm20a/cpuapp -p always
 ```
 
 **nRF54L15 has no USB device peripheral at all.** This is not a DK leaving a
@@ -1444,8 +1457,8 @@ board sdk-ant does not target:
 ```powershell
 . .\scripts\env.ps1 -NcsVersion v3.4.3
 Push-Location C:\ncs\v3.4.3
-west -z C:\ncs\v3.4.3\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
-  -d C:\Users\Colin\ant_dongle\build\stub `
+west -z C:\ncs\v3.4.3\zephyr build -s <repo>\apps\dongle `
+  -d <repo>\build\stub `
   -b adafruit_feather_nrf52840/nrf52840/uf2 -p always -- "-DEXTRA_CONF_FILE=stub.conf"
 Pop-Location
 ```
@@ -1479,7 +1492,9 @@ radio duty and 32 is ~19 %, still comfortable, and merging the RX windows of
 channels that share RF 57 means 32 tracked sensors cost 16 windows rather than
 32 — two per window on nRF, which is `max_addr_groups` above and not
 `max_filters`.
-RAM cost is ~32 × 72 B = 2.3 KB, still under `libant.a`'s footprint.
+The per-channel state of 32 channels takes about 20 KB of RAM; `libant.a` used
+2,389 B in all. A build with fewer channels sets `CONFIG_RADIANT_MAX_CHANNELS`
+([`radiant/README.md`](../radiant/README.md)).
 
 **sdk-ant's ceiling is 15, not 8** — 8 is what this build configures,
 `MAX_ANT_CHANNELS` is what the stack allows. That matters for how the 32-channel
@@ -1495,7 +1510,7 @@ which is why these two are called out.
 scan at the module level through `RADIANT_SEARCH_MODE_SCAN`, and there are two
 routes in from the wire. The first is ext-assign — the
 `API_EXT_ASSIGN_BACKGROUND_SCAN` bit on `radiant_ant_channel_assign()`, which is what
-`radiant_api.c` reads to choose `RADIANT_SEARCH_MODE_SCAN` over
+`radiant_ant.c` reads to choose `RADIANT_SEARCH_MODE_SCAN` over
 `RADIANT_SEARCH_MODE_ACQUIRE` for one channel at a time. The second is
 `MESG_OPEN_RX_SCAN_MODE` (`0x5B`) itself, handled in
 `apps/common/ant_serial_bridge.c`: it refuses with `RADIANT_WIRE_CLOSE_ALL_CHANNELS` unless

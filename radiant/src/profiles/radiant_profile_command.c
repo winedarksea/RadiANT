@@ -228,14 +228,17 @@ bool radiant_profile_cmd_tag_ok(const struct radiant_profile_cmd_node *n, const 
 
 static void backoff_note_failure(struct radiant_profile_cmd_node *n, radiant_time_t now)
 {
+	uint32_t top = (n->cfg.tag_len == (uint8_t)RADIANT_PROFILE_TLM_CMD_TAG_LR)
+			       ? RADIANT_PROFILE_CMD_BACKOFF_SHIFT_MAX_LR
+			       : RADIANT_PROFILE_CMD_BACKOFF_SHIFT_MAX;
 	uint32_t shift;
 
 	if (n->fails < 0xFFu) {
 		n->fails++;
 	}
 	shift = (uint32_t)(n->fails - 1u);
-	if (shift > RADIANT_PROFILE_CMD_BACKOFF_SHIFT_MAX) {
-		shift = RADIANT_PROFILE_CMD_BACKOFF_SHIFT_MAX;
+	if (shift > top) {
+		shift = top;
 	}
 	n->blocked_until = now + (radiant_time_t)((uint64_t)RADIANT_PROFILE_CMD_BACKOFF_BASE_US
 						  << shift);
@@ -247,14 +250,15 @@ static void backoff_clear(struct radiant_profile_cmd_node *n)
 	n->blocked_until = 0u;
 }
 
-/* After any authenticated answer, at least RADIANT_PROFILE_CMD_RETRY_WINDOWS windows
- * stay open: expect_left is raised to that count, never added to. Adding let
- * one recorded command bank windows without bound (each replay spends one
- * window and buys two). Raising keeps a retry of a retry working, penalty or
- * not, and never takes away windows bought with radiant_profile_cmd_expect(). */
+/* A duplicate or a 0x02 raises expect_left to RADIANT_PROFILE_CMD_RETRY_WINDOWS,
+ * never adds to it, and at most RADIANT_PROFILE_CMD_RETRY_TOP_UPS times per accepted
+ * command. So a retry of a retry finds a window open, penalty or not, but a
+ * recorded command sent over and over cannot bank windows or keep the receiver
+ * on. Windows bought with radiant_profile_cmd_expect() are never taken away. */
 static void retry_windows_top_up(struct radiant_profile_cmd_node *n)
 {
-	if (n->expect_left < RADIANT_PROFILE_CMD_RETRY_WINDOWS) {
+	if (n->top_ups != 0u && n->expect_left < RADIANT_PROFILE_CMD_RETRY_WINDOWS) {
+		n->top_ups--;
 		n->expect_left = RADIANT_PROFILE_CMD_RETRY_WINDOWS;
 	}
 }
@@ -460,7 +464,10 @@ int radiant_profile_cmd_on_command(struct radiant_profile_cmd_node *n, const uin
 	n->stored = a;
 	n->stored_valid = true;
 
-	retry_windows_top_up(n);
+	n->top_ups = RADIANT_PROFILE_CMD_RETRY_TOP_UPS;
+	if (n->expect_left < RADIANT_PROFILE_CMD_RETRY_WINDOWS) {
+		n->expect_left = RADIANT_PROFILE_CMD_RETRY_WINDOWS;
+	}
 	return emit_ack(n, &a, ext, ack, ack_cap);
 }
 

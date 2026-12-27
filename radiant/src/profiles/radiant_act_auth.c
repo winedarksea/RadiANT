@@ -18,6 +18,8 @@
 #include <radiant/radiant_profile_actuator.h>
 #include <radiant/radiant_sec.h>
 
+#include "radiant_act_sec_lock.h"
+
 static const uint8_t zero16[16];
 
 static int cmac_raw(const uint8_t key[16], const uint8_t *msg, size_t len,

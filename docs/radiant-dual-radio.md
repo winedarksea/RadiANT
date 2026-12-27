@@ -4,11 +4,10 @@
 itself** that also need a Bluetooth LE twin: Dropper Seatpost V2 (`0x73`) and
 Suspension V2 (`0x74`) now; an aerodynamics sensor later; the future
 component kinds Brake, Active Aero and Tire Pressure Actuator
-([radiant-future-components.md](radiant-future-components.md), draft);
-the Strength kind, which grew out of the planned rep counter
-([radiant-strength.md](radiant-strength.md), draft); and the Gear Changer
-kind, for controlled shifting ([radiant-shifting.md](radiant-shifting.md),
-draft). The ANT+ Shifting profile `0x22` is a report for displays and is
+([radiant-future-components.md](radiant-future-components.md));
+the Strength kind, which grew out of a planned rep counter
+([radiant-strength.md](radiant-strength.md)); and the Gear Changer
+kind, for controlled shifting ([radiant-shifting.md](radiant-shifting.md)). The ANT+ Shifting profile `0x22` is a report for displays and is
 not in scope: it stays as published, beside that kind.
 It does **not** cover profiles that already have an established, separately
 designed ANT+ and BLE specification:
@@ -38,8 +37,8 @@ both uses both.
 
 This is a **guideline, not an ADR**. It is the pattern our own dual-radio
 profiles follow. Each profile's own specification is the normative document
-(for `0x73`/`0x74`: [radiant-actuator.md](radiant-actuator.md), and from
-Phase 1 the page tables in [device-profiles.md](device-profiles.md) sections
+(for `0x73`/`0x74`: [radiant-actuator.md](radiant-actuator.md), and the
+page tables in [device-profiles.md](device-profiles.md) sections
 3.22 and 3.23). A profile in
 scope follows this guideline in full. Where it departs from it, its
 specification says where and why.
@@ -47,8 +46,9 @@ specification says where and why.
 **Status (2026-12-14).** Part 1 (sections 1-5) is phase 0A of the actuator
 work. The security model in section 4 is a default. It is binding for
 `0x73`/`0x74` through the actuator specification, whose section 10.4 records
-the owner's rulings of 2026-12-14. Part 2 (complete characteristic patterns
-and the design-check appendix) follows in Phase 1.
+the owner's rulings of 2026-12-14. The complete characteristic patterns, once
+planned here as a Part 2, are in
+[radiant-actuator.md](radiant-actuator.md) Part 3.
 
 ---
 
@@ -157,7 +157,7 @@ and is absent on BLE.
 | Command lifecycle | The Control Point response means *accepted*. Later states (executing, completed, superseded, ...) are `<Profile> Status` notifications, the FTMS Machine Status pattern, carrying the procedure id from the response | The results page is sent at every change. The state page shows the last procedure |
 | Allowed ranges | Range characteristics for the main settings (the FTMS "Supported ... Range" pattern). Full descriptors through Control Point opcodes `Get Parameter Descriptor`, `Get Parameter`, `Set Parameter` (the CGM Specific Ops pattern) | Parameter pages, with the same descriptor bytes, split into sub-pages where needed |
 | History | Record Access Control Point (RACP, as in Glucose and CGM: report, count, delete, abort; operators all, at least id, range, first, last) and a `<Profile> Event` characteristic | An event page, and a request page (page 70) carrying the same RACP operators |
-| Broadcast without a connection | Optional service data in advertising, modelled on the SIG TPMS Service (fields, sequence number, truncated MAC). Not built yet | The normal broadcast pages |
+| Broadcast without a connection | Optional service data in advertising, carrying the component's kind, state flags and position ([radiant-actuator.md](radiant-actuator.md) section 23.8). It carries no measurement, sequence number or MAC | The normal broadcast pages |
 | Versioning | An unknown opcode answers *Op Code Not Supported*. Reserved flag bits and RFU fields are ignored | Unknown pages, opcodes and ids are skipped |
 
 **Base result codes** (as in FTMS and CPS):
@@ -248,8 +248,9 @@ signed commands over BLE are reserved (an opcode range) and not built.
 
 ### 4.5 Broadcast integrity
 
-Optional, and not built yet: the SIG TPMS sequence-number-plus-MAC scheme for
-advertising, and an equivalent signed page on RadiANT.
+Optional. On RadiANT it is built: page 1 can carry a tag over the component's
+broadcasts ([radiant-actuator.md](radiant-actuator.md) section 28.2). On BLE the
+SIG TPMS sequence-number-plus-MAC scheme for advertising is not built.
 
 ## 5. Identifiers
 
@@ -412,6 +413,10 @@ What the bench adds for such a link:
   that sleeps through events while the link is being encrypted can miss a
   packet and then sleep for seconds. (A component that asks for a few events
   of latency, as the fast kinds do in section 5.3, need not wait.)
+- **Listen at every connection event while an answer is awaited.** A remote that
+  sleeps on after its write hears the answer up to (latency + 1) x interval later,
+  which can be longer than it waits for one. If its controller cannot suspend the latency, keep
+  that product well below the wait.
 
 **A component that speaks RadiANT:**
 
@@ -623,7 +628,10 @@ transmit power while pairing, so that only parts within a few metres meet.
 **Keeping and losing a pairing:**
 
 - **Reconnecting is not pairing.** A bonded remote advertises without *ready
-  to pair*, and the component connects only to remotes it knows.
+  to pair*, and the component connects only to remotes it knows. A remote
+  **should** accept only its component then, and end a link that does not get
+  encrypted within a few seconds: a stranger could else hold its only link, and no
+  press would arrive.
 - **A full component refuses.** It never drops a controller to make room.
 - **A full lever replaces its oldest pairing** (owner ruling 120, 2026-12-23; levers
   only). Until then it refused too.
@@ -640,13 +648,24 @@ transmit power while pairing, so that only parts within a few metres meet.
   slot, for 2 to 3 s, and forget it in every case (owner ruling 114,
   2026-12-23). It says which of the two happened when it can. Else each time it
   forgets and pairs again takes one more slot, until the table is full.
+- **On BLE, when both still have the old bond**, the remote's call asks for a new
+  one. The remote ends a link that the old bond encrypted, at once (within 1 s of the encryption) and with the
+  reason *remote user terminated* (`0x13`). Only then, and inside its open remote
+  window, does the component delete the old bond, keep the slot, and pair at the
+  next call. A component that only went on using the old key would be turned away
+  until the call ends. A link that is lost, or that the component ends, deletes nothing here, and
+  a stranger with a copied address cannot encrypt one. If the new pairing then does not come, the old one is gone at the component:
+  the slot goes too when the window closes, and the rider pairs again.
 - **One side lost its key** (a reset, or a replaced part): the remote shows
   *failed*, and the rider pairs again. On BLE the component removes the old
-  key only when that remote pairs inside an open window. On RadiANT the old
+  key when, inside its open window, a remote that calls with that address says that it has
+  no key. A stranger with a copied address can say so too: it gains nothing by it, but
+  the rider then has to pair the true remote again. So a window opens only by the rider's
+  hand, and for a short time. On RadiANT the old
   slot stays until it is removed in an app or by the 15 s hold, since the
-  remote can no longer remove it itself. It never does so because a
-  connection reported a missing key, which anyone could fake to unpair a
-  rider.
+  remote can no longer remove it itself. Outside a window
+  no component removes a key because a connection reported a missing one: anyone
+  could fake that to unpair a rider.
 - **A lost or stolen remote** is removed in an app, or with everything else
   by the 15 s hold.
 

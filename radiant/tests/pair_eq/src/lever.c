@@ -4,8 +4,10 @@
  * rear's channel, paired by hand (the rear's half is in node.c, PAIR_LEVER).
  *
  *   PAIR_PRESS, PAIR_PRESS_EVERY  the first press, and the time between two
- *   PAIR_JOIN   a press before those, not counted: the lever describes itself.
- *               Its commands are answered only while no front follows the rear.
+ *   PAIR_JOIN   a press before those, not counted: the lever describes itself,
+ *               as a real pairing ends (actuator 16.4). Pressed again each second
+ *               until that is done: with one lost frame the lever was left half
+ *               paired, and lost its presses from then on.
  *   PAIR_HOLD   how long a press is held
  *   PAIR_FORGET `rm forget` then, and what it says
  *   PAIR_DEAF   1: it does not acknowledge a burst that is a command (page 32,
@@ -79,11 +81,17 @@ void pair_run(void)
 			control ^= 1u;
 			up = 0;
 		}
-		if (join != 0u && now >= join) {
-			join = 0u;
-			control = 3u;   /* the next one is *harder* */
-			rm_post_input(control, true);
-			up = now + hold;
+		if (join != 0u && now >= join && up == 0u) {
+			struct rm_link *l = rm_lock();
+			bool done = l->ctl.have_session && !l->rejoin;
+
+			rm_unlock();
+			join = done ? 0u : now + 1000000u;
+			if (!done) {
+				control = 3u;   /* the next one is *harder* */
+				rm_post_input(control, true);
+				up = now + hold;
+			}
 		}
 		if (next != 0u && now >= next && up == 0u) {
 			printf("L %llu us press\n", (unsigned long long)now);

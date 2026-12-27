@@ -16,6 +16,7 @@
 #include <zephyr/ztest.h>
 
 #include <radiant/radiant_act_fan.h>
+#include "../../act_rx_sweep.h"
 
 #define ST(x) RADIANT_ACT_##x
 #define R(x)  RADIANT_ACT_R_##x
@@ -1098,6 +1099,35 @@ ZTEST(fan_kind, test_fault_keeps_a_decrease)
 	advance(20000, 5);
 	zassert_equal(go->state, ST(COMPLETED));
 	zassert_equal(fx.fan.requested, 30);
+}
+
+static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
+{
+	uint8_t feedback;
+	bool stepped;
+	uint8_t steps;
+	uint8_t lowest;
+
+	ACT_RX_PAGE(page, radiant_act_fan_page1, radiant_act_fan_page1_decode,
+		    radiant_act_fan_page1_encode);
+	ACT_RX_ARGS(page, radiant_act_fan_decl16_decode, radiant_act_fan_decl16_encode,
+		    (&feedback, &stepped, &steps, &lowest), (feedback, stepped, steps, lowest));
+	ACT_RX_DATA(data, len, 1, radiant_act_fan_data, radiant_act_fan_data_decode,
+		    radiant_act_fan_data_encode);
+}
+
+ZTEST(fan_kind, test_arbitrary_pages_to_the_decoders)
+{
+	act_rx_decode(decode_all);
+}
+
+/* Arbitrary frames and arbitrary commands (act_rx_sweep.h). */
+ZTEST(fan_kind, test_arbitrary_input)
+{
+	start(three_speed, NULL);
+	act_rx_sweep(&fx.core, &fx.now, 6000u, NULL);
+	start(continuous, NULL);
+	act_rx_sweep(&fx.core, &fx.now, 6000u, NULL);
 }
 
 ZTEST_SUITE(fan_kind, NULL, NULL, NULL, NULL, NULL);

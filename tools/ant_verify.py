@@ -64,6 +64,7 @@ from ant_probe import (  # noqa: E402
     FrameReader,
     close_device,
     open_device,
+    read_root_key,
     reset_stack,
 )
 from ant_scan import (  # noqa: E402
@@ -190,6 +191,18 @@ EPOCH_HEADROOM = 0x1000
 COMPAT_WIN_EXTRA = 2
 
 
+#: Allowed between this host's clock and the sensor's when an announcement's
+#: Tier I interval is worked out from the time it arrived.
+ANNOUNCE_SLACK_S = 1.0
+#: How old, in messages, a frame A may be when frame B arrives. The sensor
+#: sends one frame of its four-frame beacon set every 8 messages
+#: (radiant_profile_compat.c compat_claim()), 9 across the end of the
+#: 121-message cycle, and an attestation page can push a frame back by one or
+#: two. So a frame A's own B is at most 11 messages behind it and the next
+#: copy's B at least 38; 24 is between the two.
+ANNOUNCE_A_MAX_MESSAGES = 3 * ap.COMPAT_BEACON_PROMOTED_INTERVAL
+
+
 def resolve_low(expected: int, low: int, span: int) -> int:
     """The full counter nearest `expected` whose low bits are `low`.
 
@@ -273,6 +286,10 @@ class CompatVerifier:
         self.hint_matches = 0
         self.announce_verified = 0
         self.announce_unverified = 0
+        # Announcement tags with nothing to check them against: no Tier I
+        # page verified yet, so the counter is unknown, or their own frame A
+        # was lost.
+        self.announce_unchecked = 0
         # The sender claimed compat: a beacon frame 0 with this key's hint,
         # or a page that verified (radiant_sec_compat.c `claimed`). Until
         # then a failed attestation page is FOREIGN - another vendor's page
@@ -284,9 +301,9 @@ class CompatVerifier:
 
         # The last VERIFIED Tier I counter, in full (wraps << 16 | on-air
         # bits): the replay floor, as rx_t1_last in radiant_sec_compat.c,
-        # the counter an announcement is checked at (the firmware's anchor
-        # moves only on a VERIFIED page), and the base of the loss count. A
-        # rejected page never moves it (review 2026-11-17 item 6).
+        # what an announcement's counter is reckoned from (the firmware's
+        # anchor moves only on a VERIFIED page), and the base of the loss
+        # count. A rejected page never moves it (review 2026-11-17 item 6).
         self.t1_floor: int | None = None
         self.last_window_index: int | None = None
         # Tier II keeps three window indices apart:
@@ -309,6 +326,7 @@ class CompatVerifier:
         self.pending: list[bytes] = []
         self.pending_overflow = False
         self.announce_frame_a: bytes | None = None
+        self.announce_a_t = 0.0
         self.beacon: ap.CompatBeacon | None = None
         self._frames: dict = {}
 
@@ -368,10 +386,10 @@ class CompatVerifier:
                 self.t1_last_ok_t = t
             return outcome
         if page == ap.COMPAT_PAGE_BEACON:
-            return self._feed_beacon(payload)
+            return self._feed_beacon(payload, t)
         return None
 
-    def _feed_beacon(self, payload: bytes) -> str | None:
+    def _feed_beacon(self, payload: bytes, t: float) -> str | None:
         self.beacon_frames += 1
         try:
             got = ap.decode_compat_beacon_frame(payload)
@@ -382,9 +400,10 @@ class CompatVerifier:
         index = got["frame_index"]
         if index == ap.COMPAT_FRAME_ANNOUNCE_A:
             self.announce_frame_a = bytes(payload)
+            self.announce_a_t = t
             return None
         if index == ap.COMPAT_FRAME_ANNOUNCE_B:
-            return self._feed_announce_b(got["tag"])
+            return self._feed_announce_b(got["tag"], t)
 
         self._frames[index] = bytes(payload)
         # The hint (24 bits, resolved by the 40- or 48-bit tag) is not a
@@ -407,19 +426,33 @@ class CompatVerifier:
                 return ATTEST_UNVERIFIED
         return None
 
-    def _feed_announce_b(self, tag: bytes) -> str:
-        """A SWITCH/RETURN frame is acted on only after its tag verifies."""
-        if self.announce_frame_a is None or self.t1_floor is None:
-            self.announce_unverified += 1
-            return ATTEST_UNVERIFIED
-        expected = rc.compat_announce_tag(self.k_auth, self.epoch_now,
-                                          self.devnum,
-                                          self.t1_floor & 0xFFFF,
-                                          self.announce_frame_a)
-        self.announce_frame_a = None
-        if expected == tag:
-            self.announce_verified += 1
-            return ATTEST_VERIFIED
+    def _feed_announce_b(self, tag: bytes, t: float) -> str | None:
+        """A SWITCH/RETURN frame is acted on only after its tag verifies.
+
+        The firmware tags it at the Tier I interval it is sent in, which may
+        be later than the last page that verified: that interval's own page
+        may be lost, or not sent yet. The time since the last verified page
+        gives the interval to within one, since the page may have been sent
+        anywhere in its own.
+        """
+        frame_a, self.announce_frame_a = self.announce_frame_a, None
+        if self.period_s and (t - self.announce_a_t
+                              > ANNOUNCE_A_MAX_MESSAGES * self.period_s):
+            frame_a = None      # an earlier copy's: this tag is not over it
+        if self.t1_floor is None or frame_a is None:
+            self.announce_unchecked += 1
+            return None
+        since = t - self.t1_last_ok_t
+        first = max(0, int((since - ANNOUNCE_SLACK_S) / self.interval_s))
+        last = int((since + ANNOUNCE_SLACK_S) / self.interval_s) + 1
+        for ahead in range(first, last + 1):
+            counter = self.t1_floor + ahead
+            k_auth = self._auth_key(counter >> 16)
+            if k_auth is not None and tag == rc.compat_announce_tag(
+                    k_auth, self.epoch + (counter >> 16), self.devnum,
+                    counter & 0xFFFF, frame_a):
+                self.announce_verified += 1
+                return ATTEST_VERIFIED
         self.announce_unverified += 1
         return ATTEST_UNVERIFIED
 
@@ -798,6 +831,7 @@ class CompatVerifier:
             "announce": {
                 "verified": self.announce_verified,
                 "unverified": self.announce_unverified,
+                "unchecked": self.announce_unchecked,
             },
         }
 
@@ -2184,10 +2218,11 @@ def listen(dev, reader, analyzers: dict, seconds: float, verbose: bool,
             payload = body[1:9]
             fields = extended_fields(body)
             analyzer.feed(now, payload, fields)
-            # Device number filled in from the identity extended messages
-            # carry - unknown at first arrival, and an anonymous capture
-            # can't be split back into per-sensor streams on replay.
-            records.append([now, analyzer.device_type, channel, payload])
+            # The sender's device number as heard with THIS payload, 0 when it
+            # came without one. A wildcard can reacquire another sensor, so
+            # no later payload may name this one's sender.
+            records.append([now, analyzer.device_type, channel, payload,
+                            fields.get("device_number", 0)])
             # The channel id after the payload is the only way to know which
             # sensor was actually heard, versus which one was asked for.
             if "device_number" in fields:
@@ -2602,6 +2637,10 @@ def report(result: dict) -> None:
                   + (f" - Tier I {rate * 100:.1f}% of delivered pages verified"
                      if rate is not None else " - no Tier I page delivered")
                   + f", {tier1['lost']} never arrived")
+            unchecked = attestation["announce"]["unchecked"]
+            if unchecked:
+                print(f"  announcements: {unchecked} not checked - no Tier I "
+                      "page had verified yet, or the first frame was lost")
             if no_channel_id_at_all(attestation):
                 print(f"  ! {NO_CHANNEL_ID_TEXT}")
             if attestation["tier_ii"]["verdict"] != ATTEST_CLEAR:
@@ -2738,7 +2777,12 @@ def main() -> int:
     parser.add_argument("--expect-bpm", type=float,
                         help="heart rate the transmitter was told to produce")
     parser.add_argument("--compat-key", metavar="HEX",
-                        help="16-byte root key as hex. WITHOUT IT EVERY CHANNEL "
+                        help="16-byte root key as hex, or - to type it unseen "
+                             "or pipe it in, as a private key should be: the "
+                             "command line is kept in the shell history and "
+                             "shown to other programs. In Git Bash's own "
+                             "window a typed key is visible. "
+                             "WITHOUT IT EVERY CHANNEL "
                              "REPORTS 'clear', which means 'no key here' and "
                              "not 'unprotected'. With it, a channel that "
                              "delivers no attestation at all reports "
@@ -2900,6 +2944,8 @@ def main() -> int:
             f"one channel cannot be told apart, and the per-channel figures "
             f"would silently be a merge of both.")
 
+    root = None if args.compat_key is None else read_root_key(args.compat_key)
+
     json_to_stdout = args.json == "-"
     verbose = not args.quiet and not json_to_stdout
 
@@ -2919,9 +2965,9 @@ def main() -> int:
         ChannelAnalyzer binds from the sender's extended channel id. One that
         never resolves is UNVERIFIED, never clear.
         """
-        if not args.compat_key:
+        if root is None:
             return None
-        return CompatVerifier(bytes.fromhex(args.compat_key), args.epoch,
+        return CompatVerifier(root, args.epoch,
                               device_number or None,
                               window=args.attest_window,
                               interval_s=args.attest_interval)
@@ -2990,7 +3036,7 @@ def main() -> int:
             for t, payload in packets:
                 analyzer.feed(t, payload)
             ordered.append(analyzer)
-            if args.compat_key and not device_number:
+            if root is not None and not device_number:
                 # A capture carries no per-packet sender, so a stream
                 # recorded as #0 (a wildcard that never resolved) cannot be
                 # attributed to anyone: its verifier stays pending and
@@ -3085,15 +3131,12 @@ def main() -> int:
     if args.record and not args.replay:
         # The device number splits a capture back into per-sensor streams on
         # replay; sensors all #0 can't be split, and the merge reports as
-        # loss. So: the identity actually heard first, then the PINNED
-        # device number. Zero only survives a wildcard that heard nothing.
-        identities = extra.get("identities", {})
+        # loss. So: the identity heard with each payload, then the PINNED
+        # device number. Zero is a wildcard's payload that came without one.
         pinned = dict(zip(channels, device_numbers, strict=True))
         resolved = [
-            (t, device_type,
-             identities.get(str(channel), {}).get("device_number", 0)
-             or pinned.get(channel, 0), payload)
-            for t, device_type, channel, payload in records
+            (t, device_type, sender or pinned.get(channel, 0), payload)
+            for t, device_type, channel, payload, sender in records
         ]
         ap.write_capture(args.record, resolved, comments=[
             f"ant_verify.py, {args.seconds:.0f} s, profiles: "

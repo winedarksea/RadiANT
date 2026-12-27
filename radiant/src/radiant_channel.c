@@ -189,7 +189,12 @@ _Static_assert(RADIANT_FAST_OFFSET_SLOTS <= 32u, "fo_cand is one 32-bit mask");
  * fo_cand: the slot indexes (bit k = index k of the 30-slot cycle) that the
  * slot at t_next can be. A master knows its own: exactly one bit. A slave
  * starts with all 30 and narrows them from the gaps between frames it hears;
- * it applies offsets only once one bit is left (locked).
+ * it applies offsets only once one bit is left and fo_proof is set (locked).
+ *
+ * fo_proof: one bit a channel, a slave's only: a gap that a plain grid does not
+ * have has been among those that narrowed fo_cand. Two offsets of the pattern
+ * can be alike, and the gap between them is then the one of a master that sends
+ * no offsets: such gaps alone can leave one candidate, but not prove it.
  *
  * fo_n: a slave's steps from the last frame it heard to t_next (0 = none). */
 #define FO_ALL      ((1u << RADIANT_FAST_OFFSET_SLOTS) - 1u)
@@ -207,6 +212,7 @@ _Static_assert(RADIANT_FAST_OFFSET_SLOTS <= 32u, "fo_cand is one 32-bit mask");
 #define FO_TOL_STEP_US 2u
 
 static uint32_t fo_on;
+static uint32_t fo_proof;
 static uint32_t fo_cand[RADIANT_CHANNEL_COUNT];
 static uint8_t fo_n[RADIANT_CHANNEL_COUNT];
 #endif
@@ -297,11 +303,20 @@ static uint32_t fo_rot(uint32_t m, uint32_t k)
 	return ((m << k) | (m >> (RADIANT_FAST_OFFSET_SLOTS - k))) & FO_ALL;
 }
 
+/* A master knows its place by itself; a slave needs the proof too. */
 static bool fo_locked(const struct chan *c)
 {
 	uint32_t m = fo_cand[c - channels];
 
-	return m != 0u && (m & (m - 1u)) == 0u;
+	return m != 0u && (m & (m - 1u)) == 0u &&
+	       (fo_is_master(c) || (fo_proof & (1u << (uint32_t)(c - channels))) != 0u);
+}
+
+/* A slave that knows nothing of its place. */
+static void fo_forget(uint8_t i)
+{
+	fo_cand[i] = FO_ALL;
+	fo_proof &= ~(1u << i);
 }
 
 static uint8_t fo_idx(const struct chan *c)
@@ -348,7 +363,10 @@ static void fo_reset(const struct chan *c)
 {
 	uint8_t i = (uint8_t)(c - channels);
 
-	fo_cand[i] = fo_is_master(c) ? 1u : FO_ALL;
+	fo_forget(i);
+	if (fo_is_master(c)) {
+		fo_cand[i] = 1u;
+	}
 	fo_n[i] = 0u;
 }
 
@@ -366,7 +384,7 @@ static bool fo_narrow(struct chan *c, radiant_time_t t_sync)
 	uint32_t k;
 
 	if (n == 0u || n >= RADIANT_FAST_OFFSET_SLOTS) {
-		fo_cand[i] = FO_ALL;
+		fo_forget(i);
 		return false;
 	}
 	tol = FO_TOL_US + FO_TOL_STEP_US * n;
@@ -385,7 +403,14 @@ static bool fo_narrow(struct chan *c, radiant_time_t t_sync)
 			keep |= 1u << k;
 		}
 	}
-	fo_cand[i] = (keep != 0u) ? keep : FO_ALL;
+	if (keep == 0u) {
+		fo_forget(i);
+		return false;
+	}
+	fo_cand[i] = keep;
+	if (d > (int64_t)tol || d < -(int64_t)tol) {
+		fo_proof |= 1u << i;
+	}
 	return fo_locked(c);
 }
 #else
@@ -428,32 +453,45 @@ _Static_assert(GUARD_CEIL_PERIODS >= 2u * RADIANT_CHANNEL_RX_FAIL_TO_SEARCH,
 	       "extrapolate before it gives up");
 
 /* One period's worst-case disagreement between this master's clock and ours,
- * in microseconds. RADIANT_CHANNEL_DRIFT_WORST_US when nothing was announced
- * (the default for every channel in a build that never calls the setter). An
- * announcement can only widen the result: the constant is a floor, because a
- * claimed 20 ppm is a claim and the 25 us is a budget. */
+ * in microseconds. RADIANT_CHANNEL_DRIFT_WORST_US at every period up to 8192
+ * counts; longer periods (a receiver at a half or a quarter of a heart-rate
+ * strap's rate, a 0.5 Hz sensor) drift in proportion. An announcement can only
+ * widen the result: ANT's own +/-50 ppm is a floor, because a claimed 20 ppm is
+ * a claim and the 50 is a budget. */
 static uint32_t drift_worst_us(const struct chan *c)
 {
-	uint64_t us;
-	uint32_t ppm;
+	uint32_t us;
+	uint32_t ppm = c->clk_ppm;
 
-	if (c->clk_ppm == 0u) {
-		return RADIANT_CHANNEL_DRIFT_WORST_US;
+	if (ppm < RADIANT_CHANNEL_CLOCK_PPM_ANT) {
+		ppm = RADIANT_CHANNEL_CLOCK_PPM_ANT;
 	}
 
 	/* Relative accuracy: theirs plus ours. The receiver's own end of the
-	 * budget does not improve because the master admitted to a bad clock. */
-	ppm = (uint32_t)c->clk_ppm + RADIANT_CHANNEL_CLOCK_PPM_ANT;
-	us = ((uint64_t)period_us(c) * (uint64_t)ppm) / 1000000u;
+	 * budget does not improve because the master admitted to a bad clock.
+	 * Rounded up: this is a bound. 32 bits hold it: at most 2 s at 1050 ppm. */
+	ppm += RADIANT_CHANNEL_CLOCK_PPM_ANT;
+	us = ((uint32_t)period_us(c) * ppm + 999999u) / 1000000u;
 
-	if (us <= (uint64_t)RADIANT_CHANNEL_DRIFT_WORST_US) {
-		return RADIANT_CHANNEL_DRIFT_WORST_US;
-	}
-	return (uint32_t)us;
+	return (us > RADIANT_CHANNEL_DRIFT_WORST_US) ? us : RADIANT_CHANNEL_DRIFT_WORST_US;
+}
+
+static uint32_t skip_get(const struct chan *c)
+{
+	return ((uint32_t)c->flags & CHF_SKIP_MASK) >> CHF_SKIP_SHIFT;
+}
+
+/* Periods the slot clock was extrapolated since the last frame heard. */
+static uint32_t unsynced_periods(const struct chan *c)
+{
+	return (uint32_t)c->miss_count + (uint32_t)c->denied_count + skip_get(c);
 }
 
 /* The widest this channel's guard may get: RADIANT_CHANNEL_GUARD_MAX_US, or
- * the same arithmetic at an announced clock's worse period. Also bounded by a
+ * the same arithmetic at a worse drift per period. With an announced clock that
+ * is all GUARD_CEIL_PERIODS at once. With a long period alone it is twice the
+ * drift since the last frame heard, up to the same limit: a channel that loses
+ * nothing keeps the ordinary window. Also bounded by a
  * quarter period, since a window reaching into the neighbouring slot would
  * stop being a window - not binding today, but guards against a future
  * ladder entry or period floor change quietly turning a receive window into
@@ -461,13 +499,20 @@ static uint32_t drift_worst_us(const struct chan *c)
 static uint32_t guard_ceiling_us(const struct chan *c)
 {
 	uint32_t drift = drift_worst_us(c);
+	uint32_t periods = GUARD_CEIL_PERIODS;
 	uint64_t ceiling;
 
 	if (drift <= RADIANT_CHANNEL_DRIFT_WORST_US) {
 		return RADIANT_CHANNEL_GUARD_MAX_US;
 	}
 
-	ceiling = (uint64_t)drift * GUARD_CEIL_PERIODS;
+	if (c->clk_ppm == 0u) {
+		periods = 2u * (unsynced_periods(c) + 1u);
+		if (periods > GUARD_CEIL_PERIODS) {
+			periods = GUARD_CEIL_PERIODS;
+		}
+	}
+	ceiling = (uint64_t)drift * periods;
 	if (ceiling > (period_us(c) / 4u)) {
 		ceiling = period_us(c) / 4u;
 	}
@@ -481,11 +526,6 @@ static void guard_reset(struct chan *c)
 {
 	c->resid_q4_us = 0u;
 	c->lock_slots = 0u;
-}
-
-static uint32_t skip_get(const struct chan *c)
-{
-	return ((uint32_t)c->flags & CHF_SKIP_MASK) >> CHF_SKIP_SHIFT;
 }
 
 static void skip_set(struct chan *c, uint32_t n)
@@ -551,6 +591,7 @@ static void chan_defaults(struct chan *c)
 #endif
 #if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
 	fo_on &= ~(1u << (uint32_t)(c - channels));
+	fo_proof &= ~(1u << (uint32_t)(c - channels));
 	fo_cand[c - channels] = 0u;
 	fo_n[c - channels] = 0u;
 #endif
@@ -1716,6 +1757,23 @@ radiant_time_t radiant_channel_slot_step_us(uint8_t channel)
 	return ch_valid(channel) ? step_us(&channels[channel]) : 0u;
 }
 
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+/* A new divisor of a thinned master: the slot due goes out, and the one
+ * `every` slots after it is the first of those it keeps, so that one is index 0
+ * of the cycle. With 30 the slot due is index 0 too. A smaller divisor leads a
+ * master back to the slots it kept before (apps/equipment, eq_glue.c), and its
+ * 4 Hz listeners must find them without an offset when it sends every slot
+ * again. A slot already staged at its old offset still goes out there; the
+ * grid does not move with it. */
+static void fo_thin(uint8_t channel, uint8_t every, uint8_t old)
+{
+	if (every > 1u && every != old) {
+		fo_cand[channel] = fo_rot(1u, RADIANT_FAST_OFFSET_SLOTS -
+						      every % RADIANT_FAST_OFFSET_SLOTS);
+	}
+}
+#endif
+
 radiant_channel_err_t radiant_channel_slot_every_set(uint8_t channel, uint8_t every,
 						     radiant_time_t earliest,
 						     bool *moved)
@@ -1740,12 +1798,7 @@ radiant_channel_err_t radiant_channel_slot_every_set(uint8_t channel, uint8_t ev
 	old = slot_every[channel];
 	slot_every[channel] = every;
 #if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
-	/* Into standby: the slot already due is the one kept, so it becomes
-	 * index 0 of the cycle, whose offset is 0. A slot already staged at its
-	 * old offset still goes out there; the grid does not move with it. */
-	if (every > 1u && old <= 1u) {
-		fo_cand[channel] = 1u;
-	}
+	fo_thin(channel, every, old);
 #endif
 
 	/* Thinning needs nothing more: the slot already due goes out and the
@@ -1766,6 +1819,7 @@ radiant_channel_err_t radiant_channel_slot_every_set(uint8_t channel, uint8_t ev
 		fo_cand[channel] = fo_rot(fo_cand[channel],
 					  RADIANT_FAST_OFFSET_SLOTS -
 						  (uint32_t)(back % RADIANT_FAST_OFFSET_SLOTS));
+		fo_thin(channel, every, old);
 #endif
 		*moved = true;
 	}
@@ -1817,8 +1871,8 @@ static uint32_t guard_core_us(uint8_t channel)
 
 	/* The floor covers the period being RECEIVED, so an announced clock
 	 * raises it (at 500 ppm / 2 s heartbeat, one period alone is 1.1 ms).
-	 * With nothing announced, drift is the 25 us constant, already below
-	 * the floor, so this line changes nothing - the compatibility claim. */
+	 * With nothing announced it changes nothing up to a 1 s period, where
+	 * drift reaches the 100 us floor. */
 	floor_us = guard_floor;
 	if (floor_us < drift) {
 		floor_us = drift;
@@ -1837,11 +1891,26 @@ static uint32_t guard_core_us(uint8_t channel)
 	 * over during an inbound burst were extrapolated with no fresh sync
 	 * too - the master was there, but nothing measured where. Unlike the
 	 * other two it is never evidence for SEARCHING; the clamp bounds it. */
-	guard += ((uint32_t)c->miss_count + (uint32_t)c->denied_count +
-		  skip_get(c)) * drift;
+	guard += unsynced_periods(c) * drift;
 
 	if (guard > guard_ceiling_us(c)) {
 		guard = guard_ceiling_us(c);
+	}
+#if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
+	/* radiant_channel_guard_us() has its own window after two misses here. */
+	if (fo_enabled(c)) {
+		return guard;
+	}
+#endif
+	/* TWO MISSES IN A ROW MAY BE A MASTER THAT MOVED, which no drift term
+	 * covers: a heart-rate strap (#11625) sends each frame that follows a
+	 * watch's request 92 us early, four or five in a row, every 10.8 s. The
+	 * third slot is up to 372 us out by then. So the one window after two
+	 * misses reaches GUARD_MAX further on each side. One, because most misses
+	 * are ordinary loss, and not after a third denial: another stack that
+	 * refuses the longer window each time must not hold the channel here. */
+	if (c->miss_count == 2u && c->denied_count <= 2u) {
+		guard += RADIANT_CHANNEL_GUARD_MAX_US;
 	}
 	return guard;
 }
@@ -1871,7 +1940,7 @@ radiant_channel_err_t radiant_channel_fast_offset_set(uint8_t channel, bool on)
 	/* A master's slot at t_next becomes index 0 if it had none (opened
 	 * before this); a slave finds its place from the next two frames. */
 	if (!fo_is_master(c)) {
-		fo_cand[channel] = FO_ALL;
+		fo_forget(channel);
 		fo_n[channel] = 0u;
 	} else if (!fo_locked(c)) {
 		fo_cand[channel] = 1u;
@@ -1917,12 +1986,22 @@ uint32_t radiant_channel_guard_us(uint8_t channel)
 	/* A slave on an enabled channel that has not found its master's place
 	 * in the pattern expects each frame on the last one's instant plus a
 	 * step, and the frame can land anywhere within the largest offset of
-	 * that on either side. */
+	 * that on either side.
+	 *
+	 * On a channel that has found it, two misses in a row may be the sign of a
+	 * wrong place (the master went to standby and back within 8 slots), and
+	 * only a frame that is heard shows it (fo_on_slot()). So the one window
+	 * after them reaches every place that frame can have. One, and not each
+	 * window until a frame comes: far more often the master or the channel was
+	 * busy, and beside Bluetooth a window 2 ms longer is refused more often.
+	 * For the same reason none once a window of this run was denied. A wrong
+	 * place gives two misses again within a cycle or two. */
 	if (ch_valid(channel)) {
 		const struct chan *c = &channels[channel];
 
 		if (fo_enabled(c) && !fo_is_master(c) &&
-		    c->state == RADIANT_CH_STATE_TRACKING && !fo_locked(c)) {
+		    c->state == RADIANT_CH_STATE_TRACKING &&
+		    (!fo_locked(c) || (c->miss_count == 2u && c->denied_count == 0u))) {
 			guard += RADIANT_FAST_OFFSET_MAX_US;
 		}
 	}
@@ -2084,6 +2163,33 @@ int radiant_channel_op_owner(uint32_t op)
 	return -1;
 }
 
+/*
+ * A frame went out or came in at t_sync: t_next moves on by whole steps, past the
+ * slot nearest to it. Returns the number of steps.
+ *
+ * A MASTER OWNS ITS GRID, so its t_next is where it was before the transmit, not the
+ * instant the transmit reports. A backend can report a constant microsecond or two off
+ * the instant it was asked for (nRF), and a slot of the fast-beacon pattern is late on
+ * purpose: taken as the new origin, either adds up slot after slot.
+ *
+ * One step as a rule. More when a transfer's packet 0 went out some slots ahead, none
+ * when t_next was already moved past this frame's slot. A loop, not a divide: some of our
+ * processors have none, and no transmit is asked for more than API_XFER_SLIP_MAX steps
+ * ahead (radiant_ant.c).
+ */
+static uint32_t step_past(struct chan *c, radiant_time_t t_sync)
+{
+	const uint32_t step = (uint32_t)step_us(c);
+	uint32_t n = 0u;
+
+	/* 32 bits, signed: the two are never 35 minutes apart. */
+	while ((int32_t)((uint32_t)t_sync + step / 2u - (uint32_t)c->t_next) >= 0) {
+		c->t_next += step;
+		n++;
+	}
+	return n;
+}
+
 #if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
 /* How far a locked slave's frame may land from its predicted instant and
  * still be its place in the pattern: FO_SLIP_US, plus the drift the guard
@@ -2106,23 +2212,7 @@ static void fo_on_slot(struct chan *c, radiant_time_t t_sync)
 		     c->t_next != RADIANT_TIME_NEVER;
 
 	if (fo_is_master(c)) {
-		/* A MASTER DOES NOT RE-ANCHOR ON ITS OWN t_sync HERE. Its t_sync is
-		 * the grid plus whichever offset that slot was staged with, and
-		 * re-anchoring on it would add the offset to the grid for good.
-		 * The grid moves on by whole steps from the slot this transmit
-		 * belonged to: the nearest one (a transfer may have gone a few
-		 * slots ahead). */
-		radiant_time_t k = 0u;
-
-		if (c->t_next != RADIANT_TIME_NEVER && step != 0u && t_sync + step / 2u > c->t_next) {
-			k = (t_sync + step / 2u - c->t_next) / step;
-		}
-		if (c->t_next != RADIANT_TIME_NEVER) {
-			c->t_next += (k + 1u) * step;
-		} else {
-			c->t_next = t_sync + step;
-		}
-		fo_step(c, (uint32_t)(k + 1u));
+		fo_step(c, step_past(c, t_sync));
 	} else if (fo_locked(c)) {
 		radiant_time_t off = (radiant_time_t)fo_off_at(c, fo_idx(c));
 		radiant_time_t want = c->t_next + off;
@@ -2132,7 +2222,7 @@ static void fo_on_slot(struct chan *c, radiant_time_t t_sync)
 			/* Not where the pattern puts it: the wrong place in the
 			 * pattern (or a master that stopped sending offsets). Start
 			 * again from this frame, on its raw instant. */
-			fo_cand[i] = FO_ALL;
+			fo_forget(i);
 			c->t_next = t_sync + step;
 		} else {
 			if (clean) {
@@ -2194,17 +2284,21 @@ void radiant_channel_on_slot(uint8_t channel, radiant_time_t t_sync)
 	 * ~two seconds after a busy patch in another stack, on a link behaving
 	 * perfectly.
 	 */
-	if (c->miss_count == 0u && c->denied_count == 0u &&
-	    skip_get(c) == 0u && c->t_next != RADIANT_TIME_NEVER) {
-		guard_observe(c, (t_sync > c->t_next) ? (t_sync - c->t_next)
-						     : (c->t_next - t_sync));
+	if (c->miss_count == 0u && c->denied_count == 0u && skip_get(c) == 0u) {
+		const int32_t resid = (int32_t)(t_sync - c->t_next);
+
+		guard_observe(c, (radiant_time_t)((resid < 0) ? -resid : resid));
 	}
 
-	/* Re-anchor on the frame actually on the air, not the predicted time:
-	 * a constant prediction error would otherwise accumulate silently -
-	 * the drift estimate still locks, but the window slides until yield
-	 * degrades to the bench's ~0.4% collision floor. */
-	c->t_next = t_sync + step_us(c);
+	/* A slave re-anchors on the frame it heard, not the predicted time: a
+	 * constant prediction error would otherwise accumulate silently - the
+	 * drift estimate still locks, but the window slides until yield
+	 * degrades to the bench's ~0.4% collision floor. A master keeps its own
+	 * grid (step_past()). */
+	if ((c->type & RADIANT_CH_TYPE_MASTER_BIT) == 0u) {
+		c->t_next = t_sync;
+	}
+	(void)step_past(c, t_sync);
 	c->miss_count = 0u;
 	/* A slot heard is a fresh sync, retiring every period of extrapolation
 	 * behind it - whichever counter charged it. */
@@ -2248,7 +2342,7 @@ void radiant_channel_on_acquired(uint8_t channel, const struct radiant_channel_i
 #if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
 	/* t_next is this frame's raw instant plus one step: the first gap the
 	 * slave can narrow its place in the pattern from. */
-	fo_cand[channel] = FO_ALL;
+	fo_forget(channel);
 	fo_n[channel] = 1u;
 #endif
 	c->miss_count = 0u;

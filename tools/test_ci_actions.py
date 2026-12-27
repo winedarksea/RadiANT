@@ -22,12 +22,17 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "scripts"))
+
+import ship_manifest  # noqa: E402
+
 ACTIONS = REPO / ".github" / "actions"
 
 
@@ -366,6 +371,12 @@ class AssertKconfigMustNotBeSet(ActionHarness):
                     release="true", accept="true")
                 self.assertEqual(rc, 1, out)
                 self.assertIn("CONFIG_ANT_DONGLE_MATTER_TEST_BR_CLEAR_FAULT", out)
+
+    def test_a_crash_on_purpose_is_refused(self):
+        rc, out = self.check(self.MATTER + "CONFIG_APP_RESTART_TEST=y\n",
+                             release="true", accept="true")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("CONFIG_APP_RESTART_TEST", out)
 
     def test_a_thread_less_image_passes(self):
         """No OpenThread at all: nothing can start by itself."""
@@ -955,6 +966,63 @@ class TheWorkflowsThemselvesAreWellFormed(unittest.TestCase):
         self.assertTrue(any("arm-zephyr-eabi" in u for u in urls),
                         "build-core does not download a pinned arm toolchain")
 
+    # ── the shipping rows: release/shipping.toml (2026-12-26) ──────────────
+
+    SHIP_JOBS = ("ship-feather", "ship-feather-quiet", "ship-nrf52840dongle",
+                 "ship-promicro", "ship-promicro-synth",
+                 "ship-promicro-security", "ship-xiao-matter", "ship-sbom")
+
+    def test_a_shipping_job_sets_its_row_and_nothing_else(self):
+        """A second setting in a job's env: would be a second copy of the
+        manifest's."""
+        text = self.RELEASE.read_text(encoding="utf-8")
+        self.assertCountEqual(re.findall(r"(?m)^  (ship-[\w-]+):$", text), self.SHIP_JOBS)
+        for job in self.SHIP_JOBS:
+            body = text.split(f"\n  {job}:\n", 1)[1].split("\n    steps:", 1)[0]
+            self.assertIn(f"\n    env:\n      SHIP_ROW: {job}", body + "\n", job)
+            self.assertEqual(body.split("\n    env:\n", 1)[1].strip(),
+                             f"SHIP_ROW: {job}", job)
+
+    def test_the_row_is_loaded_before_any_step_can_use_it(self):
+        """Checkout, Python, then the row: the steps after it skip a check
+        whose setting is empty, so none may come first."""
+        load = ('python app/scripts/ship_manifest.py --row "${SHIP_ROW}" '
+                '--github-env "${GITHUB_ENV}"')
+        for job in ("build-core", "ship-xiao-matter", "ship-sbom"):
+            steps = self.job_steps(self.RELEASE, job)
+            self.assertTrue(steps[0]["uses"].startswith("actions/checkout@"), job)
+            self.assertTrue(steps[1]["uses"].startswith("actions/setup-python@"), job)
+            # job_steps strips quotes from the ends of a one-line run.
+            self.assertEqual(steps[2]["run"], load.strip('"'), job)
+        # The six dongle jobs run build-core's steps.
+        text = self.RELEASE.read_text(encoding="utf-8")
+        for job in self.SHIP_JOBS[:6]:
+            body = text.split(f"\n  {job}:\n", 1)[1]
+            self.assertRegex(body.split("\n  ship-", 1)[0], r"(?m)^    steps: \*core-steps$", job)
+
+    def test_xiao_matter_checks_every_line_of_its_row(self):
+        steps = {s["name"]: s for s in self.xiao_matter()}
+        self.assertEqual(steps["Verify the image configuration"]["with"]["expect"],
+                         "${{ env.ASSERT_CONFIG }}")
+        self.assertEqual(steps["Verify the image configuration"]["with"]["release-check"], "true")
+        self.assertIn('done <<< "${ASSERT_SYSBUILD}"',
+                      steps["Verify the sysbuild configuration"]["run"])
+
+    # ── linkcheck.yml: lychee is checked before it runs ─────────────────────
+
+    def test_linkcheck_checks_lychee_before_it_runs(self):
+        path = self.WORKFLOWS / "linkcheck.yml"
+        steps = self.job_steps(path, "links")
+        self.assertEqual([s["uses"] for s in steps if "lychee" in s["uses"]], [],
+                         "lychee-action downloads lychee with no checksum")
+        names = [s["name"] for s in steps]
+        install = steps[names.index("Install lychee")]
+        self.assertLess(names.index("Install lychee"), names.index("Check links"))
+        self.assertRegex(install["env"]["LYCHEE_SHA256"], r"^[0-9a-f]{64}$")
+        self.assertIn("set -euo pipefail", install["run"])
+        self.assertLess(install["run"].index("sha256sum -c -"),
+                        install["run"].index("tar xzf"))
+
     def test_west_yml_pins_sdk_nrf_by_commit(self):
         rev = self.manifest_projects(REPO / "west.yml").get("nrf")
         self.assertIsNotNone(rev, "west.yml has no nrf project revision")
@@ -1097,7 +1165,9 @@ class TheWorkflowsThemselvesAreWellFormed(unittest.TestCase):
         build = steps[names.index("Build")]
         self.assertNotIn("SB_CONFIG_BOOT_SIGNATURE_KEY_FILE", build["run"])
         verify = steps[names.index("Verify the sysbuild configuration")]["run"]
-        self.assertIn("SB_CONFIG_BOOT_SIGNATURE_TYPE_ED25519=y", verify)
+        self.assertIn('<<< "${ASSERT_SYSBUILD}"', verify)
+        self.assertIn("SB_CONFIG_BOOT_SIGNATURE_TYPE_ED25519=y",
+                      ship_manifest.load()["ship-xiao-matter"]["assert_sysbuild"])
         self.assertIn("/bootloader/mcuboot/root-ed25519\\.pem", verify)
 
     def test_dongle_thread_version_is_the_root_version(self):

@@ -276,12 +276,13 @@ One self-contained page every `T` seconds, **decoupled from the data rate**:
     neither refreshes the stream verdict;
   - **the tag.**
 
-  Only a verified page moves the phase. A page with a higher counter that pulls
-  the phase earlier is trusted in full, because a keyless attacker cannot
-  produce a counter the sensor has not reached yet. A page that would pull it
-  later moves it by at most `SLEW` per interval, which is how crystal drift is
-  tracked. A wrap advances the epoch on both sides, exactly as section 3.5
-  requires. A new `T` clears the lock.
+  Only a verified page moves the phase. The epoch and the key move on a
+  verified page, or when the receiver's own clock passes a counter wrap. A page
+  with a higher counter that pulls the phase earlier is trusted in full, because
+  a keyless attacker cannot produce a counter the sensor has not reached yet. A
+  page that would pull it later moves it by at most `SLEW` per interval, which
+  is how crystal drift is tracked. A wrap advances the epoch on both sides,
+  exactly as section 3.5 requires. A new `T` clears the lock.
 - **40 bits of tag, not 48**, because the counter needs two bytes in-page when
   no window index is implied. 2^-40 per attempt (2^-39 before the first
   lock, where a page can be checked under two counters) against a mechanism
@@ -420,15 +421,29 @@ is `K = 128`; six bits of eight-message intervals reaches 504. Multiply by
 `8` — the promoted beacon rate, which is exactly why the countdown is expressed
 in it — to get messages.
 
-Five rules, each load-bearing:
+Six rules, each load-bearing:
 
 - **Clear, but self-authenticating — it carries its own tag.** Tier I covers no
   payload and Tier II is off by default, so the announcement cannot lean on
   either: frame B tags frame A's full 8 transmitted bytes. It is verifiable on
-  receipt, needs no window to close, survives loss of every other packet, and
-  replays fail on the counter. **A receiver acts on a SWITCH frame only after
-  its tag verifies**; an unverified one is logged, counted and ignored, and the
-  cost of ignoring it is the re-acquisition path, which is already built.
+  receipt, needs no window to close, and survives loss of every other packet.
+  **A receiver acts on a SWITCH frame only after its tag verifies**; an
+  unverified one is logged, counted and ignored, and the cost of ignoring it is
+  the re-acquisition path, which is already built.
+- **A replay in a later interval fails the tag; inside the interval a receiver
+  refuses a move it has already followed.** The tag binds Tier I's counter, so a
+  recorded pair goes on verifying until its interval ends, up to an hour. A
+  receiver that has retuned therefore ignores another announcement of the same
+  destination for the rest of that interval. One still counting down takes a
+  further copy only if its count is lower than the last copy's and it puts the
+  retune off by less than eight messages, because the node's own copies always
+  count down and rounding moves the switch by at most seven. So a replay of a copy
+  the receiver missed can still put it off by up to seven messages, and with the
+  longest countdown up to three missed copies can do so in turn. The cost: a second
+  genuine switch to the same place in one interval looks the same as a replay,
+  so receivers find the node by re-acquisition instead. Not covered: a receiver
+  that never heard the first announcement can still be moved by a replay, and
+  comes back by re-acquisition too.
 - **Therefore private mode requires a key.** Without a tag the announcement is an
   unauthenticated "everybody follow me to channel X" — a one-packet herding
   attack strictly worse than the mute attack this design already refuses. See
@@ -441,7 +456,9 @@ Five rules, each load-bearing:
 - **Receivers act on countdown expiry, not on receipt.** A late-joining receiver
   reads the remaining count out of the frame, so every keyed receiver retunes on
   the same message. That is what makes a handover look like a handover rather
-  than N independent dropouts.
+  than N independent dropouts. Each new frame A may move the switch by a few
+  messages, so the node sends none in the last eight, where its frame B would
+  come too late.
 - **The return trip is announced the same way.** The revert paths that cannot
   announce — power cycle, crash — are exactly the ones where the receiver
   searches anyway, and the compat channel is what it finds.
@@ -938,13 +955,10 @@ sensor also sees foreign pages, not failures: its hint does not match, which is
 the honest reading (nothing on air proves that sender is compat under this key).
 
 **Heart-rate decoding is not this layer's business.** The bridge's heart-rate
-decoder reads bytes `[4..7]` of every `0x78` page, so the HRM-Pro's `0x71` and
-`0x72` decode as the heart-rate pages they are. The converse is open: a
-genuine RadiANT Tier I or Tier II page has tag bytes at `[4..7]`, and
-`radiant_hr_adapter_decode()` reads them as heart rate today on any channel
-that tracks a compat strap (`apps/dongle_thread/src/rx_tap.c` has no compat
-filter). Skipping `0x71`/`0x72` there would be safe for the HRM-Pro too (every
-page repeats the tail), but it is not done here.
+decoder (`radiant_hr_adapter_decode()`) skips pages `0x70`-`0x72`, because a
+genuine RadiANT Tier I or Tier II page has tag bytes at `[4..7]`, where the
+other heart-rate pages have the rate. That is safe for the HRM-Pro too: its
+other pages repeat the same bytes.
 
 **Provenance (section 12) is a separate allocation and the two-number rule does
 not cover it.** It uses `0xF5` and `0xF6` (`0xF0 | sub`, subtypes 5 and 6), in

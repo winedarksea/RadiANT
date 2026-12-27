@@ -175,7 +175,9 @@ front with trim that trims by the heard rear gear; `shifting_hub.conf`
 device 5, an 8-speed hub with a ratio table. Add `shifting_ble.conf` after
 `ble.conf` or `dual.conf` for the BLE kind number. Shell: `eq gear`,
 `eq gear impact`, `eq gear auto <gear> [reason]`, `eq gear protect <mask>`,
-`eq gear hear <gear> [age ms]`, `eq gear wake` and `eq gear link on|off`.
+`eq gear hear <gear> [age ms]`, `eq gear wake`, `eq gear time` (when the
+last step of one gear began, by this board's clock, and what it shows now) and
+`eq gear link on|off`.
 Levers: `apps/remote` with `shift_lever_two_button.conf`,
 `shift_lever_four_button.conf`, `shift_lever_left.conf` or
 `shift_lever_right.conf`.
@@ -372,7 +374,8 @@ up with `k_work_init()` is not seen, so keep the radio out of those.
 
 - **A fatal error** (a fault, a stack overflow, `k_oops`, `k_panic`) resets
   the board. The nRF52840 images turn on the MPU stack guard for this: without
-  it a stack overflow is not noticed.
+  it a stack overflow is not noticed. An assert of MPSL or the SoftDevice
+  Controller does the same, and its file and line are kept.
 - **A hang** ends in a watchdog reset after 20 s. The `eq` thread feeds the
   watchdog every 2 s, on a wakeup it has anyway, and only when the system work
   queue, MPSL's work queue and the Bluetooth receive queue have each run an
@@ -412,6 +415,10 @@ watchdog loaded with `eq uf2` is reset once, after at most 20 s.
   map and lock state (`src/eq_glue.h`). Parameters and input maps stored by
   firmware from before 2026-12-21, which did not record the kind, are not
   restored; a lock is.
+  A gear changer's trim (parameter 18) is stored 5 s after the last `TRIM`, in
+  one write with the other parameters. On the nRF52840 a store sometimes has to
+  erase a flash sector first (about once in 18 trims). That can stop the CPU, and
+  with it the beacon, for about 85 ms.
 - **Shell** (`CONFIG_EQUIPMENT_SHELL`): `eq status`, `eq pair [remote|app]`
   (opens the pairing window, as the component's own button would),
   `eq sessions` (the slots, which of them can be lost, and T), `eq faults [clear|raise <s> <p> <f>]`, `eq uf2`.

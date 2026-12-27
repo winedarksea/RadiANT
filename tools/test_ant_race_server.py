@@ -34,11 +34,14 @@ import random
 import sys
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import ant_pages  # noqa: E402
 import ant_provenance as pv  # noqa: E402
 import ant_race_relay as relay  # noqa: E402
+import ant_race_scorer as scorer  # noqa: E402
 import ant_race_server as srv  # noqa: E402
 import ant_race_sim as sim  # noqa: E402
 import gen_provenance_vectors as g1  # noqa: E402
@@ -291,6 +294,30 @@ class TestBinding(Base):
         self.assertEqual(s.entrants["E1"].stats["rx"], 1)
         self.assertEqual(s.entrants["E1"].stats["rx_relay_lost"], 0)
 
+    def test_an_over_long_record_is_malformed_and_the_next_is_taken(self):
+        """Valid JSON over 4096 bytes is refused undecoded, on a relay
+        connection and on a feed; the next record is taken."""
+        w = self.world()
+        s, e1 = w.server, w.server.entrants["E1"]
+        hello = self.hello(e1.cfg.token)
+        feed = pv.format_record(pv.Feed(pv.REFERENCE_FEED, "instantaneous",
+                                        "E1", 0))
+        name = e1.cfg.feed.name
+
+        def long(line, size):
+            return line.replace("{", "{" + " " * (size - len(line)), 1)
+        for as_sent in (str, str.encode):
+            s.handle_line("c1", as_sent(long(hello, 4097)), 1)
+            s.handle_feed_line(name, as_sent(long(feed, 4097)), 1)
+        self.assertEqual(s.stats["malformed"], 2)
+        self.assertEqual(e1.feed.stats["malformed"], 2)
+        self.assertIsNone(e1.conn)
+        self.assertIsNone(e1.feed.header)
+        s.handle_line("c1", long(hello, 4096), 1)
+        s.handle_feed_line(name, long(feed, 4096), 1)
+        self.assertEqual(e1.conn, "c1")
+        self.assertIsNotNone(e1.feed.header)
+
     def test_the_relay_clock_never_places_anything(self):
         """12.4.2: the server stamps arrivals with its own clock; `rt` is
         the relay's claim. Two identical rides with relay clocks 10^6 s
@@ -373,6 +400,50 @@ class TestRelay(unittest.TestCase):
         self.assertEqual(self.link.q, collections_deque())
 
 
+class TestRelayLoop(unittest.TestCase):
+    def test_a_slow_radio_holds_the_server_back(self):
+        """A server that sends far faster than the radio: the relay reads
+        no further ahead than its limits, keeps the radio served, and
+        sends every frame in order."""
+        ch, total = pv.Channel(7, 0x0B, 5), 3000
+        frames = [bytes([0xF6]) + i.to_bytes(7, "big") for i in range(total)]
+        data = "".join(pv.format_record(pv.Send(i, ch, f))
+                       for i, f in enumerate(frames)).encode()
+        taken = [0]
+
+        def recv(n):
+            chunk = data[taken[0]:taken[0] + n]
+            taken[0] += len(chunk)
+            return chunk
+        got, ahead, waiting, steps = [], [], [], []
+
+        class SlowLink(sim.SimLink):
+            def pending(self):
+                return len(self.q)
+
+            def pump(self, _timeout):
+                handled = r.stats.server_records
+                steps.append(handled)
+                ahead.append(data.count(b"\n", 0, taken[0]) - handled)
+                waiting.append(self.pending())
+                self.on_broadcast(ch, bytes([0xF5]) + bytes(7))
+                self.attempt(got.append, lambda _t: False, 0.0)
+
+        out = []
+        r = relay.Relay(bytes(16), SlowLink(ch), out.append)
+        relay.run(r, SimpleNamespace(recv=recv))
+        self.assertEqual(r.stats.sends, total)
+        self.assertLessEqual(max(waiting), relay.PENDING_MAX)
+        # The reader also holds one socket read of lines.
+        self.assertLessEqual(max(ahead), relay.LINES_MAX +
+                             data.count(b"\n", 0, 4096) + 2)
+        self.assertLessEqual(max(b - a for a, b in zip(steps, steps[1:])),
+                             relay.LINES_PER_PUMP)
+        self.assertEqual(r.stats.rx, len(steps))       # one page per pump
+        self.assertGreaterEqual(len(got), total - relay.PENDING_MAX)
+        self.assertEqual(got, frames[:len(got)])
+
+
 def collections_deque():
     import collections
     return collections.deque()
@@ -435,6 +506,81 @@ class TestFeedOrigin(Base):
         st = w.server.entrants["E1"]
         self.assertIn("another entrant", w.server._feed_refusal(
             st, pv.Feed(pv.REFERENCE_FEED, "instantaneous", "E2", 0)))
+
+    def test_a_noisy_feed_is_bounded_and_costs_only_its_own_entrant(self):
+        """E1's feed sends every sample ten times under new numbers. Only
+        E1 reaches the limit: its later time is unscored. E2's receipt is
+        the one it gets beside a quiet E1."""
+        pki = sim.make_pki()
+        riders = {e: pki.device() for e in ("E1", "E2")}
+
+        def noisy(w):
+            orig, seq = w._feed, [0]
+
+            def feed(name, rec):
+                if rec.get("rec") != "sample" or \
+                        name != w.entrant("E1").cfg.feed.name:
+                    return orig(name, rec)
+                for _ in range(10):
+                    orig(name, dict(rec, seq=seq[0]))
+                    seq[0] += 1
+            w._feed = feed
+
+        def ride(setup):
+            w = race([sim.RiderSpec(e, identity=i) for e, i in
+                      riders.items()], gun=100, finish=500, pki=pki,
+                     setup=setup)
+            return w, w.receipt("E1"), w.receipt("E2")
+        with mock.patch.object(srv, "FEED_SAMPLES_MAX", 5000):
+            _w, quiet, alone = ride(None)
+            w, rc, other = ride(noisy)
+        self.assertEqual(quiet["eligibility"]["unscored"], 0)
+        self.assertEqual(len(w.entrant("E1").feed.samples), 5000)
+        self.assertGreater(rc["feed_counts"]["over_limit"], 0)
+        self.assertGreater(rc["eligibility"]["unscored"], 0)
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertTrue(other["eligibility"]["eligible"])
+        self.assertNotIn("over_limit", other["feed_counts"])
+        for k in ("windows", "boundaries", "eligibility", "coverage"):
+            self.assertEqual(other[k], alone[k], k)
+
+    def test_a_day_long_feed_is_kept_whole(self):
+        """24 hours of pages, each up to 150 ms late, through the reference
+        scorer: every sample is kept, with its scored and held energy. A
+        late page adds a held sample, so there are more than four a second."""
+        s = sim.World([sim.RiderSpec("E1")], seed=5).server
+        fs = s.entrants["E1"].feed
+        ch = s.entrants["E1"].cfg.channel
+        total = {True: 0, False: 0}
+
+        def emit(rec):
+            if rec["rec"] == "sample":
+                total[rec["fresh"]] += rec["w"] * rec["dt"]
+            s.handle_feed_line(fs.input.name, json.dumps(rec), 0)
+        sc = scorer.Scorer(scorer.ScorerConfig(
+            scorer.Channel(ch.dev, ch.type, ch.tt),
+            scorer.METHOD_INSTANTANEOUS, "E1", {"00" * 16: "E1"}),
+            emit, clock=lambda: 0)
+        sc.handle_record({"rec": "hello", "v": 1, "role": "legacy",
+                          "token": "00" * 16, "relay": "test"}, now=0)
+        rng, first, now = random.Random(5), None, 0
+        for i in range(24 * 3600 * 32768 // 8182):
+            now = i * 8182 * 1000 // 32768 + rng.randrange(150)
+            first = now if first is None else first
+            page = ant_pages.encode_power_std(i & 0xFF, 90, 0, 200 + i % 7)
+            sc.handle_record({"rec": "page", "seq": i, "ch": ch.to_obj(),
+                              "p": page.hex()}, now=now)
+        sc.finish(now)
+        self.assertGreater(sc.stats["samples"], 4.5 * 24 * 3600)
+        self.assertEqual(fs.stats["samples"], sc.stats["samples"])
+        self.assertNotIn("over_limit", fs.stats)
+        tr = srv.ScoredTrace(fs.samples, True)
+        a, b = first * 1000, now * 1000
+        self.assertAlmostEqual(tr.energy(a, b),
+                               sum(total.values()) / 1000, places=2)
+        self.assertAlmostEqual(tr.held(a, b)[1], total[False] / 1000,
+                               places=2)
+        self.assertEqual(tr.unscored(a, b), (0, False))
 
     def test_unscored_time_fails_closed(self):
         """R42, R44: a malformed scored feed leaves a span with no valid
@@ -709,6 +855,27 @@ class TestSessions(Base):
         self.assertTrue(any(i.get("cause") == "gap"
                             for i in rc["intervals"]))
         self.assertFalse(rc["coverage"]["insufficient"])
+
+    def test_the_outage_history_is_bounded(self):
+        """A relay that reconnects without end: the receipt keeps the
+        latest outages, counts the rest, and shows the one now open."""
+        w = sim.World([sim.RiderSpec("E1")], seed=5)
+        s, extra = w.server, 50
+        hello = pv.format_record(pv.Hello("provenance",
+                                          w.riders["E1"].token, "test"))
+        for now in range(1, srv.OUTAGES_MAX + extra + 2):
+            s.handle_line("c%d" % now, hello, now)
+        rc = s.receipt("E1")
+        self.assertEqual(len(rc["outages"]), srv.OUTAGES_MAX)
+        self.assertEqual(rc["outages"][-1], [now, now])
+        self.assertEqual(rc["counts"]["outages_omitted"], extra)
+        s.disconnect("c%d" % now, now + 1)
+        rc = s.receipt("E1")
+        self.assertEqual(len(rc["outages"]), srv.OUTAGES_MAX)
+        self.assertEqual(rc["outages"][-1], [now + 1, None])
+        self.assertEqual(rc["counts"]["outages_omitted"], extra + 1)
+        s.handle_line("back", hello, now + 9)
+        self.assertEqual(s.receipt("E1")["outages"][-1], [now + 1, now + 9])
 
     def test_a_longer_outage_reopens_in_the_same_boot(self):
         def setup(w):

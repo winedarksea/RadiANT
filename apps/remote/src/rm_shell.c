@@ -75,6 +75,8 @@ static void print_link(const struct shell *sh, const struct link_view *v)
 		    v->n.presses, v->n.frames, v->n.failed, v->n.expired, v->n.commands,
 		    v->n.results, v->n.refused, v->last_state, v->last_reason, v->n.session_asks,
 		    v->n.dropped, v->n.unheard, v->n.repeats);
+	shell_print(sh, "presses: %u confirmed, %u unconfirmed, %u given up, %u refused",
+		    v->n.confirmed, v->n.unconfirmed, v->n.given_up, v->n.not_run);
 }
 
 static void print_radio(const struct shell *sh)
@@ -88,6 +90,9 @@ static void print_radio(const struct shell *sh)
 	shell_print(sh, "radio: %s, opens %u closes %u heard %u excluded %u refused %u queue full %u",
 		    rc->open ? "open" : "closed", rc->opens, rc->closes, rc->heard, rc->excluded,
 		    rc->refused, rc->queue_full);
+#if defined(CONFIG_REMOTE_QUIET_LEVER)
+	shell_print(sh, "quiet lever: %u answers left to others", rm_answers_left());
+#endif
 }
 
 #if defined(CONFIG_REMOTE_MULTI)
@@ -277,6 +282,7 @@ static int cmd_press(const struct shell *sh, size_t argc, char **argv)
 {
 	uint8_t i = (uint8_t)strtoul(argv[1], NULL, 0);
 	uint32_t ms = argc > 2 ? strtoul(argv[2], NULL, 0) : 80u;
+	int64_t at;
 
 	if (i >= rm_controls()) {
 		shell_error(sh, "control 0-%u", rm_controls() - 1u);
@@ -288,9 +294,10 @@ static int cmd_press(const struct shell *sh, size_t argc, char **argv)
 		}
 		release_ready = true;
 	}
+	at = k_uptime_get();
 	rm_post_input(i, true);
 	(void)k_work_reschedule(&release_work[i], K_MSEC(ms));
-	shell_print(sh, "control %u pressed for %u ms", i, ms);
+	shell_print(sh, "control %u pressed for %u ms, now %lld ms", i, ms, (long long)at);
 	return 0;
 }
 

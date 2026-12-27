@@ -27,6 +27,7 @@
 #include <radiant/radiant_fan_sink.h>
 #include <radiant/radiant_profile_actuator.h>
 #include <radiant/radiant_rules.h>
+#include "../../rx_sweep.h"
 
 #define PERIOD_MS 250   /* the fan: 8192 counts, 4 Hz */
 #define CORE_STEP 50
@@ -1484,4 +1485,51 @@ ZTEST(fan_sink, test_expired_request_control_goes_again)
 	run_ms(5000);
 	zassert_true(status().controlling, "Request Control held back");
 	zassert_equal(fx.fan.requested, 100, "requested %u", fx.fan.requested);
+}
+
+/* Any page from anybody on the fan's channel, between the fan's own: no page
+ * makes a burst out of turn, and once they stop the fan follows the rider. */
+ZTEST(fan_sink, test_arbitrary_pages)
+{
+	static const uint8_t pages[] = {
+		RADIANT_ACT_PAGE_STATE, RADIANT_ACT_PAGE_STATUS, RADIANT_ACT_PAGE_DISCOVERY,
+		RADIANT_ACT_PAGE_DISCOVERY_2,
+	};
+	static uint8_t data[16];
+	uint32_t seed = 0xFA2u;
+	uint32_t last = 0u;
+	uint32_t session;
+	unsigned int seen;
+
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	for (unsigned int i = 0u; i < 6000u; i++) {
+		size_t len = (sweep_rnd(&seed) & 1u) != 0u ? 16u : 8u;
+		uint8_t *d = &data[sizeof(data) - len];
+
+		sweep_at(i);
+		sweep_bytes(&seed, data, sizeof(data));
+		sweep_body(&seed, pages, ARRAY_SIZE(pages), d);
+		if (d[0] == RADIANT_ACT_PAGE_STATUS && (i & 3u) != 0u) {
+			radiant_act_put_le(&d[2], last, 2u); /* of its last command */
+			d[1] = (uint8_t)((d[1] & 0x0Fu) | (fx.ctl.slot << 4));
+		}
+		session = fx.ctl.session_id;
+		zassert_equal(radiant_fan_sink_heard(fx.now, d, len, NULL), 0);
+		seen = 0u;
+		for (size_t k = 0u; k < ARRAY_SIZE(fx.ctl.procs); k++) {
+			seen += fx.ctl.procs[k].used && fx.ctl.procs[k].seen &&
+				fx.ctl.procs[k].seen_ms == fx.now;
+		}
+		(void)sweep_took("page 33 of its command", 0u, seen != 0u);
+		(void)sweep_took("page 48, a new session", 0u, fx.ctl.session_id != session);
+		fx.nlog = 0;
+		period();
+		zassert_true(fx.nlog <= 1, "%d bursts in a period", fx.nlog);
+		last = fx.nlog != 0 ? fx.log[0].h.counter : last;
+		(void)sweep_took("command sent", 0u, fx.nlog != 0);
+	}
+	sweep_reached(20u);
+	fx.nlog = 0;
+	run_ms(60 * 1000);
+	zassert_equal(fx.fan.requested, 66, "%u", fx.fan.requested);
 }

@@ -1820,6 +1820,32 @@ ZTEST(eq_fwd, test_parts_of_a_press_end_with_it)
 	zassert_false(eq_fwd_primary_busy(&pri));
 }
 
+/* A front that listens at 8190 counts may hear only the slot the standby beacon
+ * kept. While a press waits for it that slot has a part, also when the channel's
+ * own pages have others: one of those there cost it 250 ms, and two the press. */
+ZTEST(eq_fwd, test_the_kept_slot_has_a_part)
+{
+	for (int wake = 0; wake < 30; wake++) {
+		uint8_t page[8];
+		int64_t kept;
+		int own = 0;
+
+		setup();
+		slots_for(12 * SLOT_MS);
+		in_parts = true;
+		(void)press(RADIANT_ACT_SHIFTING_FN_FRONT_HARDER);
+		kept = now;
+		eq_fwd_primary_standby(&pri, kept);
+		for (int k = wake; k < 100; k++) {
+			bool part = eq_fwd_primary_part(&pri, kept + k * 8331 / 1000 + 1, page);
+
+			own += part ? 0 : 1;
+			zassert_true(part || (k + 1) % 30 != 0, "wake %d, slot %d", wake, k + 1);
+		}
+		zassert_true(own > 0, "%d", wake);
+	}
+}
+
 /* A front that is gone does not take the channel's own pages away for good:
  * after EQ_FWD_PASSES passes EQ_FWD_PASS_GAP slots of them follow each, and a
  * press that nobody answers ends. */

@@ -2,12 +2,14 @@
 
 Checked by: `.github/workflows/release.yml`, the step "Enabled build stays
 inside its measured budget", which re-measures the security, pairing and compat
-budgets on every release and carries the per-symbol breakdown of each ceiling
-move. This file is the cost table and its commentary as
+sizes on every release and carries the per-symbol breakdown of past growth.
+Since 2026-12-26 the security and pairing text have a recorded figure in
+`scripts/security_size.toml` in place of a ceiling. This file is the cost table
+and its commentary as
 [`../../radiant-security.md`](../../radiant-security.md) section 5.6 held them,
 moved verbatim when that section was cut to the current ceilings. The figures
 are records: each is what was measured on its date, and the ceilings named here
-have moved since (section 5.6 has the current ones).
+have moved or gone since (section 5.6 has the current rules).
 
 ## The section 5.6 cost table and ceilings
 

@@ -5,7 +5,8 @@
  * Contexts: radiant's event thread runs radiant_ant_on_message(), which
  * copies what it got into a queue; button edges go through a debounce work
  * item into the same queue; the `rm` thread runs rm_link on them under one
- * mutex and makes every radiant_ant_* call itself, outside it.
+ * mutex and makes every radiant_ant_* call itself, outside it. It sleeps while
+ * there is nothing to do: rm_wait.h lists what wakes it.
  */
 #ifndef RM_APP_H_
 #define RM_APP_H_
@@ -26,6 +27,7 @@ struct rm_multi *rm_multi_lock(void);
 /* The same mutex, and the link that says most: the one that pairs, else the pairing
  * at place 0, else one that leaves. */
 struct rm_link *rm_lock(void);
+/* Wakes the `rm` thread too: it looks at what was changed. */
 void rm_unlock(void);
 
 /* A control went down or up (index into the control list). */
@@ -58,6 +60,10 @@ struct rm_radio_counts {
 	bool open;
 };
 const struct rm_radio_counts *rm_radio_counts(void);
+#if defined(CONFIG_REMOTE_QUIET_LEVER)
+/* The component's messages left to other levers. */
+uint32_t rm_answers_left(void);
+#endif
 
 #if defined(CONFIG_REMOTE_MULTI)
 /* main_multi.c: the pod's stored routes. */

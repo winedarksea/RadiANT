@@ -3,6 +3,11 @@
 </p>
 
 # Radiant: ANT+ Spec Compatible RF Protocol Library
+
+- **An ANT+ stick for Zwift and other apps:** put a file from the [latest release](https://github.com/winedarksea/RadiANT/releases/latest) on a small USB board. Start at [Getting started](#getting-started).
+- **ANT+ sensors in Home Assistant, Matter or MQTT:** see [the bridge](apps/dongle_thread/README.md). For the nRF54L15 DK you build it yourself. A ready Matter image for the Seeed XIAO nRF54LM20A comes with the first release after v1.3.0.
+- **ANT+ in your own firmware or sensor:** see [Use RadiANT in your firmware](radiant/README.md#use-radiant-in-your-firmware).
+
 The goal of this project is to implement an open source radio library that is compatible with the subset of the ANT+ spec that is commonly used (ie by Zwift-compatible smart trainer setups). It also aims to provide a small superset of new items such as improved encryption support.
 
 The main advantages of an ANT+ compatible spec are: simplicity (compare against the 3000+ page bluetooth specs), low battery usage, minimal airtime usage in congested environements, reliable "one to many" broadcasts, and standardized protocols for common fitness devices. While fitness devices are the main focus, other uses include sensor networks, asset tracking, and beacons.
@@ -11,65 +16,50 @@ The main ANT+ patents have expired, and in mid-2025 Garmin published many of the
 
 RadiANT is ANT+ *compatible*. It is not ANT+ certified and has no official link to ANT+, Garmin or Dynastream. See [Licensing and identity](#licensing-and-identity).
 
-**Building your own Zephyr firmware?** See [Use RadiANT in your firmware](radiant/README.md#use-radiant-in-your-firmware). The rest of this page is about the USB dongle.
+The rest of this page is about the USB dongle.
 
 # ANT+ Compatible USB Dongle
 
-Turns an **Adafruit Feather nRF52840 Express** (and other Nordic boards) into an
-ANT+ compatible USB stick. Copy one file onto the board and Zwift, TrainerRoad,
-Garmin Express, openant and anything else that looks for an ANT stick will find
-it. No soldering, no wiring.
+Turns an **Adafruit Feather nRF52840 Express**, a **Nordic nRF52840 Dongle** and
+some other Nordic boards into an ANT+ compatible USB stick. Put one file on the
+board (drag and drop on the Feather, one command for the Nordic dongle) and
+Zwift, TrainerRoad, Garmin Express, openant and anything else that looks for an
+ANT stick will find it. No soldering, no wiring.
 
 The firmware enumerates as `VID 0x0FCF / PID 0x1009` and speaks the ANT serial protocol over a bulk
 vendor interface. Eight channels, acknowledged data and burst all work, so a
 fitness app can run heart rate, power, cadence and trainer control at once.
 
 > **Windows users:** this needs the same libusb-win32 driver a retail ANT stick
-> needs, and Windows will not offer it on its own. Read
-> [Windows drivers](#windows-drivers) before anything else.
-
-### Why?
-
-This firmware runs on a newer radio chip than a retail ANT stick and defaults to a higher transmit power than the ANT USB-m's chip can reach. In a same-window bench against a Garmin ANT USB-m it loses fewer packets with four or eight sensors on air at once, tracks 16 sensors where the Garmin stops at 8, hears more sensors in a background scan and has a shorter USB round trip. With one sensor, loss and time to acquire are equal. Receive sensitivity has not been measured finely enough to rank the receivers.
-
-![Packet loss against the number of sensors tracked at once: with 4 sensors the Garmin ANT USB-m loses 3.4 % and the RadiANT sticks 0.7 %; with 8, the Garmin loses 11 % and RadiANT 4.0–4.2 %; the Garmin cannot track 16](archive/benchmarks/2026-12-06-garmin-compare/charts/loss_vs_count.svg)
-
-*Same windows, one placement, 2026-12-06. The 8-sensor figures include frames the transmitter skipped, a defect since fixed ([ADR 0024](docs/decisions.md#adr-0024)), which every receiver lost alike.*
-
-| Measurement | RadiANT (nRF52840 Dongle, Pro Micro) | Garmin ANT USB-m |
-|---|---|---|
-| Loss, 4 sensors | 0.74 % | 3.41 % |
-| Loss, 8 sensors | 4.00 %, 4.16 % | 10.65 % |
-| Loss, 16 sensors | 2.6 % | cannot open 16 channels |
-| Loss, 1 sensor | equal, at the room's floor | equal |
-| Acknowledged messages failed | 1.19 %, 0.12 % | 2.98 % |
-| Background scan, sightings per second | 31.6–31.7 | 23.4 |
-| Time to acquire a sensor, median | 0.12 s | 0.13 s |
-| USB round trip, median | 0.35 ms | 0.62 ms |
-
-- **Newer chip:** the ANT USB2 stick uses an nRF24AP2 and the ANT USB-m an nRF51422, both older Nordic ANT chips. The release images run on the nRF52840, and the firmware also builds for the nRF54L15 DK. It is built on the Zephyr RTOS and its USB stack.
-- **Transmit power:** the default is the part's maximum, +8 dBm on the nRF52840 and nRF54L15, against the nRF51422's +4 dBm ceiling ([`CONFIG_ANT_DONGLE_TX_POWER_BOOST`](apps/dongle/Kconfig)). That helps in the host-to-sensor direction: trainer control in ERG mode, and acknowledged data. An app that sets a lower level after its reset, including the standard 0 dBm, gets what it asked for.
-- **Limits:** each sitting used one fixed placement, and the transmitters were development kits driven by a host simulator, not real sensors. The Dongle's acknowledged-data gap is within the confidence intervals. The attenuation steps were too coarse to rank receive sensitivity.
-
-The method and the full figures are in the [2026-12-06 results](archive/benchmarks/2026-12-06-garmin-compare/README.md) and the [2026-12-07 follow-up](archive/benchmarks/2026-12-07-l15-check/README.md).
-
----
+> needs, and Windows will not offer it on its own. Flash the board, then follow
+> [Windows drivers](#windows-drivers).
 
 ## Getting started
 
 ### 1. Get the right board
 
 **[Adafruit Feather nRF52840 Express](https://www.adafruit.com/product/4062)**
-(product 4062, about $25, or the ItsyBitsy version, product 4481).
+(product 4062, about $25, or the ItsyBitsy version, product 4481), or the
+**[Nordic nRF52840 Dongle](https://www.nordicsemi.com/Products/Development-hardware/nRF52840-Dongle)**
+(PCA10059, about $10), which also has the 32.768 kHz crystal ANT needs. The
+cheaper Pro Micro clones work too: see [Other boards](#other-boards).
 
 > **Not the Feather Sense (4516).** The Sense has no 32.768 kHz crystal and
 > falls back to an internal RC oscillator at ±500 ppm. ANT requires ±50 ppm, so
 > the Sense is 10× outside tolerance and cannot hold a channel synchronised.
 
-Check your cable too. Plenty of USB cables are charge-only, and with one of
+With a Feather, check your cable too. Plenty of USB cables are charge-only, and with one of
 those the board never appears at all.
 
 ### 2. Flash it
+
+Go to your board: [Feather](#flash-the-feather),
+[Nordic nRF52840 Dongle](#flash-the-nordic-nrf52840-dongle) or
+[Pro Micro](#other-boards). The files are in the
+[latest release](https://github.com/winedarksea/RadiANT/releases/latest); you can also
+[build them yourself](#building-from-source).
+
+#### Flash the Feather
 
 1. Plug the Feather in.
 2. **Double-tap the RESET button.** A USB drive named `FTHR840BOOT` appears.
@@ -78,39 +68,12 @@ those the board never appears at all.
    same firmware with every LED off.
 
 The drive ejects itself and the board reboots as an ANT+ compatible dongle.
-That is the whole install: there is nothing to configure.
+There is nothing to configure. Go on to [step 3](#3-set-up-your-platform).
 
-Grab either file from the
-[latest release](https://github.com/winedarksea/RadiANT/releases/latest), or [build it yourself](#building-from-source).
+#### Flash the Nordic nRF52840 Dongle
 
-### 3. Set up your platform
-
-| Platform | What you need to do |
-|---|---|
-| **Windows** | Install a libusb-win32 driver — see [Windows drivers](#windows-drivers). Same requirement as a retail ANT stick. |
-| **macOS** | Nothing for apps such as Zwift. It is a vendor-class device, so libusb claims it directly. To run this repository's Python tools, `brew install libusb` first. |
-| **Linux** | Install the udev rule so you don't need root: `sudo cp host/linux/70-radiant-ant.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules`, then replug. Over SSH or headless, also `sudo usermod -aG dialout $USER`. The rule releases the kernel's `/dev/ttyUSBn` binding so libusb apps can claim the stick. |
-| **Android** | Needs USB host/OTG. Apps should include [`host/android/device_filter.xml`](host/android/device_filter.xml) so the dongle is recognised on attach. |
-
-### 4. Check it works
-
-```sh
-pip install pyusb
-python tools/ant_probe.py
-```
-
-Expected output: `PASS: reset -> startup -> capabilities -> version -> serial`.
-
-Then open your app of choice and pair a sensor as you would with any ANT+
-stick. To confirm the radio itself is hearing sensors, see
-[Testing the radio](docs/testing.md).
-
-### Other boards
-
-The **[Nordic nRF52840 Dongle](https://www.nordicsemi.com/Products/Development-hardware/nRF52840-Dongle)**
-(PCA10059, about $10) has the 32.768 kHz crystal ANT needs. Flash
-`radiant_dongle_nrf52840dongle.zip` from the
-[latest release](https://github.com/winedarksea/RadiANT/releases/latest) with nRF Util:
+Download `radiant_dongle_nrf52840dongle.zip` and do not unpack it. It is written
+with nRF Util, Nordic's command-line tool:
 
 1. Install [nRF Util](https://www.nordicsemi.com/Products/Development-tools/nRF-Util)
    and the [nrf-device-lib driver](https://docs.nordicsemi.com/r/bundle/nrfutil/page/guides/installing.html/prerequisites),
@@ -124,6 +87,37 @@ The **[Nordic nRF52840 Dongle](https://www.nordicsemi.com/Products/Development-h
    ```sh
    nrfutil device program --firmware radiant_dongle_nrf52840dongle.zip --serial-number YOUR_DONGLE_SERIAL
    ```
+
+The dongle restarts as an ANT+ compatible stick. Go on to
+[step 3](#3-set-up-your-platform).
+
+### 3. Set up your platform
+
+| Platform | What you need to do |
+|---|---|
+| **Windows** | Install a libusb-win32 driver — see [Windows drivers](#windows-drivers). Same requirement as a retail ANT stick. |
+| **macOS** | Nothing for apps such as Zwift. It is a vendor-class device, so libusb claims it directly. To run this repository's Python tools, `brew install libusb` first. |
+| **Linux** | From a copy of this repository, install the udev rule so you don't need root: `sudo cp host/linux/70-radiant-ant.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules`, then replug. Over SSH or headless, also `sudo usermod -aG dialout $USER`. The rule releases the kernel's `/dev/ttyUSBn` binding so libusb apps can claim the stick. |
+| **Android** | Needs USB host/OTG. Apps should include [`host/android/device_filter.xml`](host/android/device_filter.xml) so the dongle is recognised on attach. |
+
+### 4. Check it works
+
+Open your app of choice and pair a sensor as you would with any ANT+ stick.
+
+Optional: test the stick without an app. This needs [Python](https://www.python.org/downloads/)
+and a copy of this repository (**Code → Download ZIP** on GitHub, or `git clone`).
+In its folder, run:
+
+```sh
+pip install pyusb
+python tools/ant_probe.py
+```
+
+Expected output: `PASS: reset -> startup -> capabilities -> version -> serial`.
+To confirm the radio itself is hearing sensors, see
+[Testing the radio](docs/testing.md).
+
+### Other boards
 
 The **Pro Micro nRF52840** footprint (nice!nano and the unbranded "SuperMini"
 clones, a few dollars on AliExpress) works too. It takes
@@ -204,6 +198,33 @@ WinUSB is not an option.
 
 ---
 
+## Why?
+
+This firmware runs on a newer radio chip than a retail ANT stick and defaults to a higher transmit power than the ANT USB-m's chip can reach. In a same-window bench against a Garmin ANT USB-m it loses fewer packets with four or eight sensors on air at once, tracks 16 sensors where the Garmin stops at 8, hears more sensors in a background scan and has a shorter USB round trip. With one sensor, loss and time to acquire are equal. Receive sensitivity has not been measured finely enough to rank the receivers.
+
+![Packet loss against the number of sensors tracked at once: with 4 sensors the Garmin ANT USB-m loses 3.4 % and the RadiANT sticks 0.7 %; with 8, the Garmin loses 11 % and RadiANT 4.0–4.2 %; the Garmin cannot track 16](archive/benchmarks/2026-12-06-garmin-compare/charts/loss_vs_count.svg)
+
+*Same windows, one placement, 2026-12-06. The 8-sensor figures include frames the transmitter skipped, a defect since fixed ([ADR 0024](docs/decisions.md#adr-0024)), which every receiver lost alike.*
+
+| Measurement | RadiANT (nRF52840 Dongle, Pro Micro) | Garmin ANT USB-m |
+|---|---|---|
+| Loss, 4 sensors | 0.74 % | 3.41 % |
+| Loss, 8 sensors | 4.00 %, 4.16 % | 10.65 % |
+| Loss, 16 sensors | 2.6 % | cannot open 16 channels |
+| Loss, 1 sensor | equal, at the room's floor | equal |
+| Acknowledged messages failed | 1.19 %, 0.12 % | 2.98 % |
+| Background scan, sightings per second | 31.6–31.7 | 23.4 |
+| Time to acquire a sensor, median | 0.12 s | 0.13 s |
+| USB round trip, median | 0.35 ms | 0.62 ms |
+
+- **Newer chip:** the ANT USB2 stick uses an nRF24AP2 and the ANT USB-m an nRF51422, both older Nordic ANT chips. The release images run on the nRF52840, and the firmware also builds for the nRF54L15 DK. It is built on the Zephyr RTOS and its USB stack.
+- **Transmit power:** the default is the part's maximum, +8 dBm on the nRF52840 and nRF54L15, against the nRF51422's +4 dBm ceiling ([`CONFIG_ANT_DONGLE_TX_POWER_BOOST`](apps/dongle/Kconfig)). That helps in the host-to-sensor direction: trainer control in ERG mode, and acknowledged data. An app that sets a lower level after its reset, including the standard 0 dBm, gets what it asked for.
+- **Limits:** each sitting used one fixed placement, and the transmitters were development kits driven by a host simulator, not real sensors. The Dongle's acknowledged-data gap is within the confidence intervals. The attenuation steps were too coarse to rank receive sensitivity.
+
+The method and the full figures are in the [2026-12-06 results](archive/benchmarks/2026-12-06-garmin-compare/README.md) and the [2026-12-07 follow-up](archive/benchmarks/2026-12-07-l15-check/README.md).
+
+---
+
 ## For developers
 
 ### Layout
@@ -219,11 +240,12 @@ command and a sensor sample through the individual source files, and
 | `apps/sim/` | Standalone ANT+ sensor firmware for the nRF54L15 DK. Not a dongle build — it is the reference transmitter every bench measurement is made against |
 | `apps/` (the rest) | The Thread and TI dongle variants, and the sensor and trainer applications |
 | `radiant/` | The clean-room ANT-compatible link layer, as a Zephyr module. `include/radiant/` is its public surface, and `tests/` runs under ztest in CI as a standalone application that consumes the module the way a third party would |
-| `radiant/port/` | RadiANT without Zephyr: a bare-metal build of the core, and a port to the PHY6222/PHY6252 (Ai-Thinker PB-03F module) with a complete bike light. See [`radiant/port/README.md`](radiant/port/README.md) |
+| `radiant/port/` | RadiANT without Zephyr: a bare-metal build of the core, and ports to the PHY6222/PHY6252 (Ai-Thinker PB-03F module) and to WCH's CH572, each with a complete bike light. See [`radiant/port/README.md`](radiant/port/README.md) |
 | `protocol/` | `ant_wire.yaml`, the single source of truth for protocol constants. `scripts/gen_ant_wire.py` generates `radiant/include/radiant/radiant_wire.h`, `tools/ant_wire.py` and a marked region of the protocol doc from it |
 | `tools/` | Host-side Python: probe, scan, session, bench, features, sim, verify, and the `test_*.py` that run in CI |
 | `boards/` | One `.conf` and one `.overlay` per board: output format, code partition, and moving the console off the USB device the dongle needs |
 | `scripts/` | Windows helpers: environment, flashing, DFU packaging, USB cache reset, and `build_all.ps1` |
+| `release/` | `shipping.toml`, the one list of what a release ships: board, files, flash address and the settings each image must have. `release.yml` and `build_all.ps1` both read it |
 | `host/` | Linux udev rule, Android device filter |
 | `docs/` | Everything this file links to. Start at [`docs/README.md`](docs/README.md) |
 | `archive/` | Preserved artefacts that would otherwise be lost: driver provenance and our own `.inf`, spec pointers with hashes, the `ANT_DLL` export tables, golden wire captures, benchmark baselines and bootloader readbacks. See [`docs/preservation.md`](docs/preservation.md) |
@@ -234,16 +256,26 @@ command and a sensor sample through the individual source files, and
 
 **Nothing private is needed.** The shipping radio is `radiant`, the clean-room
 stack in this repository, so a fresh clone builds every released image with no
-token or secret. Build against NCS **v3.4.3**, then flash:
+token or secret. On Windows, install the
+[nRF Connect SDK](https://docs.nordicsemi.com/bundle/ncs-latest/page/nrf/installation/install_ncs.html)
+(NCS) **v3.4.3** with its toolchain in `C:\ncs`. Then build the Feather's image
+and flash it, from this repository's folder:
 
 ```powershell
 . .\scripts\env.ps1 -NcsVersion v3.4.3
-.\scripts\build_all.ps1                      # -Backend core default; writes dist\
-.\scripts\flash_uf2.ps1 -TimeoutSeconds 30   # double-tap RESET when prompted
+.\scripts\build_all.ps1 -Only radiant_dongle.uf2   # writes dist\radiant_dongle.uf2
+.\scripts\flash_uf2.ps1 -Uf2Path dist\radiant_dongle.uf2 -TimeoutSeconds 30   # double-tap RESET when prompted
 ```
 
-`build_all.ps1` builds every target in one pass. To build one, pass the board
-argument and conf file below; the commands and the reasoning behind each board
+For the Nordic dongle, use `-Only radiant_dongle_nrf52840dongle.zip` and
+[flash the ZIP](#flash-the-nordic-nrf52840-dongle) from `dist\`. Always name the
+file: without `-Uf2Path`, `flash_uf2.ps1` takes the newest `zephyr.uf2` of any
+build. The PowerShell scripts are for Windows. On Linux and macOS, run
+`west build` from the SDK's folder with the board and conf file below, then
+`scripts/flash_uf2.sh path/to/zephyr.uf2`.
+
+Without `-Only`, `build_all.ps1` builds every target in one pass. To build one
+by hand, pass the board argument and conf file below; the commands and the reasoning behind each board
 are in [Build targets](docs/backends.md#build-targets).
 
 | Target | Board argument | Extra conf |
@@ -307,21 +339,24 @@ older than its source.
 ### CI
 
 PRs and pushes to `master` run a cheap correctness gate. The firmware matrix
-and every published artifact run only on `v*` tags and manual dispatch, so **a
-board-specific build break is invisible until a tag or a manual run.**
+and every published artifact run only on `v*` tags and manual dispatch, so **most
+board-specific build breaks are invisible until a tag or a manual run.**
 
 | Lane | File | Runs on | Jobs |
 |---|---|---|---|
-| Fast | [`ci.yml`](.github/workflows/ci.yml) | PR, push to `master`, dispatch | `host-tests`, `ztest`, `generated-drift`, `readme-cap`, `import-smoke`, `upstream-zephyr` |
+| Fast | [`ci.yml`](.github/workflows/ci.yml) | PR, push to `master`, dispatch | `host-tests`, `ztest`, `generated-drift`, `readme-cap`, `import-smoke`, `upstream-zephyr`, `bike-light`, `ch572` |
 | Release | [`release.yml`](.github/workflows/release.yml) | `v*` tags, dispatch | The firmware matrix, then `verify-tag` and `publish` (tags only) |
 | Links | [`linkcheck.yml`](.github/workflows/linkcheck.yml) | weekly, dispatch | external URLs, `archive/` budget |
 
 **No job in either lane needs a secret**, including the one that publishes, so
-a fork gets the whole release matrix. `ztest` is the only C verification that
-runs on every change; [`docs/testing.md`](docs/testing.md) covers running it
+a fork gets the whole release matrix. `ztest` is the only job that runs the C
+tests on every change; the last three only build; [`docs/testing.md`](docs/testing.md) covers running it
 yourself.
 
-The release lane attaches eight artifacts to a `v*` release:
+The release lane attaches these eight images to a `v*` release, and a software
+bill of materials (`radiant_sbom.spdx.json`), each with its `.sha256`. Release
+v1.3.0 has only the six `radiant_dongle` images: the two `radiant_matter` files
+and the bill of materials start with the next release.
 
 | Artifact | Board |
 |---|---|

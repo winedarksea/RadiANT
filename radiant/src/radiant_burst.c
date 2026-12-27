@@ -117,7 +117,7 @@ static void release_block(struct radiant_transfer *t, uint8_t *block,
 	r.block_len = len;
 	r.fail = RADIANT_TRANSFER_FAIL_NONE;
 	r.packets = t->pkt_acked;
-	t->stats.blocks_released++;
+	RADIANT_COUNT(t->stats.blocks_released++);
 
 	if (ops != NULL && ops->done != NULL) {
 		ops->done(ctx, &r);
@@ -155,7 +155,7 @@ static void finish(struct radiant_transfer *t, enum radiant_transfer_event ev,
 		r.block = t->block;
 		r.block_len = t->block_len;
 		t->block_released = true;
-		t->stats.blocks_released++;
+		RADIANT_COUNT(t->stats.blocks_released++);
 	}
 	/* A block staged behind the one in flight goes back with the same
 	 * terminal: one event ends the transfer, and each pointer is still
@@ -163,13 +163,13 @@ static void finish(struct radiant_transfer *t, enum radiant_transfer_event ev,
 	if (t->staged != NULL) {
 		r.staged_block = t->staged;
 		r.staged_len = t->staged_len;
-		t->stats.blocks_released++;
+		RADIANT_COUNT(t->stats.blocks_released++);
 	}
 
 	if (ev == RADIANT_TRANSFER_EV_TX_COMPLETED) {
-		t->stats.transfers_ok++;
+		RADIANT_COUNT(t->stats.transfers_ok++);
 	} else {
-		t->stats.transfers_failed++;
+		RADIANT_COUNT(t->stats.transfers_failed++);
 	}
 
 	/* Reset before the callback, for the same reason release_next() does. */
@@ -520,7 +520,7 @@ static uint8_t in_ack_repeats(const struct radiant_transfer *t)
 
 static void report_rx_failed(struct radiant_transfer *t)
 {
-	t->stats.rx_failed++;
+	RADIANT_COUNT(t->stats.rx_failed++);
 	if (t->cfg.ops != NULL && t->cfg.ops->rx_failed != NULL) {
 		t->cfg.ops->rx_failed(t->cfg.ctx);
 	}
@@ -655,7 +655,7 @@ static bool retry_packet(struct radiant_transfer *t)
 	}
 
 	t->retries++;
-	t->stats.retries++;
+	RADIANT_COUNT(t->stats.retries++);
 	t->data_t_sync = RADIANT_TIME_NEVER;
 	t->state = next;
 	return true;
@@ -843,8 +843,8 @@ int radiant_transfer_submit(struct radiant_transfer *t, uint8_t *block, uint8_t 
 		t->staged = block;
 		t->staged_len = len;
 		t->staged_seg = segment;
-		t->stats.blocks_accepted++;
-		t->stats.blocks_staged++;
+		RADIANT_COUNT(t->stats.blocks_accepted++);
+		RADIANT_COUNT(t->stats.blocks_staged++);
 		RADIANT_DIAG_INC(cont_submits);
 		return RADIANT_TRANSFER_OK;
 	} else {
@@ -912,7 +912,7 @@ int radiant_transfer_submit(struct radiant_transfer *t, uint8_t *block, uint8_t 
 	t->n_pkt_in_block = n_pkts;
 	t->pkt_in_block = 0u;
 	t->block_released = false;
-	t->stats.blocks_accepted++;
+	RADIANT_COUNT(t->stats.blocks_accepted++);
 
 	return RADIANT_TRANSFER_OK;
 }
@@ -1037,7 +1037,7 @@ static void advance(struct radiant_transfer *t, radiant_time_t ack_t_sync)
 	bool last;
 
 	t->pkt_acked++;
-	t->stats.packets_sent++;
+	RADIANT_COUNT(t->stats.packets_sent++);
 	t->pkt_index++;
 	t->pkt_in_block++;
 
@@ -1107,7 +1107,7 @@ void radiant_transfer_on_tx_event(struct radiant_transfer *t,
 	 * someone-else's operation. */
 	if (t->op == 0u ||
 	    (t->op != RADIANT_TRANSFER_OP_EXTERNAL && e->op != t->op)) {
-		t->stats.late_events++;
+		RADIANT_COUNT(t->stats.late_events++);
 		return;
 	}
 
@@ -1131,7 +1131,7 @@ void radiant_transfer_on_tx_event(struct radiant_transfer *t,
 						e->t_sync : t->in_ack_at;
 
 		if (e->status == RADIANT_RADIO_STATUS_OK) {
-			t->stats.acks_sent++;
+			RADIANT_COUNT(t->stats.acks_sent++);
 		}
 		(void)radiant_transfer_follow_reply(t, anchor);
 		return;
@@ -1162,13 +1162,13 @@ void radiant_transfer_on_tx_event(struct radiant_transfer *t,
 		t->reply_t_sync = (e->status == RADIANT_RADIO_STATUS_OK) ?
 					  e->t_sync : t->in_ack_at;
 		if (e->status == RADIANT_RADIO_STATUS_OK) {
-			t->stats.acks_sent++;
+			RADIANT_COUNT(t->stats.acks_sent++);
 		}
 		return;
 	}
 
 	if (t->state != RADIANT_TRANSFER_STATE_TX_DATA) {
-		t->stats.late_events++;
+		RADIANT_COUNT(t->stats.late_events++);
 		return;
 	}
 
@@ -1296,7 +1296,7 @@ bool radiant_transfer_on_rx_event(struct radiant_transfer *t,
 	/* See the note on the same test in radiant_transfer_on_tx_event(). */
 	if (t->op == 0u ||
 	    (t->op != RADIANT_TRANSFER_OP_EXTERNAL && e->op != t->op)) {
-		t->stats.late_events++;
+		RADIANT_COUNT(t->stats.late_events++);
 		return true;
 	}
 
@@ -1308,7 +1308,7 @@ bool radiant_transfer_on_rx_event(struct radiant_transfer *t,
 		return on_next_window(t, e);
 	}
 	if (t->state != RADIANT_TRANSFER_STATE_WAIT_ACK) {
-		t->stats.late_events++;
+		RADIANT_COUNT(t->stats.late_events++);
 		return true;
 	}
 
@@ -1349,7 +1349,7 @@ bool radiant_transfer_on_rx_event(struct radiant_transfer *t,
 		 * Ending the burst here was both of the 2026-11-11 A2 failures:
 		 * the Garmin kept repeating its stale answer, waiting. */
 		if (radiant_transfer_ack_is_stale(t->cur_ctrl, f.ctrl_byte)) {
-			t->stats.stale_acks++;
+			RADIANT_COUNT(t->stats.stale_acks++);
 			if (retry_packet(t)) {
 				return true;
 			}
@@ -1362,7 +1362,7 @@ bool radiant_transfer_on_rx_event(struct radiant_transfer *t,
 		/* 0xE2/0xF2: the transfer is complete. The END block is
 		 * released by this event and no other (B4). */
 		t->pkt_acked++;
-		t->stats.packets_sent++;
+		RADIANT_COUNT(t->stats.packets_sent++);
 		finish(t, RADIANT_TRANSFER_EV_TX_COMPLETED, RADIANT_TRANSFER_FAIL_NONE);
 		return true;
 	}
@@ -1415,12 +1415,14 @@ bool radiant_transfer_busy(const struct radiant_transfer *t)
 	       t->state != RADIANT_TRANSFER_STATE_WAIT_SLOT;
 }
 
+#if RADIANT_COUNTERS
 const struct radiant_transfer_stats *radiant_transfer_stats(const struct radiant_transfer *t)
 {
 	static const struct radiant_transfer_stats none;
 
 	return (t == NULL) ? &none : &t->stats;
 }
+#endif
 
 const uint8_t *radiant_transfer_cur_payload(const struct radiant_transfer *t)
 {

@@ -15,6 +15,8 @@
 
 #include <radiant/radiant_act_core.h>
 
+#include "radiant_act_sec_lock.h"
+
 #define ST(x)  RADIANT_ACT_##x
 #define R(x)   RADIANT_ACT_R_##x
 #define OP(x)  RADIANT_ACT_OP_##x
@@ -1608,14 +1610,15 @@ void radiant_act_close_window(struct radiant_act_core *c, radiant_act_ms_t now)
 	}
 }
 
-static struct radiant_act_slot *find_identity(struct radiant_act_core *c,
-					      uint8_t transport, uint8_t id_type,
-					      const uint8_t *id)
+/* The RadiANT slot that has this K_slot. By the key itself: record 7 of the description
+ * replaces the slot's `id`. Not an open one, since all of those have the same key. */
+static struct radiant_act_slot *key_slot(struct radiant_act_core *c, const uint8_t key[16])
 {
 	for (uint8_t i = 0; i < c->cfg.table_size; i++) {
 		struct radiant_act_slot *s = &c->slots[i];
 
-		if (s->used && s->transport == transport && id_equal(s, id_type, id)) {
+		if (s->used && s->has_key && s->route != RADIANT_ACT_ROUTE_OPEN &&
+		    memcmp(s->k_slot, key, sizeof(s->k_slot)) == 0) {
 			return s;
 		}
 	}
@@ -1712,9 +1715,16 @@ static int add_slot(struct radiant_act_core *c, uint8_t role, uint8_t transport,
 		    uint8_t route, const uint8_t *k_slot, const uint8_t *address,
 		    uint8_t id_type, const uint8_t *id)
 {
-	struct radiant_act_slot *same = find_identity(c, transport, id_type, id);
+	struct radiant_act_slot *same = NULL;
 	struct radiant_act_slot *s;
 	uint8_t index = 0xFF;
+
+	if (transport == RADIANT_ACT_TRANSPORT_BLE && address != NULL) {
+		/* by its address: once it has sent record 7 its `id` is that */
+		int held = radiant_act_ble_slot(c, address);
+
+		same = held >= 0 ? &c->slots[held] : NULL;
+	}
 
 	if (route == RADIANT_ACT_ROUTE_OPEN && same == NULL) {
 		int open = 0;
@@ -1901,10 +1911,12 @@ static struct radiant_act_proc *session_command(struct radiant_act_core *c,
 		memcpy(s->desc[rec], data, 7);
 		s->desc_have |= (uint8_t)(1u << rec);
 		if (rec == 7 && s->transport != RADIANT_ACT_TRANSPORT_RADIANT) {
+			/* self-declared: it may free its own old slot, not another role's */
 			for (uint8_t i = 0; i < c->cfg.table_size; i++) {
 				struct radiant_act_slot *o = &c->slots[i];
 
 				if (o->used && o != s && o->transport == s->transport &&
+				    o->role == s->role &&
 				    id_equal(o, RADIANT_ACT_ID_RECORD7, &data[1])) {
 					(void)remove_slot(c, i, 2);
 				}
@@ -1989,6 +2001,27 @@ static void op_unlock(struct radiant_act_core *c, struct radiant_act_proc *p)
 	radiant_act_done(c, p, ST(BASIS_MEASURED));
 }
 
+/* False: the role would take room kept for others, and stays as it was. */
+static bool set_role(struct radiant_act_core *c, struct radiant_act_slot *s, uint8_t role)
+{
+	uint8_t was = s->role;
+
+	/* the room kept by role (12.20) holds here too: a new role may
+	 * not leave less free than the other roles keep (follow-up
+	 * accepted 2026-12-19; the slot counts as the new role) */
+	s->role = role;
+	if (role != was && (int)free_slots(c) < room_needed(c, role)) {
+		s->role = was;
+		return false;
+	}
+	if (!role_rides(was)) {
+		s->heard = false; /* not yet as one that may move it */
+	}
+	c->state_rev++;
+	nvm(c, RADIANT_ACT_NVM_SLOT, s->index);
+	return true;
+}
+
 static void op_add_controller(struct radiant_act_core *c,
 			      struct radiant_act_proc *p)
 {
@@ -2001,9 +2034,19 @@ static void op_add_controller(struct radiant_act_core *c,
 		return;
 	}
 	if (f->transport == RADIANT_ACT_TRANSPORT_RADIANT) {
-		got = add_slot(c, f->role, RADIANT_ACT_TRANSPORT_RADIANT,
-			       RADIANT_ACT_ROUTE_APP, f->key, NULL,
-			       RADIANT_ACT_ID_KEY, f->key);
+		struct radiant_act_slot *s = key_slot(c, f->key);
+
+		if (s != NULL) {
+			/* Added before: the app may not have had the answer. The slot
+			 * stays with its counters, or a frame recorded earlier in
+			 * this session would count as new under the same key. */
+			got = set_role(c, s, f->role) ? (int)s->index
+						      : -(int)R(CONTROLLERS_FULL);
+		} else {
+			got = add_slot(c, f->role, RADIANT_ACT_TRANSPORT_RADIANT,
+				       RADIANT_ACT_ROUTE_APP, f->key, NULL,
+				       RADIANT_ACT_ID_KEY, f->key);
+		}
 	} else {
 		got = add_slot(c, f->role, RADIANT_ACT_TRANSPORT_BLE,
 			       RADIANT_ACT_ROUTE_APP, NULL, f->address,
@@ -2093,28 +2136,14 @@ static bool core_handle(struct radiant_act_core *c, struct radiant_act_proc *p)
 			radiant_act_done(c, p, ST(BASIS_MEASURED));
 		}
 		return true;
-	case OP(SET_ROLE): {
-		struct radiant_act_slot *s =
-			radiant_act_slot_of(c, (uint8_t)fp(f, 0, 0xFF));
-		uint8_t was = s->role;
-
-		/* the room kept by role (12.20) holds here too: a new role may
-		 * not leave less free than the other roles keep (follow-up
-		 * accepted 2026-12-19; the slot counts as the new role) */
-		s->role = (uint8_t)fp(f, 1, 0);
-		if (s->role != was && (int)free_slots(c) < room_needed(c, s->role)) {
-			s->role = was;
+	case OP(SET_ROLE):
+		if (!set_role(c, radiant_act_slot_of(c, (uint8_t)fp(f, 0, 0xFF)),
+			      (uint8_t)fp(f, 1, 0))) {
 			set_rs(c, p, ST(REJECTED), R(CONTROLLERS_FULL));
 			return true;
 		}
-		if (!role_rides(was)) {
-			s->heard = false; /* not yet as one that may move it */
-		}
-		c->state_rev++;
-		nvm(c, RADIANT_ACT_NVM_SLOT, s->index);
 		radiant_act_done(c, p, ST(BASIS_MEASURED));
 		return true;
-	}
 	case OP(OPEN_WINDOW):
 		if (radiant_act_open_window(c, c->now, (uint8_t)fp(f, 0, 0),
 					    p->slot) != 0) {
@@ -3980,11 +4009,45 @@ static bool double_second(struct radiant_act_core *c,
 	return true;
 }
 
+/* _was_long: the *released* of an open press that still waits for its long
+ * press says that the press was one. The time since its *pressed* came can be
+ * too short: that one may have waited for a standby beacon. Its press age is
+ * not enough either: the *released* of a tap can come late too. So the control
+ * must have been heard down just before (3.5). */
+static bool was_long(struct radiant_act_core *c,
+		     const struct radiant_act_gesture *g,
+		     const struct radiant_act_proc *p)
+{
+	int64_t least = 10 * (int64_t)fp(&p->f, 5, 0);
+	uint32_t keep = keepalive_ms(c);
+	uint32_t t[6];
+
+	if (!g->waiting || !g->w_long || g->has_released || !g->held_fresh ||
+	    c->now - g->last_msg > (int64_t)(keep + keep / 2u)) {
+		return false;
+	}
+	if (p->transport == RADIANT_ACT_TRANSPORT_RADIANT) {
+		least -= 100; /* page 35 rounds the age up to the next 100 ms */
+	}
+	input_timing(c, t);
+	return least >= (int64_t)t[4];
+}
+
 static void gesture_released(struct radiant_act_core *c,
 			     struct radiant_act_gesture *g,
-			     struct radiant_act_proc *p)
+			     struct radiant_act_proc *p, bool long_press)
 {
 	if (g->chord_used) {
+		radiant_act_done(c, p, ST(BASIS_ALREADY));
+		gesture_end(c, g, 1);
+		return;
+	}
+	if (long_press) {
+		struct radiant_act_entry en;
+
+		g->waiting = false;
+		(void)entry_of(g->w_long_e, &en);
+		act(c, g, &c->procs[g->proc], &en, true); /* it is over already */
 		radiant_act_done(c, p, ST(BASIS_ALREADY));
 		gesture_end(c, g, 1);
 		return;
@@ -4021,14 +4084,14 @@ static void gesture_newer(struct radiant_act_core *c,
 	gesture_end(c, g, tap ? 1 : 0);
 }
 
-/* _short_press: a *released* for a press never seen is one short press: the
- * press entry's action, or the default one with no such entry, as
- * gesture_start() resolves a press that was heard. */
-static void short_press(struct radiant_act_core *c, struct radiant_act_gesture *g,
-			struct radiant_act_proc *p)
+/* _short_entry: what one short press of a control does: the press entry's
+ * action, or the default one with no such entry, as gesture_start() resolves a
+ * press that was heard. */
+static struct radiant_act_entry short_entry(struct radiant_act_core *c, uint8_t slot,
+					    uint8_t control, uint8_t function)
 {
 	struct map_hit hits[RADIANT_ACT_MAP_ENTRIES];
-	uint8_t n = map_entries(c, g->slot, g->control, g->function, hits);
+	uint8_t n = map_entries(c, slot, control, function, hits);
 	struct radiant_act_entry en = { 0 };
 
 	for (uint8_t i = 0; i < n; i++) {
@@ -4039,17 +4102,58 @@ static void short_press(struct radiant_act_core *c, struct radiant_act_gesture *
 	if (!en.set) {
 		uint8_t a, v;
 
-		if (default_action(c, g->slot, g->control, g->function, &a, &v)) {
+		if (default_action(c, slot, control, function, &a, &v)) {
 			en.set = true;
 			en.action = a;
 			en.value = v;
 		}
 	}
+	return en;
+}
+
+/* _short_press: a *released* for a press never seen is one short press. */
+static void short_press(struct radiant_act_core *c, struct radiant_act_gesture *g,
+			struct radiant_act_proc *p)
+{
+	struct radiant_act_entry en = short_entry(c, g->slot, g->control, g->function);
+
 	if (en.set && (en.action & 0x0Fu) == RADIANT_ACT_A_MOMENTARY) {
 		radiant_act_done(c, p, ST(BASIS_ALREADY));
 		return;
 	}
 	act(c, g, p, &en, true);
+}
+
+/* _long_or_short: a *released* with no gesture to end, on a control with a
+ * long press entry, whose press age has reached the long press time: a long
+ * press and a short one can no longer be told apart (3.4 rule 5). */
+static bool long_or_short(struct radiant_act_core *c, uint8_t slot,
+			  uint8_t control, uint8_t function, int64_t press_age)
+{
+	struct map_hit hits[RADIANT_ACT_MAP_ENTRIES];
+	uint8_t n = map_entries(c, slot, control, function, hits);
+	uint32_t t[6];
+
+	input_timing(c, t);
+	if (press_age < (int64_t)t[4]) {
+		return false;
+	}
+	for (uint8_t i = 0; i < n; i++) {
+		if (hits[i].pattern == RADIANT_ACT_PAT_LONG) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* _late_stop: the short press stops the motion. That one runs all the same: a
+ * stop that comes late does less harm than one that does not come. */
+static bool late_stop(struct radiant_act_core *c, uint8_t slot, uint8_t control,
+		      uint8_t function)
+{
+	struct radiant_act_entry en = short_entry(c, slot, control, function);
+
+	return en.set && (en.action & 0x0Fu) == RADIANT_ACT_A_STOP;
 }
 
 static void op_input(struct radiant_act_core *c, struct radiant_act_proc *p)
@@ -4087,6 +4191,7 @@ static void op_input(struct radiant_act_core *c, struct radiant_act_proc *p)
 			return;
 		}
 		g->last_msg = c->now;
+		g->held_fresh = proc_age(c, p) == 0;
 		if (g->nhelds == RADIANT_ACT_HELDS) {
 			memmove(&g->helds[0], &g->helds[1],
 				sizeof(g->helds[0]) * (RADIANT_ACT_HELDS - 1u));
@@ -4102,10 +4207,12 @@ static void op_input(struct radiant_act_core *c, struct radiant_act_proc *p)
 	}
 	/* released */
 	if (g != NULL && g->press_id == q) {
+		bool long_press = was_long(c, g, p);
+
 		g->last_msg = c->now;
 		g->has_released = true;
 		g->released = c->now;
-		gesture_released(c, g, p);
+		gesture_released(c, g, p, long_press);
 		return;
 	}
 	{
@@ -4123,6 +4230,15 @@ static void op_input(struct radiant_act_core *c, struct radiant_act_proc *p)
 		}
 		if (fresh && g != NULL) {
 			gesture_newer(c, g);
+		}
+		if ((fresh || unacted) &&
+		    long_or_short(c, p->slot, control, function, press_age) &&
+		    !(press_age <= p->max_age_ms &&
+		      late_stop(c, p->slot, control, function))) {
+			/* nothing runs, now or later: the id is used */
+			newest_put(s, control, q);
+			set_rs(c, p, ST(EXPIRED), R(NONE));
+			return;
 		}
 		if ((fresh || unacted) && press_age <= p->max_age_ms) {
 			struct radiant_act_gesture tmp;
@@ -5785,6 +5901,62 @@ bool radiant_act_tagged_failed(struct radiant_act_core *c,
 	return true;
 }
 
+/* A tagged message taken and not given to the radio. See radiant_act_core.h. */
+bool radiant_act_tagged_back(struct radiant_act_core *c, const struct radiant_act_tx *tx)
+{
+	struct radiant_act_queued *e;
+	struct radiant_act_slot *s;
+
+	if (c == NULL || tx == NULL || tx->npackets != 2u || tx->tagged_to == 0xFFu) {
+		return false;
+	}
+	s = radiant_act_slot_of(c, tx->tagged_to);
+	if (c->slot_index != 0u && s != NULL) {
+		const struct radiant_act_result_ref *r = result_ref(s, tx->counter);
+
+		if (r != NULL && r->resent && s->last_counter == tx->counter &&
+		    tx->page == RADIANT_ACT_PAGE_STATUS) {
+			s->late = true; /* until late_until, as before */
+			return true;
+		}
+	} else if (c->slot_index != 0u && c->removed_resent &&
+		   c->removed_counter == tx->counter) {
+		c->removed_late = true;
+		return true;
+	}
+	if (c->tagged_q.n == RADIANT_ACT_TAGGED_Q) {
+		c->dropped++;
+		return false;   /* full: the queue's cap stands */
+	}
+	c->tagged_q.head = (uint16_t)((c->tagged_q.head + RADIANT_ACT_TAGGED_Q - 1u) %
+				      RADIANT_ACT_TAGGED_Q);
+	c->tagged_q.n++;
+	e = q_at(c->tagged, &c->tagged_q, RADIANT_ACT_TAGGED_Q, 0);
+	memset(e, 0, sizeof(*e));
+	memcpy(e->page, tx->packets[0], 8);
+	e->slot = tx->tagged_to;
+	e->counter = tx->counter;
+	return true;
+}
+
+/* A tagged message that never went on the air. See radiant_act_core.h. */
+bool radiant_act_tagged_unsent(struct radiant_act_core *c,
+			       const struct radiant_act_tx *tx)
+{
+	const struct radiant_act_slot *s;
+
+	if (c == NULL || tx == NULL) {
+		return false;
+	}
+	s = radiant_act_slot_of(c, tx->tagged_to);
+	if (s != NULL ? !s->has_last_counter || s->last_counter != tx->counter
+		      : !c->removed_key_valid || c->removed_slot != tx->tagged_to ||
+				c->removed_counter != tx->counter) {
+		return false;   /* another holder, or a newer command */
+	}
+	return radiant_act_tagged_back(c, tx);
+}
+
 bool radiant_act_pairing_busy(const struct radiant_act_core *c)
 {
 	return s28_keeps_awake(c);
@@ -6140,6 +6312,13 @@ bool radiant_act_ble_unpaired(struct radiant_act_core *c, radiant_act_ms_t now,
 
 	c->now = now;
 	return slot >= 0 && remove_slot(c, (uint8_t)slot, 1);
+}
+
+bool radiant_act_ble_slot_gone(struct radiant_act_core *c, radiant_act_ms_t now,
+			       uint8_t slot)
+{
+	c->now = now;
+	return remove_slot(c, slot, 1);
 }
 #endif
 

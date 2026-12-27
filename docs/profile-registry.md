@@ -112,6 +112,15 @@ Sell or gift a Tier 0 sensor and it is genuinely a different device.
 this can be the default. The number is chosen once, at provisioning, and never
 moves while a channel is open.
 
+**Exception: bike lights (owner ruling, 2026-12-26).** A light (types `0x23` and
+`0x24`) may make its number from its chip's own ID and store nothing. One build
+then serves every light, and a light keeps its number through a full erase. The
+cost is what the rule above avoids: the number stays with the light for life, so
+a new owner has the same one, and whoever hears it can tell it is the same light.
+Its page 81
+sends the same 16 bits as its serial number, so that adds nothing. [The bike light](../apps/bike_light/README.md#the-device-number)
+does this.
+
 Two further tiers are **opt-in and off by default** — re-roll on explicit user
 action, and re-roll at every power-up. `docs/radiant-security.md` section 4 is
 normative for them, including the cost Tier 2 imposes on standard receivers.

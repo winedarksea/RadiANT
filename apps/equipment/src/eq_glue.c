@@ -107,9 +107,42 @@ static void count_slot(struct eq_glue *g, int64_t now)
 		g->slot_us = us;
 	}
 	g->phase = (uint8_t)((g->phase + n) % EQ_GRID_EVERY);
+	if (g->refused >= EQ_GLUE_REFUSED) {
+		g->phase = 0u; /* thinned() */
+	}
+	g->refused = 0u;
 	g->thin = (uint8_t)(EQ_GRID_EVERY -
 			    (g->phase + g->every) % EQ_GRID_EVERY);
+	g->slot_t = now;
+	g->due_us = g->slot_us + g->every * SLOT_US;
 	g->pull_in = false;
+}
+
+/* The divisor while thinned. A slot that Bluetooth has the radio for is refused
+ * without an event, and the next one is a divisor on: without a slot to count from,
+ * the same divisor could meet Bluetooth's events each time. So a divisor that leads
+ * to the kept slot (18 slots are 5 x 30 ms) counts once. And when EQ_GLUE_REFUSED kept
+ * slots in a row did not go out (30 slots are 5 x 50 ms, less 61 us), the first slot
+ * that does is the kept one from then on. Not a beacon beside the kept slot before
+ * that: an observer that searches would stay at its place, where no other comes. */
+static uint8_t thinned(struct eq_glue *g)
+{
+	if (g->every == 1u && g->core.now != g->slot_t) {
+		return 1u; /* count from a slot that went out just now */
+	}
+	if (!g->pull_in && g->core.now * 1000 > g->due_us + SLOT_US) {
+		g->refused += g->thin == EQ_GRID_EVERY;
+		g->pull_in = g->refused >= EQ_GLUE_REFUSED;
+		g->due_us += g->thin * SLOT_US;
+		g->thin = EQ_GRID_EVERY;
+	}
+	return g->pull_in ? 1u : g->thin;
+}
+
+bool eq_glue_kept(struct eq_glue *g, int64_t now)
+{
+	count_slot(g, now);
+	return g->phase == 0u;
 }
 
 bool eq_glue_slot(struct eq_glue *g, int64_t now, struct radiant_act_tx *tx)
@@ -307,10 +340,10 @@ uint8_t eq_glue_every(struct eq_glue *g)
 	if (g->core.now < g->fast_until) {
 		return 1u;
 	}
-	if (!g->coordinator_elsewhere) {
+	if (!g->coordinator_elsewhere && !g->keeps_slot) {
 		return EQ_GRID_EVERY;
 	}
-	return g->pull_in ? 1u : g->thin;
+	return thinned(g);
 }
 
 int eq_glue_forget(struct eq_glue *g, int64_t now, bool resume)

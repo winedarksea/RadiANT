@@ -45,6 +45,8 @@ static struct {
 	int persists;
 	bool fail_persist;      /* the record cannot be written */
 	bool refuse;            /* the radio refuses every start */
+	bool away;              /* the component is away: the radio searches, takes no burst
+				 * and gives back what it holds */
 	bool refuse_on_drop;    /* ... from the first lost acknowledgement on */
 	int ri_frames;          /* page 35 frames delivered */
 	int released_frames;    /* ... of them *released* */
@@ -55,6 +57,10 @@ static struct {
 	bool lose_tagged;       /* it misses every tagged answer */
 	int lose_answers;       /* ... or so many of them to a removal */
 	int lost_removals;
+	int captured;           /* page 35 frames to come that another component's
+				 * radio acknowledges: they do not arrive */
+	enum { ALL, ENDS, ALREADY } hears; /* of the tagged pages 33: only *completed*,
+				* or only that with the basis *already* */
 	bool late_tagged;       /* it hears each one a message late */
 	uint8_t late_n;
 	uint8_t late[16];
@@ -84,7 +90,7 @@ static int send_frame(void *user, const uint8_t frame[8])
 static int send_burst(void *user, const uint8_t burst[24])
 {
 	(void)user;
-	if (air.frame || air.burst) {
+	if (air.away || air.frame || air.burst) {
 		return -EBUSY;
 	}
 	memcpy(air.b, burst, 24);
@@ -158,6 +164,12 @@ static bool missed(const struct radiant_act_tx *tx)
 		air.lost_removals++;
 		return true;
 	}
+	if (tx->npackets == 2u && air.hears != ALL &&
+	    tx->packets[0][0] == RADIANT_ACT_PAGE_STATUS &&
+	    ((tx->packets[0][1] & 0x0Fu) != RADIANT_ACT_COMPLETED ||
+	     (air.hears == ALREADY && tx->packets[0][4] != RADIANT_ACT_BASIS_ALREADY))) {
+		return true;
+	}
 	if (tx->npackets == 2u) {
 		return air.lose_tagged;
 	}
@@ -205,7 +217,10 @@ static void period(bool remote_listens)
 				air.asks70++;
 				air.no48 = false;
 			}
-			if (air.drop_next > 0) {
+			if (air.captured > 0 && air.f[0] == RADIANT_ACT_PAGE_INPUT) {
+				air.captured--;
+				rm_link_sent(&l, now, true);
+			} else if (air.drop_next > 0) {
 				/* it arrived, the acknowledgement did not */
 				(void)eq_glue_frame(&g, now, air.f);
 				air.drop_next--;
@@ -351,6 +366,78 @@ ZTEST(rm_link, test_inputs_move_the_stub)
 	zassert_ok(press(1, 0));
 	zassert_equal(stub_state()->position, 1, "Decrease steps -1");
 	zassert_true(l.n.results >= 3);
+}
+
+static void long_press_entry(void)
+{
+	memcpy(g.core.input_map[0],
+	       ((const uint8_t[5]){ (uint8_t)(l.p.slot | RADIANT_ACT_PAT_LONG << 6),
+				    CONTROLS[0].id, 0xFF, RADIANT_ACT_A_STEP, 0xFF }), 5);
+	g.core.map_used = 1u;
+}
+
+/* The *pressed* never arrives, though a radio acknowledged it, and the *released* comes
+ * past the long press time. *Expired* is no success: the rider is told, once. */
+ZTEST(rm_link, test_a_lost_long_press_is_shown)
+{
+	uint32_t confirmed;
+
+	pair();
+	long_press_entry();
+	confirmed = l.n.confirmed;
+	air.captured = 1;
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	periods(1);
+	air.refuse = true;      /* no *held* gets away */
+	periods(1);
+	air.refuse = false;
+	/* two of its periods, and then some */
+	now += 60;
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	periods(10);
+	zassert_equal(stub_state()->position, 0, "nothing ran");
+	zassert_equal(l.last_state, RADIANT_ACT_EXPIRED, "state %u", l.last_state);
+	zassert_equal(l.n.confirmed, confirmed);
+	zassert_equal(l.n.unconfirmed, 1u);
+	zassert_true(rm_link_take_failed(&l));
+	zassert_false(rm_link_take_failed(&l));
+}
+
+/* A long press whose keep-alives and *released* came late: the component runs
+ * nothing and says *expired*, and this remote counts it as refused and tells the rider,
+ * though the *pressed* had been answered (it waited). */
+ZTEST(rm_link, test_late_long_press_is_refused)
+{
+	uint32_t refused;
+	uint32_t confirmed;
+	uint8_t state = RADIANT_ACT_STATE_NONE;
+
+	pair();
+	long_press_entry();
+	refused = l.n.refused;
+	confirmed = l.n.confirmed;
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	periods(1);
+	air.refuse = true;
+	now += 60; /* past 3 keep-alive intervals, before the long press time */
+	radiant_act_advance(&g.core, now);
+	periods(2);
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	air.refuse = false;
+	periods(6);
+	zassert_equal(stub_state()->position, 0, "nothing ran");
+	zassert_equal(air.released_frames, 1);
+	/* the counters of a new pairing start at 1: its low bits are all of it */
+	zassert_true(radiant_act_ctl_result(&l.ctl, air.last_counter_lo, &state, NULL));
+	zassert_equal(state, RADIANT_ACT_EXPIRED, "state %u", state);
+	zassert_true(l.n.refused > refused);
+	zassert_equal(l.n.confirmed, confirmed);
+	zassert_equal(l.n.not_run, 1u);
+	zassert_equal(l.n.presses, l.n.confirmed + l.n.unconfirmed + l.n.given_up + l.n.not_run);
+	zassert_true(rm_link_take_failed(&l), "the rider is told");
+	zassert_ok(press(0, 0));
+	zassert_false(rm_link_take_failed(&l));
+	zassert_equal(stub_state()->position, 1, "pressed again, it runs");
 }
 
 /* A lost acknowledgement: the same frame again, run once. */
@@ -713,6 +800,67 @@ ZTEST(rm_link, test_hold_then_release)
 	zassert_equal(l.n.expired, 0u);
 }
 
+static bool component_holds(void)
+{
+	for (uint8_t i = 0; i < RADIANT_ACT_GESTURES; i++) {
+		if (g.core.gestures[i].used) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Control 0 goes down and stays down. After hold_max_ms the lever has nothing left to do,
+ * and the component's gesture is over with no step of its own. Then it is let go. */
+static void stuck(int steps)
+{
+	int64_t t0 = now;
+	uint32_t frames;
+
+	zassert_equal(l.hold_max_ms, 60000u);
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	while (!rm_link_idle(&l)) {
+		zassert_true(now - t0 < 60000 + 4 * PERIOD_MS, "it has no end");
+		period(true);
+	}
+	zassert_true(now - t0 >= 60000, "%d ms", (int)(now - t0));
+	zassert_equal(stub_state()->position, steps, "%d", stub_state()->position);
+	frames = l.n.frames;
+	periods(8);
+	zassert_false(component_holds());
+	periods(240);
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	periods(8);
+	zassert_equal(l.n.frames, frames, "nothing more goes for that press");
+	zassert_equal(air.released_frames, 0);
+	zassert_equal(stub_state()->position, steps, "%d", stub_state()->position);
+	zassert_false(rm_link_take_failed(&l));
+}
+
+ZTEST(rm_link, test_a_stuck_button_has_an_end)
+{
+	pair();
+	stuck(3);               /* the most one hold gives */
+	zassert_ok(press(1, 0));
+	zassert_equal(stub_state()->position, 2);
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 3, "let go: it works again");
+}
+
+/* With a double press entry the component waits for the *released*, however long, and
+ * would then run the short press. */
+ZTEST(rm_link, test_a_stuck_button_is_no_short_press)
+{
+	pair();
+	memcpy(g.core.input_map[0],
+	       ((const uint8_t[5]){ (uint8_t)(l.p.slot | RADIANT_ACT_PAT_DOUBLE << 6),
+				    CONTROLS[0].id, 0xFF, RADIANT_ACT_A_STEP, 0xFF }), 5);
+	g.core.map_used = 1u;
+	stuck(0);
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 1, "let go: it works again");
+}
+
 /* The component loses power inside the window: the pairing fails, nothing
  * is stored, and inputs are refused. */
 ZTEST(rm_link, test_pairing_fails_when_window_lost)
@@ -854,8 +1002,10 @@ ZTEST(rm_link, test_seen_press_keeps_its_release)
 {
 	pair();
 	air.drop_next = 5;
+	air.lose_tagged = true;         /* an answered press is not repeated */
 	zassert_ok(rm_link_input(&l, now, 2, true));
 	periods(5);
+	air.lose_tagged = false;
 	zassert_true(l.n.expired >= 1u, "the press expired unacknowledged");
 	zassert_true(l.down[2], "the component may hold it");
 	zassert_ok(rm_link_input(&l, now, 2, false));
@@ -1045,6 +1195,143 @@ ZTEST(rm_link, test_lost_answer_never_runs_twice)
 	zassert_equal(l.n.session_asks, asks + 1u);
 }
 
+/* Whether a tap ran, and whether it was shown as failed. Of its frames, the *pressed* or
+ * both are acknowledged by somebody and do not arrive. */
+static void tap_is(uint8_t index, int captured, bool runs, bool shown)
+{
+	int was = stub_state()->position;
+	uint32_t bad = l.n.unconfirmed + l.n.given_up + l.n.not_run;
+
+	air.captured = captured;
+	zassert_ok(rm_link_input(&l, now, index, true));
+	zassert_ok(rm_link_input(&l, now, index, false));
+	periods(10);
+	zassert_equal(air.captured, 0);
+	zassert_equal(stub_state()->position - was, !runs ? 0 : index == 0u ? 1 : -1,
+		      "press %u: ran %d", l.press_id[index], stub_state()->position - was);
+	zassert_equal(l.n.unconfirmed + l.n.given_up + l.n.not_run - bad, shown ? 1u : 0u,
+		      "press %u: shown %u", l.press_id[index],
+		      l.n.unconfirmed + l.n.given_up + l.n.not_run - bad);
+	zassert_equal(rm_link_take_failed(&l), shown);
+	zassert_false(rm_link_busy(&l));
+}
+
+#define GOOD       0, true, false
+#define NOT_HEARD  2, false, true
+
+/* Page 35 has 2 bits of the press id. After three presses the component did not accept, the
+ * *released* of the fourth has the bits of the newest it did, and is answered *already*: if
+ * its *pressed* was lost, the tap did not run, and the rider is told. After any other number
+ * it runs. The other controls do not matter, nor does a wrap of the id. */
+ZTEST(rm_link, test_a_released_taken_for_another_press)
+{
+	static const int before_it[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 255 };
+
+	pair();
+	for (size_t i = 0; i < 2u * ARRAY_SIZE(before_it); i++) {
+		int n = before_it[i / 2u];
+		bool taken = n % 4 == 3;
+
+		air.hears = (i & 1u) != 0u ? ENDS : ALL;
+		tap_is(0, GOOD);
+		tap_is(0, GOOD);
+		tap_is(1, GOOD);
+		for (int k = 0; k < n; k++) {
+			tap_is(0, NOT_HEARD);
+		}
+		tap_is(1, 1, true, false);
+		tap_is(0, 1, !taken, taken);
+		tap_is(0, GOOD);
+	}
+}
+
+/* The *pressed* ran and its answers are lost: *already* to its *released* confirms it, as
+ * long as no more than two in a row before it were not accepted. After three it might be
+ * the case above. */
+ZTEST(rm_link, test_already_confirms_within_three_presses)
+{
+	pair();
+	for (int n = 0; n < 5; n++) {
+		tap_is(0, GOOD);
+		for (int k = 0; k < n; k++) {
+			tap_is(0, NOT_HEARD);
+		}
+		air.hears = ALREADY;
+		tap_is(0, 0, true, n >= 3);
+		air.hears = ALL;
+	}
+}
+
+/* The remote restarts within the session: its ids begin anew and the component's do not. In
+ * one alignment of four its first tap does not run when the *pressed* is lost. */
+ZTEST(rm_link, test_a_restarted_remote_knows_no_press)
+{
+	for (int taps = 1; taps <= 8; taps++) {
+		struct rm_pairing saved;
+
+		before(NULL);
+		pair();
+		for (int k = 0; k < taps; k++) {
+			tap_is(0, GOOD);
+		}
+		saved = air.stored;
+		rm_link_init(&l, &RM_IO, CONTROLS, ARRAY_SIZE(CONTROLS), 1u, 0xC0FFEE01u, &saved);
+		if (taps > 4) {
+			/* it ran, and nobody can know */
+			air.hears = ALREADY;
+			tap_is(0, 0, true, true);
+			air.hears = ALL;
+			continue;
+		}
+		tap_is(0, 1, taps % 4 != 1, taps % 4 == 1);
+		tap_is(0, GOOD);
+		tap_is(0, 1, true, false);
+	}
+}
+
+/* A new session: the component has accepted nothing, so the first tap is as good as after
+ * an accepted one, and one that is taken as it is runs after any number. */
+ZTEST(rm_link, test_a_new_session_has_no_press_to_mistake)
+{
+	for (int n = 0; n < 6; n++) {
+		before(NULL);
+		pair();
+		tap_is(0, GOOD);
+		component_reboot();
+		(void)press(0, 0);
+		periods(8);
+		zassert_equal(l.ctl.session_id, g.core.session_id);
+		(void)rm_link_take_failed(&l);
+		for (int k = 0; k < n; k++) {
+			tap_is(0, NOT_HEARD);
+		}
+		if (n < 4) {
+			air.hears = ALREADY;
+			tap_is(0, 0, true, false);
+			air.hears = ALL;
+		} else {
+			tap_is(0, 1, true, false);
+		}
+	}
+	/* a tap of before, never handed over and made again, is its first press */
+	before(NULL);
+	pair();
+	air.refuse = true;
+	zassert_ok(rm_link_input(&l, now, 0, true));
+	zassert_ok(rm_link_input(&l, now, 0, false));
+	component_reboot();
+	air.hears = ALREADY;
+	for (int k = 0; k < 30 && !l.rejoin; k++) {
+		period(true);
+	}
+	zassert_true(l.rejoin);
+	air.refuse = false;
+	periods(20);
+	zassert_equal(stub_state()->position, 1);
+	zassert_equal(l.n.confirmed, 1u);
+	zassert_false(rm_link_take_failed(&l));
+}
+
 /* A forged page 48 after a press that ran with its answer lost: the press is
  * not made again under either id, the forged id confirms nothing, and the
  * press made under it gets the component's own page 48. */
@@ -1080,6 +1367,52 @@ ZTEST(rm_link, test_forged_page_48_is_left_again)
 	zassert_equal(stub_state()->position, 1, "nothing ran twice, nothing late");
 	zassert_ok(press(0, 0));
 	zassert_equal(stub_state()->position, 2);
+}
+
+/* A stranger's page 48s write nothing to flash, also when the component's own answers
+ * come between them. A session is stored once, when a tagged answer has confirmed it. */
+ZTEST(rm_link, test_forged_page_48_wears_no_flash)
+{
+	struct radiant_act_p48 p48 = { .kind = 0u };
+	struct rm_pairing saved;
+	uint8_t page[8];
+	uint32_t was;
+	int persists;
+
+	pair();
+	zassert_ok(press(0, 0));
+	was = g.core.session_id;
+	zassert_equal(air.stored.session_id, was);
+	persists = air.persists;
+	for (uint32_t i = 1; i <= 20u; i++) {
+		p48.session_id = was ^ (i << 8);
+		radiant_act_p48_encode(&p48, page);
+		rm_link_hear(&l, now, DEVNUM, page, sizeof(page));
+		p48.session_id = was;
+		radiant_act_p48_encode(&p48, page);
+		rm_link_hear(&l, now, DEVNUM, page, sizeof(page));
+		periods(8);
+	}
+	zassert_true(l.ctl.confirmed, "answers came");
+	zassert_equal(l.ctl.session_id, was);
+	zassert_equal(air.persists, persists, "%d writes", air.persists - persists);
+
+	/* the component starts again, and so does the lever before any answer */
+	component_reboot();
+	p48.session_id = g.core.session_id;
+	radiant_act_p48_encode(&p48, page);
+	rm_link_hear(&l, now, DEVNUM, page, sizeof(page));
+	zassert_equal(l.ctl.session_id, g.core.session_id);
+	zassert_equal(air.persists, persists);
+	zassert_equal(air.stored.session_id, was);
+	saved = air.stored;
+	rm_link_init(&l, &RM_IO, CONTROLS, ARRAY_SIZE(CONTROLS), 1u, 0xC0FFEE01u, &saved);
+	rm_link_hear(&l, now, DEVNUM, page, sizeof(page));
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 1, "the first press runs");
+	periods(8);
+	zassert_equal(air.stored.session_id, g.core.session_id);
+	zassert_true(air.persists <= persists + 2, "the counter block, and the session");
 }
 
 /* Review of 26189c71: the join behind a restart is refused while an input
@@ -1280,4 +1613,135 @@ ZTEST(rm_link, test_forget_while_pairing_wipes_the_private_key)
 		}
 		zassert_mem_equal(l.pairer.scalar, none, 32);
 	}
+}
+
+/* ── A component that goes away in the rejoin ───────────────────────────── */
+
+/* A quarter of a second with the component away. */
+static void away(void)
+{
+	air.away = true;
+	if (air.frame || air.burst) {
+		air.frame = false;
+		air.burst = false;
+		rm_link_sent(&l, now, false);
+	}
+	now += PERIOD_MS;
+	radiant_act_advance(&g.core, now);
+	rm_link_tick(&l, now);
+}
+
+/* The channel closes in RM_REJOIN_MS, counted from `t0`, and the pairing stays. */
+static void rejoin_ends(int64_t t0)
+{
+	while (rm_link_busy(&l)) {
+		zassert_true(now - t0 <= RM_REJOIN_MS + PERIOD_MS, "still busy after %d ms",
+			     (int)(now - t0));
+		away();
+	}
+	zassert_true(now - t0 >= RM_REJOIN_MS - PERIOD_MS, "it had %d ms", (int)(now - t0));
+	zassert_true(rm_link_idle(&l));
+	zassert_equal(l.state, RM_READY);
+	zassert_true(l.p.valid != 0u && air.stored.valid != 0u, "the pairing stays");
+	for (int i = 0; i < 40; i++) {
+		away();
+		zassert_true(rm_link_idle(&l), "and it stays quiet");
+	}
+	air.away = false;
+}
+
+/* The component restarts, is heard once and goes: the channel stayed open for ever. The
+ * next press asks for the control session again, and runs. */
+ZTEST(rm_link, test_a_rejoin_has_an_end)
+{
+	pair();
+	for (int restarts = 1; restarts <= 2; restarts++) {
+		component_reboot();
+		for (int i = 0; i < 16 && !l.rejoin; i++) {
+			period(true);
+		}
+		zassert_true(l.rejoin);
+		rejoin_ends(now);
+		zassert_ok(rm_link_input(&l, now, 0, true));
+		zassert_true(l.rejoin, "with the press");
+		zassert_ok(rm_link_input(&l, now, 0, false));
+		periods(20);
+		zassert_equal(stub_state()->position, 1);
+		zassert_false(l.rejoin, "Request Control answered");
+		zassert_equal(l.state, RM_READY);
+		zassert_true(rm_link_idle(&l));
+	}
+}
+
+/* The same while the component is given the description it lost. */
+ZTEST(rm_link, test_a_description_sent_again_has_an_end)
+{
+	struct eq_nvm_slot *r;
+
+	pair();
+	r = &flash.slot[l.p.slot];
+	memset(r->desc, 0, sizeof(r->desc));
+	r->desc_have = 0;
+	r->has_desc_rev = 0;
+	component_reboot();
+	for (int i = 0; i < 40 && l.state != RM_JOINING; i++) {
+		period(true);
+	}
+	zassert_equal(l.state, RM_JOINING);
+	rejoin_ends(l.rejoin_t);
+	zassert_ok(press(0, 0));
+	periods(40);
+	zassert_equal(l.state, RM_READY);
+	zassert_false(l.rejoin);
+	zassert_true(g.core.slots[l.p.slot].has_desc_rev, "described");
+	/* the press came before the description: the component does not know the control
+	 * and takes it as an event (16.5), which moves nothing */
+	zassert_equal(stub_state()->position, 0);
+	zassert_ok(press(0, 0));
+	zassert_equal(stub_state()->position, 1);
+}
+
+/* Anybody can send a page 48. One after the other gives the rejoin no more time. */
+ZTEST(rm_link, test_page_48s_do_not_extend_the_rejoin)
+{
+	struct radiant_act_p48 p48 = { .kind = 0u };
+	uint8_t page[8];
+	int64_t t0 = now;
+
+	pair();
+	for (uint32_t i = 1; i == 1u || rm_link_busy(&l); i++) {
+		if (i == 1u) {
+			t0 = now;
+		}
+		zassert_true(now - t0 <= RM_REJOIN_MS + PERIOD_MS, "%d ms", (int)(now - t0));
+		p48.session_id = g.core.session_id ^ (i << 8);
+		radiant_act_p48_encode(&p48, page);
+		rm_link_hear(&l, now, DEVNUM, page, sizeof(page));
+		zassert_true(l.rejoin);
+		away();
+	}
+	air.away = false;
+}
+
+/* A forgotten record that could not be blanked: the channel closes, and the tries that
+ * are left are work with a time. */
+ZTEST(rm_link, test_not_idle_while_a_record_waits)
+{
+	pair();
+	periods(8);
+	zassert_true(rm_link_idle(&l));
+	air.fail_persist = true;
+	rm_link_forget(&l);
+	zassert_false(rm_link_busy(&l));
+	zassert_false(rm_link_idle(&l));
+	for (int i = 0; i < 4; i++) {
+		now += PERIOD_MS;
+		rm_link_tick(&l, now);
+	}
+	zassert_false(rm_link_idle(&l));
+	air.fail_persist = false;
+	now += RM_BLANK_RETRY_MS;
+	rm_link_tick(&l, now);
+	zassert_true(rm_link_idle(&l));
+	zassert_equal(air.stored.valid, 0u, "blank");
 }

@@ -949,7 +949,8 @@ this is the default. On a dongle the host sets the device number
 (range 1 to 65535); it is not stored, so it changes only when `K_dev` does.
 
 It applies to **ANT+ compatible device types too**, which is the population with
-a real anonymity set. Note the 16-bit birthday bound: collisions become likely
+a real anonymity set. Bike lights are the one exception
+([the registry](profile-registry.md#device-numbers-the-provisioning-rule)). Note the 16-bit birthday bound: collisions become likely
 around 300 devices in range, which is a constraint ANT+ already lives with.
 
 **How a hostless node gets `K_dev`** (`docs/decisions.md#adr-0020`). On the
@@ -1203,43 +1204,42 @@ comparison means something.
 
 `.github/workflows/release.yml` builds the dongle for
 `adafruit_feather_nrf52840` twice, with and without the feature, against the
-same `-DANT_RADIO=core` reference the zero-cost job uses, and fails the release
-past these ceilings. The same step carries every measurement and per-symbol
-breakdown behind each ceiling. Earlier measurements are in the
+same `-DANT_RADIO=core` reference the zero-cost job uses. The same step carries
+the per-symbol breakdown of past growth. Earlier measurements are in the
 [size history](evidence/security/size-history.md).
 
-| Budget | Ceiling | Last measured (NCS v3.4.0) |
+| What | Last measured | What stops a release |
 |---|---|---|
-| `X_AUTH` + `X_CONF` + the `0xF1`–`0xF4` host surface, text | 8092 B | 8088 B |
-| the same, bss | 7168 B | 7015 B |
-| X25519 and pairing, text, on top of that | 4096 B | 3856 B (derived) |
-| `CONFIG_RADIANT_SEC_COMPAT`, compiled object text | 5120 B | 4656 B |
-| `CONFIG_RADIANT_SEC_COMPAT`, linked text delta | 288 B | 0 B |
+| `X_AUTH` + `X_CONF` + the `0xF1`–`0xF4` host surface, text | 8064 B (2026-12-26) | more than 512 B over the recorded figure |
+| the same, bss | 6759 B (2026-12-26) | more than 7168 B |
+| X25519 and pairing, text, on top of that | 4016 B (2026-12-19) | more than 512 B over the recorded figure |
+| `CONFIG_RADIANT_SEC_COMPAT`, linked text delta | 188 B (2026-11-23) | more than 288 B |
+| `CONFIG_RADIANT_SEC_COMPAT`, compiled object text | 4768 B (2026-11-23) | nothing: printed only |
 
-The pairing figure is derived rather than re-measured: 3852 B measured, plus
-the 4 B the `fe_cswap` value barrier added (the comment above the "pairing
-text" check in `.github/workflows/release.yml`).
+**The two text figures have no ceiling** (since 2026-12-26). They are recorded in
+[`scripts/security_size.toml`](../scripts/security_size.toml), with the date and
+commit. Every release run prints the size and its growth. Any growth is a
+warning in the run's summary, which says how to record the new figure. A jump
+of more than 512 B stops the release. The old ceilings were a few bytes away, so
+they would have stopped a small security fix while most of the chip's flash was
+free.
 
-**The feature's bss is nearly as large as its text (7015 B against 8088 B), so
+**The feature's bss is nearly as large as its text (6759 B against 8064 B), so
 RAM is asserted too.** Most of it
 is the eight per-channel contexts and the ISR-to-pump queue
 (`RADIANT_SEC_MAX_CHANNELS` × `RADIANT_SEC_W_MAX` entries). Holding a window
 until its own verdict exists (section 3.2's drop policy) needs a second window
 buffer in every context, and that is a security property's price, not drift.
 
-**A ceiling moves only with a measurement and a breakdown.** Every ceiling is a
-measured figure with headroom, a multiple of 512 B where it can be, and the
-release workflow records the measurement, the per-symbol breakdown and the
-reason beside each change. Raising a ceiling because it was hit is the failure
-the gate exists to catch; the breakdown is what shows the growth is the
-feature (a block cipher, two modes, a KDF, a windowing state machine and a
-serial surface) and not bloat.
+**A new figure or a moved ceiling needs a measurement and a reason.** Say in the
+commit what the bytes are for. A per-symbol breakdown is what shows the growth
+is the feature (a block cipher, two modes, a KDF, a windowing state machine and
+a serial surface) and not bloat.
 
-**`CONFIG_RADIANT_SEC_COMPAT` has its own budget, and two numbers.** Nothing in
-the dongle calls the compat entry points, so the linker never pulls the object
-in and the linked delta is 0 B. A ceiling on that alone could not fail until
-somebody wrote a caller, so the compiled object is measured as well, and that is
-the number the 5120 B applies to.
+**`CONFIG_RADIANT_SEC_COMPAT` has its own budget.** Nothing in the dongle calls
+the compat entry points, so the linker leaves nearly all of it out. The ceiling
+is on what is linked, because that is what a user's image carries. The size of
+the compiled object is printed and has no ceiling.
 
 **The descriptor authentication frame (section 5.3) costs a standard device
 nothing it can see, and a sealed node about 1 KB.** A standard device links

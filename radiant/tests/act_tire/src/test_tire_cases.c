@@ -12,6 +12,7 @@
 #include <zephyr/ztest.h>
 
 #include "fixture.h"
+#include "../../act_rx_sweep.h"
 
 #define S(x) RADIANT_ACT_##x
 #define R(x) RADIANT_ACT_R_##x
@@ -1158,6 +1159,39 @@ ZTEST(tire_cases, test_d55671e7_07_heat_recovered_before_the_limit)
 	zassert_equal(p->state, S(COMPLETED), "state %u reason %u", p->state,
 		      p->reason);
 	zassert_equal(count_events(RADIANT_ACT_TIRE_EV_PUNCTURE), 0);
+}
+
+static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
+{
+	ACT_RX_PAGE(page, radiant_act_tire_p1, radiant_act_tire_p1_decode,
+		    radiant_act_tire_p1_encode);
+	ACT_RX_PAGE(page, radiant_act_tire_p2, radiant_act_tire_p2_decode,
+		    radiant_act_tire_p2_encode);
+	ACT_RX_PAGE(page, radiant_act_tire_p3, radiant_act_tire_p3_decode,
+		    radiant_act_tire_p3_encode);
+	ACT_RX_PAGE(page, radiant_act_tire_p4, radiant_act_tire_p4_decode,
+		    radiant_act_tire_p4_encode);
+	ACT_RX_DATA(data, len, 0, radiant_act_tire_data, radiant_act_tire_data_decode,
+		    radiant_act_tire_data_encode);
+}
+
+ZTEST(tire_cases, test_arbitrary_pages_to_the_decoders)
+{
+	act_rx_decode(decode_all);
+}
+
+static void sweep_drain(void)
+{
+	(void)tf_drain();
+}
+
+/* Arbitrary frames and arbitrary commands (act_rx_sweep.h). */
+ZTEST(tire_cases, test_arbitrary_input)
+{
+	for (uint8_t device = 5u; device <= 7u; device++) {
+		tf_init(device, NULL);
+		act_rx_sweep(&tf.core, &tf.now, 4000u, sweep_drain);
+	}
 }
 
 ZTEST_SUITE(tire_cases, NULL, NULL, tire_before, NULL, NULL);

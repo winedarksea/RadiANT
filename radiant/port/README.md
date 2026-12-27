@@ -42,18 +42,19 @@ int main(void)
 A loop that sleeps can sleep until the returned time or the next interrupt.
 The PHY62xx light does not sleep yet.
 
-Because `radiant_ant_on_message()` runs inside `radiant_ant_poll()`, the
-application and the stack never run at the same time, and the application needs
-no locks. Calling `radiant_ant_*` functions from inside `radiant_ant_on_message()`
+Because `radiant_ant_on_message()` runs inside `radiant_ant_poll()`, your code
+never runs in the radio's interrupt, and needs no locks around the callback. The
+stack's radio handling can interrupt your code at any point. Calling `radiant_ant_*` functions from inside `radiant_ant_on_message()`
 is allowed, as in the Zephyr build.
 
 **Speed matters.** An acknowledged message must be answered 1.56 ms after it
-arrives, and the answer is armed from the main loop. The loop must get round,
-including one pass of `radiant_ant_poll()` after the frame, well inside that.
-On the PHY6222's Cortex-M0, one pass takes about 1.2 ms at 16 MHz, which failed
+arrives. The stack handles the frame and programs the answer inside the radio's
+interrupt, as on Zephyr, and must be done well inside that time.
+On the PHY6222's Cortex-M0 this takes about 1.2 ms at 16 MHz, which failed
 every acknowledgement, and about 0.6 ms at 48 MHz, which passed. The CH572 has
-100 MHz but runs from slow flash, and takes about 0.9 ms. Keep the
-application's own work in the loop short, and print through a buffer.
+100 MHz but runs from slow flash, and takes about 0.9 ms. Never keep interrupts off
+for long. Messages and time-outs wait for the main loop, so keep the application's
+own work in it short too, and print through a buffer.
 
 ## What a port supplies
 
@@ -81,7 +82,8 @@ application's own work in the loop short, and print through a buffer.
    what the product changes and then includes
    [`radiant_baremetal_config.h`](baremetal/include/radiant/radiant_baremetal_config.h)
    for the rest. Set `CONFIG_RADIANT_MAX_CHANNELS` to what the product opens: the
-   default, 32, is a dongle's. An example:
+   default, 32, is a dongle's. The core's counters are off here; an image that
+   prints them sets `RADIANT_COUNTERS` to 1. An example:
    [`light/light_radiant_config.h`](light/light_radiant_config.h).
 4. **Start-up, clocks and a link** for the chip, as for any bare-metal image.
 
@@ -97,21 +99,23 @@ radiant_baremetal_add(my_image PROFILES light
 	CONFIG_HEADER ${CMAKE_CURRENT_LIST_DIR}/radiant_config.h)
 ```
 
-Profiles so far: `light` and `hr`. Others follow the same pattern: list the profile's
+Profiles so far: `light`, `hr` and `fec`. Others follow the same pattern: list the profile's
 `src/profiles/` files in the CMake file.
 
 ## Size
 
-The PHY62xx light, with three channels, the light profile, a console and the
-backend: about 47 KB of code and 7 KB of data with link-time optimisation
-(`-Os -flto`), about 6 KB more without it. The API layer
-(`src/ant_api/radiant_ant.c`) is the largest part, at about 13 KB.
+The PHY62xx light, with two channels, the light profile, a console and the
+backend, takes 57,152 B, code and data together, with link-time optimisation
+(`-Os -flto`), and 54,520 B without the console
+([GCC 14.3, 2026-12-24](phy62xx/README.md)).
 
 ## What the shims cover, and what they do not
 
 `baremetal/include/zephyr/` holds the Zephyr headers the core includes,
 reduced to what it uses. `k_mutex` and `k_sem` only count, because nothing
 ever waits: the main loop is the only thread. `k_sem_take()` with a timeout
-other than `K_NO_WAIT` returns at once. The Zephyr-only features stay off in a
-bare-metal build: the security layer, the Bluetooth bridge, Matter, and the
-event thread itself.
+other than `K_NO_WAIT` returns at once. The settings a USB host writes and reads
+back (advanced burst, selective data update masks, encryption info) are not in a
+bare-metal build, so a burst block is always 8 bytes. The Zephyr-only features
+stay off in a bare-metal build: the security layer, the Bluetooth bridge, Matter,
+and the event thread itself.

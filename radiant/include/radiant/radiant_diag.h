@@ -338,7 +338,8 @@ enum radiant_radio_diag_idx {
 	/* page 3 */
 	RADIANT_RADIO_DIAG_RX_POSTED = 0,  /* radiant_radio_rx() accepted */
 	RADIANT_RADIO_DIAG_RX_REFUSED,     /* radiant_radio_rx() refused */
-	RADIANT_RADIO_DIAG_TERM_OK,        /* RX windows that heard a frame */
+	/* RX windows that heard a frame. The nRF counts the STOP_ON_FIRST ones too since 2026-12-26. */
+	RADIANT_RADIO_DIAG_TERM_OK,
 	RADIANT_RADIO_DIAG_TERM_EMPTY,     /* ran to close, nothing heard */
 	RADIANT_RADIO_DIAG_TERM_ERROR,     /* ended otherwise, nothing heard */
 	RADIANT_RADIO_DIAG_STATUS_ERR,     /* radio command finished in error */

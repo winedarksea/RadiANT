@@ -184,6 +184,14 @@ void rm_multi_hear(struct rm_multi *m, uint8_t ch, int64_t now, uint16_t devnum,
 void rm_multi_sent(struct rm_multi *m, uint8_t ch, int64_t now, bool ok);
 /* Channel `ch` should be open (rm_link_busy()). */
 bool rm_multi_want(const struct rm_multi *m, uint8_t ch);
+/* rm_link_idle() of every link. */
+bool rm_multi_idle(const struct rm_multi *m);
+#if defined(CONFIG_REMOTE_QUIET_LEVER)
+/* Our controller slots at the component of channel `ch`, a bit each, for rm_link_answers():
+ * more than one while a replaced pairing leaves over the new one's channel. 0: a link there
+ * has no slot yet, or there is none. */
+uint16_t rm_multi_slots(const struct rm_multi *m, uint8_t ch);
+#endif
 
 #if defined(CONFIG_RADIANT_SEC_X25519)
 /* rm_link_pair() in a link of its own: its number, which is its channel's.
@@ -206,6 +214,8 @@ void rm_multi_leave(struct rm_multi *m, uint8_t place, int64_t now);
 enum rm_left rm_multi_left(const struct rm_multi *m, uint8_t place, bool *leaving);
 /* Some link is still leaving. */
 bool rm_multi_leaving(const struct rm_multi *m);
+/* rm_link_take_failed() of any link. */
+bool rm_multi_take_failed(struct rm_multi *m);
 /* The links that have left since the last call, a bit each: their channels close,
  * the number they were on is gone. */
 uint8_t rm_multi_take_left(struct rm_multi *m);

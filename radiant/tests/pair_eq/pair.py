@@ -28,9 +28,21 @@ PRESS2=<us> presses it again so long after each press. "press" and "got" lines
 give the command's counter at the rear and at the front.
 R_KEEP=1: of two frames at once the rear hears the front's, =2 the lever's.
 
+Presses at fixed times meet the same few phases of Bluetooth (R_BLE_EVERY) and of
+the rear's own beacons in every run, whatever the SEED: a P95 is then one phase. To
+compare two builds, give each run its own PRESS and PRESS_EVERY. And count a press as
+lost by "got", not by "shift": the press after a lost one asks for the gear that is
+in, so no shift follows it either.
+
 LATE=<ms> checks that no forwarded shift begins to run at the front more than
 that after the rear took its press, prints the longest time and exits 1 when
-one did.
+one did, or when no shift was found at all.
+LOST=1 checks that the front had the command of every press of the rear's own lever
+("got") within a second, prints those it had not, and exits 1 when there is one, or
+when no press was found at all. A press out of standby whose first beacon comes just
+behind the rear's own 0x22 frame (rear.conf;relay.conf and front.conf;relay.conf,
+until 2026-12-26 lost):
+  SEED=1015 F_START=654438 END=50000000 PRESS=6911167 PRESS_EVERY=2056122 AWAKE=2000 LOST=1
 """
 import os
 import re
@@ -81,18 +93,35 @@ def late(text, limit_ms):
     return took, [t for t in took if t > limit_ms]
 
 
+def lost(text, end_us):
+    """The presses, and the times of those whose command the front did not have
+    within a second or before the next one."""
+    got = {(int(c), int(t)) for t, c in re.findall(r"^F (\d+) us got (\d+)", text, re.M)}
+    ps = [(int(t), int(c)) for t, c in re.findall(r"^R (\d+) us press (\d+)", text, re.M)]
+    ends = [t for t, _ in ps[1:]] + [end_us]
+    ps = [(t, c, min(e, t + 1000000)) for (t, c), e in zip(ps, ends) if t < end_us - 1500000]
+    return ps, [t for t, c, e in ps if not any(g == c and t <= at < e for g, at in got)]
+
+
 if __name__ == "__main__":
     exes = [a for a in sys.argv[1:] if "=" not in a]
     opts = dict(a.split("=", 1) for a in sys.argv[1:] if "=" in a)
-    if "LATE" not in opts:
+    if "LATE" not in opts and "LOST" not in opts:
         run(exes, opts)
         sys.exit(0)
-    limit = float(opts.pop("LATE"))
+    limit = float(opts.pop("LATE", 0))
+    check_lost = opts.pop("LOST", "0") != "0"
     with tempfile.TemporaryFile("w+", errors="replace") as f:
         run(exes, opts, f)
         f.seek(0)
         text = f.read()
-    took, bad = late(text, limit)
     sys.stdout.write(text)
+    if check_lost:
+        ps, gone = lost(text, int(opts.get("END", 10000000)))
+        print("LOST %d of %d presses, at %s us" % (len(gone), len(ps), gone))
+        if limit == 0:
+            sys.exit(1 if gone or not ps else 0)
+    # nothing found is no pass: a node that never started prints nothing either
+    took, bad = late(text, limit)
     print("LATE shifts %d max %.0f ms, over %.0f ms: %d" % (len(took), max(took or [0]), limit, len(bad)))
-    sys.exit(1 if bad else 0)
+    sys.exit(1 if bad or not took or (check_lost and (gone or not ps)) else 0)

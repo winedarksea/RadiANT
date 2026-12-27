@@ -22,3 +22,15 @@ tests:
       - native_sim
     extra_args:
       - RADIANT_ACT_PRODUCTION_QUEUES=1
+  radiant.act.sec_lock:
+    # The calls into radiant_sec under the lock of an image that has channel
+    # security too (CONFIG_RADIANT_ACT_SEC_LOCK).
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args:
+      - RADIANT_ACT_SEC_LOCK=1
+      - RADIANT_ACT_PRODUCTION_QUEUES=1

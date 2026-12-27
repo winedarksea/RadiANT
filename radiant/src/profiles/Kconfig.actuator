@@ -25,6 +25,14 @@ config RADIANT_ACT
 
 if RADIANT_ACT
 
+config RADIANT_ACT_SEC_LOCK
+	def_bool RADIANT_SEC && RADIANT_ANT_API
+	help
+	  Hidden. Channel security (RADIANT_SEC) and this code share one AES key
+	  schedule and are called under different locks: in an image with both,
+	  this code takes RADIANT_SEC's lock too, for each radiant_sec call
+	  (src/profiles/radiant_act_sec_lock.h).
+
 config RADIANT_ACT_SLOTS
 	int "controller slots"
 	default 8

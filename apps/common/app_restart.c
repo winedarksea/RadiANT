@@ -19,9 +19,16 @@
 #include <zephyr/logging/log_ctrl.h>
 #include <zephyr/shell/shell.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/reboot.h>
 #if defined(CONFIG_MPSL)
 #include <mpsl/mpsl_work.h>
+#endif
+#if defined(CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL)
+#include <radiant/radiant_radio_nrf_diag.h>
+#if defined(CONFIG_APP_RESTART_TEST)
+#include <mpsl/mpsl_assert.h>
+#endif
 #endif
 
 #include "ant_reset_cause.h"
@@ -48,6 +55,8 @@ static bool watch_started;
 static atomic_t radio_seen;
 static atomic_t waiting_until;   /* uptime, ms; 0: not waiting */
 static uint32_t reset_cause;
+static bool after_fault;
+static bool ending;
 
 /* ── The watchdog ───────────────────────────────────────────────────────── */
 
@@ -95,32 +104,81 @@ static void wdt_begin(void) { }
 
 /* ── A fatal error ──────────────────────────────────────────────────────── */
 
-void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)
+static FUNC_NORETURN void record_and_reset(uint32_t reason, uint32_t pc, uint32_t lr,
+					   const char *who)
 {
-	static bool again;
-	uint32_t pc = 0u;
-	uint32_t lr = 0u;
-
-	if (!again) {
-		again = true;
-#if defined(CONFIG_ARM)
-		if (esf != NULL) {
-			pc = esf->basic.pc;
-			lr = esf->basic.lr;
-		}
-#else
-		ARG_UNUSED(esf);
-#endif
-		restart_record_fatal(&record, reason, pc, lr, k_thread_name_get(k_current_get()),
-				     k_uptime_get_32() / 1000u);
+	if (!ending) {
+		ending = true;
+		restart_record_fatal(&record, reason, pc, lr, who, k_uptime_get_32() / 1000u);
 		feed(); /* the next start gets the whole time */
 		LOG_PANIC();
-		LOG_ERR("restarting");
+		LOG_ERR("%s: restarting", record.thread);
 	}
 	/* a fault while the log was written comes straight here */
 	sys_reboot(SYS_REBOOT_COLD);
 	CODE_UNREACHABLE;
 }
+
+void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)
+{
+	const char *who = k_thread_name_get(k_current_get());
+	char addr[11] = "0x";
+	uint8_t be[4];
+	uint32_t pc = 0u;
+	uint32_t lr = 0u;
+
+#if defined(CONFIG_ARM)
+	if (esf != NULL) {
+		pc = esf->basic.pc;
+		lr = esf->basic.lr;
+	}
+#else
+	ARG_UNUSED(esf);
+#endif
+	if (who == NULL || who[0] == '\0') {
+		/* No names in this image: the address, for its map file. */
+		sys_put_be32((uint32_t)(uintptr_t)k_current_get(), be);
+		(void)bin2hex(be, sizeof(be), &addr[2], sizeof(addr) - 2u);
+		who = addr;
+	}
+	record_and_reset(reason, pc, lr, who);
+}
+
+#if defined(CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL) || defined(CONFIG_BT_CTLR_ASSERT_HANDLER)
+/* The radio libraries' asserts. Not through k_panic(): they can come from a
+ * zero-latency interrupt, where its SVC is a hard fault and the site is lost.
+ * For the same reason no kernel call and no log here: the clock's lock may be
+ * held by what was interrupted. The next start tells it. */
+static FUNC_NORETURN void lib_assert(const char *lib, const char *file, uint32_t line)
+{
+	char who[sizeof(record.thread)];
+
+	if (!ending) {
+		ending = true;
+		(void)snprintf(who, sizeof(who), "%s %s:%u", lib, file, (unsigned int)line);
+		restart_record_fatal(&record, RESTART_REASON_ASSERT, 0u, 0u, who, live.uptime_s);
+		feed();
+	}
+	sys_reboot(SYS_REBOOT_COLD);
+	CODE_UNREACHABLE;
+}
+#endif
+
+#if defined(CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL)
+/* Replaces the gate's weak one, which halts here. */
+void radiant_radio_nrf_mpsl_assert_end(const char *file, uint32_t line)
+{
+	lib_assert("MPSL", file, line);
+}
+#endif
+
+#if defined(CONFIG_BT_CTLR_ASSERT_HANDLER)
+/* The SoftDevice Controller's (nrf/subsys/bluetooth/controller/hci_driver.c). */
+void bt_ctlr_assert_handle(char *file, uint32_t line)
+{
+	lib_assert("SDC", file, line);
+}
+#endif
 
 /* ── The start ──────────────────────────────────────────────────────────── */
 
@@ -128,6 +186,7 @@ void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)
 #define BOOTS_MARK 0x424F0000u
 static __noinit uint32_t crash_boots;    /* BOOTS_MARK | starts left to crash */
 #endif
+static void test_once_begin(void);
 
 /* One to three lines. */
 static void describe(char *buf, size_t len)
@@ -158,6 +217,7 @@ bool app_restart_begin(void)
 	}
 	on = (on & ~RESTART_ON_ALL) == LIVE_MARK ? (on & RESTART_ON_ALL) : 0u;
 	fault = restart_record_boot(&record, kind, on, live.uptime_s);
+	after_fault = fault;
 
 	(void)atomic_set(&live.waiting, LIVE_MARK | RESTART_ON_START);
 	live.uptime_s = 0u;
@@ -166,7 +226,16 @@ bool app_restart_begin(void)
 		describe(text, sizeof(text));
 		LOG_WRN("restarted after a fault; %s", text);
 	}
+	test_once_begin();
 	return fault;
+}
+
+bool app_restart_fault_text(char *buf, size_t len)
+{
+	if (after_fault) {
+		(void)restart_record_text(&record, buf, len);
+	}
+	return after_fault;
 }
 
 static bool waiting(uint32_t *ms)
@@ -372,7 +441,9 @@ static void overflow_fn(struct k_work *item)
  * work queue's stack, as on the bench 2026-12-22), boot <n> (panics now and
  * in each of the next n starts). Hangs: main (the app's thread), workq,
  * mpsl, bt (a queue whose item never returns), radio (its event thread),
- * irq (interrupts off).
+ * irq (interrupts off). The other ways into the record: abort (the C
+ * library's, CHIP's), mpsl_assert and sdc_assert (called from a thread, not
+ * from the interrupt a real one comes from).
  */
 static int crash(const char *how, uint32_t arg)
 {
@@ -394,6 +465,16 @@ static int crash(const char *how, uint32_t arg)
 		k_work_init(&item, overflow_fn);
 		(void)k_work_submit(&item);
 		return 0;
+	} else if (strcmp(how, "abort") == 0) {
+		abort();
+#if defined(CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL)
+	} else if (strcmp(how, "mpsl_assert") == 0) {
+		mpsl_assert_handle("0", 1u);
+#endif
+#if defined(CONFIG_BT_CTLR_ASSERT_HANDLER)
+	} else if (strcmp(how, "sdc_assert") == 0) {
+		bt_ctlr_assert_handle("0", 1u);
+#endif
 	} else if (strcmp(how, "main") == 0) {
 		(void)atomic_set(&hang_main, 1);
 		return 0;
@@ -420,6 +501,7 @@ static int crash(const char *how, uint32_t arg)
 	return 0;
 }
 
+#if defined(CONFIG_SHELL)
 int app_restart_shell_crash(const struct shell *sh, size_t argc, char **argv)
 {
 	int rc;
@@ -432,4 +514,30 @@ int app_restart_shell_crash(const struct shell *sh, size_t argc, char **argv)
 	}
 	return rc;
 }
+
+static void test_once_begin(void) { }
+#else
+static void once_fn(struct k_work *item)
+{
+	ARG_UNUSED(item);
+	LOG_WRN("crash test: " CONFIG_APP_RESTART_TEST_ONCE);
+	k_msleep(100);
+	if (crash(CONFIG_APP_RESTART_TEST_ONCE, 0u) != 0) {
+		LOG_ERR("crash test: not in this image");
+	}
+}
+
+/* An image without a shell. Not after a fault, so it crashes once. */
+static void test_once_begin(void)
+{
+	static struct k_work_delayable once;
+
+	if (!after_fault) {
+		k_work_init_delayable(&once, once_fn);
+		(void)k_work_schedule(&once, K_SECONDS(30));
+	}
+}
+#endif
+#else
+static void test_once_begin(void) { }
 #endif

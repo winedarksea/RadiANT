@@ -2039,10 +2039,13 @@ config RADIANT_FAST_SLOT_OFFSET
 	  A slave on an enabled channel finds its master's place in the
 	  pattern from the gaps between frames, then expects each frame at its
 	  offset, so its window guard does not grow. Until then its window is
-	  1 ms wider on each side.
+	  1 ms wider on each side, and so is one window after two misses in a
+	  row, which finds the place again if the master moved on without it.
 
-	  An experiment (docs/radiant-link-review.md priority 3), off by
-	  default. About 160 B of RAM for 32 channels.
+	  Both ends need it: a slave that tracks every slot of such a master
+	  without it loses frames. A slave at 30 times the period does not.
+	  Off by default; an app turns it on and enables a channel. About
+	  160 B of RAM for 32 channels.
 
 config RADIANT_ANT_ANSWER_FILTER
 	bool "the app says which acknowledged messages and bursts a slave answers"
@@ -2419,7 +2422,8 @@ config RADIANT_SEC_CRYPTO
 	  has_x25519 follows RADIANT_SEC_X25519, has_rng the entropy
 	  backends, which stay RADIANT_SEC's. The lock check
 	  (RADIANT_SEC_LOCK_CHECK) stays RADIANT_SEC's too: ACT callers
-	  serialise on their own lock, not api_lock.
+	  serialise on their own lock, and take api_lock as well only in an
+	  image with both (RADIANT_ACT_SEC_LOCK).
 
 config RADIANT_SEC_X25519
 	bool

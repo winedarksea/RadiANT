@@ -33,6 +33,7 @@
 #include <string.h>
 
 #include <radiant/radiant_channel.h> /* RADIANT_CHANNEL_COUNT, for the depth rule */
+#include <radiant/radiant_count.h>
 #include <radiant/radiant_event.h>
 
 /* ---------------------------------------------------------------------------
@@ -177,7 +178,9 @@ static struct {
 
 	enum radiant_event_ts_policy ts_policy;
 
+#if RADIANT_COUNTERS
 	struct radiant_event_stats stats;
+#endif
 } g;
 
 #define RING_MASK  (RADIANT_EVENT_QUEUE_DEPTH - 1u)
@@ -187,6 +190,7 @@ static struct {
  * moves, so a post from a radio ISR and one from a thread can't lose an
  * increment. Nothing reads a counter to make a decision - this is accounting
  * for tests/reports, not synchronisation. */
+#if RADIANT_COUNTERS
 static void bump(uint32_t *counter)
 {
 	unsigned int key = radiant_event_crit_enter();
@@ -194,6 +198,9 @@ static void bump(uint32_t *counter)
 	(*counter)++;
 	radiant_event_crit_exit(key);
 }
+#else
+#define bump(counter) ((void)0)
+#endif
 
 /* ---------------------------------------------------------------------------
  * Lifecycle
@@ -210,15 +217,13 @@ void radiant_event_init(void)
 void radiant_event_flush(void)
 {
 	unsigned int key;
-	uint32_t     dropped;
 
 	key = radiant_event_crit_enter();
-	dropped = g.head - g.tail;
+	RADIANT_COUNT(g.stats.dropped_flush += g.head - g.tail);
 	g.tail = g.head;
 	g.overflow_pending = false;
 	g.owed_any = false;
 	memset(g.owed, 0, sizeof(g.owed));
-	g.stats.dropped_flush += dropped;
 	g.lib_config = 0u;
 	g.filter = 0u;
 	radiant_event_crit_exit(key);
@@ -347,7 +352,7 @@ int radiant_event_build_ext(uint8_t config, const struct radiant_event_ext *in,
 			 * implausible reading that a host would nonetheless
 			 * believe, so the field is dropped and the flag bit
 			 * stays clear. */
-			g.stats.rssi_suppressed++;
+			RADIANT_COUNT(g.stats.rssi_suppressed++);
 		}
 	}
 
@@ -369,7 +374,7 @@ int radiant_event_build_ext(uint8_t config, const struct radiant_event_ext *in,
 			 * read as microsecond-scale. Counted so a backend quietly
 			 * missing the address event shows up as a number, not a
 			 * gap in someone's plot. */
-			g.stats.ts_suppressed++;
+			RADIANT_COUNT(g.stats.ts_suppressed++);
 		}
 	}
 
@@ -415,16 +420,18 @@ static int enqueue(const struct radiant_event_slot *s, bool reserved)
 		 * becomes an RADIANT_WIRE_EVENT_QUE_OVERFLOW at the head of the
 		 * next drain. */
 		g.overflow_pending = true;
-		g.stats.dropped_full++;
+		RADIANT_COUNT(g.stats.dropped_full++);
 		rc = RADIANT_EVENT_ENOSPC;
 	} else {
 		g.ring[g.head & RING_MASK] = *s;
 		g.head++;
 		used++;
+#if RADIANT_COUNTERS
 		if (used > (uint32_t)g.stats.high_water) {
 			g.stats.high_water = (uint16_t)used;
 		}
-		g.stats.posted++;
+#endif
+		RADIANT_COUNT(g.stats.posted++);
 	}
 	radiant_event_crit_exit(key);
 
@@ -748,7 +755,7 @@ static bool deliver(const struct radiant_event_slot *s)
 	msg.blocks_released = s->blocks_released;
 	msg.data = out;
 	radiant_on_message(&msg);
-	g.stats.delivered++;
+	RADIANT_COUNT(g.stats.delivered++);
 	return true;
 }
 
@@ -769,8 +776,8 @@ static void deliver_overflow(void)
 	msg.data = body;
 	radiant_on_message(&msg);
 
-	g.stats.delivered++;
-	g.stats.overflow_marks++;
+	RADIANT_COUNT(g.stats.delivered++);
+	RADIANT_COUNT(g.stats.overflow_marks++);
 }
 
 /*
@@ -823,8 +830,8 @@ static uint32_t deliver_owed(uint32_t budget)
 		msg.blocks_released = 0u;
 		while (n-- > 0u) {
 			radiant_on_message(&msg);
-			g.stats.delivered++;
-			g.stats.released_late++;
+			RADIANT_COUNT(g.stats.delivered++);
+			RADIANT_COUNT(g.stats.released_late++);
 			sent++;
 		}
 	}
@@ -939,7 +946,9 @@ bool radiant_event_draining(void)
 	return busy;
 }
 
+#if RADIANT_COUNTERS
 const struct radiant_event_stats *radiant_event_stats_get(void)
 {
 	return &g.stats;
 }
+#endif

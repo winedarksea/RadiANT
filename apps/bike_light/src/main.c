@@ -44,6 +44,7 @@
 #include <string.h>
 
 #include <zephyr/drivers/gpio.h>
+#include <zephyr/drivers/hwinfo.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/shell/shell.h>
@@ -59,6 +60,7 @@
 
 #include "app_restart.h"
 #include "light_clock.h"
+#include "light_devnum.h"
 #include "light_glue.h"
 #include "light_slot.h"
 
@@ -67,6 +69,7 @@ LOG_MODULE_REGISTER(bike_light, LOG_LEVEL_INF);
 #define LIGHT_CH    0u
 #define SHARED_CH   1u
 #define SCAN_CH     2u
+BUILD_ASSERT(SCAN_CH < CONFIG_RADIANT_MAX_CHANNELS, "a channel number the stack does not hold");
 /* Group sync housekeeping and the scan's open/close, this often. */
 #define GROUP_STEP_MS 100
 #define ANT_NETWORK 0u
@@ -103,6 +106,7 @@ BUILD_ASSERT(CONFIG_BIKE_LIGHT_TX_POWER_LEVEL <= RADIANT_WIRE_RADIO_TX_POWER_LVL
 
 static const uint8_t ant_plus_key[8] = {0xB9, 0xA5, 0x21, 0xFB, 0xBD, 0x72, 0xC3, 0x45};
 
+static uint16_t device_number; /* set once, first in main() */
 static struct radiant_light_master lm;
 static struct light_clock clk;
 static struct radiant_light_sync gsync; /* under lock */
@@ -1155,7 +1159,7 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 		return 0;
 	}
 	shell_print(sh, "#%u tt 0x%02x: %s, index %u, mode %u, %u secondaries, "
-		    "network count %u, shared %s", CONFIG_BIKE_LIGHT_DEVICE_NUMBER,
+		    "network count %u, shared %s", device_number,
 		    CONFIG_BIKE_LIGHT_TRANS_TYPE, role_name(role), index, mode, n_sec,
 		    (unsigned int)(uint16_t)(tick - origin),
 		    open_kind == SH_MASTER ? "master" : open_kind == SH_SLAVE ? "slave" : "none");
@@ -1452,6 +1456,13 @@ int main(void)
 #endif
 	(void)app_restart_begin();
 	app_restart_wait();
+	device_number = CONFIG_BIKE_LIGHT_DEVICE_NUMBER;
+	if (device_number == 0u) {
+		uint8_t id[8];
+		int n = (int)hwinfo_get_device_id(id, sizeof(id));
+
+		device_number = light_devnum(id, n);
+	}
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.light_type = CONFIG_BIKE_LIGHT_TYPE;
 	cfg.std_modes = BIKE_LIGHT_STD_MODES;
@@ -1465,8 +1476,8 @@ int main(void)
 	cfg.id.model_number = 1u;
 	cfg.id.sw_revision_main = 1u;
 	cfg.id.sw_revision_supplemental = 0xFFu;
-	cfg.id.serial_number = CONFIG_BIKE_LIGHT_DEVICE_NUMBER;
-	cfg.device_number = CONFIG_BIKE_LIGHT_DEVICE_NUMBER;
+	cfg.id.serial_number = device_number;
+	cfg.device_number = device_number;
 	cfg.trans_type = CONFIG_BIKE_LIGHT_TRANS_TYPE;
 	cfg.group_sync = IS_ENABLED(CONFIG_RADIANT_LIGHT_GROUP_SYNC);
 	cfg.sync_brake = IS_ENABLED(CONFIG_BIKE_LIGHT_SYNC_BRAKE);
@@ -1487,7 +1498,7 @@ int main(void)
 #endif
 	k_thread_start(led_thread);
 	LOG_INF("RadiANT bike light: ANT+ 0x23 #%u tt 0x%02x, manufacturer %u",
-		CONFIG_BIKE_LIGHT_DEVICE_NUMBER, CONFIG_BIKE_LIGHT_TRANS_TYPE,
+		device_number, CONFIG_BIKE_LIGHT_TRANS_TYPE,
 		CONFIG_BIKE_LIGHT_MANUFACTURER_ID);
 
 	if (radiant_ant_init() != RADIANT_WIRE_RESPONSE_NO_ERROR ||
@@ -1495,7 +1506,7 @@ int main(void)
 		    RADIANT_WIRE_RESPONSE_NO_ERROR ||
 	    radiant_ant_channel_assign(LIGHT_CH, RADIANT_WIRE_CHANNEL_TYPE_MASTER, ANT_NETWORK,
 				       0u) != RADIANT_WIRE_RESPONSE_NO_ERROR ||
-	    radiant_ant_channel_id_set(LIGHT_CH, CONFIG_BIKE_LIGHT_DEVICE_NUMBER,
+	    radiant_ant_channel_id_set(LIGHT_CH, device_number,
 				       RADIANT_PROFILE_LIGHT_DEVICE_TYPE,
 				       CONFIG_BIKE_LIGHT_TRANS_TYPE) != RADIANT_WIRE_RESPONSE_NO_ERROR ||
 	    radiant_ant_channel_radio_tx_power_set(LIGHT_CH, CONFIG_BIKE_LIGHT_TX_POWER_LEVEL,
@@ -1529,8 +1540,7 @@ int main(void)
 		k_spinlock_key_t key = k_spin_lock(&lock);
 
 		if (ok) {
-			radiant_light_sync_init(&gsync, CONFIG_BIKE_LIGHT_DEVICE_NUMBER,
-						k_uptime_get_32());
+			radiant_light_sync_init(&gsync, device_number, k_uptime_get_32());
 		} else {
 			/* No scan: the light still keeps its network's phase. */
 			lm.cfg.group_sync = false;

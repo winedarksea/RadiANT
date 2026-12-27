@@ -933,10 +933,12 @@ bool eq_fwd_primary_part(struct eq_fwd_primary *p, int64_t now, uint8_t page[8])
 		p->copy_part = EQ_FWD_PARTS;    /* answered, or rebuilt */
 	}
 	if (p->copy_at == 0u || p->copy_part >= EQ_FWD_PARTS) {
-		if (p->copy_gap != 0u) {
+		/* a member at 8190 counts may hear the kept slot only: a part there */
+		if (p->copy_gap != 0u && !(p->has_kept && next_slot(p, now) == 30u)) {
 			p->copy_gap--;
 			return false;
 		}
+		p->copy_gap = 0u;
 		if (!pass_begin(p, now)) {
 			return lent_part(p, now, page);
 		}

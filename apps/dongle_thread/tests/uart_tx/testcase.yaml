@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The UART transport sends whole frames only: one that finds no room within
+# the stall limit is dropped complete, never cut.
+tests:
+  dongle_thread.uart_tx:
+    tags:
+      - radiant
+      - bridge
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim

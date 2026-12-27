@@ -46,6 +46,45 @@ double-tap.
   acknowledgement sends the same frame again, which the component
   answers without running it twice. `rm press <control> [ms]` drives them
   from the shell.
+- **Two levers at once**: both may answer the same beacon, and then the
+  component hears neither, or only the stronger one. So an input that was not
+  acknowledged goes again after a number of beacons that depends on the lever's
+  slot: at once in slot 0, one beacon later in slot 1. In standby (4 beacons a
+  second) a table gives the waits, so that every two levers of equal signal
+  strength get a beacon to themselves inside the second. The front gear changer
+  can still take it: until it is acknowledged, it repeats its answer to the first
+  lever's press on every second beacon, as the lever in slot 1 does its press. In a
+  simulation whose harness is not in this repository, with all three equally
+  strong, 139 of 400 presses of slot 1 were lost, and 17 of 400 of slot 0, all
+  shown. When the component hears one lever
+  much better than the other, the weaker one's press can still be lost: in
+  simulation 21 % of the presses made together awake and 43-52 % in standby, and
+  the lever shows them. The first try never waits. A frame that the radio gives
+  back without having sent it, which in standby it does 70 ms after every beacon, is no
+  try and goes again at once. The whole rule is in `src/rm_link.c`,
+  above `retry_slow[]`.
+- **Two levers and the component's answers**: a lever acknowledges every answer it
+  hears, also one for another lever. When both do and their signals are about
+  equally strong, the component hears neither and gives the answer up. The
+  presses still run, but in simulation most of them are then shown as failed
+  (100 % with no frame lost, about 70 % with 10 % lost), also when the second lever
+  presses a second after the first, and after a restart of the component both
+  levers can fail to get their control session back. With one
+  signal clearly stronger none of this happens. Each lever asks for 10 s at most, and
+  again at its next press. `CONFIG_REMOTE_QUIET_LEVER` ends
+  it (none shown awake, at most 1.1 % out of standby at 10 % loss, and back in the
+  session in at most 3.2 s, out of standby with a second press), on every lever of the component. It is **off, and only for the
+  bench**: owner ruling 111 allows such a filter for front gear changers only.
+  None of this has been measured on boards.
+- **Every press to its end**: an acknowledgement does not say which lever it is
+  for, so only the component's answer to a press, or to its *released*, confirms it.
+  `rm status` counts the presses *confirmed*, *unconfirmed* (sent, and no
+  answer that must be its own), *given up* (not sent within a second, or the link to the component was
+  not up) and *refused* (the component answered that it does not run it, for
+  example while its motor is busy). After one of the last three the light blinks
+  fast. The press is not sent again: look at the gear, and press again if it did
+  not change. An unconfirmed press may have run. A press with no gear left that
+  way counts as confirmed, without a light.
 - **The channel**: a slave on the component's channel, open only while
   something is queued and `CONFIG_REMOTE_LINGER_MS` after, so a press
   opens it and goes in the reply slot of the first beacon heard (the
@@ -56,7 +95,9 @@ double-tap.
   period stays 8190, the message period that the waits are counted in.
 - **A new session** at the component (it lost power): the remote learns
   the session from page 48, joins again with Request Control, and the
-  next press goes through. The press made while it had no session is
+  next press goes through. It asks for 10 s (`RM_REJOIN_MS`), the description
+  included. A component that has gone by then keeps the pairing, the radio goes off,
+  and the next press asks again. The press made while it had no session is
   refused (`-EAGAIN`). A restart it did not hear of shows as an input the
   radio delivered and nobody answered: after 400 ms (or two messages) the
   remote asks for page 48 (page 70, at most 3 times, 1 s apart) and keeps
@@ -70,7 +111,8 @@ radio and settings, `src/rm_buttons.c` the buttons and the light. `tests/link` r
 native_sim. `tests/radio` runs `src/main.c` and `src/main_multi.c`
 themselves on a simulated radio, with two gear changers on the air, and the buttons
 on an emulated GPIO. `tests/replace` cuts the power at every write of a new pairing,
-and `tests/btn` has the edges of every hold.
+and `tests/btn` has the edges of every hold. `tests/ble_thread` runs `src/main_ble.c`, the
+Bluetooth lever's thread and its sleep, on a stand-in for the Bluetooth host.
 
 `rm status` shows the link, with the period the channel listens at (273
 counts on a standby-grid kind) and the message period beside it, and how the newest
@@ -105,6 +147,8 @@ What is an input (`src/rm_btn.h` has the rules):
   while both are held, nor after the 3 s until every button is up.
 - A button that has been down for 1 s or longer goes on when another is pressed.
 - One button sends *released* just before 3 s.
+- A button held for 60 s (`CONFIG_REMOTE_HOLD_MAX_S`) counts as stuck, by a strap in a bag for
+  example. Nothing more is sent for it until it has been let go, and the lever sleeps.
 - A button that is down at power-on does nothing until it has been let go.
 - A *released* that finds the queue to the radio's thread full goes a little later.
 
@@ -112,7 +156,7 @@ The log has a line for each button going down and up, with the time it was held,
 when nobody looked at the buttons for more than 0.5 s: the hold then counts again.
 
 The light is `led0`: a slow blink while ready to pair, on for 10 s when joined, a fast
-blink for 3 s when failed, on with short gaps for the warning, two long flashes when
+blink for 3 s when a pairing failed or a press was not confirmed, on with short gaps for the warning, two long flashes when
 forgotten.
 
 ## A new pairing over an old one
@@ -162,6 +206,8 @@ changer whose declaration 16 says *front* (else the first gear changer),
 *harder*, *easier* and *adjust* to the first one that is not a front,
 the generic functions (`0x09`–`0x0C`) to the first pairing that is not a
 gear changer, anything else to the first pairing.
+The lever takes that type once for each pairing, because the declaration has no
+tag and anyone could send another. To correct a wrong one, pair again.
 `rm route <control> <pairing|auto|none>` sets one by hand (stored). It names the
 place, so when the pairing there is replaced the control goes to the new one. A
 release and its keep-alives follow their press. `tests/multi` checks the
@@ -176,14 +222,21 @@ GATT client of the component's Control Point; the component
 (`apps/equipment` with `ble_remote.conf`) is the central. `rm pair`
 advertises the pairing call (LE Limited Discoverable, service data under
 alias `0x0007`, one byte: the rider role) for 30 s; the component, in its
-remote window, connects and bonds. The buttons and the light are as above. Over an
+remote window, connects and bonds. The buttons and the light are as above. A
+press blinks as failed when it was refused, got no answer or was never sent.
+The lever subscribes to the component's Status for the reason of a refusal: a press
+with no gear left gives no light. Nor does one that was taken and whose movement ends
+*blocked* or *failed* later: as on RadiANT, the first answer to a press stands
+(docs/radiant-actuator.md 14.4.1). Before that subscription, right after a
+reconnection, a refusal gives none either. Over an
 old pairing (owner ruling 119): the old bond and record stay until the new
 component has answered Request Control, and then the new record is stored and the old
 bond removed. When the record cannot be stored the pairing has failed and the new bond
 goes instead. No shift goes during the call, since a lever has one link. A call nobody
 answers leaves the old pairing. The old component is not told; it keeps its slot for this
 lever's address, and gives it back at a new pairing. A lever that calls the
-component it is already paired with ends in *failed*, and the old pairing goes on: forget first.
+component it is already paired with is paired anew, in the slot it had: the component drops
+its old bond when the lever has ended the link made with it.
 `rm forget` drops the bond here only: the
 component knows the lever by its address and gives it the same slot at the next
 pairing, so no slot is lost. It finds then that the lever has no key, drops its own bond
@@ -192,16 +245,65 @@ description, then Request Control). A press is an INPUT (`0x08`) write
 with a new request sequence. The link stays up across presses and ends
 after `CONFIG_REMOTE_BLE_IDLE_S` (20 minutes) without an input; the next
 press advertises (without the call) and the component reconnects to its
-bond. A write with no Control Point response in `RM_RETRY_MS` (300 ms) is
+bond. Nobody else can hold that one link: outside the call the lever accepts
+connections from its component's address only, and ends a link that is not encrypted
+and subscribed within 3 s, or not joined within 10 s. A write with no Control Point response in `RM_RETRY_MS` (300 ms) is
 a miss (owner ruling 28): an INPUT missed is dropped and never written
 again (ruling 23, the rider taps again), and the next input goes at once;
 a join record or Request Control missed goes again unchanged. Two misses
 in a row reset the link; any response clears the count, and so does a new
-link (docs/radiant-shifting.md 3.4 rule 7). `rm status` prints the misses
+link (docs/radiant-shifting.md 3.4 rule 7). The lever sleeps through up to 30
+connection events, and listens at every one while an answer is awaited
+(`listen_apply()`; with a controller other than Nordic's the latency is 5 instead). `rm status` prints the misses
 (`missed`), the INPUTs dropped that way or with a link (`unknown`) and the
 resets. `src/rm_ble.c` is kernel-free (`tests/ble` runs it against the
 component's core and the service's BLE binding); `src/main_ble.c` is the
 Bluetooth host glue.
+
+## Between presses, and on a battery
+
+With no channel or link open and nothing that has a time, the lever's own thread
+sleeps: every build does this. A button, the radio, the Bluetooth host and the shell
+wake it at once (`src/rm_wait.h` lists them all). In the simulated radio's test a press
+opens the channel as fast after a long sleep as before, and the button's 15 ms debounce
+is the rest. While a channel or a link is open the thread looks every 20 ms, as before.
+A Bluetooth lever keeps its link for 20 minutes after a press, so it sleeps like this only
+after that.
+
+`lowpower.conf` is the battery build. It has no log, no console and no shell, and the
+RadiANT lever releases its crystal between presses. **Build it with the board's sense
+overlay**, or each button keeps a 16 MHz clock running:
+
+```powershell
+# the RadiANT lever, nRF54L15 DK
+west build -b nrf54l15dk/nrf54l15/cpuapp apps/remote -- -DRADIANT_BACKEND=nrf `
+    -Dremote_EXTRA_CONF_FILE="shift_lever_four_button.conf;lowpower.conf" `
+    -Dremote_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf54l15dk_nrf54l15_cpuapp.overlay
+
+# the Bluetooth lever, nRF52840 DK
+west build -b nrf52840dk/nrf52840 apps/remote -- -DRADIANT_BACKEND=null `
+    -Dremote_EXTRA_CONF_FILE="shift_lever_ble.conf;lowpower.conf" `
+    -Dremote_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf52840dk_nrf52840.overlay
+```
+
+**Never on the Pro Micro**: a battery image has no USB, so the next image would need the
+RST double-tap. CMake refuses it, because `rm uf2` needs the shell.
+
+What goes with the shell:
+
+- `rm pair 73` for a dropper, or any other type: the type has to be in the build
+  (`CONFIG_REMOTE_DEVICE_TYPE=0x73`), and CMake refuses a RadiANT lever without one.
+- `rm route`: every control keeps the route it has, the default one unless an earlier image
+  with the shell stored another.
+- `rm forget <pairing>`: the buttons of a pod forget all its pairings, never one.
+- `rm forget` on a lever with one button: that lever cannot forget, only replace its pairing
+  (hold for 15 s).
+
+What still wakes a lever that nobody touches: its own thread every 5 s, to feed the
+watchdog, with one item on the system work queue; and, on the RadiANT lever, the radio
+library every 60 s. **Estimate, not measured:** about 3 µA for either lever between
+presses, on both DKs' chips. `docs/battery-builds.md` section 11 says how that number is
+made, what it leaves out, and how to measure it.
 
 ## Restart after a crash or a hang
 

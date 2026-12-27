@@ -104,13 +104,15 @@ extern "C" {
  * common invalid-value sentinel doesn't apply: 0xFF is a real 255 bpm. */
 #define RADIANT_PROFILE_HR_INVALID_BPM 0u
 
-/* The toggle flips every four messages, and one background page is sent every
- * 64 data pages. Both are the cadence tools/ant_sim.py's HeartRateSensor
- * emits, so a capture from this module and a capture from the simulator are
- * the same stream. */
+/* The toggle flips every four messages, and every 65th data page is a
+ * background page. 65 and the number of background pages in turn (5, or 7 with
+ * page 7) are odd on purpose: a receiver at a half or a quarter of the rate then
+ * hears every one of them, where an even number hides some for good. The toggle
+ * and the 65 are the cadence of tools/ant_sim.py's HeartRateSensor too, so a
+ * capture from this module and one from the simulator are the same stream. */
 #define RADIANT_PROFILE_HR_TOGGLE_INTERVAL     4u
-#define RADIANT_PROFILE_HR_BACKGROUND_INTERVAL 64u
-#define RADIANT_PROFILE_HR_BACKGROUND_PAGES    6u /* page 7 only once known */
+#define RADIANT_PROFILE_HR_BACKGROUND_INTERVAL 65u
+#define RADIANT_PROFILE_HR_BACKGROUND_PAGES    7u /* the last two only once page 7 is known */
 
 struct radiant_profile_hr_cfg {
 	/* Common pages 80 and 81, and page 82 when the node has a battery. */

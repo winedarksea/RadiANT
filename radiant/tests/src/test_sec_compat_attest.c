@@ -30,6 +30,7 @@
 #include <string.h>
 
 #include <radiant/radiant_sec_compat.h>
+#include "rx_sweep.h"
 
 #define TX_CH 0u
 #define RX_CH 1u
@@ -1228,6 +1229,52 @@ ZTEST(sec_compat_stream, test_a_forged_first_page_fails_once_and_moves_nothing)
 	zassert_equal(4u, vlog_n);
 }
 
+ZTEST(sec_compat_stream, test_a_forged_page_moves_nothing_on_a_locked_receiver)
+{
+	/* The same rule once locked. The receiver sits in the upper half of the
+	 * counter's range, where low on-air bits read as the next rollover, so
+	 * any page with a small counter asks for the next epoch. Its tag must
+	 * match before the epoch moves. */
+	const uint32_t                  k = 0x9000u;
+	const uint8_t                   pinned = RADIANT_SEC_COMPAT_SW_TIER_I |
+						 RADIANT_SEC_COMPAT_SW_PIN;
+	struct radiant_sec_compat_stats st;
+	uint8_t                         air[RADIANT_SEC_COMPAT_MSG_BYTES];
+	uint8_t                         bad[RADIANT_SEC_COMPAT_MSG_BYTES];
+	uint64_t                        t;
+
+	setup_pair(RADIANT_SEC_COMPAT_SW_TIER_I, pinned, 500u, 500u);
+	t = tier1_page(T_ORIGIN, k, 0u, air);
+	zassert_equal(RADIANT_SEC_OK, deliver(air, t));
+
+	/* Counter 5 resolves to 0x10005: one wrap ahead. */
+	memcpy(bad, air, sizeof(bad));
+	bad[1] = 5u;
+	bad[2] = 0u;
+	zassert_equal(RADIANT_SEC_EBADMAC, deliver(bad, t + PERIOD_US));
+	radiant_sec_compat_get_stats(RX_CH, &st);
+	zassert_equal(1u, st.tier1_unverified);
+	zassert_equal(0u, st.epoch_advances, "%u", st.epoch_advances);
+
+	/* The stream goes on in the epoch it was in. */
+	t = tier1_page(T_ORIGIN, k + 1u, 0u, air);
+	zassert_equal(RADIANT_SEC_OK, deliver(air, t));
+
+	/* Past a genuine wrap, a counter from before it asks for the epoch
+	 * just left. That is a replay, and moves nothing either. */
+	t = tier1_page(T_ORIGIN, WRAPPED_K, 0u, air);
+	zassert_equal(RADIANT_SEC_OK, deliver(air, t));
+	radiant_sec_compat_get_stats(RX_CH, &st);
+	zassert_equal(3u, st.tier1_verified);
+	zassert_equal(1u, st.epoch_advances);
+	bad[1] = 0xF0u;
+	bad[2] = 0xFFu;
+	zassert_equal(RADIANT_SEC_EREPLAY, deliver(bad, t + PERIOD_US));
+	radiant_sec_compat_get_stats(RX_CH, &st);
+	zassert_equal(1u, st.tier1_replays);
+	zassert_equal(1u, st.epoch_advances, "%u", st.epoch_advances);
+}
+
 /* One slot the emit hook must not claim, to move the sender's message count. */
 static void tx_filler(uint64_t t)
 {
@@ -2246,4 +2293,53 @@ ZTEST(sec_compat_stream, test_a_verified_page_is_the_claim)
 	zassert_equal(1u, st.tier1_verified);
 	zassert_equal(1u, st.tier2_unverified, "%u", st.tier2_unverified);
 	zassert_equal(0u, st.foreign, "%u", st.foreign);
+}
+
+/* Arbitrary attestation pages of either tier, of any length, and arbitrary
+ * claims, commands and announcements, in between the sensor's own: none is
+ * verified, and the sensor's still are. */
+ZTEST(sec_compat_stream, test_arbitrary_pages_are_never_verified)
+{
+	static uint8_t frame[RADIANT_SEC_COMPAT_MSG_BYTES];
+	static uint8_t tag[RADIANT_SEC_COMPAT_ANNOUNCE_TAG_BYTES];
+	struct radiant_sec_compat_stats st;
+	uint32_t seed = 0xC0Au;
+
+	setup_pair(RADIANT_SEC_COMPAT_SW_TIER_I | RADIANT_SEC_COMPAT_SW_TIER_II,
+		   RADIANT_SEC_COMPAT_SW_TIER_I | RADIANT_SEC_COMPAT_SW_TIER_II, 7u, 7u);
+	for (uint32_t i = 0u; i < 20000u; i++) {
+		uint8_t len = (sweep_rnd(&seed) & 7u) != 0u
+				      ? (uint8_t)sizeof(frame)
+				      : (uint8_t)(sweep_rnd(&seed) % sizeof(frame));
+		uint8_t *b = &frame[sizeof(frame) - len];
+		uint64_t t = t_of(i) + sweep_rnd(&seed) % 100000u;
+
+		sweep_at(i);
+		(void)slot_run(i, true, -1, NULL, NULL);
+		if ((i & 0x200u) == 0u) {
+			continue;
+		}
+		sweep_bytes(&seed, frame, sizeof(frame));
+		vlog_n = 0u;
+		(void)radiant_sec_compat_rx(RX_CH, (uint8_t)(sweep_rnd(&seed) % 4u), b, len, t);
+		for (uint32_t k = 0u; k < vlog_n && k < VLOG_MAX; k++) {
+			zassert_not_equal(vlog[k].verdict, RADIANT_SEC_VERDICT_VERIFIED);
+		}
+		/* each refused for its tag, so for nothing before it */
+		zassert_equal(radiant_sec_compat_rx_claim(RX_CH, frame), RADIANT_SEC_EBADMAC);
+		zassert_equal(radiant_sec_compat_cmd_verify(RX_CH, t, frame,
+							    RADIANT_SEC_COMPAT_CMD_BYTES,
+							    &frame[RADIANT_SEC_COMPAT_CMD_BYTES]),
+			      RADIANT_SEC_EBADMAC);
+		sweep_bytes(&seed, tag, sizeof(tag));
+		zassert_equal(radiant_sec_compat_announce_verify(RX_CH, t, frame, sizeof(frame),
+								 tag),
+			      RADIANT_SEC_EBADMAC);
+	}
+	sweep_end();
+	radiant_sec_compat_get_stats(RX_CH, &st);
+	zassert_true(st.tier1_verified > 100u && st.tier1_unverified > 100u,
+		     "tier I: %u and %u", st.tier1_verified, st.tier1_unverified);
+	zassert_true(st.tier2_verified > 100u && st.tier2_unverified > 100u,
+		     "tier II: %u and %u", st.tier2_verified, st.tier2_unverified);
 }

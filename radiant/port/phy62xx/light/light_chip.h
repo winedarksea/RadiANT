@@ -14,6 +14,9 @@
 #define LB_HW_PWM 0
 #define LB_CONSOLE_HELP " L J"
 
+_Static_assert(LIGHT_DEVICE_NUMBER != 0,
+	       "LIGHT_DEVICE_NUMBER: 1-65535. The PB-03F has no chip id to make one from");
+
 _Static_assert(LIGHT_BUTTON_GPIO < 0 ||
 		       (LIGHT_BUTTON_GPIO <= 22 && LIGHT_BUTTON_GPIO != 2 &&
 			LIGHT_BUTTON_GPIO != 3 && LIGHT_BUTTON_GPIO != LIGHT_LED_GPIO &&

@@ -6,6 +6,18 @@
 #include <string.h>
 
 #include <radiant/radiant_hr_adapter.h>
+#include <radiant/radiant_profile_common.h>
+
+/* The pages whose bytes [4..7] are something else: the common pages, and
+ * RadiANT's own 0x70-0x72 (compat beacon and attestation), whose tail is a tag.
+ * A Garmin HRM-Pro also sends pages of those numbers with the usual tail;
+ * skipping them costs nothing, since its other pages repeat it. */
+static bool carries_the_rate(uint8_t page)
+{
+	return (page < RADIANT_PROFILE_COMMON_PAGE_RANGE_FIRST ||
+		page > RADIANT_PROFILE_COMMON_PAGE_RANGE_LAST) &&
+	       (page < 0x70u || page > 0x72u);
+}
 
 void radiant_hr_adapter_init(struct radiant_hr_adapter *a)
 {
@@ -39,7 +51,7 @@ uint32_t radiant_hr_adapter_decode(struct radiant_hr_adapter *a, uint32_t source
 	uint8_t  computed_hr;
 	uint32_t n = 0u;
 
-	if (a == NULL || body8 == NULL) {
+	if (a == NULL || body8 == NULL || !carries_the_rate(body8[0] & 0x7Fu)) {
 		return 0u;
 	}
 

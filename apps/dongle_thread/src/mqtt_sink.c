@@ -222,9 +222,10 @@ static const struct ha_row ha_table[] = {
 	{ RADIANT_FIELD_FREQUENCY,          "Hz",     "frequency" },
 	{ RADIANT_FIELD_BATTERY_SOC,        "%",      "battery" },
 
-	/* The stated non-SI exception (radiant_bridge.h): heart rate is bpm.
-	 * HA has no heart-rate device_class, so there is none here. */
+	/* The stated non-SI exceptions (radiant_bridge.h): heart rate is bpm,
+	 * cadence is 1/min. HA has no device_class for either. */
 	{ RADIANT_FIELD_HEART_RATE,         "bpm",    NULL },
+	{ RADIANT_FIELD_CADENCE,            "1/min",  NULL },
 
 	{ RADIANT_FIELD_ENERGY,             "J",      "energy" },
 	{ RADIANT_FIELD_DISTANCE,           "m",      "distance" },

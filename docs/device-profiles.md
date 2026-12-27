@@ -203,6 +203,10 @@ checked against.
 | `0x19` | low power (profile default) | 65535 | ~0.5 Hz |
 | `0x19` | full rate | 8192 | 4 Hz |
 
+A heart-rate **receiver** may use the half or quarter rate against a strap that
+sends at the standard one. What that costs is in the
+[heart-rate transmitter sample](../radiant/samples/hr_transmitter/README.md#low-power).
+
 **`0x19` is the only type here where the two rates are not a display's choice**,
 and it is the one that forced `apps/dongle_thread/src/self_channels.c` to search
 a *table* of `{device type, period}` rows instead of one hard-wired pair. Both
@@ -662,9 +666,8 @@ decoder chosen from the binding's device type would never see it. That single
 sentence decides the shape of the receive path:
 `apps/dongle_thread/src/rx_tap.c` tests the common range **before** it
 dispatches on device type, hands the payload to the common adapter and
-*returns* — it does not fall through, because
-`radiant_hr_adapter_decode()` reads bytes 4..7 of any page it is given and
-would publish page 84's humidity as a heart rate. It is the one exception to
+*returns* — it does not fall through, because a profile adapter would read
+page 84's humidity as one of its own fields. It is the one exception to
 that file's "never dispatch on the payload" rule, and it is an exception
 because the specification says the payload is what carries the keying here.
 The range test is the whole range and not `== 0x54`: what Table 4-1 removes
@@ -3098,7 +3101,7 @@ no channel.
 | Device type | `0x67` (provisional) |
 | Component kind | 7, *gear changer*, of the Equipment Component Service |
 | Channel period | **273** (120 Hz) awake; in standby the same channel sends every 30th slot only (8190 counts, 4 Hz). Observers open at **8190** |
-| RF channel | 57 until the owner rules on a channel per drivetrain (shifting section 8) |
+| RF channel | 57 for every drivetrain ([radiant-actuator.md](radiant-actuator.md) section 11.1, ruling 2) |
 | Transmission type | `0x05` |
 | Pages | The kind pages below, and the common component pages of [radiant-actuator.md](radiant-actuator.md). The page rotation moves on once every 30 slots |
 | Profile version | 1 |
@@ -3617,7 +3620,17 @@ to the fan kind of the Equipment Component Service (section 3.27).
 | `radiant/src/profiles/radiant_profile_tracker.c` | ANT+ tracker `0x29` (§3.15) |
 | `radiant/src/profiles/radiant_profile_radar.c` | ANT+ bike radar `0x28`: codecs and a master (§3.18) |
 | `radiant/src/bridge/radiant_radar_adapter.c` | Bike radar onto the sample bus: nearest target, threat, the 2 s target timeout (§3.18) |
-| `radiant/src/profiles/radiant_profile_telemetry.c` | The `0x60` envelope, and therefore every profile in sections 5 and 6 |
+| `radiant/src/profiles/radiant_profile_lev.c` | ANT+ light electric vehicle `0x14` (§3.6) |
+| `radiant/src/profiles/radiant_profile_bsc.c`, `radiant_profile_bsc_tx.c` | ANT+ bike speed and cadence `0x79`/`0x7A`/`0x7B`: codec and calculator, and the master (§3.3) |
+| `radiant/src/profiles/radiant_profile_shift.c` | ANT+ shifting `0x22` (§3.20) |
+| `radiant/src/profiles/radiant_profile_light.c`, `radiant_light_controller.c`, `radiant_light_master.c`, `radiant_light_sync.c` | ANT+ bike lights `0x23`/`0x24`: codecs, the controller, the light and the group sync (§3.21) |
+| `radiant/src/profiles/radiant_profile_actuator.c`, `radiant_act_auth.c`, `radiant_act_core.c`, `radiant_act_controller.c` | The Equipment Component Service's common pages, keys and tags, component core and controller side |
+| `radiant/src/profiles/radiant_act_<kind>.c` | One file for each kind of component: `dropper`, `suspension`, `brake`, `aero`, `tire`, `fan`, `strength`, `shifting` (§3.22-3.29) |
+| `radiant/src/profiles/radiant_profile_provenance.c`, `radiant_profile_provenance_scale.c` | Device provenance, for power and for a weight scale ([specification](radiant-provenance-spec.md)) |
+| `radiant/src/profiles/radiant_profile_sched.c`, `radiant_profile_schedule.c` | Which page goes in the next message, and the descriptor schedule |
+| `radiant/src/profiles/radiant_profile_compat.c` | The RadiANT pages inside an ANT+ profile (§3.5) |
+| `radiant/src/bridge/radiant_*_adapter.c` | Each decoded profile onto the sample bus |
+| `radiant/src/profiles/radiant_profile_telemetry.c` | The `0x60` envelope that the schemas of sections 5.1 and 6 use |
 | `radiant/src/profiles/radiant_profile_bits.c` | The MSB-first packer whose vectors are the shared contract |
 | `tools/ant_pages.py` | All of the above, mirrored, plus the field-type vocabulary |
 
@@ -3627,8 +3640,8 @@ every message with the Python encoders and re-encodes it, asserting the bytes
 come back identical. A table in section 3 that disagreed with either
 implementation therefore fails a test rather than sitting in a document.
 
-Nothing in sections 5 and 6 has an implementation yet. They are schemas for a
-codec that already exists, which is the point of section 1.
+No image here sends the schemas of sections 5.1 and 6 yet. They are schemas for
+a codec that already exists, which is the point of section 1.
 
 ---
 
@@ -3658,7 +3671,7 @@ is the change that matters more than the depth column did.
 |---|---|---|---|
 | `0x0B` | Bicycle Power | Implemented (encode) | — |
 | `0x10` | Controls | Implemented (command surface only), §3.14 | — |
-| `0x11` | Fitness Equipment (FE-C) | Decoded | community |
+| `0x11` | Fitness Equipment (FE-C) | Implemented (decode and encode), §3.16 | community |
 | `0x12` | Blood Pressure | Not implemented; forward-noted §5.1 as the next profile that would inherit CGM's mandatory-`X_AUTH` rule | community + open-source, type only — no page layout found anywhere |
 | `0x13` | Geocache | Not implemented | community |
 | `0x14` | Light Electric Vehicle | Implemented (encode and decode), §3.6 | primary spec |
@@ -3671,8 +3684,9 @@ is the change that matters more than the depth column did.
 | `0x24` | Bike Lights, shared channel (main light to secondary lights) | Codecs (shared layout), the light side's shared master and slave (`radiant_light_master`, `apps/bike_light`), §3.21 | primary spec (D00001621 Rev 2.0, deprecated): a shared master/slave channel opened between lights, not by a display |
 | `0x28` | Bike Radar | Implemented (codecs, master, adapter), §3.18 | primary spec + on-air verified (three Garmin units) |
 | `0x30` | Tire Pressure Monitor | Not implemented | open-source only |
-| `0x73` | Dropper Seatpost | Not implemented. Being redefined as RadiANT Dropper Seatpost V2, dual-radio, not compatible with the old document ([radiant-actuator.md](radiant-actuator.md); [profile-registry.md](profile-registry.md#radiant-v2-redefinitions)) | primary spec (D00001638 Rev 1.0, deprecated) |
-| `0x74` | Suspension | Not implemented. Being redefined as RadiANT Suspension V2, dual-radio, not compatible with the old document ([radiant-actuator.md](radiant-actuator.md); [profile-registry.md](profile-registry.md#radiant-v2-redefinitions)) | primary spec (D000001612 Rev 2.0, deprecated) |
+| `0x73` | Dropper Seatpost | The ANT+ profile is not implemented. RadiANT uses the number for its own Dropper Seatpost V2, implemented, dual-radio, not compatible with the old document (§3.22, [radiant-actuator.md](radiant-actuator.md); [profile-registry.md](profile-registry.md#radiant-v2-redefinitions)) | primary spec (D00001638 Rev 1.0, deprecated) |
+| `0x74` | Suspension | The ANT+ profile is not implemented. RadiANT uses the number for its own Suspension V2, implemented, dual-radio, not compatible with the old document (§3.23, [radiant-actuator.md](radiant-actuator.md); [profile-registry.md](profile-registry.md#radiant-v2-redefinitions)) | primary spec (D000001612 Rev 2.0, deprecated) |
+| `0x77` | Weight Scale | Implemented, §3.19 | — |
 | `0x78` | Heart Rate | Implemented, §3.2 | — |
 | `0x79`/`0x7A`/`0x7B` | Bike Speed and Cadence family | Implemented (decode + calculator, C and Python; C master `radiant_profile_bsc_tx`), §3.3; bridge adapter; dongle row for `0x7B` only, behind `CONFIG_ANT_DONGLE_BIKE_SPEED`, default n | — |
 | `0x7C` | Stride-Based Speed and Distance | Implemented (encode)|

@@ -1,0 +1,16 @@
+# The side work of 2026-12-26 on the boards, 2026-12-27
+
+Raw data of [the result](../../../docs/evidence/bench/2026-12-27-side-work.md).
+
+- `all.jsonl`: every row of every run in order, also of the runs that measured nothing.
+  `tools/side_bench.py judge` wants one run of a step, so give it only the rows of one.
+- `masters8.jsonl`: the 8 more halves of two masters beside Bluetooth. `masters8.py` made and judged them;
+  its paths are those of the PC it ran on.
+- `IMAGES.txt`: the SHA-256 of each image.
+
+SHA-256 as recorded:
+
+```text
+2dc6676e89dfd5cf58a5a1ad3d0b05930a96b531507a4cbfc547561366bf715c  all.jsonl
+4fa8711a3f5a63bb08bf22071e2aec3be75f5725f231c993f385166de74cd893  masters8.jsonl
+```

@@ -16,6 +16,7 @@
 #include <zephyr/ztest.h>
 
 #include <radiant/radiant_act_dropper.h>
+#include "../../act_rx_sweep.h"
 
 #define ST(x)  RADIANT_ACT_##x
 #define R(x)   RADIANT_ACT_R_##x
@@ -1355,6 +1356,37 @@ ZTEST(dropper_kind, test_d55671e7_08_return_carries_the_settled_height)
 	zassert_equal(fx.post.target, 100, "the last settled height");
 	advance(5000);
 	zassert_equal(position(), 100);
+}
+
+static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
+{
+	uint8_t type;
+	uint8_t release;
+	uint16_t travel;
+	uint16_t most;
+
+	ACT_RX_PAGE(page, radiant_act_dropper_page1, radiant_act_dropper_page1_decode,
+		    radiant_act_dropper_page1_encode);
+	ACT_RX_PAGE(page, radiant_act_dropper_page2, radiant_act_dropper_page2_decode,
+		    radiant_act_dropper_page2_encode);
+	ACT_RX_ARGS(page, radiant_act_dropper_decl16_decode, radiant_act_dropper_decl16_encode,
+		    (&type, &release, &travel, &most), (type, release, travel, most));
+	ACT_RX_DATA(data, len, 0, radiant_act_dropper_data, radiant_act_dropper_data_decode,
+		    radiant_act_dropper_data_encode);
+}
+
+ZTEST(dropper_kind, test_arbitrary_pages_to_the_decoders)
+{
+	act_rx_decode(decode_all);
+}
+
+/* Arbitrary frames and arbitrary commands (act_rx_sweep.h). */
+ZTEST(dropper_kind, test_arbitrary_input)
+{
+	start(powered, NULL);
+	act_rx_sweep(&fx.core, &fx.now, 6000u, NULL);
+	start(passive, NULL);
+	act_rx_sweep(&fx.core, &fx.now, 6000u, NULL);
 }
 
 ZTEST_SUITE(dropper_kind, NULL, NULL, NULL, no_override, NULL);

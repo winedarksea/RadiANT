@@ -89,8 +89,8 @@ struct sched_slot {
 	uint8_t rf_index;
 	uint8_t n_filters;
 	uint8_t body_len;
-	/* Transmit only: the on-air address, copied at the post. */
-	uint8_t addr_len;
+	/* Transmit only: the on-air address, copied at the post; fmt->addr_len
+	 * bytes (radiant_sched_request_tx() takes no other length). */
 	uint8_t addr[RADIANT_RADIO_ADDR_MAX];
 
 	/* Energy detect only; rf_index is the range's low end. rf_cursor is where
@@ -124,9 +124,15 @@ struct sched_slot {
 	radiant_time_t t_end;
 };
 
-/* The slot table is the scheduler's whole per-channel RAM cost: 72 B each. */
+/* The slot table is the scheduler's whole per-channel RAM cost: 64 B each, 72 B
+ * with CONFIG_RADIANT_BURST_GIVE_WAY. */
+#if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
 _Static_assert(sizeof(struct sched_slot) <= 72u,
 	       "a scheduler slot outgrew the per-channel RAM budget");
+#else
+_Static_assert(sizeof(struct sched_slot) <= 64u,
+	       "a scheduler slot outgrew the per-channel RAM budget");
+#endif
 
 static struct {
 	bool inited;
@@ -1230,7 +1236,7 @@ static int book_slot(uint8_t c)
 		req.rf_index = sl->rf_index;
 		req.power = sl->power;
 		memcpy(req.addr, sl->addr, sizeof(req.addr));
-		req.addr_len = sl->addr_len;
+		req.addr_len = sl->fmt->addr_len;
 		req.body = sl->body;
 		req.body_len = sl->body_len;
 		req.t_sync_at = sl->t_start;
@@ -2446,7 +2452,7 @@ static enum step arm_tx_op(uint8_t ch)
 	req.rf_index = sl->rf_index;
 	req.power = sl->power;
 	memcpy(req.addr, sl->addr, sizeof(req.addr));
-	req.addr_len = sl->addr_len;
+	req.addr_len = sl->fmt->addr_len;
 	req.body = sl->body;
 	req.body_len = sl->body_len;
 	req.t_sync_at = sl->t_start;
@@ -3913,7 +3919,6 @@ int radiant_sched_request_tx(uint8_t ch, const struct radiant_sched_tx *req)
 	sl->rf_index = req->rf_index;
 	sl->fmt = req->fmt;
 	memcpy(sl->addr, req->addr, sizeof(sl->addr));
-	sl->addr_len = req->addr_len;
 	sl->body = req->body;
 	sl->body_len = req->body_len;
 	sl->power = req->power;

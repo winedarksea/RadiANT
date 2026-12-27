@@ -62,6 +62,36 @@ void eq_call_heard(struct eq_call *c, int64_t now, const uint8_t addr[7]);
  * TAKE and TWO start the next collection. */
 enum eq_call_verdict eq_call_decide(struct eq_call *c, int64_t now, uint8_t out[7]);
 
+/* A remote that calls while both sides still have the old bond (5.5). Its call asks for
+ * a new bond, so it ends the link that the old one encrypted, and the component must
+ * give up its old bond first. The proof that the remote itself wants this: a link made
+ * by its call was encrypted with the stored key, and the remote ended it at once. After
+ * encryption nobody else can end a link with that reason: the message that does it is
+ * authenticated. A link that is lost, or that this side ends, proves nothing. */
+#define EQ_AGAIN_AT_ONCE_MS  1000   /* from encryption to the end; seen: 250 ms */
+#define EQ_AGAIN_VALID_MS    10000  /* the proof; the next call is heard within 4 s */
+#define EQ_AGAIN_LEFT_MS     5000   /* of the window, for the new pairing */
+#define EQ_AGAIN_REASON      0x13u  /* remote user terminated connection */
+
+struct eq_again {
+	bool linked;          /* a link made by a call, with a bond stored */
+	bool secured;
+	bool proven;
+	uint8_t link;
+	uint8_t addr[7];
+	int64_t t;            /* encrypted, then proven */
+};
+
+/* The window closed: a proof does not outlive it. */
+void eq_again_reset(struct eq_again *a);
+/* Connected by a call. `link`: its connection index. */
+void eq_again_linked(struct eq_again *a, uint8_t link, const uint8_t addr[7], bool bonded);
+void eq_again_secured(struct eq_again *a, int64_t now, uint8_t link);
+void eq_again_ended(struct eq_again *a, int64_t now, uint8_t link, uint8_t reason);
+/* A call from `addr` is about to be answered: true, once, when its old bond goes first.
+ * `left_ms`: what is left of the window. */
+bool eq_again_take(struct eq_again *a, int64_t now, int64_t left_ms, const uint8_t addr[7]);
+
 #ifdef __cplusplus
 }
 #endif

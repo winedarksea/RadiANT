@@ -76,16 +76,15 @@ target_sources_ifdef(CONFIG_ANT_DONGLE_TRANSPORT_UART app PRIVATE
 # log) and the bridge (boot STARTUP on UART builds), so it goes wherever the
 # bridge does. See ant_reset_cause.h.
 if(CONFIG_ANT_DONGLE_TRANSPORT_USB_LEGACY OR CONFIG_ANT_DONGLE_TRANSPORT_USB_NEXT
-   OR CONFIG_ANT_DONGLE_TRANSPORT_UART)
+   OR CONFIG_ANT_DONGLE_TRANSPORT_UART OR CONFIG_APP_RESTART)
   target_sources(app PRIVATE "${CMAKE_CURRENT_LIST_DIR}/ant_reset_cause.c")
 endif()
 
 # Restart after a crash or a hang (Kconfig.restart: apps/equipment,
-# apps/remote and apps/bike_light only).
+# apps/remote, apps/bike_light, and the record alone in apps/dongle_thread).
 target_sources_ifdef(CONFIG_APP_RESTART app PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/app_restart.c"
-  "${CMAKE_CURRENT_LIST_DIR}/restart_record.c"
-  "${CMAKE_CURRENT_LIST_DIR}/ant_reset_cause.c")
+  "${CMAKE_CURRENT_LIST_DIR}/restart_record.c")
 
 target_sources_ifdef(CONFIG_ANT_DONGLE_FLASH_LOG app PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/diag_flash_log.c")

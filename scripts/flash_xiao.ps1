@@ -19,7 +19,8 @@
     The Intel hex to program. For a Matter release build that is merged.hex.
 
 .PARAMETER Serial
-    The SAMD11 probe's USB serial number. Default: the bench board.
+    The SAMD11 probe's USB serial number. Default: the one XIAO attached; with
+    none or several the script stops, and with several it lists their serials.
 
 .PARAMETER Erase
     CTRL-AP ERASEALL before programming: all of RRAM and UICR. Needed once on
@@ -34,19 +35,32 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true, Position = 0)][string]$HexPath,
-    [string]$Serial = '36356CFE',
+    [string]$Serial,
     [switch]$Erase,
     [switch]$NoReset
 )
 
 $ErrorActionPreference = 'Stop'
-$py = 'C:\ncs\toolchains\5f5ef0cea0\opt\bin\python.exe'
 $tool = Join-Path $PSScriptRoot 'flash_xiao.py'
 if (-not (Test-Path $HexPath)) { throw "No such hex: $HexPath" }
 $hex = (Resolve-Path $HexPath).Path
 
+if (-not $Serial) {
+    # 2886:0068 is this board's debugger. The \MI_nn children have no serial.
+    $found = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | ForEach-Object {
+        if ($_.InstanceId -match '^USB\\VID_2886&PID_0068\\([^\\&]+)$') { $Matches[1] }
+    })
+    if ($found.Count -eq 0) { throw 'No XIAO nRF54LM20A found. Plug it in, or name it with -Serial.' }
+    if ($found.Count -gt 1) { throw "Several XIAOs found: $($found -join ', '). Pick one with -Serial." }
+    $Serial = $found[0]
+    Write-Host "XIAO $Serial"
+}
+
+# The toolchain's Python has pyOCD.
+. (Join-Path $PSScriptRoot 'env.ps1')
+
 $args2 = @('--probe', $Serial, 'flash', '--hex', $hex)
 if ($Erase) { $args2 += '--erase' }
 if ($NoReset) { $args2 += '--no-reset' }
-& $py $tool @args2
+& python $tool @args2
 if ($LASTEXITCODE -ne 0) { throw "flash_xiao.py flash failed ($LASTEXITCODE)" }

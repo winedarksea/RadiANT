@@ -596,6 +596,13 @@ static bool moving(struct radiant_act_core *c)
 	return m != NULL && !radiant_act_proc_terminal(m);
 }
 
+/* No gear for a step of n that ends at dest. A gear above the count (3.2: the
+ * count was set lower) may still be stepped towards the range. */
+static bool past_limit(struct radiant_act_core *c, int32_t dest, int32_t n)
+{
+	return dest < 0 || (n >= 0 && dest >= count_of(c));
+}
+
 static bool protected_gear(struct radiant_act_shifting *s, int32_t gear)
 {
 	return s->protection != NULL && s->protection(s->protection_user,
@@ -673,7 +680,7 @@ static void do_step(struct radiant_act_core *c, struct radiant_act_proc *p,
 	}
 	base = s->target >= 0 ? s->target : s->gear;
 	dest = base + n;
-	if (dest < 0 || dest >= count_of(c)) {
+	if (past_limit(c, dest, n)) {
 		/* OWNER-PENDING: forwarded-front-limit */
 		/* A command at the limit (a primary's forwarded front press
 		 * among them) is *rejected: out of range* and not counted on
@@ -782,7 +789,8 @@ static void do_toggle(struct radiant_act_core *c, struct radiant_act_proc *p)
 		return;
 	}
 	base = s->target >= 0 ? s->target : s->gear;
-	set_gear(c, p, 1 - base);
+	/* From a gear above the count, 0 (3.2): 1 - base is no gear there. */
+	set_gear(c, p, base > 0 ? 0 : 1);
 }
 
 /* The impact release's fault, the one RECOVER clears. */
@@ -826,6 +834,8 @@ static void do_trim(struct radiant_act_core *c, struct radiant_act_proc *p,
 	}
 	s->trim = (int8_t)t;
 	put_param(c, SH(P_TRIM), t);           /* parameter 18 is the trim */
+	s->trim_unsaved = true;
+	s->trim_t = c->now;
 	radiant_act_state_page_changed(c);
 	p->executed = true;
 	radiant_act_done(c, p, ST(BASIS_MEASURED));
@@ -1269,6 +1279,7 @@ static void on_parameter(struct radiant_act_core *c, uint8_t pid)
 {
 	if (pid == SH(P_TRIM)) {
 		st(c)->trim = (int8_t)param(c, SH(P_TRIM), 0);
+		st(c)->trim_unsaved = false;   /* the core stores a set value */
 		radiant_act_state_page_changed(c);
 	} else if (pid == SH(P_LOW_BATTERY)) {
 		c->cfg.low_battery = (uint8_t)param(c, SH(P_LOW_BATTERY), 10);
@@ -1528,7 +1539,6 @@ static void pick_next(struct radiant_act_core *c)
 
 	while ((nxt = wq_popleft(c)) != NULL) {
 		int32_t dest = (int32_t)s->gear + nxt->data[1];
-		int n = count_of(c);
 
 		if (nxt->age0_ms + (c->now - nxt->arrived) > nxt->max_age_ms) {
 			radiant_act_set(c, nxt, ST(EXPIRED), R(NONE), -1, -1);
@@ -1544,7 +1554,7 @@ static void pick_next(struct radiant_act_core *c)
 			radiant_act_set(c, nxt, ST(BLOCKED), R(PROTECTION), -1, -1);
 			continue;
 		}
-		if (dest < 0 || dest >= n) {
+		if (past_limit(c, dest, nxt->data[1])) {
 			radiant_act_set(c, nxt, ST(BLOCKED), R(AT_LIMIT), -1, -1);
 			continue;
 		}
@@ -1604,9 +1614,25 @@ static void tick_kind(struct radiant_act_core *c)
 	}
 }
 
+/* 5.5: the trim is stored once no TRIM came for a while, not at each step. */
+static void trim_save(struct radiant_act_core *c)
+{
+	struct radiant_act_shifting *s = st(c);
+
+	if (!s->trim_unsaved || c->now - s->trim_t < SH(TRIM_SAVE_MS)) {
+		return;
+	}
+	s->trim_unsaved = false;
+	if (c->io.nvm_write != NULL) {
+		(void)c->io.nvm_write(c->io.user, RADIANT_ACT_NVM_PARAMS,
+				      SH(P_TRIM));
+	}
+}
+
 static void tick(struct radiant_act_core *c)
 {
 	tick_kind(c);
+	trim_save(c);
 	maybe_notify(c);
 }
 
@@ -1956,7 +1982,15 @@ void radiant_act_shifting_configure(const struct radiant_act_shifting_config *gc
 void radiant_act_shifting_start(struct radiant_act_core *c)
 {
 	struct radiant_act_shifting *s = st(c);
+	int64_t trim = param(c, SH(P_TRIM), 0);
 
+	/* A stored trim beyond the steps is from firmware with other steps, so
+	 * its size means nothing here: neutral. */
+	if (trim > s->cfg.trim_steps || -trim > s->cfg.trim_steps) {
+		trim = 0;
+	}
+	s->trim = (int8_t)trim;
+	put_param(c, SH(P_TRIM), trim);
 	/* A value restored from storage (a configuration app's) is kept. */
 	if (s->cfg.gear_count != 0xFFu &&
 	    !radiant_act_param(c, SH(P_GEAR_COUNT), NULL)) {
