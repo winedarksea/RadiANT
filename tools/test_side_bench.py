@@ -7,7 +7,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
-import json
 import os
 import signal
 import sys
@@ -199,6 +198,12 @@ class Judge(unittest.TestCase):
         got = B.judge(rows)
         self.assertEqual([v[:2] for v in got],
                          [("uart", "NOT MEASURED"), ("matter", "PASS"), ("rows", "NOT MEASURED")])
+
+    def test_a_limit_between_two_looks_at_the_radio(self):
+        # One look lost makes the radio seem open 3 s longer.
+        for gone, verdict in (([8.9, 9.5], "PASS"), ([8.9, 11.9], "NOT MEASURED"), ([10.1, 10.7], "FAIL")):
+            row = {"step": "ends", "gone": gone, "rejoin": [2.0, 2.6], "hold": [62.0, 63.0], "shifts": [True] * 3}
+            self.assertEqual(B.judge([row])[0][1], verdict)
 
     def test_presses_that_were_not_read_are_not_lost_ones(self):
         rows = [{"step": "press", "arm": a, "ms": 10.0 + i % 3} for a in ("a", "b", "a0", "b0") for i in range(30)]

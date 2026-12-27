@@ -383,14 +383,17 @@ def judge_lever(rows):
                 f"crystal on in {100 * r['hfxo']:.1f} % of {r['samples']} samples, "
                 f"{r['wakes']} wakes a second, estimate {r['ua']} uA")
         if r["step"] == "ends" and "gone" in r:
+            # [last seen open, first seen closed], and the limit can fall between the two
             limits = {**CLOSES_S, "hold": HOLD_CLOSED_S}
-            bad = any(r[k] is None or r[k] != "?" and r[k] > s for k, s in limits.items()) or False in r["shifts"]
-            unread = "?" in [r[k] for k in limits] or None in r["shifts"]
-            yield "ends", "FAIL" if bad else "NOT MEASURED" if unread else "PASS", (
-                f"closed {r['gone']} s after a press with no gear changer, {r['rejoin']} s after one "
-                f"that had just restarted went, {r['hold']} s into a held button; "
+            seen = {k: r[k] for k in limits if r[k] != "?"}
+            bad = False in r["shifts"] or any(x is None or x[0] > limits[k] for k, x in seen.items())
+            good = len(seen) == 3 and None not in r["shifts"] and all(x and x[1] <= limits[k] for k, x in seen.items())
+            said = {k: x if x in (None, "?") else f"{x[0]} to {x[1]}" for k, x in r.items() if k in limits}
+            yield "ends", "FAIL" if bad else "PASS" if good else "NOT MEASURED", (
+                f"closed {said['gone']} s after a press with no gear changer, {said['rejoin']} s after one "
+                f"that had just restarted went, {said['hold']} s into a held button; "
                 f"presses after each shifted: {r['shifts']}"
-                + (" (?: the press was not seen to open the radio)" if unread else ""))
+                + (" (?: the press was not seen to open the radio)" if len(seen) < 3 else ""))
         if r["step"] == "ble" and "rounds" in r:
             # One lost press in the three is the ordinary loss of any lever.
             ms = [x["ms"] for x in r["rounds"]]
@@ -723,15 +726,18 @@ class Lever:
         raise Stop("the lever's radio does not close at rest")
 
     def closed(self, opens, start, within):
-        """Seconds from `start` until the radio, opened since `opens`, is closed. None: it is
-        not within so long. "?": it was never seen to open."""
-        r = None
+        """[last seen open, first seen closed], in seconds from `start`, of the radio opened since
+        `opens`. None: not closed within so long. "?": it was never seen to open."""
+        still, opened = 0.0, False
         while self.rig.now() < start + within:
+            asked = self.rig.now() - start
             r = self.radio()
-            if r and r[1] > opens and not r[0]:
-                return round(self.rig.now() - start, 1)
+            if r and r[1] > opens:
+                if not r[0]:
+                    return [still, round(self.rig.now() - start, 1)]
+                still, opened = round(asked, 1), True
             self.rig.sleep(0.5)
-        return "?" if r is None or r[1] <= opens else None
+        return None if opened else "?"
 
 
 # ── The steps. Each leaves out what an earlier try of it has already put down. ──
@@ -794,10 +800,10 @@ def step_trim(rig):
         row["kept"] = trim(b)
         for _ in range(3):
             hand = rig.controllers({b: device[b]}, pair=False)[b]
-            row["held"] = trim(b)
+            row["held"], at = trim(b), rig.now()
             hand.trim(-1)
             row["sent"] = trim(b)
-            if row["sent"] != row["held"] and rig.restart(b):
+            if row["sent"] != row["held"] and rig.restart(b) and rig.went < at + 4.5:   # stored after 5 s
                 row["early"] = trim(b)
                 break
             rig.sleep(7)                        # what it has now is stored: once more from there
@@ -1696,6 +1702,7 @@ class Rig:
         def up():
             return int(self.find(board, "kernel uptime", UPTIME)[1]) / 1000
         was, at = up(), self.now()
+        self.went = at
         with contextlib.suppress(OSError):
             self._shell(board).write("kernel reboot cold")
         self.sleep(0.5)
@@ -1954,6 +1961,8 @@ class FakeHand:
     def trim(self, step):
         self.rig.pass_time(0.4)
         t = self.rig.trims[self.board]
+        if t["at"] is not None and self.rig.t - t["at"] > 5:
+            t["stored"] = t["now"]
         t["now"] += step
         if "trim" not in self.rig.bad:
             t["at"] = self.rig.t
