@@ -158,8 +158,9 @@ the top of the range for *unknown* and *not available* (owner ruling
 **The gear count may be set below the current gear.** The gear changer stays
 where it is and reports that gear. A step towards the range then runs as asked,
 even if it ends still above the range; a step further away is refused as at the
-limit. `TOGGLE` goes to gear 0, because a gear above the range counts as the
-harder of the two.
+limit. `TOGGLE` from a target above the range goes to gear 0, because such a gear
+counts as the harder of the two. As always it is the target that decides, not the
+gear passed on the way.
 
 A gear changer may publish its **gear table**: tooth counts for a
 derailleur, ratios for a hub. A head unit can then show a ratio or a
@@ -1736,7 +1737,7 @@ future-components section 5.6):
 | Situation | Behaviour |
 |---|---|
 | `SET_GEAR` or `SHIFT` to a gear outside the range | *Rejected: out of range*. Never clamped |
-| The current gear is above the range, because the gear count was set lower | A step towards the range runs, also when it ends still above it. A step away is refused as at the limit. `TOGGLE` goes to gear 0 (section 3.2) |
+| The current gear is above the range, because the gear count was set lower | A step towards the range runs, also when it ends still above it. A step away is refused as at the limit. `TOGGLE` goes to gear 0 if the target is above it too (section 3.2) |
 | An input with no gear left that way | *Blocked: at limit*, counted on page 2 |
 | More gears than one command may change | *Rejected: out of range* |
 | Gear count not set | *Blocked: not configured* |

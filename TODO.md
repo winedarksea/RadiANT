@@ -233,10 +233,6 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
 - [ ] **Bluetooth lever: the first press after its link has ended is sometimes lost** (bench, 2026-12-27).
   Of 12 presses, 9 shifted after 0.51 to 0.65 s, one after 1.00 s, and 2 not at all. An input older than 1 s is
   dropped, and for one of the two the lever counted that. Find why the link sometimes needs over 1 s.
-- [ ] **A gear count below the current gear refuses every shift** (bench, 2026-12-27). A step of one gear
-  still ends at or above the new count, so it is refused both ways until `SET_GEAR` or a higher count. An app
-  that sets 1 for 11 does it, and so does a rear image flashed over a front one, which keeps its count of 2.
-  With a count of 2 a toggle even aims at a negative gear (`do_toggle`). Being fixed on wip/sp-gears.
 - [ ] **Two levers pressed together: owner decision.** Both runs are done
   ([record](docs/evidence/bench/2026-12-26-two-levers.md)). Adopt the retry of actuator 14.4.1,
   now that every lost press is shown? And do levers keep answering tagged answers meant for

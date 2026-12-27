@@ -328,7 +328,8 @@ reads.
   pages heard rarely and encrypted payloads get no repair, unless the payload
   repeats the page's last clean one exactly. Refusals are counted in `0xF7` page 13 (`xfer_crc_repair_unproven`).
 - A gear changer whose gear count was set below its current gear can be shifted
-  back into the range. Every step was refused, and a toggle never stopped shifting.
+  back into the range. A step that ended still above the count was refused, and with a count
+  of 2 a toggle from gear 2 or higher never stopped shifting.
 - An Equipment Component keeps a RadiANT controller paired in a window across a
   reboot. It stored the slot as not yet confirmed, and without the controller's
   description, so after a reboot it refused every press. A slot stored that way

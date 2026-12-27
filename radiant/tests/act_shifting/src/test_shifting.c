@@ -523,6 +523,7 @@ ZTEST(act_shifting, test_toggle_from_above_the_gear_count)
 		      fx.gc.gear, p->data[0]);
 	zassert_equal(p->state, RADIANT_ACT_COMPLETED);
 	zassert_equal(fx.gc.gear, 0);
+	zassert_equal(page1().shift_count, 4);   /* straight down */
 	p = cmd(b, radiant_act_shifting_toggle_body(2, 0xFF, b));
 	expect(p, RADIANT_ACT_EXECUTING, RADIANT_ACT_R_NONE);
 	advance(300);
