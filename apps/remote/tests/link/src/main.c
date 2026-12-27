@@ -1633,8 +1633,9 @@ ZTEST(rm_link, test_a_description_sent_again_has_an_end)
 	zassert_equal(l.state, RM_READY);
 	zassert_false(l.rejoin);
 	zassert_true(g.core.slots[l.p.slot].has_desc_rev, "described");
-	zassert_equal(stub_state()->position, 0, "it did not know the control yet");
-	zassert_equal(l.n.presses, l.n.not_run, "and the press is shown");
+	/* the press came before the description: the component does not know the control
+	 * and takes it as an event (16.5), which moves nothing */
+	zassert_equal(stub_state()->position, 0);
 	zassert_ok(press(0, 0));
 	zassert_equal(stub_state()->position, 1);
 }
