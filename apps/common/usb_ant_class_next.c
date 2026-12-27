@@ -22,9 +22,12 @@
  *   Buffers.    Shared UDC pool (CONFIG_UDC_BUF_COUNT/POOL_SIZE) rather than
  *               static per-class arrays, so pool exhaustion is a new failure
  *               mode.
- *   State.      Configured/deconfigured via the class .enable/.disable;
- *               suspend/resume via the device message callback, rather than
- *               one status callback.
+ *   State.      Configured, deconfigured, suspended and resumed arrive as
+ *               class callbacks, rather than one status callback. Not from
+ *               the device message callback: USBD runs that one later, on the
+ *               system work queue, and a RESET or SUSPEND message handled
+ *               after the next .enable left the device deaf. The class
+ *               callbacks run on the USBD thread, in bus order.
  *
  * Suspend/resume below follows the legacy file's in one respect: a host does
  * not repeat SET_CONFIGURATION after a bus resume, so nothing re-arms OUT
@@ -96,10 +99,19 @@ K_THREAD_STACK_DEFINE(ant_tx_stack, ANT_TX_STACK_SIZE);
 static struct k_thread ant_tx_thread_data;
 static bool tx_thread_started;
 
+/* Configured and not suspended. Written on the USBD thread only. */
 static volatile bool configured;
-static volatile bool was_configured;
-static volatile bool rx_armed;
-static volatile bool rx_backpressured;
+/* The cable is out. The class gets no callback for that, only the message. */
+static volatile bool vbus_gone;
+
+/* The bulk-OUT buffer the controller holds, or NULL when OUT is not armed.
+ * rx_mutex makes "is one queued? then queue one" a single step: the bridge
+ * thread and the USBD thread both arm. A pointer, not a flag, because a buffer
+ * taken back by an endpoint disable completes late, possibly after .enable
+ * queued the next one, and must not be taken for that one.
+ */
+static K_MUTEX_DEFINE(rx_mutex);
+static struct net_buf *rx_queued;
 
 /* ant_transport_rx_boundary()'s state - see ant_transport.h,
  * ant_rx_boundary.h and the same block in usb_ant_class.c. Here ant_request()
@@ -251,12 +263,12 @@ static size_t ant_ep_mps(struct usbd_class_data *const c_data)
 
 /* ── Bulk-OUT receive path ─────────────────────────────────────────────────── */
 
-static void arm_rx(void)
+static void arm_rx_locked(void)
 {
 	struct net_buf *buf;
 	int ret;
 
-	if (!configured || rx_armed || ant_c_data == NULL) {
+	if (!configured || rx_queued != NULL || ant_c_data == NULL) {
 		return;
 	}
 
@@ -265,7 +277,6 @@ static void arm_rx(void)
 	 * has drained. Dropping instead would corrupt the frame stream.
 	 */
 	if (ring_buf_space_get(&ant_rx_ring_buf) < ant_ep_mps(ant_c_data)) {
-		rx_backpressured = true;
 		ant_health_note(ANT_HEALTH_RX_BACKPRESSURE);
 		return;
 	}
@@ -274,7 +285,6 @@ static void arm_rx(void)
 				ant_ep_mps(ant_c_data));
 	if (buf == NULL) {
 		LOG_WRN("No UDC buffer for RX");
-		rx_backpressured = true;
 		ant_health_note(ANT_HEALTH_RX_BACKPRESSURE);
 		return;
 	}
@@ -291,8 +301,41 @@ static void arm_rx(void)
 		return;
 	}
 
-	rx_armed = true;
-	rx_backpressured = false;
+	rx_queued = buf;
+}
+
+/* Queue a bulk-OUT buffer unless one is queued already or the ring is full. */
+static void arm_rx(void)
+{
+	k_mutex_lock(&rx_mutex, K_FOREVER);
+	arm_rx_locked();
+	k_mutex_unlock(&rx_mutex);
+}
+
+/* Whether @p buf was the queued bulk-OUT buffer; it no longer is. */
+static bool rx_take_back(const struct net_buf *buf)
+{
+	bool ours;
+
+	k_mutex_lock(&rx_mutex, K_FOREVER);
+	ours = (buf == rx_queued);
+	if (ours) {
+		rx_queued = NULL;
+	}
+	k_mutex_unlock(&rx_mutex);
+
+	return ours;
+}
+
+/* .enable and .disable: the endpoint disable before them took any queued
+ * buffer back.
+ */
+static void rx_new_session(bool up)
+{
+	k_mutex_lock(&rx_mutex, K_FOREVER);
+	rx_queued = NULL;
+	configured = up;
+	k_mutex_unlock(&rx_mutex);
 }
 
 /* ── Class callbacks ───────────────────────────────────────────────────────── */
@@ -303,11 +346,14 @@ static int ant_request(struct usbd_class_data *const c_data,
 	struct udc_buf_info *bi = (struct udc_buf_info *)net_buf_user_data(buf);
 
 	if (bi->ep == ant_ep_out(c_data)) {
-		rx_armed = false;
+		if (!rx_take_back(buf)) {
+			/* From before the last .enable or .disable. */
+			net_buf_unref(buf);
+			return 0;
+		}
 
 		if (err == 0 && buf->len > 0) {
 			if (ring_buf_space_get(&ant_rx_ring_buf) < buf->len) {
-				rx_backpressured = true;
 				ant_health_note(ANT_HEALTH_RX_BACKPRESSURE);
 				LOG_WRN("RX buffer full, delaying re-arm");
 			} else {
@@ -327,9 +373,7 @@ static int ant_request(struct usbd_class_data *const c_data,
 
 		net_buf_unref(buf);
 
-		if (configured) {
-			arm_rx();
-		}
+		arm_rx();
 
 		return 0;
 	}
@@ -358,10 +402,7 @@ static int ant_request(struct usbd_class_data *const c_data,
 static void ant_class_enable(struct usbd_class_data *const c_data)
 {
 	ant_c_data = c_data;
-	configured = true;
-	was_configured = true;
-	rx_armed = false;
-	rx_backpressured = false;
+	vbus_gone = false;
 	/* A new host session - see the same lines in usb_ant_class.c. The
 	 * session entry goes in before arm_rx(), for the same reasons.
 	 *
@@ -372,9 +413,10 @@ static void ant_class_enable(struct usbd_class_data *const c_data)
 	 * configuration it already has gets no bump here (the legacy stack
 	 * does give one). A bus reset is unaffected - USBD drops to
 	 * configuration 0 on reset, so the next SET_CONFIGURATION is a change.
-	 * Not in USBD_MSG_RESUME below, which is the old session continuing.
+	 * Not in ant_class_resumed() below, which is the old session continuing.
 	 */
 	ant_rx_boundary_publish(&rx_bnd, rx_put_total, ANT_RX_BOUNDARY_SESSION);
+	rx_new_session(true);
 	arm_rx();
 	LOG_INF("USB configured");
 }
@@ -383,12 +425,46 @@ static void ant_class_disable(struct usbd_class_data *const c_data)
 {
 	ARG_UNUSED(c_data);
 
-	configured = false;
-	was_configured = false;
-	rx_armed = false;
-	rx_backpressured = false;
+	/* A bus reset ends up here too: USBD drops to configuration 0. */
+	rx_new_session(false);
 	k_msgq_purge(&ant_tx_msgq);
 	LOG_INF("USB deconfigured");
+}
+
+/* USBD calls these two only while the device is configured. */
+static void ant_class_suspended(struct usbd_class_data *const c_data)
+{
+	ARG_UNUSED(c_data);
+
+	/* rx_queued stays. Suspend does not take the queued bulk-OUT buffer
+	 * back: udc_nrf.c only drops the controller into low power and posts
+	 * UDC_EVT_SUSPEND. Forgetting it here once made every resume queue a
+	 * second buffer behind the first, and after about 30 cycles the
+	 * 32-buffer UDC pool was gone and every reply failed until a bus reset.
+	 */
+	configured = false;
+	k_msgq_purge(&ant_tx_msgq);
+	/* Release anyone blocked in usb_ant_send(): the completion that would
+	 * have woken them is not coming while suspended.
+	 */
+	tx_inflight = NULL;
+	tx_result = -ESHUTDOWN;
+	k_sem_give(&tx_done_sem);
+}
+
+static void ant_class_resumed(struct usbd_class_data *const c_data)
+{
+	ARG_UNUSED(c_data);
+
+	/* SET_CONFIGURATION is not repeated after a bus resume, so .enable
+	 * will not fire again and nothing else would re-arm EP_OUT. Without
+	 * this the dongle enumerates, binds, and then answers nothing until it
+	 * is physically replugged - triggered by any host sleep/wake. Queues a
+	 * buffer only if OUT was not armed at suspend, or completed since.
+	 */
+	configured = true;
+	arm_rx();
+	LOG_INF("USB resumed");
 }
 
 static void ant_update(struct usbd_class_data *const c_data,
@@ -423,6 +499,8 @@ static struct usbd_class_api ant_api = {
 	.get_desc = ant_get_desc,
 	.enable = ant_class_enable,
 	.disable = ant_class_disable,
+	.suspended = ant_class_suspended,
+	.resumed = ant_class_resumed,
 	.init = ant_class_init,
 };
 
@@ -501,77 +579,27 @@ USBD_VREQUEST_DEFINE(ant_uf2_vreq, ANT_UF2_REBOOT_REQUEST, NULL,
 
 #endif /* CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST */
 
+/* Runs late, on the system work queue: act only on what the class callbacks
+ * above do not report, and only in a way that is right however late it is.
+ */
 static void ant_msg_cb(struct usbd_context *const ctx,
 		       const struct usbd_msg *const msg)
 {
 	ARG_UNUSED(ctx);
 
 	switch (msg->type) {
-	case USBD_MSG_RESUME:
-		/* SET_CONFIGURATION is not repeated after a bus resume, so
-		 * .enable will not fire again and nothing else would re-arm
-		 * EP_OUT. Without this the dongle enumerates, binds, and then
-		 * answers nothing until it is physically replugged - triggered
-		 * by any host sleep/wake.
-		 *
-		 * rx_armed is left as suspend found it. If a bulk-OUT buffer
-		 * was queued then, it still is (see SUSPEND), and arm_rx()
-		 * returns early; only an endpoint that was unarmed at suspend
-		 * (back-pressured, or completed while suspend was being
-		 * delivered) gets a buffer here.
-		 */
-		if (was_configured && !configured) {
-			configured = true;
-			arm_rx();
-			LOG_INF("USB resumed");
-		}
-		break;
-	case USBD_MSG_SUSPEND:
-		/* Leave rx_armed and rx_backpressured alone. Suspend does not
-		 * take the queued bulk-OUT buffer back: udc_nrf.c only drops
-		 * the controller into low power and posts UDC_EVT_SUSPEND
-		 * (udc_nrf_thread_handler), and usbd_core.c only broadcasts it
-		 * and publishes this message - nothing dequeues. Clearing
-		 * rx_armed here made RESUME queue a second buffer behind the
-		 * first, one more per suspend/resume cycle. Each extra buffer
-		 * accepts a packet the ring may have no room for, so
-		 * ant_request() drops it, and after about 30 cycles the
-		 * 32-buffer UDC pool was gone and every reply failed until a
-		 * bus reset. RESET and .disable may clear the flag, because
-		 * the endpoint disable on those paths dequeues
-		 * (usbd_ep_disable(): udc_ep_disable() then udc_ep_dequeue()).
-		 * VBUS_REMOVED dequeues nothing itself (usbd_core.c only
-		 * publishes it); it is safe because it clears was_configured,
-		 * so no RESUME re-arms before the bus reset of the reattach,
-		 * and that reset is what dequeues.
-		 *
-		 * configured still drops, so the writer thread skips frames
-		 * and arm_rx() from usb_ant_resume_rx() waits for RESUME.
-		 */
-		configured = false;
-		k_msgq_purge(&ant_tx_msgq);
-		/* Release anyone blocked in usb_ant_send(): the completion
-		 * that would have woken them is not coming while suspended.
-		 */
-		tx_inflight = NULL;
-		tx_result = -ESHUTDOWN;
-		k_sem_give(&tx_done_sem);
-		break;
-	case USBD_MSG_RESET:
-		/* A bus reset needs a new SET_CONFIGURATION (.enable sets this
-		 * again); a RESUME before it must not re-arm a disabled ep. */
-		was_configured = false;
-		configured = false;
-		rx_armed = false;
-		rx_backpressured = false;
-		k_msgq_purge(&ant_tx_msgq);
-		break;
 	case USBD_MSG_VBUS_REMOVED:
-		configured = false;
-		was_configured = false;
-		rx_armed = false;
-		rx_backpressured = false;
+		/* Stops the writer, which would otherwise wait out its timeout
+		 * for every frame on a board that runs on without the cable.
+		 * Reception needs nothing: the bus reset of the reattach takes
+		 * the queued buffer back. If this runs only after the reattach,
+		 * its VBUS_READY is queued right behind it and undoes it.
+		 */
+		vbus_gone = true;
 		k_msgq_purge(&ant_tx_msgq);
+		break;
+	case USBD_MSG_VBUS_READY:
+		vbus_gone = false;
 		break;
 	default:
 		LOG_DBG("USBD message: %s", usbd_msg_type_string(msg->type));
@@ -581,12 +609,17 @@ static void ant_msg_cb(struct usbd_context *const ctx,
 
 /* ── Transmit ──────────────────────────────────────────────────────────────── */
 
+static bool tx_up(void)
+{
+	return configured && !vbus_gone;
+}
+
 static int usb_ant_write(const uint8_t *buf, size_t len)
 {
 	struct net_buf *nbuf;
 	int ret;
 
-	if (!configured || ant_c_data == NULL) {
+	if (!tx_up() || ant_c_data == NULL) {
 		return -ENODEV;
 	}
 
@@ -659,7 +692,7 @@ static void ant_tx_thread_fn(void *p1, void *p2, void *p3)
 			continue;
 		}
 
-		if (!configured) {
+		if (!tx_up()) {
 			continue;
 		}
 
@@ -676,8 +709,6 @@ static void ant_tx_thread_fn(void *p1, void *p2, void *p3)
 void usb_ant_class_init(void)
 {
 	ring_buf_init(&ant_rx_ring_buf, ANT_RX_BUF_BYTES, rx_buf_backing);
-	rx_armed = false;
-	rx_backpressured = false;
 
 	if (!tx_thread_started) {
 		k_thread_create(&ant_tx_thread_data, ant_tx_stack,
@@ -812,7 +843,7 @@ int usb_ant_send_async(const uint8_t *buf, size_t len)
 {
 	struct ant_tx_frame frame;
 
-	if (!configured) {
+	if (!tx_up()) {
 		return -ENODEV;
 	}
 
@@ -849,7 +880,7 @@ int ant_transport_tx_fence(k_timeout_t timeout)
 	k_timepoint_t end = sys_timepoint_calc(timeout);
 	atomic_val_t seq;
 
-	if (!configured) {
+	if (!tx_up()) {
 		/* The writer skips everything while down. */
 		return 0;
 	}
@@ -879,9 +910,7 @@ int ant_transport_tx_fence(k_timeout_t timeout)
 
 void usb_ant_resume_rx(void)
 {
-	if (configured && rx_backpressured) {
-		arm_rx();
-	}
+	arm_rx();
 }
 
 struct ant_rx_boundary *ant_transport_rx_boundary(void)

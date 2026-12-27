@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# The symbols usb_ant_class_next.c reads; apps/common/Kconfig.transport and
+# Kconfig.bridge own them and need the whole dongle around them.
+config ANT_DONGLE_USB_VID
+	hex
+	default 0x0FCF
+
+config ANT_DONGLE_USB_PID
+	hex
+	default 0x1009
+
+config ANT_DONGLE_USB_MANUFACTURER
+	string
+	default "test"
+
+config ANT_DONGLE_USB_PRODUCT
+	string
+	default "test"
+
+config ANT_DONGLE_BCD_DEVICE
+	hex
+	default 0x0
+
+config ANT_DONGLE_HOST_FRAME_GAP_MS
+	int
+	default 0
+
+source "Kconfig.zephyr"
