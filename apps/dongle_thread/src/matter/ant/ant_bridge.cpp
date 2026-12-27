@@ -2022,8 +2022,13 @@ CHIP_ERROR PostServerInit()
 	CHIP_ERROR err = Nrf::BridgeManager::Instance().Init(RestoreBridgedDevices);
 
 	if (err != CHIP_NO_ERROR) {
-		LOG_ERR("matter: BridgeManager init failed: %" CHIP_ERROR_FORMAT, err.Format());
-		return err;
+		/* A refused bridge store (bridge_storage_codec.h, StoreStartup and
+		 * NoFabricClear). With the flush timer never armed no bridged
+		 * endpoint is created. Not returned: NCS would stop the rest of the
+		 * server's start for a node that commissions and serves its fixed
+		 * endpoints. */
+		LOG_ERR("matter: bridged endpoints off, the rest of the node runs: %" CHIP_ERROR_FORMAT, err.Format());
+		return CHIP_NO_ERROR;
 	}
 
 	k_work_init_delayable(&sFlushTimer, FlushTimerHandler);
