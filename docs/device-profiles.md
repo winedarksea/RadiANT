@@ -203,6 +203,10 @@ checked against.
 | `0x19` | low power (profile default) | 65535 | ~0.5 Hz |
 | `0x19` | full rate | 8192 | 4 Hz |
 
+A heart-rate **receiver** may use the half or quarter rate against a strap that
+sends at the standard one. What that costs is in the
+[heart-rate transmitter sample](../radiant/samples/hr_transmitter/README.md#low-power).
+
 **`0x19` is the only type here where the two rates are not a display's choice**,
 and it is the one that forced `apps/dongle_thread/src/self_channels.c` to search
 a *table* of `{device type, period}` rows instead of one hard-wired pair. Both
@@ -662,9 +666,8 @@ decoder chosen from the binding's device type would never see it. That single
 sentence decides the shape of the receive path:
 `apps/dongle_thread/src/rx_tap.c` tests the common range **before** it
 dispatches on device type, hands the payload to the common adapter and
-*returns* — it does not fall through, because
-`radiant_hr_adapter_decode()` reads bytes 4..7 of any page it is given and
-would publish page 84's humidity as a heart rate. It is the one exception to
+*returns* — it does not fall through, because a profile adapter would read
+page 84's humidity as one of its own fields. It is the one exception to
 that file's "never dispatch on the payload" rule, and it is an exception
 because the specification says the payload is what carries the keying here.
 The range test is the whole range and not `== 0x54`: what Table 4-1 removes

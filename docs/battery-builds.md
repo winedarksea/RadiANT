@@ -189,6 +189,16 @@ the node's current, the next step is a slow-advertising fallback after N seconds
 unconnected. That is an open decision in `TODO.md`. Until then, the interval
 stays at 1 s.
 
+### The scale's Bluetooth build
+
+`apps/scale` has no battery preset, but its Bluetooth build (`ble.conf`) follows
+the same idea. It advertises every second while it is awake (30 s after the last
+activity, at most 120 s), while a pairing window is open, and while it holds a
+reading for a phone that has not connected yet
+(`CONFIG_RADIANT_BLE_WSS_HOLD_S`, 5 minutes). Then it stops until the next
+weigh-in. A connected phone keeps its link, which costs current for as long as it
+stays connected. The current has not been measured in any of these states.
+
 ## 4. Provenance in the battery power meter
 
 Device provenance stays on in the battery build. It runs no cryptography per

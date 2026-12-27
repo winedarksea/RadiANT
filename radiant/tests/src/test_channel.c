@@ -2277,6 +2277,145 @@ ZTEST(radiant_channel, test_the_low_nibble_of_the_channel_type_is_dropped)
 	radio_clean();
 }
 
+/* ---------------------------------------------------------------------------
+ * A receiver at a fraction of its master's rate
+ *
+ * The heart-rate profile lets a receiver open at 16140 or 32280 against a
+ * strap sending at 8070, and hear every 2nd or 4th message. The receiver's own
+ * period is what drifts, so it can be 50 or 99 us off after one slot where a
+ * full-rate one is 25.
+ * ---------------------------------------------------------------------------
+ */
+
+/* The instant of the master's message `n`, when its clock and ours differ by
+ * `ppm` together. */
+static radiant_time_t strap_at(radiant_time_t t0, uint32_t n, int32_t ppm)
+{
+	return t0 + ((radiant_time_t)n * 8070u * (radiant_time_t)(1000000 + ppm)) / 32768u;
+}
+
+/* Is the master's message `n` inside the window this channel would open? */
+static void assert_covered(uint8_t ch, radiant_time_t t, uint32_t every, int32_t ppm,
+			   uint32_t gone, const char *what)
+{
+	radiant_time_t predicted = radiant_channel_next_slot(ch);
+	uint32_t err = (uint32_t)((t > predicted) ? (t - predicted) : (predicted - t));
+
+	zassert_true(err <= radiant_channel_guard_us(ch),
+		     "%ux, %d ppm, %u %s: %u us off, guard %u", every, ppm, gone, what, err,
+		     radiant_channel_guard_us(ch));
+}
+
+ZTEST(radiant_channel, test_a_receiver_at_a_fraction_of_the_rate_holds_its_master)
+{
+	static const uint32_t every[] = { 1u, 2u, 4u };
+	/* +/-50 ppm at each end, in all three combinations, and an ordinary crystal. */
+	static const int32_t ppm[] = { 100, -100, 0, 20 };
+	radiant_time_t t0;
+
+	up();
+	t0 = radiant_radio_now();
+
+	for (uint32_t e = 0u; e < ARRAY_SIZE(every); e++) {
+		for (uint32_t p = 0u; p < ARRAY_SIZE(ppm); p++) {
+			struct radiant_channel_id id = { TEST_DEVNUM, 0x78u, 1u };
+			uint32_t n = 0u;
+
+			assign_and_id(1u, TYPE_SLAVE);
+			zassert_equal(RADIANT_CH_OK,
+				      radiant_channel_period_set(1u, (uint16_t)(8070u * every[e])));
+			zassert_equal(RADIANT_CH_OK, radiant_channel_open(1u, 0u, t0));
+			radiant_channel_on_acquired(1u, &id, strap_at(t0, 0u, ppm[p]));
+
+			/* Twice: straight after acquisition, with nothing measured
+			 * yet, and with the estimator settled. */
+			for (uint32_t pass = 0u; pass < 2u; pass++) {
+				/* The longest run of losses first, then every other one. */
+				for (uint32_t lost = RADIANT_CHANNEL_RX_FAIL_TO_SEARCH;
+				     lost-- > 0u;) {
+					for (uint32_t i = 0u; i < lost; i++) {
+						n += every[e];
+						zassert_false(radiant_channel_on_slot_missed(
+							1u, strap_at(t0, n, ppm[p])));
+					}
+					n += every[e];
+					assert_covered(1u, strap_at(t0, n, ppm[p]), every[e],
+						       ppm[p], lost, "lost");
+					radiant_channel_on_slot(1u, strap_at(t0, n, ppm[p]));
+				}
+				/* The longest run without the radio (another stack). */
+				for (uint32_t i = 1u; i < RADIANT_CHANNEL_DENY_TO_SEARCH; i++) {
+					n += every[e];
+					zassert_false(radiant_channel_on_slot_denied(
+						1u, strap_at(t0, n, ppm[p])));
+				}
+				n += every[e];
+				assert_covered(1u, strap_at(t0, n, ppm[p]), every[e], ppm[p],
+					       RADIANT_CHANNEL_DENY_TO_SEARCH - 1u, "denied");
+				radiant_channel_on_slot(1u, strap_at(t0, n, ppm[p]));
+
+				for (uint32_t i = 0u; i < 64u; i++) {
+					n += every[e];
+					/* While nothing is lost the window is no wider
+					 * than a full-rate receiver's may be. */
+					zassert_true(radiant_channel_guard_us(1u) <=
+						     RADIANT_CHANNEL_GUARD_MAX_US);
+					assert_covered(1u, strap_at(t0, n, ppm[p]), every[e],
+						       ppm[p], 0u, "lost");
+					radiant_channel_on_slot(1u, strap_at(t0, n, ppm[p]));
+				}
+			}
+			zassert_equal(0u, n_evts, "it never went back to search");
+			zassert_equal(RADIANT_CH_OK, radiant_channel_close(1u, t0));
+			zassert_equal(RADIANT_CH_OK, radiant_channel_unassign(1u));
+			n_evts = 0u;
+		}
+	}
+	radio_clean();
+}
+
+/* Misses are counted in the receiver's own periods, so a strap that leaves is
+ * noticed 2 or 4 times later; the search time is in seconds and does not
+ * stretch. */
+ZTEST(radiant_channel, test_a_receiver_at_a_fraction_of_the_rate_gives_up_in_its_own_periods)
+{
+	static const uint16_t period[] = { 8070u, 16140u, 32280u };
+	struct radiant_channel_id id = { TEST_DEVNUM, 0x78u, 1u };
+	radiant_time_t t0;
+
+	up();
+	t0 = radiant_radio_now();
+
+	for (uint32_t k = 0u; k < ARRAY_SIZE(period); k++) {
+		radiant_time_t p = radiant_channel_counts_to_us(period[k]);
+		radiant_time_t gone;
+
+		n_evts = 0u;
+		assign_and_id(1u, TYPE_SLAVE);
+		zassert_equal(RADIANT_CH_OK, radiant_channel_period_set(1u, period[k]));
+		zassert_equal(RADIANT_CH_OK, radiant_channel_search_timeout_set(1u, 4u));
+		zassert_equal(RADIANT_CH_OK, radiant_channel_open(1u, 0u, t0));
+		zassert_equal(t0 + 10000000u, radiant_channel_search_deadline(1u));
+		radiant_channel_on_acquired(1u, &id, t0);
+
+		for (uint32_t i = 1u; i < RADIANT_CHANNEL_RX_FAIL_TO_SEARCH; i++) {
+			zassert_equal(t0 + i * p, radiant_channel_next_slot(1u));
+			zassert_false(radiant_channel_on_slot_missed(1u, t0 + i * p));
+		}
+		zassert_true(radiant_channel_on_slot_missed(1u, t0 + 8u * p));
+		zassert_equal(1u, evt_count_of(1u, RADIANT_CH_EVENT_RX_FAIL_GO_TO_SEARCH));
+
+		/* The search starts one period after the last slot missed. */
+		gone = t0 + 9u * p;
+		zassert_equal(gone + 10000000u, radiant_channel_search_deadline(1u));
+		zassert_equal(0u, radiant_channel_tick(gone + 9999999u));
+		zassert_equal(1u, radiant_channel_tick(gone + 10000000u));
+		zassert_equal(1u, evt_count_of(1u, RADIANT_CH_EVENT_RX_SEARCH_TIMEOUT));
+		zassert_equal(RADIANT_CH_OK, radiant_channel_unassign(1u));
+	}
+	radio_clean();
+}
+
 /* An inbound burst longer than a period: the owner steps the slot clock over
  * the periods it spent on the burst (radiant_channel_catch_up()). The master
  * kept transmitting, so that is no miss - but nothing re-synced through those

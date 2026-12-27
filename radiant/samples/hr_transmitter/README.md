@@ -90,6 +90,24 @@ clones fit an undersized inductor there, and its DC/DC drew more, not less.
 until a sensor appears. Set a finite timeout instead, in 2.5 s steps, and open
 the channel again later if nothing was found.
 
+A receiver also need not hear every message. The heart-rate profile lets it open
+its channel at a half or a quarter of the strap's rate
+(`RADIANT_PROFILE_HR_PERIOD_HALF`, `RADIANT_PROFILE_HR_PERIOD_QUARTER`), so it
+listens to every 2nd or 4th message while the strap changes nothing. Use it when
+one value every half second or second is enough. The price:
+
+- New values, page requests and anything the receiver sends wait longer.
+- A strap that leaves is noticed later. RadiANT searches again after 8 missed
+  messages of the receiver's own rate: about 2 s at full rate, 4 s at a half and
+  8 s at a quarter. A strap that comes back can go unheard for that long.
+- Finding the strap in the first place takes the same time, because RadiANT's
+  search does not use the channel's period. Other receivers may take longer.
+
+Beat counts and beat times still come out right, because each message carries
+running totals. This is tested on the host, with both clocks at their limit and
+with runs of lost messages, but not yet on the air, and the current saved has not
+been measured.
+
 ## Estimating power without a meter
 
 Two fragments turn on RadiANT's software power proxy (`CONFIG_RADIANT_POWER_DIAG`):
