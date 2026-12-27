@@ -1390,10 +1390,13 @@ class Rig:
     def begin(self, step):
         """What an earlier try of the step left stays, unless that had ended."""
         self.step = step
-        if any("done" in r for r in self.of(step)):
+        made = {n: self.digest[n] for n in NEEDS[step] if n in self.digest}
+        was = self.state.get("made", {})
+        if any("done" in r for r in self.of(step)) or was.get(step, made) != made:     # or built anew
             self.rows = [r for r in self.rows if r["step"] != step]
         self.rows = [r for r in self.rows if r["step"] != step or "stopped" not in r]
         self._save("rows.jsonl", "".join(json.dumps(r) + "\n" for r in self.rows))
+        self.keep(made={**was, step: made})
 
     def put(self, row):
         # Through JSON, so that a row is the same whether it was read back or not.

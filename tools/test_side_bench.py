@@ -601,6 +601,17 @@ class Images(unittest.TestCase):
                                      "--holder", "coordinator", "radio", "ble"]), 2)
             self.assertIn("no images feather_ble_old, promicro_ble_old", out.getvalue())
 
+    def test_a_step_does_not_go_on_with_images_built_anew(self):
+        with tempfile.TemporaryDirectory() as d:
+            for built, left in (("a", 0), ("a", 1), ("b", 0)):
+                r = self.rig(d)
+                r.digest["feather_ble_new"] = built
+                r.begin("radio ble")
+                self.assertEqual(len(r.of("radio ble")), left)
+                if not left:
+                    r.put({"images": {}, "opens": {}})
+                r.log.close()
+
     def test_rows_and_state_are_read_back(self):
         with tempfile.TemporaryDirectory() as d:
             r = self.rig(d)

@@ -1,9 +1,9 @@
 # The side work of 2026-12-26 on the boards: one sitting
 
-**The unattended part ran on 2026-12-27: [result](2026-12-27-side-work.md).** One script does it, step after step: `tools/side_bench.py`. Its dry run and
-`tools/test_side_bench.py` check the steps and the limits on invented boards.
+**The unattended part ran on 2026-12-27: [result](2026-12-27-side-work.md).** One script does it, step after
+step: `tools/side_bench.py`. Its dry run and `tools/test_side_bench.py` check the steps and the limits on invented boards.
 
-42 minutes need nobody. After that comes one visit of the owner, about 11 minutes.
+43 minutes need nobody. After that comes one visit of the owner, about 11 minutes.
 
 ## 1. Before
 
@@ -47,14 +47,14 @@ J-Link. Minutes are from the dry run, which counts the times seen on 2026-12-26.
 | Step | Min | For | What runs |
 |---|---|---|---|
 | `uart` | 1.3 | UART (h), grid (b) | nRF54L15, old then new: 15 s of 400 requests a second, on a line that carries 288 answers; then a plain 120 Hz master for 5 s |
-| `trim` | 5.7 | trim (d) | Front gear changers on the Feather (beside Bluetooth) and the Pro Micro (without; that image first runs on the Feather). The nRF5340's stick sends each 20 trims, 6.5 s apart, while the nRF54L15 hears every beacon. Then a restart 7 s after a trim, and one at once |
 | `matter` | 0.4 | fault mode 2 (h) | nRF54L15, erased: its console while it starts |
 | `light` | 2.0 | number (e), size (f) | nRF54L15: flashed, flashed again, erased and flashed. Feather: flashed twice. Each then obeys *connect, mode 6, off* |
 | `idle` | 2.5 | P5 (g) | The battery lever, paired, without a console: 200 looks over the debug probe |
 | `ends` | 3.0 | P5 (g) | The gear changer goes away, comes and goes again; then a button held for 75 s |
 | `press` | 8.6 | P6 (g) | 240 presses in 8 blocks, plain and battery lever, in the order A B B A, with the channel still open and from sleep |
 | `ble` | 2.4 | P5 step 6 (g) | The Bluetooth battery lever, its 20 minutes cut to 30 s, three times |
-| `radio ble` | 8.0 | windows (a), grid (b), dongle (f) | Both dongles beside Bluetooth. 10 openings; 120 Hz master, 5 s; eight senders tracked for 60 s, with `0xF7` page 3 before and after; two masters each for 60 s with acknowledged data both ways and bursts of 8. Then the swap, and again |
+| `trim` | 5.9 | trim (d) | Front gear changers on the Feather (beside Bluetooth) and the Pro Micro (without; that image first runs on the Feather). The nRF5340's stick sends each 20 trims, 6.5 s apart, while the nRF54L15 hears every beacon. Then a restart 7 s after a trim, and one at once |
+| `radio ble` | 8.7 | windows (a), grid (b), dongle (f) | Both dongles beside Bluetooth. 10 openings; 120 Hz master, 5 s; eight senders tracked for 60 s, with `0xF7` page 3 before and after; two masters each for 60 s with acknowledged data both ways and bursts of 8. Then the swap, and again |
 | `radio direct` | 8.0 | the same | The same without Bluetooth |
 | `strap` | 6.1 | strap (c) | **Owner.** Both dongles follow the strap for 150 s, swap, 150 s |
 | `ti` | 4.0 | windows on TI (a) | **Owner plugs it in.** Old then new, the Feather beside it as the control |
@@ -118,9 +118,9 @@ Changed during the sitting, no limit among them:
   script now stops at such a count. The count was set to 12 again as a configuration app does, over the air.
 - `masters`: more than 90 % failed with both codes is now no result. It used to be a `PASS`.
 
-**Added after two runs of `radio ble`, before the extra one:** both passed `masters`, but in both all three
-kinds of transfer failed a little more often with the new code (together bursts 19 to 26 %,
-acknowledged data to the master 39 to 44 %, from it 17 to 20 %). The failures come in clusters by channel,
+**Added after two runs of `radio ble`, before the extra one:** both passed `masters`, but together all three
+kinds of transfer failed a little more often with the new code (bursts 19 to 26 %, acknowledged data to
+the master 39 to 44 %, from it 17 to 20 %). The failures come in clusters by channel,
 which the limit's chance does not know. So `masters` alone runs in 8 more halves, the codes in the order
 A B B A A B B A over the two boards. Each half and board gives one share of failures for each kind. The new code
 is worse if for any kind the mean of the 8 paired differences (new less old in one half) is over 5
@@ -168,6 +168,10 @@ open a dongle twice. Windows never had that fault, so the 10 openings here only 
 
 - A step that stops is written down as *not measured*, and the next one runs. Start it again by its
   name, and it goes on with what is missing: `press` with the next press, a radio step with the next part.
+- After new images the step begins again: parts of two builds are never judged together.
+- After `trim` the Feather keeps a gear count of 2, and a lever step stops there ("gear 4 of 2"). Open its
+  window with `eq pair app`, then `tools/ant_component_control.py --kind gear_changer --device <its number>
+  --port COM5 pair:app set_parameter:16,12`.
 - One answer of a board that does not come costs a press at most.
 - Ctrl+C ends the sitting: a flash that runs ends first, then every stick is reset and closed.
 - The Pro Micro has no button. It gets an image only after the Feather has run the very same kind, has
