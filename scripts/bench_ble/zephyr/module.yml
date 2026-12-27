@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+name: bench_ble
+build:
+  cmake: .
+  kconfig: Kconfig

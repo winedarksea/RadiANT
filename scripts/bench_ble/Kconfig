@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config ANT_DONGLE_BLE_LOAD
+	bool "BENCH: advertise over Bluetooth beside ANT (apps/dongle_thread/src/ble_load.c)"
+	depends on BT_PERIPHERAL && RADIANT_BACKEND_NRF_GATE_MPSL
+
+config ANT_DONGLE_BLE_LOAD_INTERVAL_MS
+	int "advertising interval, ms"
+	depends on ANT_DONGLE_BLE_LOAD
+	default 100
