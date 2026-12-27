@@ -54,6 +54,7 @@ from ant_probe import (  # noqa: E402
     close_device,
     frame,
     open_device,
+    read_root_key,
     reset_stack,
 )
 from ant_scan import (  # noqa: E402
@@ -1963,8 +1964,10 @@ def main() -> int:
     parser.add_argument("--compat-key", metavar="HEX",
                         default=DEFAULT_COMPAT_ROOT.hex(),
                         help="16-byte root key as hex, for the attestation "
-                             "tags. The default is a published demonstration "
-                             "key and is not a secret")
+                             "tags, or - to type it unseen or pipe it in, as "
+                             "a private key should be. In Git Bash's own "
+                             "window a typed key is visible. The default is a "
+                             "published demonstration key and is not a secret")
     parser.add_argument("--epoch", type=int, default=1,
                         help="epoch the keys and nonces are derived under "
                              "(default: 1). It is never broadcast: for a "
@@ -2074,6 +2077,7 @@ def main() -> int:
     verbose = not args.quiet
     if args.page84 and "heart-rate" not in profiles:
         sys.exit("--page84 needs --profile heart-rate")
+    root = read_root_key(args.compat_key) if args.attest else None
 
     # Identity provisioning. Without --identity-file, a fixed number from the
     # command line (existing invocations and captures unchanged). With it, the
@@ -2139,7 +2143,7 @@ def main() -> int:
                     sys.exit(f"--attest is for an ANT+ compat profile; {name} "
                              f"is not one of {', '.join(ATTESTABLE)}")
                 sensor.compat = CompatAttestation(
-                    bytes.fromhex(args.compat_key), args.epoch,
+                    root, args.epoch,
                     sensor.device_number,
                     interval_s=args.attest_interval,
                     window=args.attest_window,

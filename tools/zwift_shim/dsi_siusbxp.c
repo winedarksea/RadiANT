@@ -389,6 +389,17 @@ static void port_put(void)
     ReleaseSRWLockShared(&g_port_lock);
 }
 
+/* Whether the handle held here was opened on `port`. */
+static int port_held(const char *port)
+{
+    int held;
+
+    AcquireSRWLockShared(&g_port_lock);
+    held = g_port != INVALID_HANDLE_VALUE && _stricmp(g_port_name, port) == 0;
+    ReleaseSRWLockShared(&g_port_lock);
+    return held;
+}
+
 /* COMMTIMEOUTS for the current read and write timeouts. */
 static void port_set_timeouts(HANDLE h)
 {
@@ -412,7 +423,12 @@ static void port_set_timeouts(HANDLE h)
  * it, and a failed open never touches it. The selection is resolved before
  * the lock is taken, since it may walk the device tree.
  *
- * A handle already held is kept only while it is the live one. The open is
+ * A handle already held is reused only for the port it was opened on. With no
+ * usable selection, or another port selected that cannot be opened, SI_Open
+ * fails: the caller would otherwise write to a port that is not selected.
+ * The held handle stays, for the session that opened it.
+ *
+ * It is also reused only while it is the live one. The open is
  * exclusive (share mode 0), so while it is, a second open of the selected
  * port fails (ACCESS_DENIED on a COM port, PIPE_BUSY on a test pipe). An open
  * that SUCCEEDS proves the held handle is not on that port: its device left
@@ -428,11 +444,6 @@ static int open_port(void)
     DCB dcb;
 
     if (!shim_select_port(port, sizeof(port))) {
-        AcquireSRWLockShared(&g_port_lock);
-        h = g_port;
-        ReleaseSRWLockShared(&g_port_lock);
-        if (h != INVALID_HANDLE_VALUE)
-            return 1;               /* already open; see SI_GetNumDevices */
         shim_log("open: no port selected");
         return 0;
     }
@@ -445,9 +456,11 @@ static int open_port(void)
                     OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
     if (h == INVALID_HANDLE_VALUE) {
         DWORD err = GetLastError();
+        int same = old != INVALID_HANDLE_VALUE
+                   && _stricmp(g_port_name, port) == 0;
         ReleaseSRWLockExclusive(&g_port_lock);
         ReleaseSRWLockExclusive(&g_close_lock);
-        if (old != INVALID_HANDLE_VALUE)
+        if (same)
             return 1;               /* the held handle is the live one */
         shim_log("open %s FAILED err=%lu %s", path, err, shim_err_name(err));
         return 0;
@@ -530,23 +543,17 @@ __declspec(dllexport) DWORD WINAPI SI_GetNumDevices(LPDWORD lpdwNumDevices)
     DWORD err;
     int held;
 
-    AcquireSRWLockShared(&g_port_lock);
-    held = g_port != INVALID_HANDLE_VALUE;
-    ReleaseSRWLockShared(&g_port_lock);
-
     /* No selection, an unusable one, or one that names no single present
-     * port: no device, the way ANT_DLL would see no stick plugged in. The
-     * reason is logged by shim_select_port() when it changes. */
+     * port: no device, the way ANT_DLL would see no stick plugged in, even
+     * while a handle is held: SI_Open would not reuse it. The reason is logged
+     * by shim_select_port() when it changes. */
     if (!shim_select_port(port, sizeof(port))) {
-        if (lpdwNumDevices) *lpdwNumDevices = held ? 1 : 0;
-        if (held)
-            shim_log("SI_GetNumDevices -> 1 (open here, but the selection no"
-                     " longer resolves: port may be gone)");
-        else
-            shim_log("SI_GetNumDevices -> 0 (no port selected)");
+        if (lpdwNumDevices) *lpdwNumDevices = 0;
+        shim_log("SI_GetNumDevices -> 0 (no port selected)");
         return SI_SUCCESS;
     }
 
+    held = port_held(port);
     sprintf_s(path, sizeof(path), "\\\\.\\%s", port);
     /* Report a device only if the port is really there, so ANT_DLL fails the
      * way it would with no stick plugged in rather than opening a ghost. */
@@ -564,7 +571,7 @@ __declspec(dllexport) DWORD WINAPI SI_GetNumDevices(LPDWORD lpdwNumDevices)
     if (lpdwNumDevices) *lpdwNumDevices = 1;
     if (h != INVALID_HANDLE_VALUE && held)
         /* The exclusive probe opened, so the handle held here is not on
-         * this port: its device left and came back, or the selection moved.
+         * this port any more: its device left and came back.
          * The next SI_Open replaces it (open_port()). */
         shim_log("SI_GetNumDevices -> 1 (%s; the handle held here is stale:"
                  " SI_Open replaces it)", port);

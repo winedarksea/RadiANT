@@ -19,6 +19,7 @@ request version (0x3E). Exit status is 0 only if every step succeeded.
 from __future__ import annotations
 
 import argparse
+import getpass
 import sys
 import time
 
@@ -286,6 +287,29 @@ class SerialDevice:
 
     def close(self):
         self._port.close()
+
+
+def read_root_key(arg: str) -> bytes:
+    """The 16-byte root key a tool's --compat-key names: hex, or "-" to keep
+    it out of the shell history and the process list. "-" asks at the terminal
+    without echo, or takes a line from standard input when that is redirected.
+    Git Bash's own window looks redirected too, and shows what is typed.
+    """
+    if arg == "-":
+        if sys.stdin.isatty():
+            arg = getpass.getpass("root key (32 hex digits, not shown): ")
+        else:
+            print("reading the root key from standard input (typed here, it "
+                  "will be visible)", file=sys.stderr)
+            arg = sys.stdin.readline()
+    try:
+        root = bytes.fromhex(arg)
+    except ValueError:
+        root = b""
+    if len(root) != 16:
+        # The text itself is not repeated: it may be most of a real key.
+        sys.exit("the root key must be 32 hex digits")
+    return root
 
 
 def close_device(dev) -> None:
