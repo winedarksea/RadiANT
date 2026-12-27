@@ -62,7 +62,7 @@
  * preference: radiant_profile_cmd_tag_bytes() returns 8 for RADIANT_FRAME_CFG_LR, 2
  * otherwise. At 16 bits forgery succeeds with probability 2^-16 and the
  * backoff below is load-bearing; at 64 bits it's 2^-64 and the backoff is
- * belt and braces.
+ * belt and braces, capped at 800 ms.
  *
  * A CONTROL CHANNEL IS CODED S=8, AND THAT IS A CONFIGURATION RULE. Not a
  * latency fix (an S=8 frame is ~1.23 ms against a period in hundreds of ms)
@@ -168,9 +168,17 @@ int radiant_profile_cmd_channel_check(const struct radiant_profile_schedule *s,
  * Accepted commands are not rate-limited: a brute-force attacker produces
  * 65535 rejections per acceptance, so throttling acceptances would throttle
  * 0.002% of the traffic. Throttle the failures instead.
+ *
+ * The price: a blocked node drops the owner's commands too, since it cannot
+ * tell them apart without the work it is saving. With a 16-bit tag one forged
+ * frame as each block ends keeps the owner out, up to 819.2 s per frame; that
+ * is the trade for not being guessable. A 64-bit tag cannot be guessed, so
+ * there the ladder stops at 100 ms << 3 = 800 ms: it limits the work a forger
+ * can cause, and the owner is heard within a second of the last forged frame.
  */
-#define RADIANT_PROFILE_CMD_BACKOFF_BASE_US   100000u
-#define RADIANT_PROFILE_CMD_BACKOFF_SHIFT_MAX 13u
+#define RADIANT_PROFILE_CMD_BACKOFF_BASE_US      100000u
+#define RADIANT_PROFILE_CMD_BACKOFF_SHIFT_MAX    13u
+#define RADIANT_PROFILE_CMD_BACKOFF_SHIFT_MAX_LR 3u
 
 /* Windows left open after any authenticated answer, so a retry lands unasked.
  * Two, not one, because the lost ack may be lost again. The answer raises

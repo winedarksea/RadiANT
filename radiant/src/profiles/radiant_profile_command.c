@@ -228,14 +228,17 @@ bool radiant_profile_cmd_tag_ok(const struct radiant_profile_cmd_node *n, const 
 
 static void backoff_note_failure(struct radiant_profile_cmd_node *n, radiant_time_t now)
 {
+	uint32_t top = (n->cfg.tag_len == (uint8_t)RADIANT_PROFILE_TLM_CMD_TAG_LR)
+			       ? RADIANT_PROFILE_CMD_BACKOFF_SHIFT_MAX_LR
+			       : RADIANT_PROFILE_CMD_BACKOFF_SHIFT_MAX;
 	uint32_t shift;
 
 	if (n->fails < 0xFFu) {
 		n->fails++;
 	}
 	shift = (uint32_t)(n->fails - 1u);
-	if (shift > RADIANT_PROFILE_CMD_BACKOFF_SHIFT_MAX) {
-		shift = RADIANT_PROFILE_CMD_BACKOFF_SHIFT_MAX;
+	if (shift > top) {
+		shift = top;
 	}
 	n->blocked_until = now + (radiant_time_t)((uint64_t)RADIANT_PROFILE_CMD_BACKOFF_BASE_US
 						  << shift);

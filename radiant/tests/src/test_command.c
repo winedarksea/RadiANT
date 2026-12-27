@@ -529,6 +529,56 @@ ZTEST(command, test_failed_verifications_back_off_and_a_success_clears_the_ladde
 	zassert_equal(3u, radiant_profile_cmd_stats(&n)->bad_tag);
 }
 
+/* The ladder's top depends on the tag. At 16 bits it is what stops guessing, so
+ * it climbs to 819.2 s. At 64 bits guessing is hopeless without it, and a high
+ * ladder would only let one forged frame keep the owner out for as long. */
+ZTEST(command, test_the_backoff_stays_under_a_second_when_the_tag_is_64_bits)
+{
+	static const struct {
+		uint8_t        tag_len;
+		radiant_time_t top;
+	} cases[] = {
+		{ RADIANT_PROFILE_TLM_CMD_TAG_STD, 819200000u },
+		{ RADIANT_PROFILE_TLM_CMD_TAG_LR, 800000u },
+	};
+	uint32_t i;
+	uint32_t f;
+
+	for (i = 0u; i < ARRAY_SIZE(cases); i++) {
+		struct radiant_profile_cmd_node n;
+		uint8_t body[RADIANT_PROFILE_TLM_CMD_LEN_LR];
+		uint8_t ack[RADIANT_PROFILE_TLM_CMD_LEN_LR];
+		uint8_t len = RADIANT_PROFILE_TLM_CMD_COVERED + cases[i].tag_len;
+		radiant_time_t t = 1000000u;
+
+		g_exec_calls = 0u;
+		node_init(&n, cases[i].tag_len, EPOCH_A);
+		zassert_equal(len, build_command(&n, 5u, RADIANT_PROFILE_TLM_CMD_SET_BOOL,
+						 0x01u, 1u, body, sizeof(body)));
+
+		/* One forged frame as each block ends. */
+		body[RADIANT_PROFILE_TLM_CMD_COVERED] ^= 0xFFu;
+		for (f = 0u; f < 20u; f++) {
+			zassert_true(radiant_profile_cmd_on_command(&n, body, len, t, ack,
+								    sizeof(ack)) >= 0);
+			zassert_equal(f + 1u, radiant_profile_cmd_stats(&n)->bad_tag);
+			zassert_true(n.blocked_until - t <= cases[i].top);
+			t = n.blocked_until;
+		}
+		(void)radiant_profile_cmd_on_command(&n, body, len, t, ack, sizeof(ack));
+		zassert_equal(t + cases[i].top, n.blocked_until);
+
+		/* The owner is heard as soon as that block ends. */
+		body[RADIANT_PROFILE_TLM_CMD_COVERED] ^= 0xFFu;
+		zassert_equal((int)len,
+			      radiant_profile_cmd_on_command(&n, body, len,
+							     t + cases[i].top, ack,
+							     sizeof(ack)));
+		zassert_equal(1u, g_exec_calls);
+		zassert_equal(0u, n.fails);
+	}
+}
+
 ZTEST(command, test_a_command_captured_in_a_previous_epoch_never_verifies)
 {
 	struct radiant_profile_cmd_node yesterday;

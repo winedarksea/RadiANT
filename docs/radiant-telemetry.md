@@ -1223,6 +1223,15 @@ Rate-limiting *accepted* commands does nothing: an attacker brute-forcing a
 every acceptance, so 99.998% of the traffic being throttled is the traffic the
 accepted-command limiter never sees. Throttle the failures.
 
+The backoff has a price: while it runs the node drops every command unchecked,
+the owner's too. The block starts at 100 ms and doubles with each failure. With
+a 16-bit tag it grows to 819.2 s, so a stranger who sends one forged frame as
+each block ends can keep the owner out for as long as they stay. That is the
+trade: a shorter block would let the tag be guessed. With a 64-bit tag guessing
+is hopeless anyway, so the block stops at 800 ms and the owner gets through
+within a second of the last forged frame. Where a lock-out like that matters,
+use a long-range control channel.
+
 A node that needs a full-strength inline tag would need payloads longer than 8
 bytes, and **on the 1 M PHY there is no mechanism for those**: byte 3 of an ANT
 frame is a control byte, not a length — see
