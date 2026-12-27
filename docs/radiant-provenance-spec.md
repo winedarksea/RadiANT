@@ -3280,6 +3280,10 @@ authenticates.
   the held and 0 W samples without waiting for the next record.
 - **A span with no valid scored samples is unscored** (12.2.7: a window that
   contains it is ineligible, never a pass).
+- **The server keeps at most 400,000 samples per entrant**, more than 24 hours
+  at 4 samples a second. Later samples are dropped and counted `over_limit`,
+  so the time they cover is unscored. This stops one noisy feed from using up
+  the server.
 - **A fresh value** is a page whose event count changed. FE-C instantaneous
   power `0xFFF` is a lost page; in accumulated mode it also drops the
   baseline.

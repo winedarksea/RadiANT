@@ -34,6 +34,7 @@ import random
 import sys
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -459,6 +460,68 @@ class TestFeedOrigin(Base):
         st = w.server.entrants["E1"]
         self.assertIn("another entrant", w.server._feed_refusal(
             st, pv.Feed(pv.REFERENCE_FEED, "instantaneous", "E2", 0)))
+
+    def test_a_noisy_feed_is_bounded_and_costs_only_its_own_entrant(self):
+        """E1's feed sends every sample ten times under new numbers. Only
+        E1 reaches the limit: its later time is unscored. E2's receipt is
+        the one it gets beside a quiet E1."""
+        pki = sim.make_pki()
+        riders = {e: pki.device() for e in ("E1", "E2")}
+
+        def noisy(w):
+            orig, seq = w._feed, [0]
+
+            def feed(name, rec):
+                if rec.get("rec") != "sample" or \
+                        name != w.entrant("E1").cfg.feed.name:
+                    return orig(name, rec)
+                for _ in range(10):
+                    orig(name, dict(rec, seq=seq[0]))
+                    seq[0] += 1
+            w._feed = feed
+
+        def ride(setup):
+            w = race([sim.RiderSpec(e, identity=i) for e, i in
+                      riders.items()], gun=100, finish=500, pki=pki,
+                     setup=setup)
+            return w, w.receipt("E1"), w.receipt("E2")
+        with mock.patch.object(srv, "FEED_SAMPLES_MAX", 5000):
+            _w, quiet, alone = ride(None)
+            w, rc, other = ride(noisy)
+        self.assertEqual(quiet["eligibility"]["unscored"], 0)
+        self.assertEqual(len(w.entrant("E1").feed.samples), 5000)
+        self.assertGreater(rc["feed_counts"]["over_limit"], 0)
+        self.assertGreater(rc["eligibility"]["unscored"], 0)
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertTrue(other["eligibility"]["eligible"])
+        self.assertNotIn("over_limit", other["feed_counts"])
+        for k in ("windows", "boundaries", "eligibility", "coverage"):
+            self.assertEqual(other[k], alone[k], k)
+
+    def test_a_day_long_feed_is_kept_whole(self):
+        """24 hours at the 4 Hz channel period stay under the limit, with
+        the scored and held energy of every sample."""
+        s = sim.World([sim.RiderSpec("E1")], seed=5).server
+        fs = s.entrants["E1"].feed
+        ch = s.entrants["E1"].cfg.channel
+        s.feed_record(fs.input.name, pv.Feed(pv.REFERENCE_FEED,
+                                             "instantaneous", "E1", 0), 0)
+        n, t0, scored, held = 24 * 3600 * 32768 // 8182, 0, 0, 0
+        for i in range(n):
+            t1 = (i + 1) * 8182 * 1000 // 32768
+            w, fresh = 200 + i % 7, i % 20 != 0
+            s.feed_record(fs.input.name,
+                          pv.Sample(i, t0, t1 - t0, w, fresh, ch), 0)
+            scored += w * (t1 - t0)
+            held += 0 if fresh else w * (t1 - t0)
+            t0 = t1
+        self.assertEqual(fs.stats["samples"], n)
+        self.assertNotIn("over_limit", fs.stats)
+        tr = srv.ScoredTrace(fs.samples, True)
+        end = t0 * 1000
+        self.assertAlmostEqual(tr.energy(0, end), scored / 1000, places=2)
+        self.assertAlmostEqual(tr.held(0, end)[1], held / 1000, places=2)
+        self.assertEqual(tr.unscored(0, end), (0, False))
 
     def test_unscored_time_fails_closed(self):
         """R42, R44: a malformed scored feed leaves a span with no valid

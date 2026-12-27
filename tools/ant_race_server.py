@@ -132,6 +132,11 @@ MAX_LINE_BYTES = 4096
 # out is `outages_omitted` in its counts.
 OUTAGES_MAX = 100
 
+# The scored samples kept per entrant. A 4 Hz sensor gives about four a second,
+# so a 24 hour ride needs 346,000. At the limit a feed holds about 120 MB and
+# adds under a second to each of that entrant's receipts.
+FEED_SAMPLES_MAX = 400_000
+
 LOG = logging.getLogger("ant_race_server")
 # The settings reason when energy agrees (12.2.4); R184.
 AGREES = "energy agrees, settings ineligible"
@@ -3110,6 +3115,9 @@ class RaceServer:
             return
         fs.stats["feed_lost"] += rec.seq - fs.last_seq - 1
         fs.last_seq = rec.seq
+        if len(fs.samples) >= FEED_SAMPLES_MAX:
+            fs.stats["over_limit"] += 1      # its time stays unscored
+            return
         # The scorer stamps on the race server's clock (12.4.3); the offset
         # it states was checked against this input's at the header.
         t0 = rec.t0 * MS
