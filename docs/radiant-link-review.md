@@ -672,9 +672,11 @@ lever acknowledgements, and measure actual execution separately.
 presses in 1529 with both gear changers on one frequency, against 26 in 1530
 without, P99 22.4 ms against 180 ms, and no cost with the channel to itself.
 The MPSL build places the uneven slots. A following member was not tested.
-Open from the same run: a master without the offset keeps a grid about
-251 ppm short of its period (about 2 µs early each slot), seen on the
-stick's receive clock. The offset path keeps an exact grid.
+In the same run a master without the offset kept a grid about 251 ppm
+short of its period (about 2 µs early each slot), seen on the stick's
+receive clock: it set each slot from the time its last transmit reported.
+Since 2026-12-26 it steps its own grid, as a master with the offset does.
+That is tested in simulation, not yet on the air.
 
 Check on the bench that a following member keeps its lock. This changes the
 [shifting draft](radiant-shifting.md#51-channel) only. Leave ANT+ timing alone.

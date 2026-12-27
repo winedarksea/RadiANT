@@ -1027,6 +1027,87 @@ ZTEST(radiant_channel, test_unrelated_channels_do_not_move_a_masters_first_slot)
 	radio_clean();
 }
 
+/* What a backend may report of a transmit against the instant it was asked for: 1 us
+ * early on nRF52840 and nRF5340, 2 on nRF54L15 (measured 2026-12-18 and 12-26). */
+static const int32_t tx_reported[] = { -9, -2, -1, 0, 2 };
+
+/* A master's grid is the one it opened with, 120 Hz, over 4000 slots and across 2^32 us:
+ * sent, refused, missed, or taken by a transfer's packet 0 some slots ahead. */
+ZTEST(radiant_channel, test_a_masters_grid_does_not_follow_its_transmits)
+{
+	const radiant_time_t p = radiant_channel_counts_to_us(273u);
+
+	up();
+	for (size_t e = 0u; e < ARRAY_SIZE(tx_reported); e++) {
+		const radiant_time_t err = (radiant_time_t)(int64_t)tx_reported[e];
+		const radiant_time_t t0 = radiant_radio_now();
+		radiant_time_t       want = open_master_at(0u, 273u, t0);
+
+		zassert_equal(t0 + p, want);
+		for (uint32_t k = 0u; k < 4000u; k++) {
+			if (k % 5u == 3u) {
+				(void)radiant_channel_on_slot_denied(0u, want);
+				want += p;
+			} else if (k % 7u == 5u) {
+				(void)radiant_channel_on_slot_missed(0u, want);
+				want += p;
+			} else if (k % 11u == 9u) {
+				/* Packet 0, one to four slots ahead. */
+				want += (k % 4u + 1u) * p;
+				radiant_channel_on_slot(0u, want + err);
+				want += p;
+			} else {
+				radiant_channel_on_slot(0u, want + err);
+				want += p;
+			}
+			zassert_equal(want, radiant_channel_next_slot(0u),
+				      "step %u, reported %d us off: %d us from the grid", k,
+				      (int)tx_reported[e],
+				      (int)(radiant_channel_next_slot(0u) - want));
+		}
+		/* The clock is past the slot already when its transmit reports: it
+		 * stays, and no slot is skipped. */
+		radiant_channel_catch_up(0u, want + 1u);
+		radiant_channel_on_slot(0u, want + err);
+		zassert_equal(want + p, radiant_channel_next_slot(0u));
+
+		zassert_equal(RADIANT_CH_OK, radiant_channel_close(0u, t0));
+		zassert_equal(RADIANT_CH_OK, radiant_channel_unassign(0u));
+	}
+	radio_clean();
+}
+
+/* Two masters of one period keep the phase they opened with, though only one of them is
+ * refused slots: what place_master() counts on. */
+ZTEST(radiant_channel, test_two_masters_keep_their_phase_when_one_is_refused)
+{
+	up();
+	for (size_t e = 0u; e < ARRAY_SIZE(tx_reported); e++) {
+		const radiant_time_t err = (radiant_time_t)(int64_t)tx_reported[e];
+		const radiant_time_t t0 = radiant_radio_now();
+		const radiant_time_t a = open_master_at(0u, 8070u, t0);
+		const radiant_time_t apart = open_master_at(1u, 8070u, t0 + 900u) - a;
+
+		for (uint32_t k = 0u; k < 4000u; k++) {
+			radiant_channel_on_slot(0u, radiant_channel_next_slot(0u) + err);
+			if (k % 3u == 0u) {
+				(void)radiant_channel_on_slot_denied(1u, 0u);
+			} else {
+				radiant_channel_on_slot(1u, radiant_channel_next_slot(1u) + err);
+			}
+		}
+		zassert_equal(apart, radiant_channel_next_slot(1u) - radiant_channel_next_slot(0u),
+			      "reported %d us off: the phase moved by %d us", (int)tx_reported[e],
+			      (int)(radiant_channel_next_slot(1u) -
+				    radiant_channel_next_slot(0u) - apart));
+		for (uint8_t ch = 0u; ch < 2u; ch++) {
+			zassert_equal(RADIANT_CH_OK, radiant_channel_close(ch, t0));
+			zassert_equal(RADIANT_CH_OK, radiant_channel_unassign(ch));
+		}
+	}
+	radio_clean();
+}
+
 ZTEST(radiant_channel, test_earliest_slot_picks_the_soonest_open_channel)
 {
 	radiant_time_t t0;

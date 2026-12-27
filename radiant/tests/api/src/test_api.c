@@ -1059,6 +1059,8 @@ static void master_acked_data_keeps_grid(bool slave_answers)
 	radiant_time_t               slot;
 	uint32_t                     missed0;
 
+	/* As an nRF54L15 reports its transmits: the grid does not follow them. */
+	fake_radio_set_tx_offset_us(-2);
 	t_tx = master_with_next_slot_posted();
 	missed0 = radiant_api_stats_get()->slots_missed;
 
@@ -1558,20 +1560,17 @@ ZTEST(api, test_a_wedged_reply_is_recovered_by_housekeeping)
 }
 
 /*
- * A constant transmit timing error is not free for a master, unlike for a
- * slave (radiant_radio_hal.h: a slave's reported t_sync error cancels out of
- * the period estimate). A master's next slot anchors on the t_sync its last
- * transmit ACHIEVED, so a backend systematically late by d drifts its frames
- * by d every period, cumulatively, with nothing to notice it - hence
- * radiant_dbg_tx_err and T_SYNC_CAL_TX_US applying to the arm path, not just
- * the report. Asserts the exact relationship: constant offset -> constant
- * period error of the same size, with the exchange still working throughout.
+ * A master owns its grid: what its transmits report does not move it. The nRF backend
+ * reports each one a constant 1 or 2 us before the instant it was asked for, and until
+ * 2026-12-26 the next slot was set from that report, so a 120 Hz master ran up to 240 ppm
+ * fast. The turnaround is another matter: the slave answers what was on the air, so
+ * it does follow the report.
  */
-ZTEST(api, test_a_constant_transmit_offset_moves_the_period_by_exactly_that)
+ZTEST(api, test_a_constant_transmit_offset_does_not_move_the_grid)
 {
-	const int32_t  offset_us = -9;   /* mirrors T_SYNC_CAL_US in the nrf backend */
-	radiant_time_t prev = 0u;
-	uint32_t       i;
+	static const int32_t offset_us[] = { -9, -2, 2 };
+	radiant_time_t       t0 = 0u;
+	uint32_t             n = 0u;
 	/* api_stats survives radiant_ant_stack_reset() - only radiant_ant_init() zeroes it, and
 	 * that runs once for the suite - so these counters are cumulative across
 	 * every test that ran before this one. Baseline them, or this asserts
@@ -1579,25 +1578,35 @@ ZTEST(api, test_a_constant_transmit_offset_moves_the_period_by_exactly_that)
 	const uint32_t missed0 = radiant_api_stats_get()->slots_missed;
 	const uint32_t failed0 = radiant_api_stats_get()->sched_failed;
 
-	fake_radio_set_tx_offset_us(offset_us);
 	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
 
-	for (i = 0u; i < 5u; i++) {
-		radiant_time_t t_tx = run_one_quiet_period();
+	for (uint32_t k = 0u; k < ARRAY_SIZE(offset_us); k++) {
+		fake_radio_set_tx_offset_us(offset_us[k]);
+		for (uint32_t i = 0u; i < 5u; i++, n++) {
+			const radiant_time_t         t_tx = run_one_quiet_period();
+			const struct fake_radio_arm *turn = last_arm_of(FAKE_RADIO_ARM_RX);
+			/* The slot after a change was armed before it. */
+			const int32_t                off = (i != 0u) ? offset_us[k]
+						   : (k != 0u) ? offset_us[k - 1u] : 0;
 
-		if (i > 0u) {
-			zassert_equal(PERIOD_US + (radiant_time_t)offset_us,
-				      t_tx - prev,
-				      "period %u: a constant transmit offset must "
-				      "move the slot grid by exactly itself - "
-				      "neither cancelling out nor compounding",
-				      i);
+			if (n == 0u) {
+				t0 = t_tx;
+			}
+			zassert_equal(t0 + (radiant_time_t)n * PERIOD_US, t_tx,
+				      "slot %u is %d us off the grid at %d us", n,
+				      (int)(t_tx - t0 - (radiant_time_t)n * PERIOD_US),
+				      (int)off);
+			zassert_not_null(turn);
+			zassert_equal(t_tx + (radiant_time_t)(int64_t)off +
+					      RADIANT_TRANSFER_SLOT_REPLY_US -
+					      CONFIG_RADIANT_MASTER_REPLY_EARLY_US,
+				      turn->t_open,
+				      "slot %u: the turnaround does not follow the frame", n);
 		}
-		prev = t_tx;
 	}
 
 	/* And nothing about it is visible from the outside: no missed slots, no
-	 * failures, no host event. That is the point. */
+	 * failures, no host event. */
 	zassert_equal(missed0, radiant_api_stats_get()->slots_missed);
 	zassert_equal(failed0, radiant_api_stats_get()->sched_failed);
 

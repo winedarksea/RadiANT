@@ -2133,6 +2133,33 @@ int radiant_channel_op_owner(uint32_t op)
 	return -1;
 }
 
+/*
+ * A frame went out or came in at t_sync: t_next moves on by whole steps, past the
+ * slot nearest to it. Returns the number of steps.
+ *
+ * A MASTER OWNS ITS GRID, so its t_next is where it was before the transmit, not the
+ * instant the transmit reports. A backend can report a constant microsecond or two off
+ * the instant it was asked for (nRF), and a slot of the fast-beacon pattern is late on
+ * purpose: taken as the new origin, either adds up slot after slot.
+ *
+ * One step as a rule. More when a transfer's packet 0 went out some slots ahead, none
+ * when t_next was already moved past this frame's slot. A loop, not a divide: some of our
+ * processors have none, and no transmit is asked for more than API_XFER_SLIP_MAX steps
+ * ahead (radiant_ant.c).
+ */
+static uint32_t step_past(struct chan *c, radiant_time_t t_sync)
+{
+	const uint32_t step = (uint32_t)step_us(c);
+	uint32_t n = 0u;
+
+	/* 32 bits, signed: the two are never 35 minutes apart. */
+	while ((int32_t)((uint32_t)t_sync + step / 2u - (uint32_t)c->t_next) >= 0) {
+		c->t_next += step;
+		n++;
+	}
+	return n;
+}
+
 #if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
 /* How far a locked slave's frame may land from its predicted instant and
  * still be its place in the pattern: FO_SLIP_US, plus the drift the guard
@@ -2155,23 +2182,7 @@ static void fo_on_slot(struct chan *c, radiant_time_t t_sync)
 		     c->t_next != RADIANT_TIME_NEVER;
 
 	if (fo_is_master(c)) {
-		/* A MASTER DOES NOT RE-ANCHOR ON ITS OWN t_sync HERE. Its t_sync is
-		 * the grid plus whichever offset that slot was staged with, and
-		 * re-anchoring on it would add the offset to the grid for good.
-		 * The grid moves on by whole steps from the slot this transmit
-		 * belonged to: the nearest one (a transfer may have gone a few
-		 * slots ahead). */
-		radiant_time_t k = 0u;
-
-		if (c->t_next != RADIANT_TIME_NEVER && step != 0u && t_sync + step / 2u > c->t_next) {
-			k = (t_sync + step / 2u - c->t_next) / step;
-		}
-		if (c->t_next != RADIANT_TIME_NEVER) {
-			c->t_next += (k + 1u) * step;
-		} else {
-			c->t_next = t_sync + step;
-		}
-		fo_step(c, (uint32_t)(k + 1u));
+		fo_step(c, step_past(c, t_sync));
 	} else if (fo_locked(c)) {
 		radiant_time_t off = (radiant_time_t)fo_off_at(c, fo_idx(c));
 		radiant_time_t want = c->t_next + off;
@@ -2243,17 +2254,21 @@ void radiant_channel_on_slot(uint8_t channel, radiant_time_t t_sync)
 	 * ~two seconds after a busy patch in another stack, on a link behaving
 	 * perfectly.
 	 */
-	if (c->miss_count == 0u && c->denied_count == 0u &&
-	    skip_get(c) == 0u && c->t_next != RADIANT_TIME_NEVER) {
-		guard_observe(c, (t_sync > c->t_next) ? (t_sync - c->t_next)
-						     : (c->t_next - t_sync));
+	if (c->miss_count == 0u && c->denied_count == 0u && skip_get(c) == 0u) {
+		const int32_t resid = (int32_t)(t_sync - c->t_next);
+
+		guard_observe(c, (radiant_time_t)((resid < 0) ? -resid : resid));
 	}
 
-	/* Re-anchor on the frame actually on the air, not the predicted time:
-	 * a constant prediction error would otherwise accumulate silently -
-	 * the drift estimate still locks, but the window slides until yield
-	 * degrades to the bench's ~0.4% collision floor. */
-	c->t_next = t_sync + step_us(c);
+	/* A slave re-anchors on the frame it heard, not the predicted time: a
+	 * constant prediction error would otherwise accumulate silently - the
+	 * drift estimate still locks, but the window slides until yield
+	 * degrades to the bench's ~0.4% collision floor. A master keeps its own
+	 * grid (step_past()). */
+	if ((c->type & RADIANT_CH_TYPE_MASTER_BIT) == 0u) {
+		c->t_next = t_sync;
+	}
+	(void)step_past(c, t_sync);
 	c->miss_count = 0u;
 	/* A slot heard is a fresh sync, retiring every period of extrapolation
 	 * behind it - whichever counter charged it. */
