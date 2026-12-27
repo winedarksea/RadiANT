@@ -734,6 +734,27 @@ class TestSessions(Base):
                             for i in rc["intervals"]))
         self.assertFalse(rc["coverage"]["insufficient"])
 
+    def test_the_outage_history_is_bounded(self):
+        """A relay that reconnects without end: the receipt keeps the
+        latest outages, counts the rest, and shows the one now open."""
+        w = sim.World([sim.RiderSpec("E1")], seed=5)
+        s, extra = w.server, 50
+        hello = pv.format_record(pv.Hello("provenance",
+                                          w.riders["E1"].token, "test"))
+        for now in range(1, srv.OUTAGES_MAX + extra + 2):
+            s.handle_line("c%d" % now, hello, now)
+        rc = s.receipt("E1")
+        self.assertEqual(len(rc["outages"]), srv.OUTAGES_MAX)
+        self.assertEqual(rc["outages"][-1], [now, now])
+        self.assertEqual(rc["counts"]["outages_omitted"], extra)
+        s.disconnect("c%d" % now, now + 1)
+        rc = s.receipt("E1")
+        self.assertEqual(len(rc["outages"]), srv.OUTAGES_MAX)
+        self.assertEqual(rc["outages"][-1], [now + 1, None])
+        self.assertEqual(rc["counts"]["outages_omitted"], extra + 1)
+        s.handle_line("back", hello, now + 9)
+        self.assertEqual(s.receipt("E1")["outages"][-1], [now + 1, now + 9])
+
     def test_a_longer_outage_reopens_in_the_same_boot(self):
         def setup(w):
             r = w.riders["E1"]

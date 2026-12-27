@@ -128,6 +128,10 @@ RESEND_MASK_FRAMES = 32
 # The longest record taken, as in the relay and the scorer (12.4).
 MAX_LINE_BYTES = 4096
 
+# The relay outages a receipt lists: the latest. The number of older ones left
+# out is `outages_omitted` in its counts.
+OUTAGES_MAX = 100
+
 LOG = logging.getLogger("ant_race_server")
 # The settings reason when energy agrees (12.2.4); R184.
 AGREES = "energy agrees, settings ineligible"
@@ -858,6 +862,12 @@ class EntrantState:
         times (queueing behind other frames only adds to it)."""
         return min(self.rt_samples) if self.rt_samples else 0
 
+    def outage(self, start: int, end: int | None) -> None:
+        self.outages.append([start, end])
+        if len(self.outages) > OUTAGES_MAX:
+            del self.outages[0]
+            self.stats["outages_omitted"] += 1
+
     def note(self, at, what, detail=None):
         if len(self.notes) < 5000:
             self.notes.append((at, what, detail))
@@ -1082,7 +1092,7 @@ class RaceServer:
         if st.outages and st.outages[-1][1] is None:
             st.outages[-1][1] = now
         elif old is not None and old != conn:
-            st.outages.append([now, now])
+            st.outage(now, now)
         st.note(now, "relay connected", conn)
         # 12.2.6: a keepalive as soon as the relay returns.
         for r in st.sessions:
@@ -1100,7 +1110,7 @@ class RaceServer:
         st = self.entrants[bound[0]]
         if st.conn == conn:
             st.conn = None
-            st.outages.append([now, None])
+            st.outage(now, None)
             self._lost_sends(st, now)
             st.note(now, "relay disconnected", conn)
             scale = self.scales.get(bound[0])

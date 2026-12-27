@@ -3185,7 +3185,8 @@ address must be loopback (or the connected peer is checked), never the name
 - **One connection per (token, role).** A new connection with a token already
   bound in that role **replaces** the old one: only the holder of the secret
   can rebind, and the server closes the old connection. The gap between them is
-  a relay outage (12.2.6). An unknown token is refused.
+  a relay outage (12.2.6). An unknown token is refused. A receipt lists the
+  latest 100 relay outages and counts the older ones (`outages_omitted`).
 - Each `hello` starts a new sequence space: the sequence space belongs to the
   connection. A refused `hello` (an unknown token, or one issued to another
   entrant) leaves any existing binding and its sequence space untouched; only
