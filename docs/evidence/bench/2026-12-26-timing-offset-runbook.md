@@ -723,6 +723,12 @@ Simulated again with times of this kind, 1000 runs a line:
 So a real delay of 4 ms is found a little more often than by the table of section 1, and an offset that costs what
 it is designed to cost still fails about one run in 14.
 
+Beside a PASS the report now says:
+
+> It does not exclude a small harm: of simulated new codes that lose 1 % more shifts a run fails 32 %,
+> of those 4 ms later 73 %, of those whose displays miss 1 point more frames 56 %.
+> Nor does it show that our offset would do alone: the neighbour had one too.
+
 Such a run needs **all 11 images built again** (step 0): those of `22e51d60` do not know the new commands. Then
 `prove`, a trial and `run` as in section 5. The new commands and the script's new part have run on
 invented boards only, not on real ones.
