@@ -10,21 +10,7 @@ Dynastream.
 
 Receive your first packet in three steps.
 
-**1. Try a sample.** You need a [supported board](#supported-hardware) and a
-heart-rate strap, or a second board to act as one. From your west workspace:
-
-```sh
-west build -b nrf52840dk/nrf52840 path/to/radiant/samples/hr_receiver
-west flash
-```
-
-[`samples/hr_receiver`](samples/hr_receiver/) prints each sensor it hears.
-[`samples/hr_transmitter`](samples/hr_transmitter/) pretends to be a strap.
-[`samples/csc_sensor`](samples/csc_sensor/) is the dual-radio example: a speed and
-cadence sensor on ANT+, BLE or both from one snapshot, with its flash and RAM cost
-in each form.
-
-**2. Add the module to your project.** With west, add this to your manifest and
+**1. Add the module to your project.** With west, add this to your manifest and
 run `west update`:
 
 ```yaml
@@ -69,6 +55,21 @@ channels, or four on nRF52 (TIMER3 here is an nRF52 example; on nRF54L, TIMER21 
 &timer3 { status = "okay"; };
 ```
 
+**2. Try a sample.** You need a [supported board](#supported-hardware) and a
+heart-rate strap, or a second board to act as one. From the top folder of your
+west workspace:
+
+```sh
+west build -b nrf52840dk/nrf52840 modules/lib/radiant/radiant/samples/hr_receiver
+west flash
+```
+
+[`samples/hr_receiver`](samples/hr_receiver/) prints each sensor it hears.
+[`samples/hr_transmitter`](samples/hr_transmitter/) pretends to be a strap.
+[`samples/csc_sensor`](samples/csc_sensor/) is the dual-radio example: a speed and
+cadence sensor on ANT+, BLE or both from one snapshot, with its flash and RAM cost
+in each form.
+
 **3. Write your application.** Call `radiant_ant_init()`, configure a channel, and
 implement `radiant_ant_on_message()`. The [integration guide](docs/integration.md) walks
 through it, and the receiver sample is under 100 lines including comments.
@@ -91,7 +92,7 @@ Nordic Connect SDK. To see which backend you got, read
 
 | Hardware | Backend | Status |
 |---|---|---|
-| nRF52840 | `nrf` | Used on air by the RadiANT dongle on three boards. Samples build for the nRF52840 DK; the transmitter also for the Pro Micro and NRF52840 dongle |
+| nRF52840 | `nrf` | Used on air by the RadiANT dongle on three boards. Samples build for the nRF52840 DK; the transmitter also for the Pro Micro |
 | nRF52832 | `nrf` | On-air verified on the nRF52 DK: dongle over UART and the samples. +4 dBm at most |
 | nRF52810, nRF52805 | `nrf` | Checked on the nRF52 DK in emulation: an nRF52832 running the smaller part's build. Not run on either chip. One-channel sensors, without the low-power option |
 | nRF54L15, nRF54LM20 | `nrf` | nRF54L15 on-air verified, including both samples on the nRF54L15 DK |
