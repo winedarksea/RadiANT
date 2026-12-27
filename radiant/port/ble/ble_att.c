@@ -43,15 +43,21 @@ static const struct ble_att_attr *at(uint16_t h)
 	return &server->table[h - 1u];
 }
 
-/* The state of the client configuration at h. */
-static uint8_t *config_of(uint16_t h)
+/* The client configurations below h. */
+static uint8_t configs_below(uint16_t h)
 {
 	uint8_t n = 0u;
 
 	for (uint16_t i = 1u; i < h; i++) {
 		n += at(i)->type == CLIENT_CONFIG;
 	}
-	return &config[n];
+	return n;
+}
+
+/* The state of the client configuration at h. */
+static uint8_t *config_of(uint16_t h)
+{
+	return &config[configs_below(h)];
 }
 
 /* A characteristic's value; 0 if the table has none. */
@@ -337,5 +343,5 @@ void ble_att_closed(void)
 bool ble_att_init(const struct ble_att_server *s)
 {
 	server = s;
-	return config_of(s->count + 1u) <= &config[BLE_ATT_CONFIGS_MAX];
+	return configs_below(s->count + 1u) <= BLE_ATT_CONFIGS_MAX;
 }
