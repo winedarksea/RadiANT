@@ -191,6 +191,11 @@ EPOCH_HEADROOM = 0x1000
 COMPAT_WIN_EXTRA = 2
 
 
+#: Allowed between this host's clock and the sensor's when an announcement's
+#: Tier I interval is worked out from the time it arrived.
+ANNOUNCE_SLACK_S = 1.0
+
+
 def resolve_low(expected: int, low: int, span: int) -> int:
     """The full counter nearest `expected` whose low bits are `low`.
 
@@ -274,6 +279,9 @@ class CompatVerifier:
         self.hint_matches = 0
         self.announce_verified = 0
         self.announce_unverified = 0
+        # Announcement tags with nothing to check them against: no Tier I
+        # page verified yet, so the counter is unknown, or frame A was lost.
+        self.announce_unchecked = 0
         # The sender claimed compat: a beacon frame 0 with this key's hint,
         # or a page that verified (radiant_sec_compat.c `claimed`). Until
         # then a failed attestation page is FOREIGN - another vendor's page
@@ -285,9 +293,9 @@ class CompatVerifier:
 
         # The last VERIFIED Tier I counter, in full (wraps << 16 | on-air
         # bits): the replay floor, as rx_t1_last in radiant_sec_compat.c,
-        # the counter an announcement is checked at (the firmware's anchor
-        # moves only on a VERIFIED page), and the base of the loss count. A
-        # rejected page never moves it (review 2026-11-17 item 6).
+        # what an announcement's counter is reckoned from (the firmware's
+        # anchor moves only on a VERIFIED page), and the base of the loss
+        # count. A rejected page never moves it (review 2026-11-17 item 6).
         self.t1_floor: int | None = None
         self.last_window_index: int | None = None
         # Tier II keeps three window indices apart:
@@ -369,10 +377,10 @@ class CompatVerifier:
                 self.t1_last_ok_t = t
             return outcome
         if page == ap.COMPAT_PAGE_BEACON:
-            return self._feed_beacon(payload)
+            return self._feed_beacon(payload, t)
         return None
 
-    def _feed_beacon(self, payload: bytes) -> str | None:
+    def _feed_beacon(self, payload: bytes, t: float) -> str | None:
         self.beacon_frames += 1
         try:
             got = ap.decode_compat_beacon_frame(payload)
@@ -385,7 +393,7 @@ class CompatVerifier:
             self.announce_frame_a = bytes(payload)
             return None
         if index == ap.COMPAT_FRAME_ANNOUNCE_B:
-            return self._feed_announce_b(got["tag"])
+            return self._feed_announce_b(got["tag"], t)
 
         self._frames[index] = bytes(payload)
         # The hint (24 bits, resolved by the 40- or 48-bit tag) is not a
@@ -408,19 +416,30 @@ class CompatVerifier:
                 return ATTEST_UNVERIFIED
         return None
 
-    def _feed_announce_b(self, tag: bytes) -> str:
-        """A SWITCH/RETURN frame is acted on only after its tag verifies."""
-        if self.announce_frame_a is None or self.t1_floor is None:
-            self.announce_unverified += 1
-            return ATTEST_UNVERIFIED
-        expected = rc.compat_announce_tag(self.k_auth, self.epoch_now,
-                                          self.devnum,
-                                          self.t1_floor & 0xFFFF,
-                                          self.announce_frame_a)
-        self.announce_frame_a = None
-        if expected == tag:
-            self.announce_verified += 1
-            return ATTEST_VERIFIED
+    def _feed_announce_b(self, tag: bytes, t: float) -> str | None:
+        """A SWITCH/RETURN frame is acted on only after its tag verifies.
+
+        The firmware tags it at the Tier I interval it is sent in, which may
+        be later than the last page that verified: that interval's own page
+        may be lost, or not sent yet. The time since the last verified page
+        gives the interval to within one, since the page may have been sent
+        anywhere in its own.
+        """
+        frame_a, self.announce_frame_a = self.announce_frame_a, None
+        if self.t1_floor is None or frame_a is None:
+            self.announce_unchecked += 1
+            return None
+        since = t - self.t1_last_ok_t
+        first = max(0, int((since - ANNOUNCE_SLACK_S) / self.interval_s))
+        last = int((since + ANNOUNCE_SLACK_S) / self.interval_s) + 1
+        for ahead in range(first, last + 1):
+            counter = self.t1_floor + ahead
+            k_auth = self._auth_key(counter >> 16)
+            if k_auth is not None and tag == rc.compat_announce_tag(
+                    k_auth, self.epoch + (counter >> 16), self.devnum,
+                    counter & 0xFFFF, frame_a):
+                self.announce_verified += 1
+                return ATTEST_VERIFIED
         self.announce_unverified += 1
         return ATTEST_UNVERIFIED
 
@@ -799,6 +818,7 @@ class CompatVerifier:
             "announce": {
                 "verified": self.announce_verified,
                 "unverified": self.announce_unverified,
+                "unchecked": self.announce_unchecked,
             },
         }
 

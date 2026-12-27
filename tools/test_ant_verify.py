@@ -1281,6 +1281,52 @@ class TestCompatTierIAuthenticatedFloor(unittest.TestCase):
                  self.genuine(10)]
         self.assertEqual(self.lost_after(pages), 3)
 
+    def announcement(self, counter: int) -> tuple[bytes, bytes]:
+        """Frames A and B as the firmware sends them in interval `counter`."""
+        ap, rc = ant_verify.ap, ant_verify.rc
+        frame_a = ap.encode_compat_announce_a(ap.CompatAnnounce(
+            target_device_type=ap.RADIANT_TLM_DEVICE_TYPE,
+            target_device_number=0x9C41, target_period=8182,
+            reason=ap.COMPAT_REASON_COMMAND, countdown=8))
+        epoch = self.EPOCH + (counter >> 16)
+        k_auth = rc.derive_keys(self.ROOT, epoch, self.DEVNUM)[rc.LABEL_AUTH]
+        tag = rc.compat_announce_tag(k_auth, epoch, self.DEVNUM,
+                                     counter & 0xFFFF, frame_a)
+        return frame_a, ap.encode_compat_announce_b(tag)
+
+    def test_an_announcement_verifies_without_its_intervals_page(self):
+        # T = 20 s, page 5 heard at 100 s. Each row is an announcement whose
+        # own interval's Tier I page was lost or had not been sent yet.
+        for start, at, counter in ((5, 119.9, 6), (5, 121.0, 6),
+                                   (5, 125.0, 6), (5, 165.0, 8),
+                                   (0xFFFF, 125.0, 0x10000)):
+            with self.subTest(at=at, counter=counter):
+                self.setUp()
+                self.v.feed(self.genuine(start), 100.0)
+                frame_a, frame_b = self.announcement(counter)
+                self.v.feed(frame_a, at)
+                self.assertEqual(self.v.feed(frame_b, at),
+                                 ant_verify.ATTEST_VERIFIED)
+                self.assertEqual(self.v.wraps, 0)
+
+    def test_an_old_or_early_announcement_is_refused(self):
+        # At 169 s the sensor is in 8 or 9: the host does not know where in
+        # its interval page 5 was sent.
+        for counter in (5, 7, 10):
+            with self.subTest(counter=counter):
+                self.setUp()
+                self.v.feed(self.genuine(5), 100.0)
+                frame_a, frame_b = self.announcement(counter)
+                self.v.feed(frame_a, 169.0)
+                self.assertEqual(self.v.feed(frame_b, 169.0),
+                                 ant_verify.ATTEST_UNVERIFIED)
+
+    def test_an_announcement_with_no_frame_a_is_not_checked(self):
+        self.v.feed(self.genuine(5))
+        self.assertIsNone(self.v.feed(self.announcement(5)[1]))
+        self.assertEqual(self.v.summary()["announce"],
+                         {"verified": 0, "unverified": 0, "unchecked": 1})
+
     def test_an_announcement_binds_to_the_last_authenticated_counter(self):
         # The firmware tags and checks an announcement at the counter its
         # anchor gives, and only a VERIFIED Tier I page moves the anchor; a
@@ -1310,8 +1356,10 @@ class TestCompatTierIAuthenticatedFloor(unittest.TestCase):
         tag = rc.compat_announce_tag(self.v.k_auth, self.EPOCH, self.DEVNUM,
                                      5, frame_a)
         self.v.feed(frame_a)
-        self.assertEqual(self.v.feed(ap.encode_compat_announce_b(tag)),
-                         ant_verify.ATTEST_UNVERIFIED)
+        # Not checked, since the counter is unknown: not a forgery either.
+        self.assertIsNone(self.v.feed(ap.encode_compat_announce_b(tag)))
+        self.assertEqual(self.v.summary()["announce"],
+                         {"verified": 0, "unverified": 0, "unchecked": 1})
 
 
 @unittest.skipIf(ant_verify is None, "pyusb is not installed")

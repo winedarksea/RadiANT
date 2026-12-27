@@ -416,7 +416,7 @@ class TestAttestedStream(unittest.TestCase):
         self.assertEqual(verifier.feed(ap.encode_compat_announce_b(tag)),
                          ant_verify.ATTEST_UNVERIFIED)
         self.assertEqual(verifier.summary()["announce"],
-                         {"verified": 1, "unverified": 1})
+                         {"verified": 1, "unverified": 1, "unchecked": 0})
 
 
 @unittest.skipIf(ant_sim is None, "pyusb is not installed")
