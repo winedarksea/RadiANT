@@ -132,6 +132,9 @@ int restart_record_text(const struct restart_record *r, char *buf, size_t len)
 	switch (r->kind) {
 	case RESTART_FATAL:
 		if (r->reason == RESTART_REASON_ASSERT) {
+			if (r->uptime_s == 0u) { /* a dongle does not keep the time */
+				return n + snprintf(buf, len, "\nlast: assert in %s", r->thread);
+			}
 			return n + snprintf(buf, len, "\nlast: assert in %s, after %u s", r->thread,
 					    (unsigned)r->uptime_s);
 		}
@@ -140,7 +143,7 @@ int restart_record_text(const struct restart_record *r, char *buf, size_t len)
 				    r->thread[0] != '\0' ? r->thread : "?", (unsigned)r->pc,
 				    (unsigned)r->lr, (unsigned)r->uptime_s);
 	case RESTART_LOCKUP:
-		if (r->uptime_s == 0u) { /* a dongle does not keep the time */
+		if (r->uptime_s == 0u) { /* as above */
 			return n + snprintf(buf, len, "\nlast: CPU lockup (a fault in a fault)");
 		}
 		return n + snprintf(buf, len, "\nlast: CPU lockup (a fault in a fault), after %u s",

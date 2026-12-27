@@ -146,13 +146,21 @@ void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)
 
 #if defined(CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL) || defined(CONFIG_BT_CTLR_ASSERT_HANDLER)
 /* The radio libraries' asserts. Not through k_panic(): they can come from a
- * zero-latency interrupt, where its SVC is a hard fault and the site is lost. */
+ * zero-latency interrupt, where its SVC is a hard fault and the site is lost.
+ * For the same reason no kernel call and no log here: the clock's lock may be
+ * held by what was interrupted. The next start tells it. */
 static FUNC_NORETURN void lib_assert(const char *lib, const char *file, uint32_t line)
 {
 	char who[sizeof(record.thread)];
 
-	(void)snprintf(who, sizeof(who), "%s %s:%u", lib, file, (unsigned int)line);
-	record_and_reset(RESTART_REASON_ASSERT, 0u, 0u, who);
+	if (!ending) {
+		ending = true;
+		(void)snprintf(who, sizeof(who), "%s %s:%u", lib, file, (unsigned int)line);
+		restart_record_fatal(&record, RESTART_REASON_ASSERT, 0u, 0u, who, live.uptime_s);
+		feed();
+	}
+	sys_reboot(SYS_REBOOT_COLD);
+	CODE_UNREACHABLE;
 }
 #endif
 

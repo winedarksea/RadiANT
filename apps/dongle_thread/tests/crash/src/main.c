@@ -81,11 +81,12 @@ ZTEST(crash, test_the_radio_libraries_asserts_keep_their_site)
 	crash_by(by_mpsl);
 	zassert_true(app_restart_begin());
 	(void)app_restart_fault_text(text, sizeof(text));
-	zassert_not_null(strstr(text, "last: assert in MPSL 69:108, after "), "%s", text);
+	zassert_not_null(strstr(text, "last: assert in MPSL 69:108"), "%s", text);
+	zassert_is_null(strstr(text, "after"), "a dongle does not keep the time");
 	crash_by(by_sdc);
 	zassert_true(app_restart_begin());
 	(void)app_restart_fault_text(text, sizeof(text));
-	zassert_not_null(strstr(text, "2 crashes, 0 hangs\nlast: assert in SDC 72:1234, after "), "%s",
+	zassert_not_null(strstr(text, "2 crashes, 0 hangs\nlast: assert in SDC 72:1234"), "%s",
 			 text);
 }
 
