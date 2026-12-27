@@ -23,7 +23,8 @@
  * CONFIG_REMOTE_FN_SW0..3; `rm press` drives them from the shell.
  *
  * Contexts (rm_app.h): radiant's event thread and the button work items
- * post to `evq`; the `rm` thread runs everything else.
+ * post to `evq`; the `rm` thread runs everything else. It sleeps while there is
+ * nothing to do (rm_wait.h).
  */
 #include <errno.h>
 #include <stdio.h>
@@ -41,6 +42,7 @@
 #include "app_restart.h"
 #include "rm_app.h"
 #include "rm_buttons.h"
+#include "rm_wait.h"
 
 LOG_MODULE_REGISTER(remote, CONFIG_REMOTE_LOG_LEVEL);
 
@@ -68,6 +70,7 @@ static const struct rm_control controls[] = {
 static K_MUTEX_DEFINE(rm_mutex);
 static struct rm_multi multi;
 static struct rm_radio_counts counts;
+extern const k_tid_t rm_thread;
 
 struct rm_multi *rm_multi_lock(void)
 {
@@ -94,6 +97,9 @@ struct rm_link *rm_lock(void)
 void rm_unlock(void)
 {
 	(void)k_mutex_unlock(&rm_mutex);
+	if (k_current_get() != rm_thread) {
+		rm_wake(); /* whatever was changed under it */
+	}
 }
 
 const struct rm_radio_counts *rm_radio_counts(void)
@@ -135,28 +141,35 @@ static atomic_t lost_close[RM_LINKS];
 static atomic_t lost_release;          /* controls, a bit each */
 static atomic_t reopen;                /* channels to close, a bit each */
 
+/* The queue is full: what may not be lost goes in a flag. */
+static void keep(const struct ev *e)
+{
+	counts.queue_full++;
+	if (e->type == EV_INPUT) {
+		if (e->b == 0u) {
+			/* a lost *released* would leave the button down for good */
+			(void)atomic_set_bit(&lost_release, e->a);
+		}
+		return;
+	}
+	if (e->ch >= RM_LINKS) {
+		return;
+	}
+	if (e->type == EV_SENT || e->type == EV_FAILED) {
+		(void)atomic_set(&lost_end[e->ch], e->type == EV_SENT ? 1 : 2);
+	} else if (e->type == EV_CLOSED) {
+		(void)atomic_set(&lost_close[e->ch], 1);
+	}
+}
+
 static void post(const struct ev *e)
 {
 	if (k_msgq_put(&evq, e, K_NO_WAIT) != 0) {
-		counts.queue_full++;
-		if (e->type == EV_INPUT) {
-			if (e->b == 0u) {
-				/* a lost *released* would leave the button down for good */
-				(void)atomic_set_bit(&lost_release, e->a);
-			}
-			return;
-		}
-		if (e->ch >= RM_LINKS) {
-			return;
-		}
-		if (e->type == EV_SENT || e->type == EV_FAILED) {
-			(void)atomic_set(&lost_end[e->ch], e->type == EV_SENT ? 1 : 2);
-		} else if (e->type == EV_CLOSED) {
-			(void)atomic_set(&lost_close[e->ch], 1);
-		}
+		keep(e);
 	} else if (e->type == EV_INPUT && e->b != 0u) {
 		(void)atomic_clear_bit(&lost_release, e->a); /* it ends the old press */
 	}
+	rm_wake();
 }
 
 void rm_post_input(uint8_t index, bool pressed)
@@ -202,8 +215,11 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	} else if (msg->len >= 9u &&
 		   (msg->data[0] & RADIANT_WIRE_BURST_HEADER_CHANNEL_MASK) < RM_LINKS) {
 		e.ch = msg->data[0] & RADIANT_WIRE_BURST_HEADER_CHANNEL_MASK;
-		if (msg->id == RADIANT_WIRE_MESG_BROADCAST_DATA_ID ||
-		    msg->id == RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID) {
+		/* A component's pages are broadcasts. Acknowledged data here is not one of
+		 * them: it is what another controller or a group member sends, or the
+		 * last packet of a burst whose first one was missed, a tag. A tag that
+		 * begins with 0x30 would read as page 48 with a wrong session. */
+		if (msg->id == RADIANT_WIRE_MESG_BROADCAST_DATA_ID) {
 			e.type = EV_RX;
 		} else if (msg->id == RADIANT_WIRE_MESG_BURST_DATA_ID) {
 			e.type = EV_BURST;
@@ -630,7 +646,8 @@ static atomic_t to_do;          /* enum rm_btn_do, a bit each */
 
 void rm_button_do(enum rm_btn_do what)
 {
-	(void)atomic_or(&to_do, BIT(what)); /* the rm thread looks every 20 ms */
+	(void)atomic_or(&to_do, BIT(what));
+	rm_wake();
 }
 
 /* The component type a button pairs with: the build's, else that of the newest
@@ -805,8 +822,22 @@ static void ch_closed(uint8_t ch, int64_t now)
 	}
 }
 
+/* Nothing in the links has a time or waits for the radio. The channels are asked apart.
+ * Under the link mutex. */
+static bool links_idle(void)
+{
+#if defined(CONFIG_RADIANT_SEC_X25519)
+	if (next_pair.have) {
+		return false;
+	}
+#endif
+	return rm_multi_idle(&multi);
+}
+
 static void rm_thread_fn(void *a, void *b, void *c_)
 {
+	bool idle = false;
+
 	ARG_UNUSED(a);
 	ARG_UNUSED(b);
 	ARG_UNUSED(c_);
@@ -816,9 +847,9 @@ static void rm_thread_fn(void *a, void *b, void *c_)
 		uint8_t left;
 		bool want[RM_LINKS];
 		int64_t now;
-		int rc = k_msgq_get(&evq, &e, K_MSEC(20));
+		int rc;
 
-		if (rc != 0) {
+		if (!rm_wait(&evq, &e, idle)) {
 			e.type = EV_TICK;
 			e.ch = 0u;
 		}
@@ -853,6 +884,9 @@ static void rm_thread_fn(void *a, void *b, void *c_)
 				to = place < RM_PLACES ? multi.at[place] : RM_LINK_NONE;
 			} else if (e.a < RM_CONTROLS_MAX) {
 				to = multi.pressed_to[e.a];
+				if (to < RM_LINKS && !multi.link[to].down[e.a]) {
+					to = RM_LINK_NONE; /* it was stuck: nothing goes */
+				}
 			}
 			if (to < RM_LINKS) {
 				chans[to].linger_until = now + CONFIG_REMOTE_LINGER_MS;
@@ -938,10 +972,12 @@ static void rm_thread_fn(void *a, void *b, void *c_)
 			}
 			want[ch] = rm_multi_want(&multi, ch) || now < chans[ch].linger_until;
 		}
+		idle = links_idle();
 		rm_unlock();
 
 		counts.open = false;
 		for (uint8_t ch = 0; ch < RM_LINKS; ch++) {
+			idle = idle && !want[ch];
 			if (want[ch] && !chans[ch].open) {
 				rc = channel_open(ch);
 				if (rc != 0) {
@@ -953,6 +989,7 @@ static void rm_thread_fn(void *a, void *b, void *c_)
 			}
 			counts.open = counts.open || chans[ch].open;
 		}
+		idle = idle && !counts.open; /* one that closes is open still */
 	}
 }
 
@@ -1007,6 +1044,7 @@ int main(void)
 		      identity(), restored, route, &mio);
 	for (uint8_t i = 0; i < RM_LINKS; i++) {
 		multi.link[i].keepalive_ms = CONFIG_REMOTE_KEEPALIVE_MS;
+		multi.link[i].hold_max_ms = CONFIG_REMOTE_HOLD_MAX_S * 1000u;
 		multi.link[i].side = CONFIG_REMOTE_SIDE;
 	}
 	rm_unlock();

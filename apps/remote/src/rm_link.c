@@ -693,16 +693,15 @@ static bool yields(const struct rm_link *l, const struct rm_item *it)
 	       l->q[(l->q_head + 1u) % RM_QUEUE].kind == RM_ITEM_RI;
 }
 
-/* Whether a command handed over before may go again: its age so far goes into its
- * burst. Past its 2.52 s it is not sent any more, and does not wait for beacons that
- * may never come. */
+/* Whether a command may go, or go again: then its age so far goes into its burst. Past
+ * its 2.52 s it is not sent any more, and does not wait for beacons that may never come,
+ * nor for a radio that takes no burst while it searches. */
 static bool command_ready(struct rm_link *l, struct rm_item *it, int64_t now)
 {
-	if (it->waiting) {
+	if (it->waiting || !it->tried) {
 		return now - it->t0 < COMMAND_MAX_MS;
 	}
-	return !it->tried ||
-	       radiant_act_ctl_retransmit(&l->ctl, now, it->counter, it->data) == 0;
+	return radiant_act_ctl_retransmit(&l->ctl, now, it->counter, it->data) == 0;
 }
 
 /* Whether a question for page 48 that was not acknowledged is still worth asking. */
@@ -813,6 +812,7 @@ void rm_link_init(struct rm_link *l, const struct rm_io *io,
 	l->manufacturer = 255u; /* the development id, as page 80's */
 	l->model = 0u;
 	l->keepalive_ms = 100u;
+	l->hold_max_ms = 60000u;
 	memset(l->known, (uint8_t)-RM_KNOWN_FAR, sizeof(l->known)); /* nothing, yet */
 	if (restored != NULL && restored->version == RM_PAIRING_VERSION && restored->valid) {
 		l->p = *restored;
@@ -834,6 +834,7 @@ static void clear(struct rm_link *l)
 	}
 	l->ctl_ready = false;
 	l->rejoin = false;
+	l->rejoin_rests = false;
 	l->state = RM_UNPAIRED;
 	l->busy = false;
 	drop_queue(l);
@@ -871,6 +872,7 @@ void rm_link_leave(struct rm_link *l, int64_t now)
 	memset(l->down, 0, sizeof(l->down));
 	l->unheard = false;
 	l->rejoin = false;
+	l->rejoin_rests = false;
 #if defined(CONFIG_RADIANT_SEC_X25519)
 	radiant_sec_wipe(&l->pairer, sizeof(l->pairer)); /* its private key, unused yet */
 	l->pairer_on = false;
@@ -1140,6 +1142,41 @@ static void join_step(struct rm_link *l, int64_t now)
 	}
 }
 
+/* Request Control again, in the background: the component has a new session, or it did
+ * not answer the last time and the rider pressed again. Inputs are not held back for it
+ * (owner ruling 2026-12-19): the core takes a verified input as opening the slot's
+ * control session. */
+static void rejoin(struct rm_link *l, int64_t now)
+{
+	if (l->step_out) {
+		drop_command(l, l->step_counter); /* of the session before */
+	}
+	l->plan[0] = STEP_RC;
+	l->plan_n = 1u;
+	l->plan_i = 0u;
+	l->step_out = false;
+	/* a component without this description answers *not configured*: it goes
+	 * again, once (16.4) */
+	l->described = false;
+	if (!l->rejoin) {
+		l->rejoin_t = now; /* one more page 48, which anybody can send, is no more time */
+	}
+	l->rejoin = true;
+	l->rejoin_rests = false;
+}
+
+/* The component does not answer it. The pairing stays, the channel may close. */
+static void rejoin_rests(struct rm_link *l)
+{
+	if (l->step_out) {
+		drop_command(l, l->step_counter);
+	}
+	l->step_out = false;
+	l->rejoin = false;
+	l->rejoin_rests = true;
+	l->state = RM_READY;    /* from RM_JOINING: the description */
+}
+
 static void joined(struct rm_link *l)
 {
 	bool first = l->p.valid == 0u;
@@ -1340,19 +1377,7 @@ void rm_link_hear(struct rm_link *l, int64_t now, uint16_t devnum,
 				l->step_out = false;
 				l->described = false;
 			} else if (l->state == RM_READY) {
-				/* A new session has no control session for this
-				 * slot: Request Control again, in the background.
-				 * Inputs are not held back for it (owner ruling
-				 * 2026-12-19): the core takes a verified input as
-				 * opening the slot's control session. */
-				l->plan[0] = STEP_RC;
-				l->plan_n = 1u;
-				l->plan_i = 0u;
-				l->step_out = false;
-				l->rejoin = true;
-				/* a component without this description answers
-				 * *not configured*: it goes again, once (16.4) */
-				l->described = false;
+				rejoin(l, now); /* it has no control session for this slot */
 			} else if (l->state == RM_LEAVING) {
 				l->plan_i = 0u; /* Request Control again */
 				l->step_out = false;
@@ -1604,6 +1629,9 @@ int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
 		l->press_t0[index] = now;
 		l->held_t[index] = now;
 		l->n.presses++;
+		if (l->rejoin_rests) {
+			rejoin(l, now);
+		}
 	}
 	if (!l->ctl.have_session) {
 		/* Not sent: no *held* or *released* may follow it. */
@@ -1640,6 +1668,20 @@ int rm_link_input(struct rm_link *l, int64_t now, uint8_t index, bool pressed)
 	return rc;
 }
 
+/* A control held for hold_max_ms: something presses it in a bag, and the *held* would keep
+ * both radios on. It counts as up from here, so nothing goes for it until its next press.
+ * The component ends the gesture three intervals after the last *held* (16.2). It gets no
+ * *released*: that would run the short press of a control that waits for a double press. */
+static void end_stuck(struct rm_link *l, int64_t now)
+{
+	for (uint8_t i = 0; i < l->ncontrols; i++) {
+		if (l->down[i] && now - l->press_t0[i] >= (int64_t)l->hold_max_ms) {
+			l->down[i] = false;
+			drop_held(l, i);
+		}
+	}
+}
+
 void rm_link_tick(struct rm_link *l, int64_t now)
 {
 #if defined(CONFIG_RADIANT_SEC_X25519)
@@ -1672,11 +1714,16 @@ void rm_link_tick(struct rm_link *l, int64_t now)
 	}
 #endif
 	blank_again(l, now);
+	end_stuck(l, now);
 	if (l->state == RM_LEAVING && now - l->leave_t >= RM_LEAVE_MS) {
 		leave_end(l, RM_LEFT_UNHEARD);
 	}
 	if (l->state == RM_JOINING && l->p.valid == 0u && now - l->join_t >= RM_JOIN_MS) {
 		l->state = RM_FAILED; /* confirmed, and then no answer any more */
+	}
+	if ((l->rejoin || (l->state == RM_JOINING && l->p.valid != 0u)) &&
+	    now - l->rejoin_t >= RM_REJOIN_MS) {
+		rejoin_rests(l);
 	}
 	if (l->state == RM_JOINING || l->state == RM_LEAVING ||
 	    (l->state == RM_READY && l->rejoin)) {
@@ -1717,4 +1764,9 @@ bool rm_link_busy(const struct rm_link *l)
 		}
 	}
 	return false;
+}
+
+bool rm_link_idle(const struct rm_link *l)
+{
+	return !rm_link_busy(l) && (l->blank_tries == 0u || l->p.valid != 0u);
 }

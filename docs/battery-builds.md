@@ -1,9 +1,10 @@
 # Battery builds
 
-How to build `apps/power_meter` and `apps/hrm_ble` for a coin cell, what the
-battery preset turns off, how the two apps sleep when nobody uses them, and how
-to estimate the current without a meter. Written for a firmware engineer who is
-turning one of these apps into a battery sensor.
+How to build `apps/power_meter`, `apps/hrm_ble` and the shift levers of
+`apps/remote` for a coin cell, what the battery preset turns off, how the apps
+sleep when nobody uses them, and how to estimate the current without a meter.
+Written for a firmware engineer who is turning one of these apps into a battery
+device. The levers have a section of their own, 11.
 
 Every current on this page is an **estimate**. It comes from software counters
 multiplied by datasheet currents, never from a current meter. Measure your own
@@ -17,16 +18,17 @@ Each app has a `lowpower.conf` and a preset symbol it sets:
 |---|---|---|
 | `apps/power_meter` | `CONFIG_POWER_METER_BATTERY` | `POWER_METER_IDLE_SLEEP_S` 0 → 120, `POWER_METER_SIM_BUTTON` on, `RADIANT_NRF_LOW_POWER` implied |
 | `apps/hrm_ble` | `CONFIG_HRM_BATTERY` | `HRM_OFF_BODY_STANDBY` on (grace `HRM_OFF_BODY_GRACE_S` = 15 s), `HRM_NODE_TICK_MS` 100 → 500, `HRM_SENSOR_SIM_CONTACT_BUTTON` on, `RADIANT_NRF_LOW_POWER` implied |
+| `apps/remote` | `CONFIG_REMOTE_BATTERY` | `RADIANT_NRF_LOW_POWER` implied |
 
 These are defaults. A product can override any of them in its own fragment.
 
-Both `lowpower.conf` files also turn these off:
+The `lowpower.conf` files also turn these off:
 
 | Symbol | Why |
 |---|---|
 | `CONFIG_LOG`, `CONFIG_CONSOLE`, `CONFIG_UART_CONSOLE` | nothing to print to |
 | `CONFIG_SERIAL` | No UART driver is linked, so no UARTE is ever enabled. An enabled UARTE can keep the high-frequency clock running, which costs more than the radio does at four messages a second. The board overlays need no change |
-| `CONFIG_SHELL` (power meter only) | The rider is driven by sw0 alone. `prov cert` cannot be typed (see section 4) |
+| `CONFIG_SHELL` (power meter and levers) | The rider is driven by sw0 alone. `prov cert` cannot be typed (see section 4). A lever has its buttons; [its README](../apps/remote/README.md#between-presses-and-on-a-battery) lists what they cannot do |
 
 `printk()` still compiles and goes nowhere.
 
@@ -39,6 +41,7 @@ wherever its dependencies hold. Elsewhere it stays off, with no Kconfig error:
 | Direct backend (no BLE), nRF54L15 or nRF52840 with the 32 kHz crystal | on | Releases the HFXO and stops the radio TIMER between slots: two LF-timed wake edges per slot |
 | `hrm_ble` with `ble.conf` (MPSL gate), nRF54L15 | on | Drops the backend's boot-time HFXO request and stops its TIMER between MPSL timeslots. MPSL starts the crystal for each timeslot |
 | `hrm_ble` with `ble.conf`, nRF52840 | **off** | The MPSL gate's low-power path needs the GRTC, which only the nRF54L has. Standby, the slow tick and the console-free image still apply. The radio TIMER and HFXO stay on |
+| The Bluetooth lever (null RadiANT backend) | does not exist | Nothing to release: the Bluetooth controller starts the crystal for each of its events |
 | No 32 kHz crystal (RC or HFXO-synthesised LF clock) | off | The asleep timebase needs the crystal |
 
 The bench gates for the option passed under the owner's ruling of 2026-11-19
@@ -57,7 +60,8 @@ keeps the 16 MHz clock (HFINT, or the nRF54L PERI domain clock) requested, which
 costs tens of µA on a coin cell.
 
 The boot log says which path the pin took (`PORT/SENSE edge` or `GPIOTE IN
-channel`). With no console, read the pin's SENSE field over SWD:
+channel`). The levers' overlays do the same for all four buttons, and their log does not
+say which path it was. With no console, read the pin's SENSE field over SWD:
 `power_meter_sw0_sense` or `hrm_sim_sw0_sense` (0 means an IN channel took the
 pin; 2 or 3 means SENSE). The power-diag HFXO fields **cannot** tell the two
 paths apart, because the IN channel holds HFINT, not the HFXO.
@@ -381,6 +385,55 @@ through WinRT first.
 5. Repeat with `ble.conf;ble_suppress.conf;lowpower.conf;...`.
 6. Control: contact lost for less than 15 s does not enter standby.
 
+### P5: a lever between presses
+
+An ammeter or a power profiler in the DK's current measurement header, with the debugger
+unplugged. Without a meter, do steps 1 and 2 with `jlink_peek.ps1` and
+`ant_power_est.py` as in section 6 (the RadiANT lever only, with
+`power_diag_quiet.conf`): it shows whether the crystal is off and how often the CPU
+wakes.
+
+1. Flash `ec_rm_shift_lever_lp_<board>`. Pair it with a gear changer: two buttons held
+   for 3 s, with the component's window open. Wait 30 s: the light is off.
+2. The mean current over 60 s. It should show one short wake every 5 s and one more every
+   60 s.
+3. One press, and the charge until the current is back at that level (the channel stays
+   open for 3 s). Ten times.
+4. Switch the gear changer off and press once: the level of step 2 comes back within
+   10 s.
+5. Restart the gear changer, press once, and switch it off within a second. The level of
+   step 2 comes back within 20 s. This is the rejoin that had no end before.
+6. The same with `ec_rm_lever_ble_lp_<board>`: unpaired, then while its link is up and
+   quiet, then 20 minutes later when the link has ended. Then press once: it must shift.
+   Leave it alone for an hour and press once more: it must shift again.
+7. Hold one button down, on each lever, with a clamp or tape. The RadiANT lever: 60 s later its
+   radio is off, and only the pull-up of that button is above step 2. The Bluetooth lever: the
+   same 20 minutes after the press. The gear changer goes back to standby by its own rule. Let
+   go: nothing shifts. Press: it shifts.
+8. Repeat step 2 with `ec_rm_shift_lever_<board>` (console on, no preset) as the baseline.
+
+Pass, fixed here before any run: step 2 under 10 µA, no step that stays above it for good
+(step 7: above it by more than the pull-up), and every press of steps 3, 6 and 7 shifts.
+
+### P6: a lever's press latency and loss
+
+`tools/two_lever_bench.py run` measures it with a gear changer and two levers on USB: the
+rows named `lone` have the time from the press to the shift, and whether it ran. It types
+`rm press`, so both arms need the shell.
+
+1. Arm A: `ec_rm_shift_lever_<board>` on both levers. Arm B:
+   `ec_rm_shift_lever_lp_bench_<board>` on both. The same board type in both arms. Each
+   arm a second time with `CONFIG_REMOTE_LINGER_MS=0` in a scratch `.conf`, so that every
+   press comes out of the sleep and opens the channel anew.
+2. Blocks in the order A B B A A B, one `run --code new` each, into a file per block.
+   Compare the P50 and P95 of the `lone` times, and how many presses did not run.
+3. By hand, once: a real button after an hour without a touch, 20 times.
+
+Pass, fixed here before any run: B's P50 and P95 no more than 2 ms above A's, no more
+presses lost than in A by more than chance, and every press of step 3 shifts. An awake
+gear changer sends every 8.3 ms, and arm B may let the crystal go between two of those
+messages. If B loses more, that is the first thing to look at.
+
 ## 9. Build rows
 
 `scripts/build_all.ps1` builds the battery rows and reads back, from `.config`:
@@ -399,6 +452,9 @@ sw0 `sense-edge-mask` and the DC/DC main stage.
 | `node_ble_lp_pdq` | nRF54L15 DK | `ble.conf;lowpower.conf;power_diag_quiet.conf` | on (MPSL) |
 | `node_ble_lp_pd` | nRF54L15 DK | `ble.conf;lowpower.conf;power_diag.conf;console_on.conf` | on (MPSL) |
 | `node_ble_lp_52840` | nRF52840 DK | `ble.conf;lowpower.conf` | **off** (no GRTC) |
+| `ec_rm_shift_lever_lp_l15`, `_52840` | both DKs | `shift_lever_four_button.conf;lowpower.conf` | on |
+| `ec_rm_shift_lever_lp_bench_l15`, `_52840` | both DKs | the same, `power_diag_quiet.conf;console_on.conf` | on |
+| `ec_rm_lever_ble_lp_l15`, `_52840` | both DKs | `shift_lever_ble.conf;lowpower.conf` | does not exist |
 
 Every battery row also carries the board's sense overlay. `sample.yaml` in each
 app lists the plain battery builds for twister.
@@ -447,3 +503,61 @@ master with no new page sends its last one again.
 
 A sensor that needs less than one message every 2 s is a different case. See
 sparse mode in [radiant-telemetry.md](radiant-telemetry.md) section 8.
+
+## 11. The shift levers
+
+`apps/remote` with `lowpower.conf` (its README has the commands). A lever is asleep nearly
+all the time: a press opens the RadiANT channel, or starts Bluetooth advertising, and it
+closes again. So the current between presses decides the battery life, with the charge of a
+press.
+
+In every build, not only this one, the lever's thread sleeps while no channel or link is
+open and nothing has a time. Before, it looked at its flags 50 times a second. What is left
+between presses:
+
+| Wake | RadiANT lever | Bluetooth lever |
+|---|---|---|
+| The lever's thread, and one item on the system work queue: together they feed the watchdog | every 5 s | every 5 s |
+| The radio library's thread (`CONFIG_RADIANT_API_IDLE_WAKE_MS`) | every 60 s | none |
+| The Bluetooth controller | none | none, when it neither advertises nor has a link |
+| The 32 kHz counter's overflow | nRF52840: every 512 s | the same |
+| A button | its edge and, 15 ms later, its debounce. While a hold can still pair or forget, every 25 ms | the same |
+
+**Estimates, not measured:**
+
+| Between presses | nRF54L15 | nRF52840 |
+|---|---|---|
+| Asleep, all RAM kept, 32 kHz crystal on (datasheet) | 2.9 µA | 3.2 µA |
+| The wakes above, at an assumed 0.2 ms of CPU every 5 s | 0.1 µA | 0.1 µA |
+| **Either lever** | **about 3 µA** | **about 3.3 µA** |
+| For comparison: 50 wakes a second | 5-13 µA more | 5-13 µA more |
+| For comparison: the 32 MHz crystal never released, console on | hundreds of µA | hundreds of µA |
+
+Left out: the running watchdog, a pull-up while its button is held, the light, and whatever
+the board itself draws. The charge of a press is not estimated either.
+
+A Bluetooth lever keeps its link for 20 minutes after the last press
+(`CONFIG_REMOTE_BLE_IDLE_S`). In that time its radio wakes for every 31st connection event
+and its thread still looks every 20 ms. Neither is in the numbers above.
+
+**A button held down in a bag** (by a strap, by a tool beside it) would keep the lever sending
+*held* ten times a second, and the gear changer awake to hear it, until a battery is empty. So
+a hold ends after 60 s (`CONFIG_REMOTE_HOLD_MAX_S`), on both levers. The lever sends nothing
+more for that button until it has been let go. The RadiANT channel then closes, and the
+Bluetooth link ends 20 minutes after the press. What is left is the current of the pull-up
+(about 0.23 mA at 3 V with the nRF52840's 13 kΩ, from the datasheet, not measured) for as long as
+the button stays down.
+
+- No *released* goes. The gear changer ends the press itself 300 ms after the last *held*
+  ([actuator section 16.2](radiant-actuator.md)). A *released* would run the short press of a
+  button that also has a double press.
+- Who holds a button for 60 s on purpose notices it: a dropper post stops where it is and
+  locks, as when the lever is let go, and a button with the *adjust* function stops trimming.
+  A held shift has long ended its repeats by then (three gears as delivered).
+- A lever with one button sends *released* after 2.9 s already. Held for 15 s it
+  looks for a new pairing, and keeps the old one unless a component accepts it.
+- Two buttons held together end after 0.4 s, but they pair after 3 s, and after 20 s
+  the lever forgets its pairing (ruling 124). A strap over both does that too.
+
+Bench recipes P5 and P6 (section 8) are to measure all of this. Until they have run, treat
+this build as untested on hardware.

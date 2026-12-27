@@ -29,7 +29,7 @@ you want to do below.
 | A smart trainer | [`smart-trainer-reference-design.md`](smart-trainer-reference-design.md) |
 | A treadmill | [`treadmill-reference-design.md`](treadmill-reference-design.md) |
 | A speed or cadence sensor | [`radiant/samples/csc_sensor`](../radiant/samples/csc_sensor/) |
-| A power meter, or any sensor on a coin cell | [`battery-builds.md`](battery-builds.md) |
+| A power meter, a shift lever, or any sensor on a coin cell | [`battery-builds.md`](battery-builds.md) |
 | A seat post, fork or shock | [`radiant-actuator.md`](radiant-actuator.md), which is also the common model of every part that takes commands. The firmware is [`apps/equipment`](../apps/equipment/README.md) |
 | A brake, aero element, tire pressure actuator or fan | [`radiant-future-components.md`](radiant-future-components.md) |
 | A derailleur, or a shift lever | [`radiant-shifting.md`](radiant-shifting.md). The lever's firmware is [`apps/remote`](../apps/remote/README.md) |

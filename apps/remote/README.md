@@ -69,8 +69,9 @@ double-tap.
   presses still run, but in simulation most of them are then shown as failed
   (100 % with no frame lost, about 70 % with 10 % lost), also when the second lever
   presses a second after the first, and after a restart of the component both
-  levers keep asking for their control session, with the radio on. With one
-  signal clearly stronger none of this happens. `CONFIG_REMOTE_QUIET_LEVER` ends
+  levers can fail to get their control session back. With one
+  signal clearly stronger none of this happens. Each lever asks for 10 s at most, and
+  again at its next press. `CONFIG_REMOTE_QUIET_LEVER` ends
   it (none shown awake, at most 1.1 % out of standby at 10 % loss, and back in the
   session in at most 3.2 s, out of standby with a second press), on every lever of the component. It is **off, and only for the
   bench**: owner ruling 111 allows such a filter for front gear changers only.
@@ -94,7 +95,9 @@ double-tap.
   period stays 8190, the message period that the waits are counted in.
 - **A new session** at the component (it lost power): the remote learns
   the session from page 48, joins again with Request Control, and the
-  next press goes through. The press made while it had no session is
+  next press goes through. It asks for 10 s (`RM_REJOIN_MS`), the description
+  included. A component that has gone by then keeps the pairing, the radio goes off,
+  and the next press asks again. The press made while it had no session is
   refused (`-EAGAIN`). A restart it did not hear of shows as an input the
   radio delivered and nobody answered: after 400 ms (or two messages) the
   remote asks for page 48 (page 70, at most 3 times, 1 s apart) and keeps
@@ -108,7 +111,8 @@ radio and settings, `src/rm_buttons.c` the buttons and the light. `tests/link` r
 native_sim. `tests/radio` runs `src/main.c` and `src/main_multi.c`
 themselves on a simulated radio, with two gear changers on the air, and the buttons
 on an emulated GPIO. `tests/replace` cuts the power at every write of a new pairing,
-and `tests/btn` has the edges of every hold.
+and `tests/btn` has the edges of every hold. `tests/ble_thread` runs `src/main_ble.c`, the
+Bluetooth lever's thread and its sleep, on a stand-in for the Bluetooth host.
 
 `rm status` shows the link, with the period the channel listens at (273
 counts on a standby-grid kind) and the message period beside it, and how the newest
@@ -143,6 +147,8 @@ What is an input (`src/rm_btn.h` has the rules):
   while both are held, nor after the 3 s until every button is up.
 - A button that has been down for 1 s or longer goes on when another is pressed.
 - One button sends *released* just before 3 s.
+- A button held for 60 s (`CONFIG_REMOTE_HOLD_MAX_S`) counts as stuck, by a strap in a bag for
+  example. Nothing more is sent for it until it has been let go, and the lever sleeps.
 - A button that is down at power-on does nothing until it has been let go.
 - A *released* that finds the queue to the radio's thread full goes a little later.
 
@@ -219,7 +225,9 @@ alias `0x0007`, one byte: the rider role) for 30 s; the component, in its
 remote window, connects and bonds. The buttons and the light are as above. A
 press blinks as failed when it was refused, got no answer or was never sent.
 The lever subscribes to the component's Status for the reason of a refusal: a press
-with no gear left gives no light. Before that subscription, right after a
+with no gear left gives no light. Nor does one that was taken and whose movement ends
+*blocked* or *failed* later: as on RadiANT, the first answer to a press stands
+(docs/radiant-actuator.md 14.4.1). Before that subscription, right after a
 reconnection, a refusal gives none either. Over an
 old pairing (owner ruling 119): the old bond and record stay until the new
 component has answered Request Control, and then the new record is stored and the old
@@ -239,7 +247,7 @@ after `CONFIG_REMOTE_BLE_IDLE_S` (20 minutes) without an input; the next
 press advertises (without the call) and the component reconnects to its
 bond. Nobody else can hold that one link: outside the call the lever accepts
 connections from its component's address only, and ends a link that is not encrypted
-and subscribed within 3 s. A write with no Control Point response in `RM_RETRY_MS` (300 ms) is
+and subscribed within 3 s, or not joined within 10 s. A write with no Control Point response in `RM_RETRY_MS` (300 ms) is
 a miss (owner ruling 28): an INPUT missed is dropped and never written
 again (ruling 23, the rider taps again), and the next input goes at once;
 a join record or Request Control missed goes again unchanged. Two misses
@@ -251,6 +259,51 @@ connection events, and listens at every one while an answer is awaited
 resets. `src/rm_ble.c` is kernel-free (`tests/ble` runs it against the
 component's core and the service's BLE binding); `src/main_ble.c` is the
 Bluetooth host glue.
+
+## Between presses, and on a battery
+
+With no channel or link open and nothing that has a time, the lever's own thread
+sleeps: every build does this. A button, the radio, the Bluetooth host and the shell
+wake it at once (`src/rm_wait.h` lists them all). In the simulated radio's test a press
+opens the channel as fast after a long sleep as before, and the button's 15 ms debounce
+is the rest. While a channel or a link is open the thread looks every 20 ms, as before.
+A Bluetooth lever keeps its link for 20 minutes after a press, so it sleeps like this only
+after that.
+
+`lowpower.conf` is the battery build. It has no log, no console and no shell, and the
+RadiANT lever releases its crystal between presses. **Build it with the board's sense
+overlay**, or each button keeps a 16 MHz clock running:
+
+```powershell
+# the RadiANT lever, nRF54L15 DK
+west build -b nrf54l15dk/nrf54l15/cpuapp apps/remote -- -DRADIANT_BACKEND=nrf `
+    -Dremote_EXTRA_CONF_FILE="shift_lever_four_button.conf;lowpower.conf" `
+    -Dremote_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf54l15dk_nrf54l15_cpuapp.overlay
+
+# the Bluetooth lever, nRF52840 DK
+west build -b nrf52840dk/nrf52840 apps/remote -- -DRADIANT_BACKEND=null `
+    -Dremote_EXTRA_CONF_FILE="shift_lever_ble.conf;lowpower.conf" `
+    -Dremote_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf52840dk_nrf52840.overlay
+```
+
+**Never on the Pro Micro**: a battery image has no USB, so the next image would need the
+RST double-tap. CMake refuses it, because `rm uf2` needs the shell.
+
+What goes with the shell:
+
+- `rm pair 73` for a dropper, or any other type: the type has to be in the build
+  (`CONFIG_REMOTE_DEVICE_TYPE=0x73`), and CMake refuses a RadiANT lever without one.
+- `rm route`: every control keeps the route it has, the default one unless an earlier image
+  with the shell stored another.
+- `rm forget <pairing>`: the buttons of a pod forget all its pairings, never one.
+- `rm forget` on a lever with one button: that lever cannot forget, only replace its pairing
+  (hold for 15 s).
+
+What still wakes a lever that nobody touches: its own thread every 5 s, to feed the
+watchdog, with one item on the system work queue; and, on the RadiANT lever, the radio
+library every 60 s. **Estimate, not measured:** about 3 µA for either lever between
+presses, on both DKs' chips. `docs/battery-builds.md` section 11 says how that number is
+made, what it leaves out, and how to measure it.
 
 ## Restart after a crash or a hang
 

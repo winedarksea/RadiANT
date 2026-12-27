@@ -67,7 +67,11 @@ static struct {
 	int inputs;              /* INPUT writes that reached the component */
 	uint8_t last_press;      /* the press id of the last *pressed* written */
 	int pressed_of[4];       /* *pressed* writes per control id */
+	int released_of[4];      /* and *released* */
+	uint8_t release_age;     /* the press age of the last *released* */
+	bool refuse_input;       /* every INPUT is refused at the ATT layer */
 	bool no_status;          /* the lever gets no Status record */
+	bool refuse_join;        /* every join write is refused at the ATT layer */
 	bool listening;          /* the lever listens at every event */
 	int listens;             /* io.listen() calls */
 	int sleep_ms;            /* else it hears an answer only this often */
@@ -171,6 +175,12 @@ static void step(void)
 	if (air.want_disconnect && air.connected) {
 		cut();
 	}
+	if (air.pending && air.connected &&
+	    (air.w[0] == RADIANT_ACT_OP_INPUT ? air.refuse_input : air.refuse_join)) {
+		air.pending = false;
+		air.writes++;
+		rm_ble_written(&b, now, false);
+	}
 	if (air.pending && air.connected) {
 		uint8_t att = radiant_ble_ecomp_write(&e, now, LINK, RADIANT_BLE_ECOMP_CHR_CP,
 						      air.w, air.wn);
@@ -189,6 +199,9 @@ static void step(void)
 			if (air.w[4] == 1u) {
 				air.last_press = air.w[5];
 				air.pressed_of[air.w[2] & 3u]++;
+			} else if (air.w[4] == 0u) {
+				air.released_of[air.w[2] & 3u]++;
+				air.release_age = air.w[6];
 			}
 		}
 		rm_ble_written(&b, now, att == RADIANT_BLE_ECOMP_ATT_OK);
@@ -402,6 +415,35 @@ ZTEST(rm_ble, test_a_stranger_cannot_hold_the_link)
 	zassert_false(air.connected || air.advertising);
 }
 
+/* The component of the bond refuses every join write: the link has an end, and the lever
+ * does not advertise again by itself. The next press joins. */
+ZTEST(rm_ble, test_a_refused_join_has_an_end)
+{
+	pair();
+	run(IDLE_MS + 100);
+	zassert_false(air.connected);
+	air.refuse_join = true;
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	zassert_ok(rm_ble_input(&b, now, 0, false));
+	zassert_ok(connect());
+	run(RM_BLE_JOIN_MS - 100);
+	zassert_equal(b.state, RM_BLE_JOINING);
+	zassert_true(air.connected && air.listening);
+	run(200);
+	zassert_false(air.connected, "ended");
+	zassert_equal(b.state, RM_BLE_IDLE);
+	zassert_false(air.advertising || air.listening);
+	zassert_true(b.r.joined, "the pairing stays");
+	air.refuse_join = false;
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	zassert_ok(connect());
+	run(100);
+	zassert_ok(rm_ble_input(&b, now, 0, false));
+	run(200);
+	zassert_equal(b.state, RM_BLE_READY);
+	zassert_equal(stub_state()->position, 1);
+}
+
 /* In the call the limit is the call's: a pairing may wait for its rider. */
 ZTEST(rm_ble, test_the_call_keeps_a_slow_link)
 {
@@ -555,6 +597,170 @@ ZTEST(rm_ble, test_a_dropped_press_is_shown)
 	zassert_true(rm_ble_take_failed(&b));
 }
 
+/* The link comes back late in the press's second, and the answer after it: the press ran,
+ * and nothing is shown. With no answer it is shown, once, and never written again. */
+ZTEST(rm_ble, test_an_answer_past_the_age_still_counts)
+{
+	pair();
+	for (int answered = 1; answered >= 0; answered--) {
+		run(IDLE_MS + 100);
+		zassert_false(air.connected);
+		zassert_ok(rm_ble_input(&b, now, 0, true));
+		zassert_ok(rm_ble_input(&b, now, 0, false));
+		run(RM_INPUT_MAX_AGE_MS - 100);
+		zassert_ok(connect());
+		for (int i = 0; i < 9 && b.state != RM_BLE_READY; i++) {
+			step();
+		}
+		zassert_equal(b.state, RM_BLE_READY);
+		air.hold = true;
+		run(200);
+		zassert_equal(stub_state()->position, 2 - answered, "written in time");
+		zassert_false(rm_ble_take_failed(&b), "not known yet");
+		air.hold = false;
+		if (answered != 0) {
+			deliver_held(air.nheld);
+		}
+		air.nheld = 0;
+		run(500);
+		zassert_equal(rm_ble_take_failed(&b), answered == 0);
+		zassert_equal(stub_state()->position, 2 - answered);
+		zassert_equal(air.pressed_of[0], 2 - answered, "written once");
+	}
+}
+
+/* Presses of 80 ms made with no link, which is ready again `at` ms after the first; the
+ * answers are held back from there. */
+static void taps_before_the_link(uint8_t first, uint8_t n, int at)
+{
+	run(IDLE_MS + 100);
+	zassert_false(air.connected);
+	for (uint8_t i = 0; i < n; i++) {
+		zassert_ok(rm_ble_input(&b, now, (uint8_t)(first + i), true));
+	}
+	run(80);
+	for (uint8_t i = 0; i < n; i++) {
+		zassert_ok(rm_ble_input(&b, now, (uint8_t)(first + i), false));
+	}
+	run(at - 80 - 40);
+	zassert_ok(connect());
+	for (int i = 0; i < 9 && b.state != RM_BLE_READY; i++) {
+		step();
+	}
+	zassert_equal(b.state, RM_BLE_READY);
+	air.hold = true;
+}
+
+/* A tap whose *pressed* is written late in its second: its *released* is over a second old
+ * when the answer comes, or fails to. It goes all the same. On a control with a long
+ * press entry nothing would run without it. With no answer the press is shown as failed, and
+ * the *released* does not run as the tap. */
+ZTEST(rm_ble, test_a_late_tap_keeps_its_release)
+{
+	pair();
+	memcpy(g.core.input_map[0],
+	       ((const uint8_t[5]){ (uint8_t)(radiant_act_ble_slot(&g.core, LEVER_ADDR) |
+					      RADIANT_ACT_PAT_LONG << 6),
+				    0, 0xFF, RADIANT_ACT_A_STEP, 0xFF }), 5);
+	g.core.map_used = 1u;
+	for (int answered = 1; answered >= 0; answered--) {
+		int released = air.released_of[0];
+
+		taps_before_the_link(0u, 1u, 900);
+		run(250);
+		zassert_equal(air.pressed_of[0], 2 - answered);
+		zassert_equal(air.released_of[0], released, "one write at a time");
+		if (answered != 0) {
+			deliver_held(air.nheld);
+		}
+		air.hold = false;
+		air.nheld = 0;
+		run(600);
+		zassert_equal(air.released_of[0], released + 1, "the *released* is written");
+		zassert_true(air.release_age > RM_INPUT_MAX_AGE_MS / 10, "age %u",
+			     air.release_age);
+		zassert_equal(rm_ble_take_failed(&b), answered == 0);
+		zassert_equal(stub_state()->position, 1, "the answered tap ran, once");
+		zassert_equal(b.q_n, 0u);
+		/* an answer lost for good: the next one is taken for it, and two
+		 * misses reset the link (rm_ble.c, the writes in flight) */
+		zassert_equal(b.n.resets, answered != 0 ? 0u : 1u);
+	}
+}
+
+/* Two controls. Both written in their second: both *released* go. The second never
+ * written: nothing of it goes. The link lost meanwhile: nothing goes on the next one. */
+ZTEST(rm_ble, test_late_taps_of_two_controls)
+{
+	pair();
+	taps_before_the_link(2u, 2u, 700);
+	run(200);
+	deliver_held(air.nheld);
+	run(250);
+	zassert_equal(air.pressed_of[3], 1);
+	zassert_equal(air.released_of[2] + air.released_of[3], 0);
+	air.hold = false;
+	deliver_held(air.nheld);
+	run(100);
+	zassert_equal(air.released_of[2], 1);
+	zassert_equal(air.released_of[3], 1);
+	zassert_false(rm_ble_take_failed(&b));
+
+	taps_before_the_link(2u, 2u, 900);
+	run(200);
+	air.hold = false;
+	deliver_held(air.nheld);
+	run(100);
+	zassert_equal(air.pressed_of[2], 2);
+	zassert_equal(air.released_of[2], 2);
+	zassert_equal(air.pressed_of[3], 1, "past its age, never written");
+	zassert_equal(air.released_of[3], 1, "nor its *released*");
+	zassert_true(rm_ble_take_failed(&b));
+
+	taps_before_the_link(2u, 1u, 900);
+	run(200);
+	cut();
+	air.hold = false;
+	air.nheld = 0;
+	zassert_equal(b.q_n, 0u);
+	zassert_ok(rm_ble_input(&b, now, 3, true));
+	zassert_ok(connect());
+	run(200);
+	zassert_equal(air.pressed_of[2], 3);
+	zassert_equal(air.released_of[2], 2, "not on a new link");
+}
+
+/* A *released* that the stack refuses every time has an end. */
+ZTEST(rm_ble, test_a_refused_release_has_an_end)
+{
+	pair();
+	zassert_ok(rm_ble_input(&b, now, 2, true));
+	run(50);
+	air.refuse_input = true;
+	zassert_ok(rm_ble_input(&b, now, 2, false));
+	run(RM_INPUT_MAX_AGE_MS + (int)RM_BLE_QUEUE * RM_RETRY_MS - 50);
+	zassert_equal(b.q_n, 1u);
+	run(100);
+	zassert_equal(b.q_n, 0u);
+}
+
+/* Four taps fill the queue and the join needs a place: the oldest tap goes whole. Its
+ * *released* alone would run as a tap that the light has shown as failed. */
+ZTEST(rm_ble, test_a_full_queue_drops_a_whole_tap)
+{
+	pair();
+	run(IDLE_MS + 100);
+	for (int i = 0; i < 4; i++) {
+		zassert_ok(rm_ble_input(&b, now, 0, true));
+		zassert_ok(rm_ble_input(&b, now, 0, false));
+	}
+	zassert_ok(connect());
+	run(500);
+	zassert_true(rm_ble_take_failed(&b));
+	zassert_equal(air.pressed_of[0], 3);
+	zassert_equal(air.released_of[0], 3);
+}
+
 /* The next press advertises (no call), the component reconnects to its
  * bond, Request Control alone, and the press lands. */
 ZTEST(rm_ble, test_next_press_reconnects)
@@ -674,6 +880,48 @@ ZTEST(rm_ble, test_held_keepalives)
 		zassert_false(b.q[(b.q_head + k) % RM_BLE_QUEUE].action == 2u);
 	}
 	zassert_equal(b.q_n, 0u, "all sent");
+}
+
+/* A button that something holds down in a bag: after hold_max_ms its *held* stop, the link
+ * ends as with nobody there, and the lever sleeps with the button still down. No *released*
+ * goes: with a double press entry it would run the short press. */
+ZTEST(rm_ble, test_a_stuck_button_has_an_end)
+{
+	int64_t t0;
+	int writes;
+
+	pair();
+	memcpy(g.core.input_map[0],
+	       ((const uint8_t[5]){ (uint8_t)(radiant_act_ble_slot(&g.core, LEVER_ADDR) |
+					      RADIANT_ACT_PAT_DOUBLE << 6), 0, 0xFF,
+				    RADIANT_ACT_A_STEP, 0xFF }), 5);
+	g.core.map_used = 1u;
+	t0 = now;
+	zassert_equal(b.hold_max_ms, 60000u);
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	run(59900);
+	zassert_true(air.connected && b.down[0]);
+	zassert_true(air.helds > 500, "%d", air.helds);
+	while (!rm_ble_idle(&b)) {
+		zassert_true(now - t0 < 60000 + IDLE_MS, "it has no end");
+		step();
+	}
+	run(100);
+	zassert_false(air.connected);
+	writes = air.writes;
+	run(60000);
+	zassert_ok(rm_ble_input(&b, now, 0, false));
+	run(1000);
+	zassert_equal(air.writes, writes);
+	zassert_equal(air.released_of[0], 0);
+	zassert_false(air.advertising);
+	zassert_equal(stub_state()->position, 0);
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	zassert_ok(connect());
+	run(50);
+	zassert_ok(rm_ble_input(&b, now, 0, false));
+	run(1000);
+	zassert_equal(stub_state()->position, 1, "let go: it works again");
 }
 
 /* No window: the component takes no bond, and the call ends at 30 s. */
@@ -1595,4 +1843,50 @@ ZTEST(rm_ble, test_again_ends_with_the_window)
 	a = again_after(true, true, 1250, EQ_AGAIN_REASON);
 	eq_again_linked(&a, 1, AGAIN_A, true);
 	zassert_false(eq_again_take(&a, 4000, 40000, AGAIN_A), "a newer link");
+}
+
+/* rm_ble_idle(): the rm thread sleeps on it, so it is false whenever something has a time,
+ * and true soon after. */
+ZTEST(rm_ble, test_idle_only_with_nothing_to_do)
+{
+	zassert_true(rm_ble_idle(&b), "not paired");
+	zassert_ok(rm_ble_pair(&b, now));
+	zassert_false(rm_ble_idle(&b), "the call");
+	run(RM_BLE_PAIR_MS + 100);
+	zassert_true(rm_ble_idle(&b), "the call has ended");
+	pair();
+	zassert_false(rm_ble_idle(&b), "a link");
+	run(IDLE_MS + 100);
+	zassert_false(air.connected);
+	zassert_true(rm_ble_idle(&b));
+
+	/* a press, and nobody connects */
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	zassert_false(rm_ble_idle(&b), "advertising");
+	run(RM_BLE_RECONNECT_MS + 100);
+	zassert_equal(b.state, RM_BLE_IDLE);
+	zassert_true(rm_ble_idle(&b), "given up, with its button still down");
+	(void)rm_ble_input(&b, now, 0, false);
+	run(100);
+	zassert_true(rm_ble_idle(&b));
+
+	/* a press after a long time */
+	run(60000);
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	zassert_true(air.advertising, "at once");
+	zassert_ok(connect());
+	run(50);
+	zassert_ok(rm_ble_input(&b, now, 0, false));
+	run(200);
+	zassert_equal(stub_state()->position, 1);
+	run(IDLE_MS + 100);
+	zassert_true(rm_ble_idle(&b));
+
+	/* a record that could not be stored */
+	air.fail_persist = 2;
+	rm_ble_forget(&b);
+	zassert_false(rm_ble_idle(&b), "the record is tried again");
+	run(3000);
+	zassert_equal(air.fail_persist, 0);
+	zassert_true(rm_ble_idle(&b));
 }

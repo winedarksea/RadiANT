@@ -50,6 +50,7 @@
 #include "app_restart.h"
 #include "rm_ble.h"
 #include "rm_buttons.h"
+#include "rm_wait.h"
 
 LOG_MODULE_REGISTER(remote, CONFIG_REMOTE_LOG_LEVEL);
 
@@ -116,7 +117,7 @@ static atomic_t lost_disconnect;  /* an EV_DISCONNECTED the queue could not take
 
 static void post(const struct ev *e)
 {
-	if (k_msgq_put(&evq, e, K_NO_WAIT) != 0) {
+	if (k_msgq_put(&evq, e, K_NO_WAIT) != 0) { /* rm_wait.h: a flag, then the wake */
 		atomic_inc(&queue_full);
 		if (e->type == EV_DISCONNECTED) {
 			atomic_set(&lost_disconnect, 1);
@@ -127,6 +128,7 @@ static void post(const struct ev *e)
 	} else if (e->type == EV_INPUT && e->b != 0u) {
 		(void)atomic_clear_bit(&lost_release, e->a); /* it ends the old press */
 	}
+	rm_wake();
 }
 
 static void post_type(uint8_t type, uint8_t a)
@@ -684,7 +686,8 @@ static atomic_t to_do;          /* enum rm_btn_do, a bit each */
 
 void rm_button_do(enum rm_btn_do what)
 {
-	(void)atomic_or(&to_do, BIT(what)); /* the rm thread looks every 20 ms */
+	(void)atomic_or(&to_do, BIT(what));
+	rm_wake();
 }
 
 /* These run in the rm thread, under rm_mutex. */
@@ -764,6 +767,8 @@ static void show_pairing(void)
 
 static void rm_thread_fn(void *a, void *b, void *c)
 {
+	bool idle = false;
+
 	ARG_UNUSED(a);
 	ARG_UNUSED(b);
 	ARG_UNUSED(c);
@@ -771,9 +776,9 @@ static void rm_thread_fn(void *a, void *b, void *c)
 	for (;;) {
 		struct ev e;
 		int64_t now;
-		int rc = k_msgq_get(&evq, &e, K_MSEC(20));
+		int rc;
 
-		if (rc != 0) {
+		if (!rm_wait(&evq, &e, idle)) {
 			e.type = EV_TICK;
 		}
 		now = k_uptime_get();
@@ -846,6 +851,8 @@ static void rm_thread_fn(void *a, void *b, void *c)
 		rm_ble_tick(&ble, now);
 		show_presses();
 		show_pairing();
+		/* a link that ends has `conn` until the host says so */
+		idle = rm_ble_idle(&ble) && conn == NULL;
 		k_mutex_unlock(&rm_mutex);
 		listen_apply(now);
 	}
@@ -1007,6 +1014,7 @@ int main(void)
 	rm_ble_init(&ble, &io, controls, ARRAY_SIZE(controls), RM_REVISION, identity(),
 		    (uint32_t)CONFIG_REMOTE_BLE_IDLE_S * 1000u, restored);
 	ble.keepalive_ms = CONFIG_REMOTE_KEEPALIVE_MS;
+	ble.hold_max_ms = CONFIG_REMOTE_HOLD_MAX_S * 1000u;
 	ble.side = CONFIG_REMOTE_SIDE;
 	bonds_tidy();           /* the power went in the middle of a pairing */
 	rm_buttons_state(ble.r.joined != 0u, false);

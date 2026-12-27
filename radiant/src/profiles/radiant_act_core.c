@@ -1610,14 +1610,15 @@ void radiant_act_close_window(struct radiant_act_core *c, radiant_act_ms_t now)
 	}
 }
 
-static struct radiant_act_slot *find_identity(struct radiant_act_core *c,
-					      uint8_t transport, uint8_t id_type,
-					      const uint8_t *id)
+/* The RadiANT slot that has this K_slot. By the key itself: record 7 of the description
+ * replaces the slot's `id`. Not an open one, since all of those have the same key. */
+static struct radiant_act_slot *key_slot(struct radiant_act_core *c, const uint8_t key[16])
 {
 	for (uint8_t i = 0; i < c->cfg.table_size; i++) {
 		struct radiant_act_slot *s = &c->slots[i];
 
-		if (s->used && s->transport == transport && id_equal(s, id_type, id)) {
+		if (s->used && s->has_key && s->route != RADIANT_ACT_ROUTE_OPEN &&
+		    memcmp(s->k_slot, key, sizeof(s->k_slot)) == 0) {
 			return s;
 		}
 	}
@@ -1714,7 +1715,7 @@ static int add_slot(struct radiant_act_core *c, uint8_t role, uint8_t transport,
 		    uint8_t route, const uint8_t *k_slot, const uint8_t *address,
 		    uint8_t id_type, const uint8_t *id)
 {
-	struct radiant_act_slot *same = find_identity(c, transport, id_type, id);
+	struct radiant_act_slot *same = NULL;
 	struct radiant_act_slot *s;
 	uint8_t index = 0xFF;
 
@@ -2000,6 +2001,27 @@ static void op_unlock(struct radiant_act_core *c, struct radiant_act_proc *p)
 	radiant_act_done(c, p, ST(BASIS_MEASURED));
 }
 
+/* False: the role would take room kept for others, and stays as it was. */
+static bool set_role(struct radiant_act_core *c, struct radiant_act_slot *s, uint8_t role)
+{
+	uint8_t was = s->role;
+
+	/* the room kept by role (12.20) holds here too: a new role may
+	 * not leave less free than the other roles keep (follow-up
+	 * accepted 2026-12-19; the slot counts as the new role) */
+	s->role = role;
+	if (role != was && (int)free_slots(c) < room_needed(c, role)) {
+		s->role = was;
+		return false;
+	}
+	if (!role_rides(was)) {
+		s->heard = false; /* not yet as one that may move it */
+	}
+	c->state_rev++;
+	nvm(c, RADIANT_ACT_NVM_SLOT, s->index);
+	return true;
+}
+
 static void op_add_controller(struct radiant_act_core *c,
 			      struct radiant_act_proc *p)
 {
@@ -2012,9 +2034,19 @@ static void op_add_controller(struct radiant_act_core *c,
 		return;
 	}
 	if (f->transport == RADIANT_ACT_TRANSPORT_RADIANT) {
-		got = add_slot(c, f->role, RADIANT_ACT_TRANSPORT_RADIANT,
-			       RADIANT_ACT_ROUTE_APP, f->key, NULL,
-			       RADIANT_ACT_ID_KEY, f->key);
+		struct radiant_act_slot *s = key_slot(c, f->key);
+
+		if (s != NULL) {
+			/* Added before: the app may not have had the answer. The slot
+			 * stays with its counters, or a frame recorded earlier in
+			 * this session would count as new under the same key. */
+			got = set_role(c, s, f->role) ? (int)s->index
+						      : -(int)R(CONTROLLERS_FULL);
+		} else {
+			got = add_slot(c, f->role, RADIANT_ACT_TRANSPORT_RADIANT,
+				       RADIANT_ACT_ROUTE_APP, f->key, NULL,
+				       RADIANT_ACT_ID_KEY, f->key);
+		}
 	} else {
 		got = add_slot(c, f->role, RADIANT_ACT_TRANSPORT_BLE,
 			       RADIANT_ACT_ROUTE_APP, NULL, f->address,
@@ -2104,28 +2136,14 @@ static bool core_handle(struct radiant_act_core *c, struct radiant_act_proc *p)
 			radiant_act_done(c, p, ST(BASIS_MEASURED));
 		}
 		return true;
-	case OP(SET_ROLE): {
-		struct radiant_act_slot *s =
-			radiant_act_slot_of(c, (uint8_t)fp(f, 0, 0xFF));
-		uint8_t was = s->role;
-
-		/* the room kept by role (12.20) holds here too: a new role may
-		 * not leave less free than the other roles keep (follow-up
-		 * accepted 2026-12-19; the slot counts as the new role) */
-		s->role = (uint8_t)fp(f, 1, 0);
-		if (s->role != was && (int)free_slots(c) < room_needed(c, s->role)) {
-			s->role = was;
+	case OP(SET_ROLE):
+		if (!set_role(c, radiant_act_slot_of(c, (uint8_t)fp(f, 0, 0xFF)),
+			      (uint8_t)fp(f, 1, 0))) {
 			set_rs(c, p, ST(REJECTED), R(CONTROLLERS_FULL));
 			return true;
 		}
-		if (!role_rides(was)) {
-			s->heard = false; /* not yet as one that may move it */
-		}
-		c->state_rev++;
-		nvm(c, RADIANT_ACT_NVM_SLOT, s->index);
 		radiant_act_done(c, p, ST(BASIS_MEASURED));
 		return true;
-	}
 	case OP(OPEN_WINDOW):
 		if (radiant_act_open_window(c, c->now, (uint8_t)fp(f, 0, 0),
 					    p->slot) != 0) {

@@ -50,7 +50,7 @@ config APP_RESTART_WATCHDOG
 	select WATCHDOG
 	help
 	  The app's own thread feeds the watchdog, every 2 s on a wakeup it
-	  has anyway, and only after the system work queue, MPSL's work
+	  has anyway (a lever that sleeps: every 5 s), and only after the system work queue, MPSL's work
 	  queue and the Bluetooth receive queue have each run an item since
 	  the last time, and the radio has reported something. Needs the
 	  devicetree alias watchdog0, enabled. Without it a fatal error

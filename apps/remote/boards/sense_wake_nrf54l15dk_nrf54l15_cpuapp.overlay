@@ -1,0 +1,22 @@
+/*
+ * nRF54L15 DK, battery build of a lever: the four buttons (Button 0-3: P1.13, P1.9, P1.8
+ * and P0.4) wake it through PORT/SENSE, not through a GPIOTE IN channel each.
+ *
+ * Not applied automatically. Add it with lowpower.conf:
+ *
+ *   west build -b nrf54l15dk/nrf54l15/cpuapp apps/remote -- -DRADIANT_BACKEND=nrf \
+ *       -Dremote_EXTRA_CONF_FILE="shift_lever_four_button.conf;lowpower.conf" \
+ *       -Dremote_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf54l15dk_nrf54l15_cpuapp.overlay
+ *
+ * An IN channel keeps the 16 MHz clock of its domain requested for as long as it is armed;
+ * SENSE does not. As in apps/power_meter/boards, which says more. A lever on another board
+ * lists its own button pins here.
+ */
+
+&gpio1 {
+	sense-edge-mask = <((1 << 13) | (1 << 9) | (1 << 8))>;
+};
+
+&gpio0 {
+	sense-edge-mask = <(1 << 4)>;
+};

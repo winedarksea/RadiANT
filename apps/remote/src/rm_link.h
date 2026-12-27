@@ -95,6 +95,10 @@ extern "C" {
 #define RM_BLANK_TRIES    10u     /* a forgotten record that could not be blanked: so */
 #define RM_BLANK_RETRY_MS 1000    /* many times more, and this far apart */
 #define RM_JOIN_MS        30000   /* a new pairing's join: then it failed */
+/* Request Control again after a new session, and the description if the component wants
+ * it: then the component is away, and the lever leaves it until the next press. It keeps
+ * the radio on meanwhile. As long as RM_BLE_JOIN_MS. */
+#define RM_REJOIN_MS      10000
 
 /* A control: its id (0-15) and the function its maker gives it (16.1). */
 struct rm_control {
@@ -240,6 +244,7 @@ struct rm_link {
 	uint8_t side;            /* record 0 byte 3 bits 0-1: 0 none, 1 left,
 				  * 2 right (a one-button gear lever) */
 	uint32_t keepalive_ms;
+	uint32_t hold_max_ms;    /* a control held longer is stuck (rm_link_tick()) */
 
 	/* the join: steps of 0xFF Request Control, or a record number */
 	uint8_t plan[RM_JOIN_STEPS];
@@ -261,6 +266,8 @@ struct rm_link {
 	 * with no added latency; the core opens the slot's control session on
 	 * a verified input) */
 	bool rejoin;
+	int64_t rejoin_t;        /* since; the description that it may take too */
+	bool rejoin_rests;       /* it took RM_REJOIN_MS: the next press begins it again */
 
 	/* the transmit queue; [head] is outstanding when `busy` */
 	struct rm_item q[RM_QUEUE];
@@ -370,6 +377,9 @@ static inline bool rm_link_answers(uint16_t slots, const uint8_t payload[8])
  * frame, a control held, or an input whose answer is still out (at most
  * 3.5 s). */
 bool rm_link_busy(const struct rm_link *l);
+/* True when rm_link_tick() has nothing to do, however late it comes, until another call:
+ * not busy, and no forgotten record that is still to be blanked. */
+bool rm_link_idle(const struct rm_link *l);
 /* Forget the pairing, here only. */
 void rm_link_forget(struct rm_link *l);
 /* Forget it, and ask the component to free the slot (actuator 28.1.6: every

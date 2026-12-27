@@ -1884,6 +1884,14 @@ broadcast that equals the last packet of a burst it just heard from the
 same component, past the burst's first packet, since a stock ANT
 component sends that repeat (the dongle drops it).
 
+**A controller takes pages from broadcasts only** (2026-12-26). On its own
+channel a component sends its pages as broadcasts and its tagged answers as
+bursts. *Acknowledged data* there comes from somebody else: another
+controller, or a group member that answers its primary, with its own page 48
+among others (shifting section 3.6). A radio may also report a tag packet that way,
+when it missed the burst's first packet. One tag in 256 begins with `0x30` and would read as page 48
+with a wrong session.
+
 **A lost terminal answer** (owner rulings 65 and 66, 2026-12-21). The
 component sends the tagged form once per change (section 13.3), so a
 *completed* lost on the air would leave its command at *executing*. Two
@@ -2231,7 +2239,7 @@ Parameters are numbered from 0, the byte after the opcode.
 | `0x20` | Get Parameter Descriptor | Query | 0 parameter id. 1 subpage (absent or `0xFF`: all). 2 entry, for a name subpage (absent or `0xFF`: the parameter itself) |
 | `0x21` | Get Parameter | Query | 0 parameter id. 1 index, for a list parameter only |
 | `0x22` | Set Parameter | Configuration, or the class the descriptor names | 0 parameter id. Then, for a list parameter only, the index, uint8. Then the value, 1-5 bytes, little-endian, its length fixed by the parameter's type (section 19) |
-| `0x23` | Add Controller | Controllers. **Written over BLE only** (it carries a key); it may create a slot for either radio | 0 role (section 15.6). 1 transport of the new slot: 0 RadiANT (the app hands the controller the same `K_slot` by its own means), 1 BLE. RadiANT: 2-17 `K_slot`. BLE: 2 address type, 3-8 identity address, 9-24 LE Secure Connections OOB confirmation, 25-40 OOB random. Written with a GATT long write when longer than the ATT MTU allows. The response adds the slot, uint8 |
+| `0x23` | Add Controller | Controllers. **Written over BLE only** (it carries a key); it may create a slot for either radio | 0 role (section 15.6). 1 transport of the new slot: 0 RadiANT (the app hands the controller the same `K_slot` by its own means), 1 BLE. RadiANT: 2-17 `K_slot`. BLE: 2 address type, 3-8 identity address, 9-24 LE Secure Connections OOB confirmation, 25-40 OOB random. Written with a GATT long write when longer than the ATT MTU allows. The response adds the slot, uint8. A `K_slot` or an address the component already has names the slot that has it, never a second one. For a `K_slot` that slot takes the role and keeps everything else, its counters too |
 | `0x24` | Remove Controller | Controllers; **any role for its own slot** (a slot named by the command it is sent on) | 0 slot. A BLE slot's bond is deleted. A removal the component cannot write ends *failed*, reason 7, and the slot stays (section 28.2.5) |
 | `0x25` | Set Controller Role | Controllers | 0 slot. 1 role |
 | `0x26` | Open Pairing Window | Controllers | 0 window: 1 remote (grants *rider remote*), 2 app (the configuration window: grants *configuration app*), as page 52 byte 6 numbers them; others *Invalid Parameter* |
@@ -2464,7 +2472,9 @@ a dropper describes itself once.
 - **Keep-alives.** A held control sends *held* at the component's declared
   keep-alive interval (the kind's declaration 17). A gesture with no *held*
   or *released* for 3 intervals ends, as a momentary release does (section
-  9).
+  9). A controller MAY take a control held for 60 s or longer as stuck (owner
+  ruling 2026-12-26): it stops its *held* messages, sends no *released*, and
+  ignores that control until it is let go.
 
 ### 16.3 The input map entry (common parameter 9)
 

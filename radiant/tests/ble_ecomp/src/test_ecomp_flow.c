@@ -1009,6 +1009,54 @@ ZTEST(ecomp_flow, test_two_centrals_and_a_radiant_controller)
 	zassert_equal(fx.e.dropped, 0);
 }
 
+/* An app adds a lever on RadiANT, the lever describes itself, and the app adds it again
+ * with the same key, as after a lost answer: one slot, with its description and its
+ * counters. Another key is another lever. */
+ZTEST(ecomp_flow, test_add_controller_twice_is_one_slot)
+{
+	static const uint8_t rec[][8] = {
+		{ RADIANT_ACT_OP_DESCRIBE, 0, 1, 1u << 2, 0xFF, 0xFF, 1, 0 },
+		{ RADIANT_ACT_OP_DESCRIBE, 1, 1, 0, 0xFF, 0xFF, 0xFF, 0xFF },
+		{ RADIANT_ACT_OP_DESCRIBE, 7, 0x11, 0x22, 0x33, 0x44, 0xFF, 0xFF },
+	};
+	uint8_t add[19] = { RADIANT_ACT_OP_ADD_CONTROLLER, RADIANT_ACT_ROLE_RIDER,
+			    RADIANT_ACT_TRANSPORT_RADIANT };
+	const struct radiant_act_slot *s = &fx.core.slots[1];
+	uint32_t counter;
+	int cp;
+
+	fx_init(NULL);
+	zassert_equal(fx_pair(0, 1, RADIANT_ACT_WINDOW_APP), 0);
+	zassert_equal(fx_request_control(0), RADIANT_ACT_CP_SUCCESS);
+	radiant_ble_ecomp_security(&fx.e, 0, 4, true, true);
+	memcpy(&add[3], K_SLOT, sizeof(K_SLOT));
+	zassert_equal(fx_write(0, CHR(CP), add, sizeof(add)), ATT(OK));
+	zassert_equal(radiant_act_used_slots(&fx.core), 2);
+	for (size_t i = 0; i < ARRAY_SIZE(rec); i++) {
+		radiant_command(1, rec[i], sizeof(rec[i]));
+	}
+	zassert_true(s->has_desc_rev);
+	counter = s->last_counter;
+	zassert_true(s->has_last_counter);
+
+	add[1] = RADIANT_ACT_ROLE_HEAD_UNIT;
+	fx_clear();
+	zassert_equal(fx_write(0, CHR(CP), add, sizeof(add)), ATT(OK));
+	(void)fx_drain();
+	cp = fx_find(0, CHR(CP), 0);
+	zassert_true(cp >= 0);
+	zassert_equal(fx.out[cp].data[2], RADIANT_ACT_CP_SUCCESS);
+	zassert_equal(fx.out[cp].data[3], 1, "the slot it has");
+	zassert_equal(radiant_act_used_slots(&fx.core), 2);
+	zassert_equal(s->role, RADIANT_ACT_ROLE_HEAD_UNIT);
+	zassert_true(s->has_desc_rev && s->has_last_counter);
+	zassert_equal(s->last_counter, counter, "no old frame counts as new");
+
+	add[3] ^= 1u;
+	zassert_equal(fx_write(0, CHR(CP), add, sizeof(add)), ATT(OK));
+	zassert_equal(radiant_act_used_slots(&fx.core), 3);
+}
+
 /* A burst of commands from one central: every one answered in order, each
  * a procedure of its own, nothing dropped. */
 ZTEST(ecomp_flow, test_command_burst)
