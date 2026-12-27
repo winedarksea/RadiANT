@@ -36,6 +36,8 @@ target_sources(app PRIVATE
   ../../src/main.c
   ../../src/rm_link.c
   ../../src/rm_multi.c
+  ../../src/rm_wait.c
+  ../../../common/restart_record.c
   ../../src/rm_btn.c
   ../../src/rm_buttons.c
   ../../../common/eq_hold.c
@@ -67,4 +69,6 @@ target_compile_definitions(app PRIVATE
   CONFIG_REMOTE_FN_SW3=0x13
   CONFIG_REMOTE_SIDE=0
   CONFIG_REMOTE_BUTTONS=${RM_BUTTONS}
+  CONFIG_APP_RESTART=1
+  CONFIG_APP_RESTART_WATCHDOG_MS=20000
 )

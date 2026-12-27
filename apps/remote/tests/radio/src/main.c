@@ -30,7 +30,11 @@
 #include <radiant/radiant_profile_actuator.h>
 #include <radiant/radiant_wire.h>
 
+#include "app_restart.h"
+#include "restart_record.h"
 #include "rm_app.h"
+#include "rm_buttons.h"
+#include "rm_wait.h"
 
 int remote_main(void);
 
@@ -109,6 +113,45 @@ static uint32_t rnd(void *user, uint8_t bits)
 	rng ^= rng >> 17;
 	rng ^= rng << 5;
 	return bits >= 32 ? rng : (rng & ((1u << bits) - 1u));
+}
+
+/* ── The watchdog ───────────────────────────────────────────────────────── */
+
+/* app_restart.c with the rule it feeds by, without the hardware. */
+static struct {
+	struct restart_watch w;
+	bool started;
+	uint32_t passes;        /* of the rm thread */
+	int64_t fed;
+	int64_t longest;        /* between two feeds */
+} dog;
+
+bool app_restart_begin(void)
+{
+	return false;
+}
+
+void app_restart_wait(void)
+{
+}
+
+void app_restart_idle(void)
+{
+	zassert_unreachable();
+}
+
+void app_restart_alive(int64_t now, bool has_radio)
+{
+	if (!dog.started) {
+		dog.started = true;
+		dog.fed = now;
+		restart_watch_init(&dog.w, now);
+	}
+	dog.passes++;
+	if ((restart_watch_step(&dog.w, now, 0u, has_radio, false) & RESTART_DO_FEED) != 0u) {
+		dog.longest = MAX(dog.longest, now - dog.fed);
+		dog.fed = now;
+	}
 }
 
 /* ── The radio the application calls ────────────────────────────────────── */
@@ -1411,4 +1454,166 @@ ZTEST(rm_radio, test_a_press_between_two_standby_beacons)
 		zassert_equal(twice, 0u, "slot %u: %u of 30 presses ran twice", mine, twice);
 		zassert_equal(late, 0u, "slot %u: %u of 30 presses late", mine, late);
 	}
+}
+
+/* ── A lever that sleeps (rm_wait.h) ────────────────────────────────────── */
+
+static uint8_t open_chans(void)
+{
+	uint8_t n = 0u;
+
+	for (uint8_t ch = 0; ch < CHANS; ch++) {
+		n += chans[ch].open ? 1u : 0u;
+	}
+	return n;
+}
+
+/* A minute in which nobody touches it. */
+static void a_minute(const char *what)
+{
+	uint32_t was = dog.passes;
+
+	dog.longest = 0;
+	run_ms(60000);
+	printk("  %s: %u wakes in 60 s, the watchdog fed every %d ms at most\n", what,
+	       dog.passes - was, (int)dog.longest);
+	zassert_equal(open_chans(), 0u, "%s", what);
+	zassert_true(dog.passes - was <= 60000u / RM_SLEEP_MS + 1u, "%s: %u wakes", what,
+		     dog.passes - was);
+	zassert_true(dog.longest > 0 && dog.longest <= 2 * RM_SLEEP_MS + RESTART_ROUND_MS,
+		     "%s: %d ms", what, (int)dog.longest);
+}
+
+static void paired_and_asleep(void)
+{
+	comps[1].on_air = false;
+	window(&comps[0], RADIANT_ACT_WINDOW_REMOTE);
+	zassert_true(pair_ms() >= 0);
+	radiant_act_close_window(&comps[0].core, k_uptime_get());
+	run_ms(12000);                  /* the linger, and the light */
+}
+
+ZTEST(rm_radio, test_an_idle_lever_sleeps)
+{
+	run_ms(12000);
+	a_minute("not paired");
+	paired_and_asleep();
+	a_minute("paired");
+	tap();
+	run_ms(12000);
+	a_minute("after a press");
+	comps[0].on_air = false;
+	tap();
+	run_ms(40000);
+	a_minute("after a press out of range");
+}
+
+/* A press after a long sleep opens the channel as fast as one after a short one: at once,
+ * and from the button after its debounce. At any time since the last wake. */
+ZTEST(rm_radio, test_a_press_out_of_a_long_sleep)
+{
+	paired_and_asleep();
+	for (int i = 0; i < 12; i++) {
+		int64_t t0;
+		uint8_t at;
+
+		run_ms(12000 + 450 * i);
+		(void)app_counts(&at);
+		run_ms(4 * RM_TICK_MS);
+		memset(runs, 0, sizeof(runs));
+		comps[0].gc.gear = 4;
+		zassert_equal(open_chans(), 0u);
+		t0 = k_uptime_ticks();
+		if (i % 2 == 0) {
+			rm_post_input(0u, true);
+		} else {
+			zassert_ok(gpio_emul_input_set(sw[0].port, sw[0].pin, 1));
+		}
+		while (open_chans() == 0u && k_uptime_ticks() - t0 < k_ms_to_ticks_ceil64(1000)) {
+			k_sleep(K_USEC(100));
+		}
+		t0 = k_ticks_to_us_floor64(k_uptime_ticks() - t0);
+		zassert_true(t0 <= (i % 2 == 0 ? 300 : 16000), "press %d: %d us", i, (int)t0);
+		run_ms(80);
+		if (i % 2 == 0) {
+			rm_post_input(0u, false);
+		} else {
+			zassert_ok(gpio_emul_input_set(sw[0].port, sw[0].pin, 0));
+		}
+		run_ms(500);
+		zassert_equal(runs[at], 1u, "press %d ran %u times", i, runs[at]);
+	}
+}
+
+/* What the shell and the buttons ask for out of a sleep happens now, not at the next wake
+ * of the watchdog. Nothing here takes the lock to look: that would wake the thread. */
+ZTEST(rm_radio, test_what_wakes_a_sleeping_lever)
+{
+	uint32_t pairings;
+
+	paired_and_asleep();
+	run_ms(7000);
+	pairings = rm_radio_counts()->pairings;
+	rm_button_do(RM_BTN_PAIR);
+	k_sleep(K_MSEC(1));
+	zassert_equal(rm_radio_counts()->pairings, pairings + 1u, "a hold");
+	zassert_equal(open_chans(), 1u);
+	rm_pair_stop();
+	run_ms(19000);
+
+	zassert_equal(open_chans(), 0u);
+	zassert_ok(rm_pair_start(RADIANT_ACT_SHIFTING_DEVICE_TYPE, false));
+	k_sleep(K_MSEC(1));
+	zassert_equal(open_chans(), 1u, "rm pair");
+	rm_pair_stop();
+	run_ms(19000);
+
+	zassert_equal(open_chans(), 0u);
+	rm_forget();
+	k_sleep(K_MSEC(1));
+	zassert_equal(open_chans(), 1u, "rm forget");
+	run_ms(5000);
+	zassert_equal(radiant_act_used_slots(&comps[0].core), 0);
+}
+
+/* The gear changer restarts, the lever hears its new session, and it is gone: the radio
+ * was on until the lever was reset. Now it is off after RM_REJOIN_MS, and the lever
+ * sleeps. The pairing stays, and the next presses shift. */
+ZTEST(rm_radio, test_a_component_that_goes_in_the_rejoin)
+{
+	int64_t t0;
+	uint8_t at;
+	bool rejoins = false;
+
+	paired_and_asleep();
+	(void)app_counts(&at);
+	comp_restart(&comps[0]);
+	tap();
+	t0 = k_uptime_get();
+	while (!rejoins && k_uptime_get() - t0 < 3000) {
+		slot();
+		rejoins = rm_lock()->rejoin;
+		rm_unlock();
+	}
+	zassert_true(rejoins);
+	comps[0].on_air = false;
+	t0 = k_uptime_get();
+	while (open_chans() != 0u) {
+		slot();
+		zassert_true(k_uptime_get() - t0 < RM_REJOIN_MS + 1000, "still on");
+	}
+	printk("  the radio is off %d ms after the gear changer went\n",
+	       (int)(k_uptime_get() - t0));
+	run_ms(12000);
+	a_minute("without its gear changer");
+	comps[0].on_air = true;
+	memset(runs, 0, sizeof(runs));
+	tap();
+	run_ms(1000);
+	tap();
+	run_ms(6000);
+	zassert_equal(runs[at], 2u, "%u", runs[at]);
+	zassert_false(rm_lock()->rejoin);
+	rm_unlock();
+	zassert_equal(open_chans(), 0u);
 }

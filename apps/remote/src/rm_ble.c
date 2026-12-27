@@ -1082,3 +1082,9 @@ void rm_ble_tick(struct rm_ble *b, int64_t now)
 	}
 	listen_update(b, now);
 }
+
+bool rm_ble_idle(const struct rm_ble *b)
+{
+	return (b->state == RM_BLE_IDLE || b->state == RM_BLE_FAILED) && !b->pairing &&
+	       b->q_n == 0u && b->store_tries == 0u && !down_any(b);
+}

@@ -1664,3 +1664,49 @@ ZTEST(rm_ble, test_again_ends_with_the_window)
 	eq_again_linked(&a, 1, AGAIN_A, true);
 	zassert_false(eq_again_take(&a, 4000, 40000, AGAIN_A), "a newer link");
 }
+
+/* rm_ble_idle(): the rm thread sleeps on it, so it is false whenever something has a time,
+ * and true soon after. */
+ZTEST(rm_ble, test_idle_only_with_nothing_to_do)
+{
+	zassert_true(rm_ble_idle(&b), "not paired");
+	zassert_ok(rm_ble_pair(&b, now));
+	zassert_false(rm_ble_idle(&b), "the call");
+	run(RM_BLE_PAIR_MS + 100);
+	zassert_true(rm_ble_idle(&b), "the call has ended");
+	pair();
+	zassert_false(rm_ble_idle(&b), "a link");
+	run(IDLE_MS + 100);
+	zassert_false(air.connected);
+	zassert_true(rm_ble_idle(&b));
+
+	/* a press, and nobody connects */
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	zassert_false(rm_ble_idle(&b), "advertising");
+	run(RM_BLE_RECONNECT_MS + 100);
+	zassert_equal(b.state, RM_BLE_IDLE);
+	zassert_false(rm_ble_idle(&b), "still down");
+	(void)rm_ble_input(&b, now, 0, false);
+	run(RM_BLE_RECONNECT_MS + 1000);
+	zassert_true(rm_ble_idle(&b));
+
+	/* a press after a long time */
+	run(60000);
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	zassert_true(air.advertising, "at once");
+	zassert_ok(connect());
+	run(50);
+	zassert_ok(rm_ble_input(&b, now, 0, false));
+	run(200);
+	zassert_equal(stub_state()->position, 1);
+	run(IDLE_MS + 100);
+	zassert_true(rm_ble_idle(&b));
+
+	/* a record that could not be stored */
+	air.fail_persist = 2;
+	rm_ble_forget(&b);
+	zassert_false(rm_ble_idle(&b), "the record is tried again");
+	run(3000);
+	zassert_equal(air.fail_persist, 0);
+	zassert_true(rm_ble_idle(&b));
+}

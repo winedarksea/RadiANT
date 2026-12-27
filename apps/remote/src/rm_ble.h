@@ -334,6 +334,9 @@ void rm_ble_disconnected(struct rm_ble *b, int64_t now);
 /* Control `index` pressed or released. -ENOTCONN: not joined. */
 int rm_ble_input(struct rm_ble *b, int64_t now, uint8_t index, bool pressed);
 void rm_ble_tick(struct rm_ble *b, int64_t now);
+/* True when rm_ble_tick() has nothing to do, however late it comes, until another call:
+ * no link, no advertising, nothing queued, no control down, no record to store again. */
+bool rm_ble_idle(const struct rm_ble *b);
 
 /* The INPUT body (actuator 15.1): `age_ms` saturates at 0xFC x 10 ms. */
 size_t rm_ble_input_body(uint8_t seq, const struct rm_control *c, uint8_t action,

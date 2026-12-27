@@ -45,6 +45,8 @@ static struct {
 	int persists;
 	bool fail_persist;      /* the record cannot be written */
 	bool refuse;            /* the radio refuses every start */
+	bool away;              /* the component is away: the radio searches, takes no burst
+				 * and gives back what it holds */
 	bool refuse_on_drop;    /* ... from the first lost acknowledgement on */
 	int ri_frames;          /* page 35 frames delivered */
 	int released_frames;    /* ... of them *released* */
@@ -88,7 +90,7 @@ static int send_frame(void *user, const uint8_t frame[8])
 static int send_burst(void *user, const uint8_t burst[24])
 {
 	(void)user;
-	if (air.frame || air.burst) {
+	if (air.away || air.frame || air.burst) {
 		return -EBUSY;
 	}
 	memcpy(air.b, burst, 24);
@@ -1550,4 +1552,131 @@ ZTEST(rm_link, test_forget_while_pairing_wipes_the_private_key)
 		}
 		zassert_mem_equal(l.pairer.scalar, none, 32);
 	}
+}
+
+/* ── A component that goes away in the rejoin ───────────────────────────── */
+
+/* A quarter of a second with the component away. */
+static void away(void)
+{
+	air.away = true;
+	if (air.frame || air.burst) {
+		air.frame = false;
+		air.burst = false;
+		rm_link_sent(&l, now, false);
+	}
+	now += PERIOD_MS;
+	radiant_act_advance(&g.core, now);
+	rm_link_tick(&l, now);
+}
+
+/* The channel closes in RM_REJOIN_MS, counted from `t0`, and the pairing stays. */
+static void rejoin_ends(int64_t t0)
+{
+	while (rm_link_busy(&l)) {
+		zassert_true(now - t0 <= RM_REJOIN_MS + PERIOD_MS, "still busy after %d ms",
+			     (int)(now - t0));
+		away();
+	}
+	zassert_true(now - t0 >= RM_REJOIN_MS - PERIOD_MS, "it had %d ms", (int)(now - t0));
+	zassert_true(rm_link_idle(&l));
+	zassert_equal(l.state, RM_READY);
+	zassert_true(l.p.valid != 0u && air.stored.valid != 0u, "the pairing stays");
+	for (int i = 0; i < 40; i++) {
+		away();
+		zassert_true(rm_link_idle(&l), "and it stays quiet");
+	}
+	air.away = false;
+}
+
+/* The component restarts, is heard once and goes: the channel stayed open for ever. The
+ * next press asks for the control session again, and runs. */
+ZTEST(rm_link, test_a_rejoin_has_an_end)
+{
+	pair();
+	for (int restarts = 1; restarts <= 2; restarts++) {
+		component_reboot();
+		for (int i = 0; i < 16 && !l.rejoin; i++) {
+			period(true);
+		}
+		zassert_true(l.rejoin);
+		rejoin_ends(now);
+		zassert_ok(rm_link_input(&l, now, 0, true));
+		zassert_true(l.rejoin, "with the press");
+		zassert_ok(rm_link_input(&l, now, 0, false));
+		periods(20);
+		zassert_equal(stub_state()->position, 1);
+		zassert_false(l.rejoin, "Request Control answered");
+		zassert_equal(l.state, RM_READY);
+		zassert_true(rm_link_idle(&l));
+	}
+}
+
+/* The same while the component is given the description it lost. */
+ZTEST(rm_link, test_a_description_sent_again_has_an_end)
+{
+	struct eq_nvm_slot *r;
+
+	pair();
+	r = &flash.slot[l.p.slot];
+	memset(r->desc, 0, sizeof(r->desc));
+	r->desc_have = 0;
+	r->has_desc_rev = 0;
+	component_reboot();
+	for (int i = 0; i < 40 && l.state != RM_JOINING; i++) {
+		period(true);
+	}
+	zassert_equal(l.state, RM_JOINING);
+	rejoin_ends(l.rejoin_t);
+	zassert_ok(press(0, 0));
+	periods(40);
+	zassert_equal(l.state, RM_READY);
+	zassert_false(l.rejoin);
+	zassert_true(g.core.slots[l.p.slot].has_desc_rev, "described");
+	zassert_equal(stub_state()->position, 1);
+}
+
+/* Anybody can send a page 48. One after the other gives the rejoin no more time. */
+ZTEST(rm_link, test_page_48s_do_not_extend_the_rejoin)
+{
+	struct radiant_act_p48 p48 = { .kind = 0u };
+	uint8_t page[8];
+	int64_t t0 = now;
+
+	pair();
+	for (uint32_t i = 1; i == 1u || rm_link_busy(&l); i++) {
+		if (i == 1u) {
+			t0 = now;
+		}
+		zassert_true(now - t0 <= RM_REJOIN_MS + PERIOD_MS, "%d ms", (int)(now - t0));
+		p48.session_id = g.core.session_id ^ (i << 8);
+		radiant_act_p48_encode(&p48, page);
+		rm_link_hear(&l, now, DEVNUM, page, sizeof(page));
+		zassert_true(l.rejoin);
+		away();
+	}
+	air.away = false;
+}
+
+/* A forgotten record that could not be blanked: the channel closes, and the tries that
+ * are left are work with a time. */
+ZTEST(rm_link, test_not_idle_while_a_record_waits)
+{
+	pair();
+	periods(8);
+	zassert_true(rm_link_idle(&l));
+	air.fail_persist = true;
+	rm_link_forget(&l);
+	zassert_false(rm_link_busy(&l));
+	zassert_false(rm_link_idle(&l));
+	for (int i = 0; i < 4; i++) {
+		now += PERIOD_MS;
+		rm_link_tick(&l, now);
+	}
+	zassert_false(rm_link_idle(&l));
+	air.fail_persist = false;
+	now += RM_BLANK_RETRY_MS;
+	rm_link_tick(&l, now);
+	zassert_true(rm_link_idle(&l));
+	zassert_equal(air.stored.valid, 0u, "blank");
 }

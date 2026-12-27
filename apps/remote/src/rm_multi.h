@@ -184,6 +184,8 @@ void rm_multi_hear(struct rm_multi *m, uint8_t ch, int64_t now, uint16_t devnum,
 void rm_multi_sent(struct rm_multi *m, uint8_t ch, int64_t now, bool ok);
 /* Channel `ch` should be open (rm_link_busy()). */
 bool rm_multi_want(const struct rm_multi *m, uint8_t ch);
+/* rm_link_idle() of every link. */
+bool rm_multi_idle(const struct rm_multi *m);
 #if defined(CONFIG_REMOTE_QUIET_LEVER)
 /* Our controller slots at the component of channel `ch`, a bit each, for rm_link_answers():
  * more than one while a replaced pairing leaves over the new one's channel. 0: a link there

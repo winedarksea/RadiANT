@@ -442,6 +442,16 @@ bool rm_multi_want(const struct rm_multi *m, uint8_t ch)
 	return false;
 }
 
+bool rm_multi_idle(const struct rm_multi *m)
+{
+	for (uint8_t i = 0; i < m->links; i++) {
+		if (!rm_link_idle(&m->link[i])) {
+			return false;
+		}
+	}
+	return true;
+}
+
 #if defined(CONFIG_REMOTE_QUIET_LEVER)
 uint16_t rm_multi_slots(const struct rm_multi *m, uint8_t ch)
 {
