@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # apps/dongle_thread/tests/crash - apps/common/app_restart.c as a dongle builds
-# it (no shell, no watchdog, no thread names) on native_sim.
+# it (no shell, no watchdog) on native_sim.
 
 cmake_minimum_required(VERSION 3.20.0)
 

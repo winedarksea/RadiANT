@@ -63,11 +63,12 @@ ZTEST(crash, test_a_panic_is_told_at_the_next_start_only)
 {
 	char who[16];
 
+	k_thread_name_set(NULL, ""); /* ztest turns names on; a dongle has none */
 	crash_by(by_panic);
 	zassert_true(app_restart_begin());
 	zassert_true(app_restart_fault_text(text, sizeof(text)));
 	zassert_not_null(strstr(text, "1 crashes, 0 hangs\nlast: kernel panic (4) in 0x"), "%s", text);
-	/* no thread names in the image: its address */
+	/* its address */
 	(void)snprintf(who, sizeof(who), "0x%08x", (unsigned int)(uintptr_t)k_current_get());
 	zassert_str_equal(record.thread, who);
 
