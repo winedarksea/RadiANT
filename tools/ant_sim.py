@@ -602,7 +602,7 @@ class HeartRateSensor(Sensor):
     label = "heart rate"
 
     TOGGLE_INTERVAL = 4
-    BACKGROUND_INTERVAL = 64
+    BACKGROUND_INTERVAL = 65
     BACKGROUND_PAGES = (ap.PAGE_HR_DEFAULT, ap.PAGE_HR_CUMULATIVE_TIME,
                         ap.PAGE_HR_MANUFACTURER, ap.PAGE_HR_PRODUCT,
                         ap.PAGE_HR_CAPABILITIES)
