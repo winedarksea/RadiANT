@@ -999,7 +999,8 @@ min_scenarios: 133
 # Then remote.ble +4.
 # 2026-12-26 (cassandra, wip/sp-levbat): a stuck button has an end, +10 (remote.link +2 in both, remote.ble +1,
 # remote.radio +1 in all five).
-min_testcases: 36874
+# Then remote.ble_thread 4 (new), the Bluetooth lever's own thread.
+min_testcases: 36878
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2717,6 +2718,7 @@ min_cases.remote.multi: 14
 # 2026-12-26 (cassandra, wip/sp-levbat): +1, when the lever has nothing to do.
 # past the press's second still counts. Then +4, a tap written late keeps its *released*.
 min_cases.remote.ble: 60
+min_cases.remote.ble_thread: 4
 # dongle_thread.act_ctrl (2026-12-19, bluefin dng, EC plan 5a): the dongle's component
 # kinds (page values, records, gear changer included; commands and page 1 against the
 # tools' own encoder and decoder), the coordinator's group outcome, the brake-light relay

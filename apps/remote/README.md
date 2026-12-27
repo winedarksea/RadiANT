@@ -111,7 +111,8 @@ radio and settings, `src/rm_buttons.c` the buttons and the light. `tests/link` r
 native_sim. `tests/radio` runs `src/main.c` and `src/main_multi.c`
 themselves on a simulated radio, with two gear changers on the air, and the buttons
 on an emulated GPIO. `tests/replace` cuts the power at every write of a new pairing,
-and `tests/btn` has the edges of every hold.
+and `tests/btn` has the edges of every hold. `tests/ble_thread` runs `src/main_ble.c`, the
+Bluetooth lever's thread and its sleep, on a stand-in for the Bluetooth host.
 
 `rm status` shows the link, with the period the channel listens at (273
 counts on a standby-grid kind) and the message period beside it, and how the newest

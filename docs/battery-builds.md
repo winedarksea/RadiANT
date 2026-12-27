@@ -392,7 +392,8 @@ wakes.
 5. Restart the gear changer, press once, and switch it off within a second. The level of
    step 2 comes back within 20 s. This is the rejoin that had no end before.
 6. The same with `ec_rm_lever_ble_lp_<board>`: unpaired, then while its link is up and
-   quiet, then 20 minutes later when the link has ended.
+   quiet, then 20 minutes later when the link has ended. Then press once: it must shift.
+   Leave it alone for an hour and press once more: it must shift again.
 7. Hold one button down, on each lever, with a clamp or tape. The RadiANT lever: 60 s later its
    radio is off, and only the pull-up of that button is above step 2. The Bluetooth lever: the
    same 20 minutes after the press. The gear changer goes back to standby by its own rule. Let
@@ -400,7 +401,7 @@ wakes.
 8. Repeat step 2 with `ec_rm_shift_lever_<board>` (console on, no preset) as the baseline.
 
 Pass, fixed here before any run: step 2 under 10 µA, no step that stays above it for good
-(step 7: above it by more than the pull-up), and every press of steps 3 and 7 shifts.
+(step 7: above it by more than the pull-up), and every press of steps 3, 6 and 7 shifts.
 
 ### P6: a lever's press latency and loss
 
