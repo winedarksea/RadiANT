@@ -1667,10 +1667,12 @@ class Rig:
             return
         got = None
         for _ in range(4):
-            got = got or (self._maker(board) if image in (*NEEDS["radio ble"], *NEEDS["radio direct"]) else
-                          next(iter(PROMPT.findall(self.ask(board, ""))), None))
-        if got != self.label[image]:
-            raise Stop(f"the {board} says {got}, not {self.label[image]}, after the flash of {image}")
+            # A console that has just come up can lose the start of its first line.
+            got = (self._maker(board) if image in (*NEEDS["radio ble"], *NEEDS["radio direct"]) else
+                   next(iter(PROMPT.findall(self.ask(board, ""))), None)) or got
+            if got == self.label[image]:
+                return
+        raise Stop(f"the {board} says {got}, not {self.label[image]}, after the flash of {image}")
 
     def _maker(self, board):
         import usb.util

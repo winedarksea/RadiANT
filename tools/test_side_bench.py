@@ -500,6 +500,15 @@ class Images(unittest.TestCase):
             self.assertEqual(r.state["proven"], [])
             r.log.close()
 
+    def test_a_name_whose_start_was_lost_is_asked_for_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self.rig(d)
+            answers = ["", "t_feather.12345678:~$ ", "\r\nfront_ant_feather.12345678:~$ "]
+            with self.boards(r), unittest.mock.patch.object(r, "ask", side_effect=answers):
+                r.flash("feather", "front_ant_feather")
+            self.assertEqual(r.running(), {"feather": "front_ant_feather"})
+            r.log.close()
+
     def test_a_copy_that_failed_is_tried_once_more(self):
         with tempfile.TemporaryDirectory() as d:
             r = self.rig(d)
