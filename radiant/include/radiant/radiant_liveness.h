@@ -76,14 +76,14 @@ extern "C" {
 
 /*
  * Fields tracked per source, sized on the widest adapter in the tree:
- * radiant_power_adapter.c publishes SIX on one FE-C source - instantaneous
- * power, event count, accumulated energy, equipment type, FE state and
- * speed. Measured on a real Wahoo trainer at a tighter sizing: no_slot
- * reached 64 in 150 s while tracked sat at 7, so two of that trainer's six
- * fields were not being watched at all and would not have been marked stale
- * if the trainer had been unplugged.
+ * radiant_power_adapter.c publishes SEVEN on one FE-C source - instantaneous
+ * power, event count, accumulated energy, cadence, equipment type, FE state
+ * and speed. Measured on a real Wahoo trainer at a tighter sizing, before
+ * cadence was posted: no_slot reached 64 in 150 s while tracked sat at 7, so
+ * two of that trainer's six fields were not being watched at all and would
+ * not have been marked stale if the trainer had been unplugged.
  *
- * Eight is that real worst case plus two. A ninth distinct field_id on one
+ * Eight is that real worst case plus one. A ninth distinct field_id on one
  * source is refused and counted (radiant_liveness_stats::no_slot) rather
  * than evicting a tracked one, because evicting is how a field silently
  * stops being watched - and no_slot is printed by the caller every sweep, so

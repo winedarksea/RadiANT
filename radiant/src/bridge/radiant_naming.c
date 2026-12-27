@@ -181,6 +181,7 @@ static const struct suffix_row suffix_names[] = {
 	{ RADIANT_FIELD_EVENT_COUNT, 0x01u, "Events" },    /* beats / power events / env events */
 	{ RADIANT_FIELD_DURATION, 0x02u, "Beat Time" },    /* radiant_hr_adapter.h */
 	{ RADIANT_FIELD_ENERGY, 0x02u, "Energy" },         /* radiant_power_adapter.h */
+	{ RADIANT_FIELD_CADENCE, 0x03u, "Cadence" },       /* radiant_power_adapter.h */
 	{ RADIANT_FIELD_ENUM_GENERIC, 0x08u, "State" },    /* FE-C state */
 	{ RADIANT_FIELD_SPEED, 0x09u, "Speed" },           /* FE-C speed */
 	{ RADIANT_FIELD_ENUM_GENERIC, 0x0Du, "Type" },     /* FE-C equipment type */

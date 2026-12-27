@@ -69,6 +69,10 @@ reads.
   (`brake_only_mode`, `CONFIG_BIKE_LIGHT_BRAKE_ONLY_MODE`, default n). Mode 0
   stays truly off: no brake lights it.
 
+- The MQTT bridge publishes crank cadence from a power meter or a smart trainer.
+  Cadence from a running-dynamics sensor now has its unit too, `1/min`; Home
+  Assistant may say once that the unit has changed.
+
 - The MQTT bridge can pair an ANT+ bike speed sensor (`0x7B`):
   `CONFIG_ANT_DONGLE_BIKE_SPEED`, default n.
 

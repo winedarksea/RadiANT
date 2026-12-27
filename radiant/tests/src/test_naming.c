@@ -175,12 +175,13 @@ ZTEST(radiant_naming, test_the_series_a_real_sensor_carries_all_get_their_own_na
 	};
 	static const struct field power[] = {
 		{ RADIANT_FIELD_ACTIVE_POWER, 0x00u }, { RADIANT_FIELD_EVENT_COUNT, 0x01u },
-		{ RADIANT_FIELD_ENERGY, 0x02u },
+		{ RADIANT_FIELD_ENERGY, 0x02u },       { RADIANT_FIELD_CADENCE, 0x03u },
 		{ RADIANT_FIELD_OCCUPANCY, RADIANT_RULE_FIELD_ACTIVE },
 	};
 	static const struct field fec[] = {
 		{ RADIANT_FIELD_ACTIVE_POWER, 0x00u }, { RADIANT_FIELD_EVENT_COUNT, 0x01u },
-		{ RADIANT_FIELD_ENERGY, 0x02u },       { RADIANT_FIELD_ENUM_GENERIC, 0x08u },
+		{ RADIANT_FIELD_ENERGY, 0x02u },       { RADIANT_FIELD_CADENCE, 0x03u },
+		{ RADIANT_FIELD_ENUM_GENERIC, 0x08u },
 		{ RADIANT_FIELD_SPEED, 0x09u },        { RADIANT_FIELD_ENUM_GENERIC, 0x0Du },
 		{ RADIANT_FIELD_OCCUPANCY, RADIANT_RULE_FIELD_EQUIPMENT_IN_USE },
 	};

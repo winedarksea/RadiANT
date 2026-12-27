@@ -1143,20 +1143,15 @@ constexpr uint8_t kEndpointHighWaterMarkerValue = 1;
  *
  * WHAT A REFUSED STORE LEAVES RUNNING. Init() failing makes
  * BridgeManager::Init() return CHIP_ERROR_INTERNAL, and ant_bridge.cpp's
- * PostServerInit() returns it before arming the flush timer: no bridged
- * endpoint is restored or created. PostServerInit() is
- * InitData::mPostServerInitClbk, which NCS runs from DoInitChipServer() after
- * Server::Init() (nrf/samples/matter/common/src/app/matter_init.cpp), so the
- * CHIP event loop keeps running: fabrics, commissioning, the root and
- * aggregator endpoints, and endpoint 2 while the discovery switch is on (it is
- * on in both Matter builds) are still served. StartServer() in
- * the same file then returns the error before nrf_matter_cluster_init_run_all(),
- * and matter_app.cpp's thread logs it and returns without draining the
- * application task queue. The ANT side does not depend on any of this and
- * keeps running. The way out is removing the last Matter fabric (that clears
- * br/, and so does every boot with no fabric: NoFabricClear) or the sw0
- * long-hold full wipe (src/factory_reset.c), which also works while fabrics
- * remain.
+ * PostServerInit() logs it and does not arm the flush timer: no bridged
+ * endpoint is restored or created. It returns no error, so the server's start
+ * goes on as usual: fabrics, commissioning, the binding table (nothing is sent
+ * through it without a bridged endpoint), the root and aggregator endpoints, endpoint 2 while the discovery switch is on (it is on in both
+ * Matter builds) and the application task queue all work. The ANT side does
+ * not depend on any of this and keeps running. The way out is removing the
+ * last Matter fabric (that clears br/, and so does every boot with no fabric:
+ * NoFabricClear) or the sw0 long-hold full wipe (src/factory_reset.c), which
+ * also works while fabrics remain.
  *
  * TRULY EMPTY means no key at all under br/: no br/ver, and none of br/brd_cnt,
  * br/brd_ids, br/brd/<n> (any n), the endpoint mark br/brd_ep_hw or its marker

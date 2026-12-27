@@ -349,7 +349,10 @@ def same_device(dev, port, serial) -> bool:
 
 
 def find_without_set_configuration(serial: str | None, wait_s: float):
-    """Find and take the dongle, WITHOUT the SET_CONFIGURATION open_device() sends.
+    """Find and take the dongle, and never send a SET_CONFIGURATION.
+
+    open_device() leaves it out too, but only when it can read that the
+    configuration is already active; this test must not depend on that.
 
     Linux turns a SET_CONFIGURATION for the current value into
     usb_reset_configuration(), which resets the host's endpoint data toggles.

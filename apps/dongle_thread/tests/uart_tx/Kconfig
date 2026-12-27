@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# The two symbols ant_uart_transport.c reads; apps/common/Kconfig.transport
+# and Kconfig.bridge own them and need the whole dongle around them.
+config ANT_DONGLE_UART_BAUD
+	int
+	default 115200
+
+config ANT_DONGLE_HOST_FRAME_GAP_MS
+	int
+	default 0
+
+source "Kconfig.zephyr"
