@@ -32,6 +32,15 @@ if(BOARD MATCHES "^promicro" AND NOT CONFIG_REMOTE_UF2_REBOOT)
     "(boards/promicro_nrf52840_nrf52840_uf2.conf sets it).")
 endif()
 
+# Without the shell only a button pairs, and it takes the component's type from the build.
+# (The Bluetooth lever's call names no type.)
+if(CONFIG_REMOTE_BATTERY AND NOT CONFIG_REMOTE_SHELL AND NOT CONFIG_REMOTE_BLE AND
+   CONFIG_REMOTE_DEVICE_TYPE MATCHES "^0x0+$")
+  message(FATAL_ERROR "remote: a battery build has no `rm pair <type>`, so this lever could "
+    "never be paired. Set CONFIG_REMOTE_DEVICE_TYPE: 0x67 gear changer (the shift_lever_*.conf "
+    "files do), 0x73 dropper, 0x74 suspension, 0x62 fan.")
+endif()
+
 if(CONFIG_REMOTE_BLE)
   target_sources(app PRIVATE src/main_ble.c src/rm_ble.c)
 else()

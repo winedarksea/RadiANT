@@ -288,6 +288,16 @@ west build -b nrf52840dk/nrf52840 apps/remote -- -DRADIANT_BACKEND=null `
 **Never on the Pro Micro**: a battery image has no USB, so the next image would need the
 RST double-tap. CMake refuses it, because `rm uf2` needs the shell.
 
+What goes with the shell:
+
+- `rm pair 73` for a dropper, or any other type: the type has to be in the build
+  (`CONFIG_REMOTE_DEVICE_TYPE=0x73`), and CMake refuses a RadiANT lever without one.
+- `rm route`: every control keeps the route it has, the default one unless an earlier image
+  with the shell stored another.
+- `rm forget <pairing>`: the buttons of a pod forget all its pairings, never one.
+- `rm forget` on a lever with one button: that lever cannot forget, only replace its pairing
+  (hold for 15 s).
+
 What still wakes a lever that nobody touches: its own thread every 5 s, to feed the
 watchdog, with one item on the system work queue; and, on the RadiANT lever, the radio
 library every 60 s. **Estimate, not measured:** about 3 µA for either lever between

@@ -28,7 +28,7 @@ The `lowpower.conf` files also turn these off:
 |---|---|
 | `CONFIG_LOG`, `CONFIG_CONSOLE`, `CONFIG_UART_CONSOLE` | nothing to print to |
 | `CONFIG_SERIAL` | No UART driver is linked, so no UARTE is ever enabled. An enabled UARTE can keep the high-frequency clock running, which costs more than the radio does at four messages a second. The board overlays need no change |
-| `CONFIG_SHELL` (power meter and levers) | The rider is driven by sw0 alone. `prov cert` cannot be typed (see section 4). A lever has its buttons |
+| `CONFIG_SHELL` (power meter and levers) | The rider is driven by sw0 alone. `prov cert` cannot be typed (see section 4). A lever has its buttons; [its README](../apps/remote/README.md#between-presses-and-on-a-battery) lists what they cannot do |
 
 `printk()` still compiles and goes nowhere.
 
