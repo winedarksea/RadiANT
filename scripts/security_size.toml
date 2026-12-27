@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# What the security code adds to a dongle's program memory (the `text` section
+# on the Feather nRF52840), as last recorded. release.yml measures both figures
+# and scripts/check_security_size.py compares them with these: any growth is a
+# warning, more than 512 B is an error.
+#
+# TO RECORD A NEW FIGURE: set bytes to the number the release run printed, and
+# the date and commit it was measured at. Say in the commit message what the
+# bytes are for. The old figures stay in this file's git history.
+
+# X_AUTH, X_CONF and the 0xF1-0xF4 host messages: security.conf against the
+# plain build.
+[security-text]
+bytes = 8064
+date = 2026-12-26
+commit = "e833ede4"
+
+# X25519 and pairing, on top of that.
+[pairing-text]
+bytes = 4016
+date = 2026-12-19
+commit = "a8b44df6"

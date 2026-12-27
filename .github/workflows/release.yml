@@ -4089,6 +4089,20 @@ jobs:
       # one that is written down in a design document becomes a historical note
       # about what somebody once hoped.
       #
+      # ── WHAT STOPS A RELEASE HERE (owner ruling 2026-12-26) ────────────────
+      #
+      #   security text, pairing text   no ceiling. Compared with the figures in
+      #       scripts/security_size.toml: growth is a warning in this run's
+      #       summary, growth of more than 512 B is an error. The 8092 B and
+      #       4096 B ceilings were 28 B and 80 B away, so the next security fix
+      #       would have stopped a release on a chip with most of its flash free.
+      #   security bss                  7168 B, a ceiling as before.
+      #   compat code, linked           288 B, a ceiling as before.
+      #   compat code, the object file  reported only: no shipped app calls it.
+      #
+      # The text comments below are the record of what past growth was for. The
+      # text ceilings they raise no longer exist.
+      #
       # ── THE CEILINGS ARE MEASURED, AND THEY USED TO BE GUESSED ─────────────
       #
       # This step asserted `.text` growth under 4096 B from the day the Kconfig
@@ -4376,11 +4390,13 @@ jobs:
           #     28  radiant_sec_rx_ingest  eviction charged to the victim's ctx
           #     20  api_search_acquired    the 64-bit key and the count
           # Bss: 8 entries of 16 B instead of 12 (+32) and the 4 B count.
-          check "security text" "$(( on_text - off_text ))" 8092
+          #
+          # The text is compared with the recorded figure after the pairing
+          # comment below.
           check "security bss"  "$(( on_bss  - off_bss  ))" 7168
 
           # X25519 and the pairing logic, on top of the above and under their
-          # own Kconfig symbol - so they get their own budget rather than
+          # own Kconfig symbol - so they get their own figure rather than
           # hiding inside a bigger one. Measured 2812 B of text, which is a
           # field arithmetic implementation and a Montgomery ladder.
           #
@@ -4410,7 +4426,9 @@ jobs:
           # item 1; this recipe, NCS v3.4.0, pairing text 104848 -> 104852 B
           # against 3677a18): fe_cswap 96 -> 68 B (no select path left),
           # radiant_sec_x25519 864 -> 896 B. Ceiling unchanged.
-          check "pairing text" "$(( pair_text - on_text ))" 4096
+          python app/scripts/check_security_size.py \
+            "security-text=$(( on_text - off_text ))" \
+            "pairing-text=$(( pair_text - on_text ))" || fail=1
 
           # THE CONDITIONAL SWAP IS CONSTANT TIME ONLY IF THIS PASSES. The
           # masked-XOR fe_cswap() compiled to `cmp / beq` on the swap flag
@@ -4444,13 +4462,15 @@ jobs:
           # the correction the 4096-to-6144 story above bought. C4 to C8 build
           # under this gate instead of meeting it at the end.
           #
-          # TWO NUMBERS, BECAUSE ONE OF THEM IS ZERO TODAY AND WILL LIE. Still
-          # nothing in the application calls this layer - src/profiles/ wires it
-          # up at C5 - so the linker never pulls the archive member in and the
-          # LINKED delta is measured at exactly 0 B. A ceiling on that alone
-          # would be a gate that cannot fail until somebody writes a caller, so
-          # the compiled object is measured too, and that is the number that
-          # bites now.
+          # TWO NUMBERS. Nothing in the application calls this layer, so the
+          # linker leaves nearly all of it out. The LINKED growth has a ceiling:
+          # it is what a user's image carries, and it bites as soon as somebody
+          # writes a caller. The compiled object is printed with no ceiling
+          # since 2026-12-26 (owner ruling: no shipped app runs that code). It
+          # must exist, or the linked number would say nothing.
+          #
+          # The history below is of the object's former ceiling, 5120 B at the
+          # end.
           #
           # ── C2 -> C4, and why the object ceiling moved ────────────────────
           #
@@ -4540,7 +4560,7 @@ jobs:
           else
             obj_text="$("${size}" -A "${compat_obj}" |
                           awk '$1 ~ /^\.text/ { total += $2 } END { print total+0 }')"
-            check "compat object text" "${obj_text}" 5120
+            echo "compat object text: ${obj_text} B (reported, no ceiling)"
           fi
 
           # The check people forget, in the direction that catches a rename:
@@ -4553,7 +4573,7 @@ jobs:
           fi
 
           # security.conf does not turn provenance on (it is a node feature,
-          # and the 8092 B text ceiling above was measured without it). The
+          # and the recorded security text was measured without it). The
           # `# ` form, because the symbol is visible here: a rename fails.
           on_cfg="$(find build-enabled -name .config -path '*/dongle/*' -print -quit)"
           if ! grep -qxF '# CONFIG_RADIANT_SEC_PROVENANCE is not set' "${on_cfg}"; then
