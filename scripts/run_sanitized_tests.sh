@@ -59,7 +59,8 @@ echo 'zephyr_compile_options(-fno-sanitize=object-size)' \
 printf 'if(CONFIG_RADIANT_SEC_PROVENANCE_PSA)\n  zephyr_compile_options(-fomit-frame-pointer)\nendif()\n' \
 	>>"$src/radiant/tests/CMakeLists.txt"
 
-export ASAN_OPTIONS=detect_stack_use_after_return=0
+# The colon at the end: twister appends its own options without one.
+export ASAN_OPTIONS=detect_stack_use_after_return=0:
 export UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 "$ZEPHYR_BASE/scripts/twister" "${roots[@]}" -p native_sim --inline-logs -v \
 	--enable-asan --enable-ubsan --disable-warnings-as-errors \
