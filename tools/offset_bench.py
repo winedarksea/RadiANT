@@ -134,11 +134,11 @@ LIMITS = {
              "many are lost or late, by more than chance",
 }
 
-# What a PASS may not be quoted for: from `simulate --rounds 1000`, also in the runbook.
+# What a PASS may not be quoted for: from `simulate --rounds 1000`, also in the runbook (section 9).
 PASS_MISSES = (
     "It does not exclude a small harm: of simulated new codes that lose 1 % more shifts a run "
-    "fails 29 %, of those 4 ms later 64 %, of those whose displays miss 1 point more frames "
-    "52 %. Nor does it show that our offset would do alone: the neighbour had one too.")
+    "fails 32 %, of those 4 ms later 73 %, of those whose displays miss 1 point more frames "
+    "56 %. Nor does it show that our offset would do alone: the neighbour had one too.")
 
 BOARDS = ("rear", "front", "lever", "near")
 
@@ -1680,9 +1680,9 @@ BENCH = -111.6          # us a second: how the two boards slid with the new code
 
 def invented_rows(rng, off, on, seed=1):
     """The rows of a whole run, made without boards. The numbers are guesses from the runs of
-    2026-12-16 to 12-23: the PC asks a gear changer every 8 ms; a press waits for a beacon and
-    for one more with each lost frame (5 %); one in 50 is held up by up to 0.2 s; a forwarded
-    one takes about 145 ms; every flash moves the times by 0.5 ms rms.
+    2026-12-16 to 12-23: a press waits for a beacon and for one more with each lost frame (5 %);
+    one in 50 is held up by up to 0.2 s; a forwarded one takes about 145 ms; every flash moves
+    the times by 0.5 ms rms.
 
     Beside the neighbour the two grids slide past each other by `rate` microseconds a second:
     by BENCH with either code, as the two boards of 2026-12-26 did. While they lie on one another, every
@@ -1740,7 +1740,7 @@ def invented_rows(rng, off, on, seed=1):
                 ms += 20 if w["tail"] and rng.random() < w["tail"] else 0
                 ms += rng.uniform(100, 600) if rng.random() < w["late"] else 0
                 ms += 95 + rng.expovariate(1 / 25) if who == "front" else 0
-                p["ms"] = round(8 * -(-ms // 8) + rng.uniform(0, 1), 1)
+                p["ms"] = round(ms + rng.uniform(-1, 1), 1)     # the two clocks
             frames = round(seg["length"] * DISPLAY_S)
             # One beacon in 30, always the same: with a pattern it is covered all that time or
             # not at all. The front's lies elsewhere in the slot.
