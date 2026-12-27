@@ -277,6 +277,44 @@ def child_reopen_stale():
     sys.stdout.write(json.dumps(out))
 
 
+def child_selection_moves():
+    """Run in the subprocess: SI_Open on pipe A, then the selection changes
+    while A is still held. Prints JSON: SI_GetNumDevices and SI_Open after
+    each change, and what A received."""
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    xp = ctypes.WinDLL(XP_TEST_DLL)
+    port_a = os.environ['RADIANT_ANT_COM']
+    a = make_pipe(k32)
+    h = ctypes.c_void_p()
+    out = {'opened': xp.SI_Open(0, ctypes.byref(h))}
+
+    def ask():
+        n = ctypes.c_ulong(99)
+        xp.SI_GetNumDevices(ctypes.byref(n))
+        return [n.value, xp.SI_Open(0, ctypes.byref(h))]
+
+    os.environ['RADIANT_ANT_COM'] = port_a + '_absent'
+    out['other_absent'] = ask()
+    os.environ['RADIANT_ANT_COM'] = ''
+    out['none'] = ask()
+    os.environ['RADIANT_ANT_COM'] = port_a
+    os.environ['RADIANT_ANT_DEVICE'] = 'NO-SUCH-SERIAL-0042'
+    out['unresolved'] = ask()
+    os.environ['RADIANT_ANT_DEVICE'] = ''
+    out['back'] = ask()
+    put = ctypes.c_ulong()
+    buf = ctypes.create_string_buffer(OPEN, len(OPEN))
+    out['write'] = xp.SI_Write(h, buf, len(OPEN), ctypes.byref(put), None)
+    chunk = ctypes.create_string_buffer(64)
+    got = ctypes.wintypes.DWORD()
+    if out['write'] == 0:
+        k32.ReadFile(a, chunk, len(chunk), ctypes.byref(got), None)
+    out['wire'] = chunk.raw[:got.value].hex()
+    xp.SI_Close(h)
+    k32.CloseHandle(ctypes.wintypes.HANDLE(a))
+    sys.stdout.write(json.dumps(out))
+
+
 def child_write_vs_read():
     """Run in the subprocess: a thread waits in SI_Read(1) on a silent pipe;
     100 ms later the main thread calls SI_Write. Before the shim used
@@ -827,6 +865,17 @@ class ShimOverlappedTest(unittest.TestCase):
         self.assertTrue([l for l in lines
                          if 'replacing the stale handle held on' in l], lines)
 
+    def test_a_held_port_is_not_reused_for_another_selection(self):
+        """A new session went to the port an earlier selection had opened."""
+        out, _ = run_child('--child-selection-moves', self.pipe('sel'),
+                           timeout=30)
+        self.assertEqual(out['opened'], 0, out)
+        for step in ('other_absent', 'none', 'unresolved'):
+            with self.subTest(step=step):
+                self.assertEqual(out[step], [0, SI_DEVICE_NOT_FOUND], out)
+        self.assertEqual(out['back'], [1, 0], out)
+        self.assertEqual((out['write'], out['wire']), (0, OPEN.hex()), out)
+
     def test_silent_read_ends_at_the_backstop_as_a_timeout(self):
         try:
             out, lines = run_child('--child-silent-read', self.pipe('sr'),
@@ -1115,5 +1164,7 @@ if __name__ == '__main__':
         child_close_under_read()
     elif sys.argv[1:] == ['--child-reopen-stale']:
         child_reopen_stale()
+    elif sys.argv[1:] == ['--child-selection-moves']:
+        child_selection_moves()
     else:
         unittest.main()

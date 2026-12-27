@@ -158,14 +158,17 @@ Reading it:
 * **`already open here`** on `SI_GetNumDevices` means this shim holds the port
   (the probe got `5`). **`open here, but probe err=N … port may be gone`**
   means the probe failed some other way while the shim holds the port, as
-  when the dongle has left USB. The call still answers 1 either way.
+  when the dongle has left USB. The call still answers 1 either way. A port
+  held from an earlier selection does not count: once the selection changes, or
+  no longer names one port, `SI_GetNumDevices` and `SI_Open` go by the new one.
 
 `tools/zwift_shim/test_shim_log.py` checks the line format under 8 threads
 calling both DLLs at once; key redaction in reads and writes; that no
 selection means no device and only `COMn` is a port name; and, on a named
 pipe, that a write is not held behind a pending read, that racing `SI_Open`s
-keep the winner's handle, that a close does not wait out a pending read, and
-that a zero read timeout cannot hang a read. The pipe tests load
+keep the winner's handle, that a held port is not reused once another or no
+port is selected, that a close does not wait out a pending read, and that a
+zero read timeout cannot hang a read. The pipe tests load
 `out/test/DSI_SiUSBXp_3_1.DLL`, built with `SHIM_TEST_PIPES` so it also opens
 `pipe\radiant_shim_*`; that build is never installed. With
 `RADIANT_SHIM_TEST_COM=COMn` it also runs the pending-read check on a dongle.
