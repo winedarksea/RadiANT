@@ -69,7 +69,9 @@ foreach ($src in 'old', 'new') {
         $rows += @{ n = "$($b.n)_ble_$src"; src = $src; app = 'dongle'; board = $b.board; ext = 'uf2'; usb = $true
             conf = "diag_counters.conf$($b.uf2);$ble/bench_ble.conf"
             args = @('-DANT_RADIO=core', $ours, "-DEXTRA_ZEPHYR_MODULES=$ble")
-            want = @($way, $count, 'CONFIG_ANT_DONGLE_BLE_LOAD=y', 'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y') }
+            want = @($way, $count, 'CONFIG_ANT_DONGLE_BLE_LOAD=y', 'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y',
+                'CONFIG_RADIANT_GATE_MPSL_EXTEND=y', 'CONFIG_RADIANT_GATE_MPSL_TX_GROW=y',
+                'CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=y', 'CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX=y') }
     }
     $rows += @{ n = "l15_uart_$src"; src = $src; app = 'dongle'; board = $l15; ext = 'hex'; conf = 'diag_counters.conf'
         args = @('-DANT_RADIO=core', $ours); want = @($count, 'CONFIG_ANT_DONGLE_TRANSPORT_UART=y') }

@@ -232,6 +232,16 @@ class Judge(unittest.TestCase):
         self.assertIn("lost 0 of 30 and 0 of 30, 9 not read", B.judge(rows + more)[0][2])
         self.assertEqual(B.judge(rows[:59] + rows[60:] + more)[0][1], "NOT MEASURED")
 
+    def test_what_works_with_neither_code_is_no_pass(self):
+        def board(burst):
+            return {"up": [[5, 60]] * 2, "down": [[3, 60]] * 2, "burst": [[burst, 60]] * 2, "heard": [True] * 2}
+        rows = [{"step": "radio ble", "images": dict(zip(B.DUTS, c)), "masters": dict.fromkeys(B.DUTS, board(60))}
+                for c in (("old", "new"), ("new", "old"))]
+        self.assertEqual([v[1] for v in B.judge(rows)], ["PASS", "PASS", "NOT MEASURED"])
+        rows[0]["masters"] = {"feather": board(6), "promicro": board(60)}   # only the new code fails
+        rows[1]["masters"] = {"feather": board(60), "promicro": board(6)}
+        self.assertEqual([v[1] for v in B.judge(rows)], ["PASS", "PASS", "FAIL"])
+
     def test_an_old_code_that_is_not_fast_measures_nothing(self):
         self.assertEqual(B.grid_verdict("feather", {"ppm": 5, "rms": 9}, {"ppm": 5, "rms": 9})[1], "NOT MEASURED")
         self.assertEqual(B.grid_verdict("feather", {"ppm": 125, "rms": 9}, {"ppm": 125, "rms": 9})[1], "FAIL")
@@ -507,6 +517,18 @@ class Images(unittest.TestCase):
             with self.boards(r), unittest.mock.patch.object(r, "ask", side_effect=answers):
                 r.flash("feather", "front_ant_feather")
             self.assertEqual(r.running(), {"feather": "front_ant_feather"})
+            r.log.close()
+
+    def test_a_stick_waits_for_the_watchdog_of_the_image_before(self):
+        with tempfile.TemporaryDirectory() as d:
+            r, slept = self.rig(d), []
+            r.sleep = slept.append
+            with self.boards(r):
+                for image, waits in (("front_ant_feather", False), ("feather_ble_new", True),
+                                     ("feather_ble_new", False), ("front_ant_feather", False)):
+                    slept.clear()
+                    r.flash("feather", image)
+                    self.assertEqual(B.WATCHDOG_S in slept, waits, image)
             r.log.close()
 
     def test_a_copy_that_failed_is_tried_once_more(self):

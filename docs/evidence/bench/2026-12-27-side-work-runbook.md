@@ -105,6 +105,15 @@ Changed during the sitting, no limit among them:
   limit of one wake a second could not be held by any lever. The first run was a `FAIL` with 1.22 a
   second: 73 in 60 s, 60 of them the counters' own. These are now taken off, by the counters'
   sequence number, and `idle` is run again. Both results are reported.
+- `radio ble`: 20.0 s after it was flashed over a gear changer, each dongle dropped off USB once, one
+  with the old and one with the new code. The watchdog of the image before runs on through a software
+  reset on an nRF52, and a dongle does not feed it (`apps/common/Kconfig.restart`). The script now
+  waits for it.
+- `radio ble`: the images got the options that a gear changer has beside Bluetooth
+  (`RADIANT_GATE_MPSL_EXTEND`, `_TX_GROW`, `_ADAPTIVE_LEAD`, `_ADAPTIVE_LEAD_RX`), old and new alike.
+  Without them the dongles heard 24 % at 120 Hz, a stick heard 143 of 600 of their beacons, and all 576
+  bursts failed, with both codes. The whole step is run again with these images.
+- `masters`: more than 90 % failed with both codes is now no result. It used to be a `PASS`.
 
 Exit code: 0 all held, 1 one broken, 2 something not measured. Of 300 dry sittings
 with good boards 5 broke a limit by luck (`track` 2, `press` 2, `strap` 1), and 7 saw too few searches of

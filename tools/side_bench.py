@@ -130,6 +130,8 @@ NEEDS = {
     "ti": ["ti_old", "ti_new", "feather_direct_new"],
 }
 NEEDS["strap"] = NEEDS["radio direct"]
+STICKS = (*NEEDS["radio ble"], *NEEDS["radio direct"])
+WATCHDOG_S = 21                     # of the gear changers and levers: 20 s
 
 PRESSED = re.compile(r"control \d+ pressed for \d+ ms, now (\d+) ms")
 PRESSED_BLE = re.compile(r"control \d+ pressed for \d+ ms")      # that lever tells no time
@@ -268,6 +270,8 @@ def judge_radio(rows, step):
                 f"; {left} of 4 channels left out, not heard" if left else "")
             if min(m, n) < 60:
                 yield "masters", "NOT MEASURED", text
+            elif min(a / m, b / n) > 0.9:
+                yield "masters", "NOT MEASURED", text + ": it works with neither code"
             else:
                 worse = 100 * (b / n - a / m) > MASTERS_POINTS and so_many(b, n, a, m) < MASTERS_P
                 yield "masters", "FAIL" if worse else "PASS", text
@@ -1640,6 +1644,9 @@ class Rig:
             elif all(self._script("flash_ti.ps1", "-HexPath", path)[0] for _ in (1, 2)):
                 raise Stop("the LaunchPad was not flashed; read flash.log")
         self.sleep(2)
+        if board in VOLUME and image in STICKS and left not in STICKS:
+            # On an nRF52 the watchdog of the image before runs on, and resets this one once.
+            self.sleep(WATCHDOG_S)
         self._is(board, image)
         # Only now: an image counts as left once the next one has said who it is.
         self._runs(board, image)
@@ -1669,7 +1676,7 @@ class Rig:
         got = None
         for _ in range(4):
             # A console that has just come up can lose the start of its first line.
-            got = (self._maker(board) if image in (*NEEDS["radio ble"], *NEEDS["radio direct"]) else
+            got = (self._maker(board) if image in STICKS else
                    next(iter(PROMPT.findall(self.ask(board, ""))), None)) or got
             if got == self.label[image]:
                 return
