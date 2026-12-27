@@ -65,6 +65,8 @@ reads.
   (`brake_only_mode`, `CONFIG_BIKE_LIGHT_BRAKE_ONLY_MODE`, default n). Mode 0
   stays truly off: no brake lights it.
 
+- The MQTT bridge publishes crank cadence from a power meter or a smart trainer.
+
 - The MQTT bridge can pair an ANT+ bike speed sensor (`0x7B`):
   `CONFIG_ANT_DONGLE_BIKE_SPEED`, default n.
 
