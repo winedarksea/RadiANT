@@ -1002,9 +1002,10 @@ register writes `format_write()` performs on every arm anyway; the value is set
 small and non-zero (20 µs, bounded, not measured) so the scheduler's PHY
 budgeting is live code.
 
-**Open:** the nRF52840 errata 191 coded-PHY workaround is not applied in
-`format_write()`. It is latent while the PHY is default n, and it would bias an
-S=8 sensitivity gate run with an nRF52840 at one end.
+**nRF52840 erratum 191** (high packet error rate on the coded PHY): Nordic's
+register write goes with every mode write, set for the coded mode and cleared
+for any other, and it is cleared before the RADIO returns to another stack.
+Compiled only with the coded PHY. Not yet measured on air.
 
 ### Diagnostic counters (0xF7)
 

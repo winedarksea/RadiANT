@@ -1046,6 +1046,46 @@ static uint32_t errata_143_base_mask(uint8_t hw_len)
 }
 #endif /* RADIANT_NRF_ERRATA_143 */
 
+/*
+ * ---- nRF52840 erratum 191: high packet error rate on the coded PHY ----
+ *
+ * Nordic's workaround (public errata text, revisions 1 and 3 read 2026-12-26):
+ * in the coded mode, after a power-on reset or a RADIO power cycle, set bit 31
+ * of 0x40001740 and 196 in its bits 15:8; on a change to any other mode, clear
+ * bit 31. So it goes with every write of MODE, and the default is put back
+ * before the RADIO returns to another stack. Only an image with the coded PHY
+ * ever sets it, so nothing is compiled without that.
+ */
+#if RADIANT_NRF_HAS_LR && defined(NRF52_ERRATA_191_PRESENT)
+#if NRF52_ERRATA_191_PRESENT
+#define RADIANT_NRF_ERRATA_191 1
+#endif
+#endif
+#ifndef RADIANT_NRF_ERRATA_191
+#define RADIANT_NRF_ERRATA_191 0
+#endif
+
+#if RADIANT_NRF_ERRATA_191
+#ifndef RADIANT_NRF_ERRATA_191_REG
+#define RADIANT_NRF_ERRATA_191_REG (*(volatile uint32_t *)0x40001740u)
+#endif
+#endif
+
+static inline void errata_191_write(bool coded)
+{
+#if RADIANT_NRF_ERRATA_191
+	if (nrf52_errata_191()) {
+		const uint32_t v = RADIANT_NRF_ERRATA_191_REG;
+
+		RADIANT_NRF_ERRATA_191_REG =
+			coded ? ((v & 0x7FFF00FFu) | 0x80000000u | (196u << 8))
+			      : (v & 0x7FFFFFFFu);
+	}
+#else
+	ARG_UNUSED(coded);
+#endif
+}
+
 /* ---- Operation state: one operation in flight (HAL contract) ---- */
 
 enum op_kind { OP_NONE = 0, OP_TX, OP_RX, OP_ED };
@@ -1858,6 +1898,9 @@ static void format_write(const struct nrf_fmt_regs *r)
 	}
 #endif
 	nrf_radio_mode_set(NRF_RADIO, (nrf_radio_mode_t)r->mode);
+#if RADIANT_NRF_HAS_LR
+	errata_191_write(r->mode == (uint32_t)NRF_RADIO_MODE_BLE_LR125KBIT);
+#endif
 	nrf_radio_frequency_set(NRF_RADIO, (uint16_t)r->frequency);
 	NRF_RADIO->PCNF0   = r->pcnf0;
 	NRF_RADIO->PCNF1   = r->pcnf1;
@@ -4351,6 +4394,7 @@ static void program_ed(const struct radiant_ed_req *req)
 	/* MODE, RXADDRESSES and (per index, ed_enter_index()) FREQUENCY change under the next receive's feet. */
 	reg_shadow_forget();
 	nrf_radio_mode_set(NRF_RADIO, NRF_RADIO_MODE_NRF_1MBIT);
+	errata_191_write(false);
 	/*
 	 * No logical address is enabled, so the matcher cannot fire: no ADDRESS, DMA or END.
 	 * That makes this a measurement, not a receive window. PACKETPTR still points at a
@@ -4697,6 +4741,8 @@ void radiant_nrf_gate_on_grant_end(void)
 	 */
 	nrf_radio_shorts_set(NRF_RADIO, 0);
 	radio_disable_now();
+	/* The other stack sets its own mode and cannot know ours was the coded one. */
+	errata_191_write(false);
 
 	/*
 	 * The pending NVIC bit is NOT cleared here, but it is not harmless either. A RADIO

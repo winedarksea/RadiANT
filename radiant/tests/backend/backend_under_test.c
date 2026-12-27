@@ -54,6 +54,12 @@ static const uint32_t SystemCoreClock = 64000000u;
 #if defined(BACKEND_LR_CODED)
 #define CONFIG_RADIANT_PHY_LR_CODED 1
 #define RADIO_MODE_MODE_Ble_LR125Kbit 1
+/* nRF52840 erratum 191, on a register in RAM. */
+#define NRF52_ERRATA_191_PRESENT 1
+static bool fake_errata_191 = true;
+static uint32_t fake_errata_191_reg;
+static inline bool nrf52_errata_191(void) { return fake_errata_191; }
+#define RADIANT_NRF_ERRATA_191_REG fake_errata_191_reg
 #endif
 
 /* -DBACKEND_CC4=1 (scenario radiant.backend.cc4): a TIMER with four compare
@@ -1331,6 +1337,16 @@ int backend_signal_abort_staged(int kind, bool request_placed, uint32_t *aborted
 	*still_staged = radiant_staged.pending && radiant_op.kind != OP_NONE;
 	return rc;
 }
+
+#if defined(BACKEND_LR_CODED)
+void backend_errata_191_set(bool affected, uint32_t reg)
+{
+	fake_errata_191 = affected;
+	fake_errata_191_reg = reg;
+}
+
+uint32_t backend_errata_191_reg(void) { return fake_errata_191_reg; }
+#endif
 
 /* ---- Caps parity (test_caps_parity.c) ---- */
 

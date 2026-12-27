@@ -992,7 +992,8 @@ min_scenarios: 133
 # 2026-12-26 (cassandra, wip/lr-ble-answer): +4 (remote.ble).
 # 2026-12-26 (cassandra, wip/lr-pair-again): radiant.ble_ecomp +3, one lever, one slot.
 # 2026-12-26 (wip/lr-twice-test): fast taps with losses, remote.link +1 in both.
-min_testcases: 36823
+# 2026-12-26 (wip/sp-hal): +3, nRF52840 erratum 191 (radiant.backend.lr_coded).
+min_testcases: 36826
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1468,7 +1469,7 @@ min_cases.radiant.backend.cc4: 84
 min_cases.radiant.backend.nrf_1mbit: 73
 # radiant.backend.lr_coded (2026-12-24): the 73 radiant.backend cases but the two caps
 # parity ones, plus the coded PHY's own in src_lr_coded/.
-min_cases.radiant.backend.lr_coded: 72
+min_cases.radiant.backend.lr_coded: 75
 min_cases.hrm_ble.sim_sched: 5
 # hrm_ble.publish (2026-11-27): apps/hrm_ble/tests/publish - radiant_ble_hrs_encode()
 # (flags, RR packing, MTU cap), the beat ring (N coalesced beats give N

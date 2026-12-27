@@ -433,11 +433,11 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     interop capture proved harmlessness, not usability).
   - `radiant_profile_sched_coding_implemented()` returns false for rate 2; the
     encoder refuses to announce it.
-  - **Open shipping-code defect:** the nRF52840 errata 191 coded-PHY
-    workaround is not applied in `format_write()` (`radiant_radio_nrf.c` has
-    none). Owed: apply it there, or record here why not. Until then any S=8
-    bench result with an nRF52840 at either end is a lower bound. It is latent
-    in default images only because the coded PHY is default n.
+  - The nRF52840 erratum 191 workaround (high packet error rate on the coded
+    PHY) goes with every mode write in `radiant_radio_nrf.c`, and is undone
+    before the RADIO returns to another stack (2026-12-26). It is compiled only
+    with the coded PHY. Tested on a register model, not yet on air. S=8 bench
+    results with an nRF52840 from before this are lower bounds.
   - `t_sync` for S=8 (−30 µs RX, +1 µs TX) and `phy_switch_us` (20 µs) are
     bounded seeds, not measured. The ≥ 6 dB sensitivity gate has not been run.
 - **Evidence:** [evidence/adr/0007.md](evidence/adr/0007.md) (the 1 M

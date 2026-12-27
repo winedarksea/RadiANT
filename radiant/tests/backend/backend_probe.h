@@ -120,6 +120,9 @@ uint32_t backend_errata_reg(void);
 int      backend_filters(const struct radiant_rx_filter *f, uint8_t n, uint8_t hw_len,
 			 uint8_t slot[8]);
 int      backend_rx(const struct radiant_rx_req *req);
+/* radiant.backend.lr_coded only: the nRF52840 erratum 191 register. */
+void     backend_errata_191_set(bool affected, uint32_t reg);
+uint32_t backend_errata_191_reg(void);
 int      backend_tx(const struct radiant_tx_req *req);
 int      backend_grant_rx(const struct radiant_rx_req *req);
 void     backend_grant_end(void);
