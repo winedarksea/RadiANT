@@ -31,6 +31,11 @@ different ones), and the mode at power-up: one the light advertises (0
 off, 1, 6, 7, 62 or 63, 2–5 when it dims, and 61 when it is offered,
 `src/light_glue.h`); any other fails the build.
 
+**RAM.** `CONFIG_RADIANT_MAX_CHANNELS` is 3 here: the light's own channel, the
+shared one and the group sync scan. The stack's default of 32 is for a dongle and
+takes about 16 KB more RAM (added up from the stack's object files, not measured on
+an image). At 16 channels or fewer the event queue also drops from 64 to 32 slots.
+
 ## The starter light
 
 ```

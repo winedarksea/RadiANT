@@ -67,6 +67,7 @@ LOG_MODULE_REGISTER(bike_light, LOG_LEVEL_INF);
 #define LIGHT_CH    0u
 #define SHARED_CH   1u
 #define SCAN_CH     2u
+BUILD_ASSERT(SCAN_CH < CONFIG_RADIANT_MAX_CHANNELS, "a channel number the stack does not hold");
 /* Group sync housekeeping and the scan's open/close, this often. */
 #define GROUP_STEP_MS 100
 #define ANT_NETWORK 0u
