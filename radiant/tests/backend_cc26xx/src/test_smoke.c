@@ -374,6 +374,33 @@ ZTEST(radiant_backend_cc26xx_smoke, test_malformed_format_is_einval)
 	zassert_is_null(fake_rf_last(), "nothing posted");
 }
 
+/* A malformed request is EINVAL whatever the radio is doing: here a window is
+ * live, which a good request would answer EBUSY. */
+ZTEST(radiant_backend_cc26xx_smoke, test_malformed_is_answered_before_busy)
+{
+	struct radiant_rx_req rx;
+	struct radiant_rx_filter filt;
+	struct radiant_tx_req tx;
+	uint32_t op;
+
+	cc_rx_req(&rx, &filt, radiant_radio_now() + 2000u, 1000u);
+	zassert_equal(radiant_radio_rx(&rx, &op), RADIANT_RADIO_OK_RC);
+
+	cc_tx_req(&tx, body8, radiant_radio_now() + 2000u);
+	zassert_equal(radiant_radio_tx(&tx, &op), RADIANT_RADIO_EBUSY);
+	tx.body_len--;
+	zassert_equal(radiant_radio_tx(&tx, &op), RADIANT_RADIO_EINVAL);
+	tx.body_len++;
+	tx.addr_len--;
+	zassert_equal(radiant_radio_tx(&tx, &op), RADIANT_RADIO_EINVAL);
+	cc_tx_req(&tx, body8, RADIANT_TIME_NEVER);
+	zassert_equal(radiant_radio_tx(&tx, &op), RADIANT_RADIO_EINVAL);
+	rx.t_open = RADIANT_TIME_NEVER;
+	rx.t_close = RADIANT_TIME_NEVER;
+	zassert_equal(radiant_radio_rx(&rx, &op), RADIANT_RADIO_EINVAL);
+	zassert_equal(cc_kind(), 1, "the live window was touched");
+}
+
 /* A window longer than a non-zero caps.max_window_us is ENOTSUP, refused
  * before anything reaches the RF driver's scheduler. Only the coex build
  * advertises a ceiling; the plain build takes the same window. */

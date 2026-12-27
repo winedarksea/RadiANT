@@ -47,6 +47,8 @@
 
 #include <radiant/radiant_radio_hal.h>
 
+#include "radiant_hal_shared.h"
+
 LOG_MODULE_REGISTER(radiant_radio_null, CONFIG_RADIANT_LOG_LEVEL);
 
 /* ---------------------------------------------------------------------------
@@ -212,24 +214,17 @@ radiant_time_t radiant_radio_held_until(void)
  * backend is in.
  */
 
-/* NULL fmt, or a fixed-length format with body_len 0. */
-static bool null_fmt_malformed(const struct radiant_pkt_format *fmt)
-{
-	return fmt == NULL ||
-	       (fmt->len_mode == RADIANT_LEN_FIXED && fmt->body_len == 0u);
-}
-
 int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 {
+	int rc;
+
 	if (op == NULL) {
 		return RADIANT_RADIO_EINVAL;
 	}
 	*op = 0u;
-	if (req == NULL || req->body == NULL || null_fmt_malformed(req->fmt)) {
-		return RADIANT_RADIO_EINVAL;
-	}
-	if (req->rf_index > RADIANT_RF_INDEX_MAX) {
-		return RADIANT_RADIO_EINVAL;
+	rc = radiant_hal_check_tx(req);
+	if (rc != RADIANT_RADIO_OK_RC) {
+		return rc;
 	}
 	if (!null_inited || !null_enabled) {
 		return RADIANT_RADIO_ESTATE;
@@ -239,19 +234,16 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 
 int radiant_radio_rx(const struct radiant_rx_req *req, uint32_t *op)
 {
+	int rc;
+
 	if (op == NULL) {
 		return RADIANT_RADIO_EINVAL;
 	}
 	*op = 0u;
-	if (req == NULL || req->filters == NULL || req->n_filters == 0u ||
-	    null_fmt_malformed(req->fmt)) {
-		return RADIANT_RADIO_EINVAL;
-	}
-	if (req->t_close < req->t_open) {
-		return RADIANT_RADIO_EINVAL;
-	}
-	if (req->rf_index > RADIANT_RF_INDEX_MAX) {
-		return RADIANT_RADIO_EINVAL;
+	/* No ceilings of its own: everything well formed is ENOTSUP below. */
+	rc = radiant_hal_check_rx(req, UINT8_MAX, 0u);
+	if (rc != RADIANT_RADIO_OK_RC) {
+		return rc;
 	}
 	if (!null_inited || !null_enabled) {
 		return RADIANT_RADIO_ESTATE;

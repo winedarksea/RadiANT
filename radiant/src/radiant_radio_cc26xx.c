@@ -26,7 +26,6 @@
  * side only, so receive windows do not move. A single clock cannot split the sum.
  */
 
-#include <stdlib.h>
 #include <string.h>
 
 #include <zephyr/kernel.h>
@@ -50,6 +49,7 @@
 #include <radiant/radiant_diag.h>
 
 #include "radiant_addr_split.h"
+#include "radiant_hal_shared.h"
 /* The RADIANT_CC26XX_PRIO_* values are used unconditionally; the accessor
  * radiant_cc26xx_client() is defined only under coex. */
 #include "radiant_radio_cc26xx_arb.h"
@@ -464,7 +464,7 @@ static rfc_propRxOutput_t rx_output;
 #if defined(CONFIG_RADIANT_DIAG_COUNTERS)
 static struct {
 	uint32_t rx_posted, rx_refused;
-	uint32_t term_ok, term_empty, term_error;
+	struct radiant_hal_diag_term term;
 	uint32_t status_err, status_last;
 	uint32_t window_drops, crc_fail, alt_sync_hits;
 	uint32_t rxo_nok, rxo_buf_full;
@@ -475,48 +475,15 @@ static struct {
 	uint32_t min_lead_us;
 	uint32_t win_frames;   /* OK frames in the window now open */
 	bool     lead_seen;
-	/* page 9 fields 5-7: the early arm check (cc_diag_early()) */
-	uint32_t pass_to_arm_max_us, arm_slack_min_us, early_etime;
+	/* page 9 fields 5-7: the early arm check (arm_common()) */
+	struct radiant_hal_diag_arm arm;
 	/* page 10 fields 6-7: one receive entry's rx_t_sync(), and its
 	 * rx_match() plus address/body copies, on the A0 clock */
 	uint32_t t_sync_max_us, match_max_us;
 } cc_diag = {
-	.arm_slack_min_us = RADIANT_DIAG_NO_SAMPLE,
+	.arm.arm_slack_min_us = RADIANT_DIAG_NO_SAMPLE,
 };
 #define CC_DIAG(...) do { __VA_ARGS__; } while (0)
-
-/*
- * Page 9 fields 5-7 at arm_common()'s ETIME check, the same check as the nRF
- * backend's: `now` is that check's clock read, `at` the instant checked
- * against now + `floor`. Field 5 only for an arm a scheduler pass is making;
- * a refused arm counts in field 7 and never in field 6.
- */
-static void cc_diag_early(radiant_time_t now, radiant_time_t at, uint32_t floor)
-{
-	const radiant_time_t lim = now + (radiant_time_t)floor;
-
-	const uint32_t stamp = radiant_diag_pass_now;
-
-	if (stamp != 0u) {
-		/* Low 32 bits of the radio clock; the span is far below a wrap. */
-		const uint32_t us = (uint32_t)now - stamp;
-
-		if (us > cc_diag.pass_to_arm_max_us) {
-			cc_diag.pass_to_arm_max_us = us;
-		}
-	}
-	if (at < lim) {
-		cc_diag.early_etime++;
-	} else {
-		const uint64_t slack = at - lim;
-		const uint32_t s32 = (slack > RADIANT_DIAG_NO_SAMPLE - 1u)
-					     ? RADIANT_DIAG_NO_SAMPLE - 1u : (uint32_t)slack;
-
-		if (s32 < cc_diag.arm_slack_min_us) {
-			cc_diag.arm_slack_min_us = s32;
-		}
-	}
-}
 
 static void cc_diag_fold_rx_output(void)
 {
@@ -1108,21 +1075,15 @@ static bool txp_same(const struct radiant_tx_power *a,
  * The radiant_cc26xx_txp[] entry nearest dbm. Not RF_TxPowerTable_findValue():
  * TI's rule is the highest entry not above the request, invalid below the
  * first, so -6 dBm went out at -10 and -40 kept whatever power applied last.
- * nRF's apply_power() rule exactly: nearest wins, a tie goes to the higher
- * power, and a value past either end clamps to that end.
  */
 static RF_TxPowerTable_Value nearest_txp(int8_t dbm)
 {
 	size_t best = 0;
-	int    best_err = abs((int)dbm - (int)radiant_cc26xx_txp[0].power);
 
 	for (size_t i = 1; radiant_cc26xx_txp[i].power != RF_TxPowerTable_INVALID_DBM;
 	     i++) {
-		int err = abs((int)dbm - (int)radiant_cc26xx_txp[i].power);
-
-		/* Ascending table: <= hands a tie to the higher power. */
-		if (err <= best_err) {
-			best_err = err;
+		if (radiant_hal_dbm_nearer(dbm, radiant_cc26xx_txp[i].power,
+					   radiant_cc26xx_txp[best].power)) {
 			best = i;
 		}
 	}
@@ -1261,21 +1222,11 @@ static RF_CmdHandle post_op(RF_Op *op, uint32_t start_rat, uint32_t end_rat,
 #endif
 
 /*
- * A malformed format (EINVAL, HAL "which code for which refusal"): none at
- * all, or a fixed-length one with no body. Anything fmt_supported() refuses
- * past that is well formed and beyond this backend (ENOTSUP).
+ * A malformed format was refused before (EINVAL, radiant_hal_check_rx() and
+ * _tx()). What this refuses is well formed and beyond this backend (ENOTSUP).
  */
-static bool fmt_malformed(const struct radiant_pkt_format *fmt)
-{
-	return fmt == NULL ||
-	       (fmt->len_mode == RADIANT_LEN_FIXED && fmt->body_len == 0u);
-}
-
 static bool fmt_supported(const struct radiant_pkt_format *fmt)
 {
-	if (fmt == NULL) {
-		return false;
-	}
 	if (fmt->phy != RADIANT_PHY_1M_GFSK) {
 		return false;
 	}
@@ -1323,13 +1274,7 @@ static void deliver_terminal(const struct claim *c, enum radiant_radio_status st
 
 		/* A window that heard a frame counts as OK, even if the reply armed
 		 * from the frame callback aborted it. */
-		CC_DIAG(if (cc_diag.win_frames != 0u) {
-				cc_diag.term_ok++;
-			} else if (status == RADIANT_RADIO_STATUS_TIMEOUT) {
-				cc_diag.term_empty++;
-			} else {
-				cc_diag.term_error++;
-			});
+		CC_DIAG(radiant_hal_diag_term(&cc_diag.term, cc_diag.win_frames != 0u, status));
 
 		if (st.cbs != NULL && st.cbs->rx != NULL) {
 			st.cbs->rx(&evt, st.user);
@@ -1703,7 +1648,7 @@ static uint32_t rx_drain_entries(void)
 				}
 			}
 			/* This frame is the window's terminal too. */
-			CC_DIAG(cc_diag.win_frames++; cc_diag.term_ok++);
+			CC_DIAG(cc_diag.win_frames++; cc_diag.term.ok++);
 			CC_DIAG_LEVEL(frame_max_us, cc_diag_t() - t_entry);
 			if (st.cbs != NULL && st.cbs->rx != NULL) {
 				const uint32_t t_cb = cc_diag_t();
@@ -2115,21 +2060,6 @@ radiant_time_t radiant_radio_held_until(void)
 
 /* --- Arm --- */
 
-/* The next operation id. 0 means "no operation" (HAL), so the wrap skips it,
- * as the nRF backend does. */
-static uint32_t op_id_next(void)
-{
-	uint32_t id = st.next_op_id++;
-
-	if (id == 0u) {
-		id = st.next_op_id++;
-	}
-	if (st.next_op_id == 0u) {
-		st.next_op_id = 1u;
-	}
-	return id;
-}
-
 /*
  * The channel the synthesiser is on, for deciding whether an arm must
  * retune: TUNED_NONE if unknown. A retune posted earlier is credited only now,
@@ -2275,9 +2205,6 @@ static int arm_common(const struct radiant_pkt_format *fmt, radiant_time_t at,
 	if (!fmt_supported(fmt)) {
 		return RADIANT_RADIO_ENOTSUP;
 	}
-	if (at == RADIANT_TIME_NEVER) {
-		return RADIANT_RADIO_EINVAL;
-	}
 	CC_DIAG({
 		radiant_time_t now = now_us();
 		uint32_t lead = (at > now) ? (uint32_t)MIN(at - now, UINT32_MAX - 1u)
@@ -2293,7 +2220,8 @@ static int arm_common(const struct radiant_pkt_format *fmt, radiant_time_t at,
 		/* The same check, one clock read shared with page 9. */
 		const radiant_time_t now = now_us();
 
-		cc_diag_early(now, at, floor_us);
+		radiant_hal_diag_arm(&cc_diag.arm, now, at, floor_us,
+				     radiant_diag_pass_now);
 		if (at < now + floor_us) {
 			return RADIANT_RADIO_ETIME;
 		}
@@ -2321,29 +2249,10 @@ static int rx_arm(const struct radiant_rx_req *req, uint32_t *op)
 		return RADIANT_RADIO_EINVAL;
 	}
 	*op = 0u;
-	if (req == NULL || req->filters == NULL || req->n_filters == 0u) {
-		return RADIANT_RADIO_EINVAL;
-	}
-	if (fmt_malformed(req->fmt)) {
-		return RADIANT_RADIO_EINVAL;
-	}
-	if (req->t_close < req->t_open) {
-		return RADIANT_RADIO_EINVAL;
-	}
-	if (req->rf_index > RADIANT_RF_INDEX_MAX) {
-		return RADIANT_RADIO_EINVAL;
-	}
-	if (req->n_filters > caps.max_filters) {
-		return RADIANT_RADIO_ENOTSUP;
-	}
-	/*
-	 * Longer than a non-zero caps.max_window_us (the coex build's 20000):
-	 * ENOTSUP before anything reaches the RF driver's scheduler (HAL). The
-	 * plain build advertises 0, unbounded.
-	 */
-	if (caps.max_window_us != 0u &&
-	    req->t_close - req->t_open > (radiant_time_t)caps.max_window_us) {
-		return RADIANT_RADIO_ENOTSUP;
+	/* caps.max_window_us: 20000 in the coex build, 0 (unbounded) in the plain one. */
+	rc = radiant_hal_check_rx(req, caps.max_filters, caps.max_window_us);
+	if (rc != RADIANT_RADIO_OK_RC) {
+		return rc;
 	}
 
 	/*
@@ -2358,7 +2267,7 @@ static int rx_arm(const struct radiant_rx_req *req, uint32_t *op)
 			ARM_FLOOR_US + (retune ? FS_SETTLE_US : 0u));
 	if (rc != RADIANT_RADIO_OK_RC) {
 		LOG_DBG("rx refused rc=%d n=%u alen=%u open=%llu now=%llu",
-			rc, req->n_filters, req->fmt ? req->fmt->addr_len : 0,
+			rc, req->n_filters, req->fmt->addr_len,
 			(unsigned long long)req->t_open,
 			(unsigned long long)now_us());
 		return rc;
@@ -2500,7 +2409,7 @@ static int rx_arm(const struct radiant_rx_req *req, uint32_t *op)
 	memset(&rx_output, 0, sizeof(rx_output));
 
 	st.kind = OP_RX;
-	st.op_id = op_id_next();
+	st.op_id = radiant_hal_op_id_next(&st.next_op_id);
 	id = st.op_id;
 	st.delivered_terminal = false;
 	/* Before the post: its callback may arm the next operation. */
@@ -2518,14 +2427,8 @@ static int rx_arm(const struct radiant_rx_req *req, uint32_t *op)
 		 * a receive-only or secured slave's sweep and an ED sweep carry zero.
 		 */
 		end_rat + us_to_rat(req->follow_on_us),
-		/*
-		 * Priority from window length alone, as radiant_radio_nrf_gate_mpsl.c
-		 * does. Tracked windows are under a millisecond. Only scan chunks and
-		 * ED sweeps run tens of milliseconds.
-		 */
-		((req->t_close - req->t_open) >= 10000u)
-			? RADIANT_CC26XX_PRIO_NORMAL
-			: RADIANT_CC26XX_PRIO_HIGH,
+		radiant_hal_rx_gives_way(req) ? RADIANT_CC26XX_PRIO_NORMAL
+					      : RADIANT_CC26XX_PRIO_HIGH,
 		rf_callback,
 		RF_EventRxEntryDone | RF_EventLastCmdDone |
 			RF_EventCmdAborted | RF_EventCmdStopped |
@@ -2571,7 +2474,6 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 	uint8_t hw_len;
 	uint8_t sw_len;
 	size_t n = 0;
-	uint8_t addr_len;
 	RF_Op *head;
 	bool retune;
 	int rc;
@@ -2582,11 +2484,9 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 		return RADIANT_RADIO_EINVAL;
 	}
 	*op = 0u;
-	if (req == NULL || req->body == NULL || fmt_malformed(req->fmt)) {
-		return RADIANT_RADIO_EINVAL;
-	}
-	if (req->rf_index > RADIANT_RF_INDEX_MAX) {
-		return RADIANT_RADIO_EINVAL;
+	rc = radiant_hal_check_tx(req);
+	if (rc != RADIANT_RADIO_OK_RC) {
+		return rc;
 	}
 
 	/*
@@ -2596,19 +2496,14 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 	 * start the RF core still reaches late into ERROR_PAST_START, never a
 	 * late frame reported exact.
 	 */
-	addr_len = (req->fmt != NULL) ? req->fmt->addr_len : 0u;
 	retune = req->rf_index != tuned_rf_resolve();
 	rc = arm_common(req->fmt, req->t_sync_at,
-			TX_ARM_FLOOR_US(addr_len, retune,
+			TX_ARM_FLOOR_US(req->addr_len, retune,
 					CONFIG_RADIANT_CC26XX_TX_TIME_CAL_US));
 	if (rc != RADIANT_RADIO_OK_RC) {
 		return rc;
 	}
 
-	if (req->addr_len != req->fmt->addr_len ||
-	    req->body_len != req->fmt->body_len) {
-		return RADIANT_RADIO_EINVAL;
-	}
 	/* tx_buf holds the software address bytes, the body and the CRC. */
 	if ((uint32_t)(req->fmt->addr_len -
 		       MIN(req->fmt->addr_len, caps.addr_len_hw_max)) +
@@ -2665,14 +2560,14 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 	 * Start time = t_sync minus preamble, address and ramp-up airtime, plus
 	 * the calibration. This is what makes the master's period exact.
 	 */
-	tx_cmd.startTime = us_to_rat(tx_start_us(req->t_sync_at, addr_len,
+	tx_cmd.startTime = us_to_rat(tx_start_us(req->t_sync_at, req->addr_len,
 						 CONFIG_RADIANT_CC26XX_TX_TIME_CAL_US));
 
 	head = retune ? chain_fs((RF_Op *)&tx_cmd, tx_cmd.startTime, req->rf_index)
 		      : (RF_Op *)&tx_cmd;
 
 	st.kind = OP_TX;
-	st.op_id = op_id_next();
+	st.op_id = radiant_hal_op_id_next(&st.next_op_id);
 	id = st.op_id;
 	st.delivered_terminal = false;
 	/* Before the post: its callback may arm the next operation. */
@@ -2760,9 +2655,9 @@ uint8_t radiant_radio_diag_get(struct radiant_radio_diag *out)
 
 	out->v[RADIANT_RADIO_DIAG_RX_POSTED] = cc_diag.rx_posted;
 	out->v[RADIANT_RADIO_DIAG_RX_REFUSED] = cc_diag.rx_refused;
-	out->v[RADIANT_RADIO_DIAG_TERM_OK] = cc_diag.term_ok;
-	out->v[RADIANT_RADIO_DIAG_TERM_EMPTY] = cc_diag.term_empty;
-	out->v[RADIANT_RADIO_DIAG_TERM_ERROR] = cc_diag.term_error;
+	out->v[RADIANT_RADIO_DIAG_TERM_OK] = cc_diag.term.ok;
+	out->v[RADIANT_RADIO_DIAG_TERM_EMPTY] = cc_diag.term.empty;
+	out->v[RADIANT_RADIO_DIAG_TERM_ERROR] = cc_diag.term.error;
 	out->v[RADIANT_RADIO_DIAG_STATUS_ERR] = cc_diag.status_err;
 	out->v[RADIANT_RADIO_DIAG_STATUS_LAST] = cc_diag.status_last;
 	out->v[RADIANT_RADIO_DIAG_SYNC_ENTRIES] = radiant_cc26xx_sync_frames;
@@ -2780,9 +2675,9 @@ uint8_t radiant_radio_diag_get(struct radiant_radio_diag *out)
 		? cc_diag.min_lead_us : RADIANT_DIAG_NOT_MEASURED;
 	out->v[RADIANT_RADIO_DIAG_DRAIN_MAX_FRAMES] = cc_diag.drain_max_frames;
 	out->v[RADIANT_RADIO_DIAG_DRAIN_OVER_250US] = cc_diag.drain_over_250us;
-	out->v[RADIANT_RADIO_DIAG_PASS_TO_ARM_MAX_US] = cc_diag.pass_to_arm_max_us;
-	out->v[RADIANT_RADIO_DIAG_ARM_SLACK_MIN_US] = cc_diag.arm_slack_min_us;
-	out->v[RADIANT_RADIO_DIAG_EARLY_ETIME] = cc_diag.early_etime;
+	out->v[RADIANT_RADIO_DIAG_PASS_TO_ARM_MAX_US] = cc_diag.arm.pass_to_arm_max_us;
+	out->v[RADIANT_RADIO_DIAG_ARM_SLACK_MIN_US] = cc_diag.arm.arm_slack_min_us;
+	out->v[RADIANT_RADIO_DIAG_EARLY_ETIME] = cc_diag.arm.early_etime;
 	/* The A0-timed fields, only while that clock runs (a zero-cycle span
 	 * converts to "not measured" exactly when it does not). Page 10 fields
 	 * 4-5 are the nRF END interrupt's and stay "not measured" here. */
