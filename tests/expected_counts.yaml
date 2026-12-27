@@ -992,7 +992,8 @@ min_scenarios: 133
 # 2026-12-26 (cassandra, wip/lr-ble-answer): +4 (remote.ble).
 # 2026-12-26 (cassandra, wip/lr-pair-again): radiant.ble_ecomp +3, one lever, one slot.
 # 2026-12-26 (wip/lr-twice-test): fast taps with losses, remote.link +1 in both.
-min_testcases: 36823
+# 2026-12-26 (cassandra, wip/sp-grid): a master's own grid, +2 in each of 16 radiant.unit builds.
+min_testcases: 36855
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1087,7 +1088,7 @@ min_testcases: 36823
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit: 1805
+min_cases.radiant.unit: 1807
 # 2026-11-24: raised to the observed count on 430562b (was 1163).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -1140,7 +1141,7 @@ min_cases.radiant.unit: 1805
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.sec_modes: 1805
+min_cases.radiant.unit.sec_modes: 1807
 # 2026-11-24: raised to the observed count on 430562b (was 1099).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -1193,7 +1194,7 @@ min_cases.radiant.unit.sec_modes: 1805
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.no_pairing: 1728
+min_cases.radiant.unit.no_pairing: 1730
 # radiant.unit.pairing_no_rng: 1218, the observed count on sec/item8-pair-rng
 # (2026-11-20), including test_pair_begin_without_an_rng_uses_the_kdf_scalar.
 # +4 (HAL drift item 5 settled, as radiant.unit).
@@ -1255,7 +1256,7 @@ min_cases.radiant.unit.no_pairing: 1728
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.pairing_no_rng: 1792
+min_cases.radiant.unit.pairing_no_rng: 1794
 # 2026-11-24: raised to the observed count on 430562b (was 91).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
@@ -1569,7 +1570,7 @@ min_cases.treadmill.energy: 16
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.ack_faults: 1814
+min_cases.radiant.unit.ack_faults: 1816
 # radiant.unit.diag: the unit suites with CONFIG_RADIANT_DIAG_COUNTERS.
 # 1127 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the four page-9/page-12 scheduler cases.
@@ -1638,7 +1639,7 @@ min_cases.radiant.unit.ack_faults: 1814
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.diag: 1832
+min_cases.radiant.unit.diag: 1834
 # 2026-11-29: 15 (pv6ac): package 6a - a late model tick credits the time
 # that passed (page 25 copied from the energy accumulator).
 # 2026-12-25: 17 (cassandra ch572phys): the tick against the floating-point solver, and
@@ -1838,7 +1839,7 @@ min_cases.scale.wss: 13
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.rules_outputs_off: 1799
+min_cases.radiant.unit.rules_outputs_off: 1801
 # radiant.ble (2026-11-27): radiant/tests/ble - advertising restart, backoff
 # and watchdog, the connection-parameter rule, the per-unit name, the pairing
 # window, pages 80/81 and the DIS strings from radiant_product, the strict
@@ -2153,7 +2154,7 @@ min_cases.smart_trainer.node_unprovisioned: 1
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.provenance: 2032
+min_cases.radiant.unit.provenance: 2034
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. One
@@ -2205,7 +2206,7 @@ min_cases.radiant.unit.provenance: 2032
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.provenance_psa: 1913
+min_cases.radiant.unit.provenance_psa: 1915
 # radiant.unit.provenance_ble (2026-12-01, bluefin m3ble, 16755/40): the unit
 # suites with the Bluetooth carriage compiled in (12.7). Every case of
 # radiant.unit.provenance (1647 on this run, with test_prov_glue.c's
@@ -2240,7 +2241,7 @@ min_cases.radiant.unit.provenance_psa: 1913
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.provenance_ble: 2033
+min_cases.radiant.unit.provenance_ble: 2035
 # radiant.unit.provenance_lobj (2026-12-09, bluefin pq2, wip/prov-suite, ADR
 # 0030): every case of radiant.unit.provenance_ble (1731, BLE carriage on)
 # plus test_prov_lobj.c's four (bluefin pq3); five since the review fix
@@ -2266,7 +2267,7 @@ min_cases.radiant.unit.provenance_ble: 2033
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.provenance_lobj: 2039
+min_cases.radiant.unit.provenance_lobj: 2041
 
 # radiant.sensor (2026-12-09, bluefin bl1c, wip/ble-1): radiant/tests/sensor - the HRS encoder (6,
 # moved from hrm_ble.publish), radiant_sensor_hr (20: 18 moved, plus the sequence-jump and wrap cases),
@@ -2321,7 +2322,7 @@ min_cases.radiant.cps: 41
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.multi_addr: 1813
+min_cases.radiant.unit.multi_addr: 1815
 # radiant.api.multi_addr (2026-12-09, bluefin c2): radiant.api's 179 less the
 # three single-address-only cases, plus the mixed ANT+/private case.
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).
@@ -2365,7 +2366,7 @@ min_cases.radiant.ble_source: 21
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.matter_bike_light: 1807
+min_cases.radiant.unit.matter_bike_light: 1809
 # radiant.unit.ch4 (2026-12-11, bluefin csc4, wip/csc-sensor): the unit suites at
 # CONFIG_RADIANT_MAX_CHANNELS=4. test_sched.c, test_ed.c and the bridge suites
 # are left out (fixed channels above 3; the bridge asserts 32), and 17 cases
@@ -2378,7 +2379,7 @@ min_cases.radiant.unit.matter_bike_light: 1807
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +3 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.ch4: 1598
+min_cases.radiant.unit.ch4: 1600
 # radiant.api.ch4 (2026-12-11, bluefin csc4): every radiant.api case at 4 channels,
 # without the bridge's burst-buffer ledger.
 # 2026-12-21 (bluefin e8ka, wip/ec-8k): +2 (owner ruling 75: a host write after a burst and the booked slot; an ordinary write does not rebook, test_api.c).
@@ -2425,7 +2426,7 @@ min_cases.radiant.api.fast_offset: 244
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.mpsl_ext: 1817
+min_cases.radiant.unit.mpsl_ext: 1819
 # radiant.unit.held_retry (2026-12-23, cassandra e11bf, wip/ec-11b): radiant.unit.mpsl_ext with
 # CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS: two cases for the option, less the one for its default.
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): +8 (test_light_master.c: a mode picked on the light, leaving
@@ -2433,7 +2434,7 @@ min_cases.radiant.unit.mpsl_ext: 1817
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +1, a new controller's first command.
 # 2026-12-25 (cassandra dongrepsub, wip/dongle-repair): +8 (test_crc_repair.c: the payload history).
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
-min_cases.radiant.unit.held_retry: 1818
+min_cases.radiant.unit.held_retry: 1820
 # radiant.api.held_past (2026-12-23, cassandra e11bf, wip/ec-11b): radiant.api.booking with that option
 # and CONFIG_RADIANT_SEARCH_PAST_UNANSWERED: three cases for the latter, less the one it replaces.
 # 2026-12-26 (cassandra lr2mh, wip/lr-2master): +3 (test_two_masters.c, two of them pin a known defect).

@@ -137,6 +137,9 @@ ZTEST(api, test_fast_offset_master_missed_slots_keep_the_pattern)
 	(void)radiant_channel_on_slot_missed(FCH, T0);
 	zassert_equal(g0 + 3u * fper_us() + off(3u), send_due(0));
 	zassert_equal(g0 + 7u * fper_us() + off(7u), radiant_channel_slot_after(FCH, 3u));
+	/* A transmit reported once the clock is past its slot moves neither. */
+	radiant_channel_on_slot(FCH, g0 + 3u * fper_us() + off(3u));
+	zassert_equal(g0 + 4u * fper_us() + off(4u), radiant_channel_next_slot(FCH));
 	fch_done();
 }
 

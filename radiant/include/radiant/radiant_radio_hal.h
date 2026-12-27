@@ -626,9 +626,11 @@ struct radiant_rx_event {
 struct radiant_tx_event {
 	uint32_t              op;
 	enum radiant_radio_status status;
-	/* Actual t_sync of the frame that went out, for closing the loop on
-	 * master slot phase. Equals the requested value on every backend that
-	 * can schedule exactly; a backend that cannot must report what it did.
+	/* Actual t_sync of the frame that went out: what the reply or the
+	 * acknowledgement after it is timed from. A master's slot grid does
+	 * not follow it (radiant_channel_on_slot()). Equals the requested
+	 * value on every backend that can schedule exactly; a backend that
+	 * cannot must report what it did.
 	 *
 	 * Meaningful ONLY on RADIANT_RADIO_STATUS_OK. On any other status
 	 * nothing went out, and every backend reports the requested t_sync_at

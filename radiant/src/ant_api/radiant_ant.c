@@ -4037,9 +4037,8 @@ static void api_sched_tx(uint8_t ch, const struct radiant_tx_event *evt, void *u
 			const uint8_t *sent =
 				radiant_transfer_cur_payload(&api_xfer[ch]);
 
-			/* Only packet 0's first attempt occupies the master's slot.
-			 * Re-anchoring on continuation packets or retries would walk the
-			 * grid by the burst length. */
+			/* Only packet 0's first attempt occupies the master's slot:
+			 * continuation packets and retries go out between slots. */
 			if (radiant_transfer_cur_is_slot(&api_xfer[ch])) {
 				radiant_channel_on_slot(ch, evt->t_sync);
 			}
@@ -6304,9 +6303,8 @@ static bool api_xfer_t_sync_for(uint8_t ch, radiant_time_t after, radiant_time_t
 
 		/* Whole steps of the channel's own grid (radiant_channel_slot_after()):
 		 * a thinned master slips to the next slot it keeps, since one period
-		 * on is a slot its standby listeners do not hear and the send would
-		 * re-anchor the thinned grid there; and a slot with a fast-beacon
-		 * offset has its own. A loop, since one step may not clear the arm
+		 * on is a slot its standby listeners do not hear; and a slot with a
+		 * fast-beacon offset has its own. A loop, since one step may not clear the arm
 		 * lead at a short period. Bounded: radiant_time_t wraps, so the
 		 * comparison is not a true ordering near the wrap. */
 		for (n = 1u; n <= API_XFER_SLIP_MAX && slot < earliest; n++) {

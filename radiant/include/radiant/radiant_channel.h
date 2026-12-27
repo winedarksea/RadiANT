@@ -879,9 +879,15 @@ int radiant_channel_op_owner(uint32_t op);
 
 /*
  * A frame belonging to this channel was transmitted or received at t_sync.
- * Advances the slot clock to t_sync + one period and clears the missed-slot
- * counter - the only place the slot clock is re-anchored, keeping a slave's
- * window centred on the master it actually hears.
+ * Clears the missed-slot counter and advances the slot clock.
+ *
+ * A slave's goes to t_sync + one period: the only place a tracking slave is
+ * re-anchored, which keeps its window centred on the master it actually hears.
+ *
+ * A master's goes one period past the slot nearest to t_sync, on the grid it
+ * opened with. A t_sync a little off the instant asked for does not move the
+ * grid, so two masters of one period keep their phase whichever of them is
+ * refused a slot. If the clock is already past that slot it stays.
  *
  * Ignored unless TRACKING. A SEARCHING channel that hears something is an
  * acquisition (radiant_channel_on_acquired()); a CLOSING channel must not

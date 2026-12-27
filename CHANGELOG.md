@@ -275,6 +275,10 @@ reads.
   middle of the gap between our other masters' slots, up to one period later. An
   offset you give is kept. On the bench with the fix: 180 of 200, as many as with one
   channel (ADR 0024 decision 6, ADR 0021 decision 19; the latter only simulated).
+- **A master on an nRF chip no longer runs slightly fast.** Each slot was set from
+  the time the last transmit reported, 1 or 2 µs early: up to 240 millionths at
+  120 Hz, under 10 at 4 Hz. Two masters of one period also slipped against each other when
+  one was refused a slot. A master now keeps the grid it opened with.
 - **One-bit CRC repair no longer trusts a frame it cannot compare.** Three
   wrong bits look like one 1 time in 138 (not 1 in 341, as the docs said), and
   the repair then handed the host wrong data. A repaired frame must now agree
