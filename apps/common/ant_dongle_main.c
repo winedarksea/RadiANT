@@ -18,6 +18,7 @@
 #include "ant_reset_cause.h"
 #include "ant_serial_bridge.h"
 #include "ant_transport.h"
+#include "app_restart.h"
 #include "diag_flash_log.h"
 
 /* The radio contract - whichever backend is compiled in behind it. Bringing
@@ -112,6 +113,8 @@ int ant_dongle_main_run(void)
 	} else {
 		LOG_INF("reset cause unknown (no hwinfo)");
 	}
+	/* Says so when the last run ended in a crash (CONFIG_APP_RESTART). */
+	(void)app_restart_begin();
 
 	/* Credentials that must never reach a user, named on every boot so an
 	 * RTT log says which kind of image produced it. Both symbols live in

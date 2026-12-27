@@ -58,6 +58,7 @@
 #include <nrf_errno.h>
 #include <hal/nrf_timer.h>
 
+#include <radiant/radiant_radio_nrf_diag.h>
 #include <radiant/radiant_swi.h>
 #if defined(CONFIG_RADIANT_GATE_MPSL_STATS_LOG)
 #include <radiant/radiant_sched.h>
@@ -4166,11 +4167,18 @@ void mpsl_assert_handle(const char *const file, const uint32_t line)
 	}
 	printk("\n");
 #endif
-	/*
-	 * Reboot on a shipping image, halt on a bench image (as apps/common/diag_flash_log.c
-	 * does). Not k_panic(): this can run in MPSL's zero-latency signal context, where an
-	 * SVC escalates to a HardFault. sys_reboot() involves no SVC.
-	 */
+	radiant_radio_nrf_mpsl_assert_end(file, line);
+}
+
+/*
+ * Reboot on a shipping image, halt on a bench image (as apps/common/diag_flash_log.c
+ * does). Not k_panic(): this can run in MPSL's zero-latency signal context, where an
+ * SVC escalates to a HardFault. sys_reboot() involves no SVC.
+ */
+__weak void radiant_radio_nrf_mpsl_assert_end(const char *file, uint32_t line)
+{
+	ARG_UNUSED(file);
+	ARG_UNUSED(line);
 #if defined(CONFIG_RESET_ON_FATAL_ERROR)
 	sys_reboot(SYS_REBOOT_COLD);
 #else

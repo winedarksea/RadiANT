@@ -68,16 +68,20 @@
 #include "ant/ant_matter.h"
 #include "../led_state.h"
 
+#include "app_restart.h"
+
 #include "app/matter_event_handler.h"
 #include "app/matter_init.h"
 #include "app/task_executor.h"
 
+#include <app/clusters/software-diagnostics-server/software-fault-listener.h>
 #include <platform/CHIPDeviceLayer.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
 #include <cerrno>
+#include <cstring>
 
 /* RADIANT_ANT_HOST_THREAD_PRIORITY, and ONLY that. The header carries no
  * `extern "C"` guard, so its function declarations get C++ linkage here; that
@@ -149,6 +153,27 @@ void LedRegister()
 void LedRegister() {}
 #endif
 
+/*
+ * A crash that ended the last run, as the Software Diagnostics cluster's
+ * SoftwareFault event on endpoint 0: the standard place, and the only one a
+ * user without a serial console can read. Runs on the CHIP thread, after
+ * Server::Init() has started the cluster, once per boot. The text is the
+ * event's vendor-specific FaultRecording; Id 0, because the thread it would
+ * name is gone.
+ */
+CHIP_ERROR PostServerInit()
+{
+	char text[160];
+
+	if (app_restart_fault_text(text, sizeof(text))) {
+		app::Clusters::SoftwareDiagnostics::Events::SoftwareFault::Type fault;
+
+		fault.faultRecording.SetValue(ByteSpan(reinterpret_cast<const uint8_t *>(text), strlen(text)));
+		app::Clusters::SoftwareDiagnostics::SoftwareFaultListener::GlobalNotifySoftwareFaultDetect(fault);
+	}
+	return RadiantMatter::PostServerInit();
+}
+
 K_THREAD_STACK_DEFINE(sMatterAppStack, kMatterAppStackSize);
 k_thread sMatterAppThread;
 
@@ -167,7 +192,7 @@ void MatterAppThreadFn(void *, void *, void *)
 	 * bridge_storage_codec.h).
 	 */
 	CHIP_ERROR err = Nrf::Matter::PrepareServer(Nrf::Matter::InitData{
-		.mPostServerInitClbk = RadiantMatter::PostServerInit,
+		.mPostServerInitClbk = PostServerInit,
 	});
 
 	if (err != CHIP_NO_ERROR) {

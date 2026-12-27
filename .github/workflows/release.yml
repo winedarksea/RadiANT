@@ -1237,8 +1237,11 @@ jobs:
             assert_symbol: CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y
             assert_core: "true"
             # ADR 0011: a Thread leaf only. src/main.c BUILD_ASSERTs the same;
-            # this reads it back from the generated .config.
+            # this reads it back from the generated .config. This bench arm
+            # halts on a fault; the two bridges restart and record it.
             assert_config: |
+              # CONFIG_APP_RESTART is not set
+              # CONFIG_RESET_ON_FATAL_ERROR is not set
               CONFIG_OPENTHREAD_MTD=y
               # CONFIG_OPENTHREAD_FTD is not set
           - name: "dongle_thread: Thread SED"
@@ -1299,6 +1302,7 @@ jobs:
             # to wipe a source-built bridge; a Kconfig dependency change that
             # dropped it would still build.
             assert_config: |
+              CONFIG_APP_RESTART=y
               CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS=20000
               CONFIG_OPENTHREAD_MTD=y
               # CONFIG_OPENTHREAD_FTD is not set
@@ -1397,6 +1401,7 @@ jobs:
               CONFIG_CHIP_ENABLE_PAIRING_AUTOSTART=y
               CONFIG_CHIP_BLE_ADVERTISING_DURATION=15
               CONFIG_CHIP_LAST_FABRIC_REMOVED_ERASE_AND_REBOOT=y
+              CONFIG_APP_RESTART=y
               CONFIG_OPENTHREAD_MANUAL_START=y
               # CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT is not set
               CONFIG_OPENTHREAD_SLAAC=y
