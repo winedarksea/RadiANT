@@ -12,9 +12,9 @@
 # X_AUTH, X_CONF and the 0xF1-0xF4 host messages: security.conf against the
 # plain build.
 [security-text]
-bytes = 8064
-date = 2026-12-26
-commit = "e833ede4"
+bytes = 8264
+date = 2026-12-27
+commit = "3d5a9aa4"
 
 # X25519 and pairing, on top of that.
 [pairing-text]
