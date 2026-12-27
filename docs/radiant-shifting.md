@@ -1780,7 +1780,7 @@ parameters in v1, promoted once two makers have exposed them
 
 **The trim survives a restart** (owner ruling 2026-12-26). Parameter 18, page
 2 and the trim in use are always the same value; it is stored once no `TRIM`
-came for a few seconds (5 s in this project's code), so if the power goes
+came for a few seconds (5 s in this project's code), so if it restarts
 before that, the trim stored earlier is back. A stored value beyond
 declaration 19 byte 2 counts as 0. What a front gear changer works out from
 the heard rear gear (section 3.7) is not part of it and is not stored.
