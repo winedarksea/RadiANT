@@ -1097,27 +1097,34 @@ ZTEST(prov_session, test_arbitrary_session_control)
 	struct radiant_sec_prov_session_info info;
 	uint32_t seed = 0xF5u;
 	uint32_t counter = 0u;
+	uint32_t forged = 0u;
 	uint32_t n;
 
 	open_slot(0u, 3u, 1u);
 	for (uint32_t i = 0u; i < 2000u; i++) {
+		sweep_at(i);
 		sweep_bytes(&seed, f, sizeof(f));
 		f[0] = 0xF6u;
 		f[1] = 0u;
 		f[2] = (uint8_t)((RADIANT_SEC_PROV_OP_SESSION_CTL << 4) | (f[2] & 0x0Fu));
 		(void)pt_send(f);
-		if (!radiant_sec_prov_session_info(0u, &info)) {
+		if (!radiant_sec_prov_session_info(0u, &info) ||
+		    info.state != RADIANT_SEC_PROV_SESS_OPEN) {
 			break; /* ended by its failures (12.1.10) */
 		}
+		forged++;
 		zassert_equal(info.n_last, 0u, "a forged frame was accepted");
 		(void)drain();
 	}
+	zassert_true(forged >= CONFIG_RADIANT_SEC_PROVENANCE_F_DEV - 1 && forged < 2000u,
+		     "ended after %u forged frames", forged);
 	k_sleep(K_SECONDS(600));
 	(void)drain();
 
 	for (uint32_t i = 0u; i < 2000u; i++) {
 		uint32_t r = sweep_rnd(&seed);
 
+		sweep_at(2000u + i);
 		if (!radiant_sec_prov_session_info(0u, &info) ||
 		    info.state == RADIANT_SEC_PROV_SESS_FREE) {
 			uint8_t vkey[64];
@@ -1130,23 +1137,35 @@ ZTEST(prov_session, test_arbitrary_session_control)
 			pt_open((uint8_t)(r & 15u), vkey, (uint8_t)(r >> 4) & 3u, ctx15);
 			k_sleep(K_MSEC(20));
 			(void)drain();
-			counter = 0u;
 			continue;
 		}
-		if (radiant_sec_prov_slot_k_v2d(0u) != NULL) {
-			counter += (r >> 6) % 3u;
-			ctl_frame(f, 0u, (r & 0x700u) == 0u ? 2u : (uint8_t)((r >> 8) & 1u),
-				  (uint8_t)(r >> 12) & 3u, counter, (uint8_t)(r >> 16) & 15u);
-			(void)pt_send(f);
+		if (info.state == RADIANT_SEC_PROV_SESS_HELD && sweep_rnd(&seed) % 16u == 0u) {
+			k_sleep(K_SECONDS(600)); /* a closed session is forgotten */
 		}
-		now_c += (r >> 20) & 0xFFFFu;
-		k_sleep(K_MSEC((r >> 24) % 200u));
+		if (radiant_sec_prov_slot_k_v2d(0u) != NULL) {
+			uint8_t sub = (r & 0x700u) == 0u ? 2u : (uint8_t)((r >> 8) & 1u);
+			uint32_t last = info.n_last;
+
+			/* the last one again, or one of the next two */
+			counter = last + (r >> 6) % 3u;
+			ctl_frame(f, 0u, sub, (uint8_t)(r >> 12) & 3u, counter,
+				  (uint8_t)(r >> 16) & 15u);
+			(void)pt_send(f);
+			for (uint8_t s = 0u; s < 3u; s++) { /* keepalive, set T, close */
+				(void)sweep_took("control", s,
+						 s == sub &&
+						 radiant_sec_prov_session_info(0u, &info) &&
+						 info.n_last > last);
+			}
+		}
+		now_c += sweep_rnd(&seed) & 0xFFFFu;
+		k_sleep(K_MSEC(sweep_rnd(&seed) % 200u));
 		n = pt_drain(pages, r % 8u);
 		for (uint32_t k = 0u; k < n; k++) {
 			zassert_true(pages[k][0] == 0xF5u || pages[k][0] == 0xF6u);
 		}
 	}
-	zassert_true(counter != 0u);
+	sweep_reached(10u);
 }
 
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE && !CONFIG_RADIANT_SEC_PROVENANCE_PSA */

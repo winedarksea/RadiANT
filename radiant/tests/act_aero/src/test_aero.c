@@ -1988,7 +1988,7 @@ static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 		    radiant_act_aero_page1_encode);
 	ACT_RX_PAGE(page, radiant_act_aero_decl16, radiant_act_aero_decl16_decode,
 		    radiant_act_aero_decl16_encode);
-	ACT_RX_DATA(data, len, radiant_act_aero_data, radiant_act_aero_data_decode,
+	ACT_RX_DATA(data, len, 2, radiant_act_aero_data, radiant_act_aero_data_decode,
 		    radiant_act_aero_data_encode);
 }
 

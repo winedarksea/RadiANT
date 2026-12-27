@@ -1773,6 +1773,7 @@ ZTEST(command, test_arbitrary_commands)
 			uint32_t calls = g_exec_calls;
 			int rc;
 
+			sweep_at((uint32_t)w * 6000u + i);
 			now += 60000000u; /* past any backoff */
 			sweep_bytes(&seed, frame, sizeof(frame));
 			if (len != 0u && (i & 1u) != 0u) {
@@ -1793,11 +1794,14 @@ ZTEST(command, test_arbitrary_commands)
 							 sizeof(frame));
 			calls = g_exec_calls;
 			now += 60000000u;
-			(void)radiant_profile_cmd_on_command(&n, frame, len, now, ack, sizeof(ack));
-			(void)radiant_profile_cmd_on_command(&n, frame, len, now, ack, sizeof(ack));
+			rc = radiant_profile_cmd_on_command(&n, frame, len, now, ack, sizeof(ack));
+			(void)sweep_took("command acknowledged, tag", widths[w], rc > 0);
+			rc = radiant_profile_cmd_on_command(&n, frame, len, now, ack, sizeof(ack));
+			(void)sweep_took("repeat acknowledged, tag", widths[w], rc > 0);
 			zassert_true(g_exec_calls <= calls + 1u, "ran twice");
 			sent += g_exec_calls - calls;
 		}
 		zassert_true(sent > 100u, "%u commands ran", sent);
 	}
+	sweep_reached(500u);
 }

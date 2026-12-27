@@ -1091,26 +1091,34 @@ ZTEST(strength_cases, test_t11_quiet_without_collisions)
 
 static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 {
+	/* the pages with a layout: page 0 is Strength Data, longer than a page */
+	static const uint8_t pages[] = { 0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 15 };
 	uint32_t v[16];
 	uint8_t x[RADIANT_STRENGTH_DATA_LEN];
 	uint8_t y[RADIANT_STRENGTH_DATA_LEN];
 	struct radiant_strength_note note;
 
-	/* page 0 is Strength Data, longer than a page */
-	for (uint8_t p = len < sizeof(x) ? 1u : 0u; p < 32u; p++) {
-		if (radiant_act_strength_page_decode(p, p == 0u ? data : page, v) < 0) {
+	for (uint8_t p = 0u; p < 32u; p++) {
+		const uint8_t *in = p == 0u ? data : page;
+		size_t n = p == 0u ? sizeof(x) : 8u;
+		bool known = memchr(pages, p, sizeof(pages)) != NULL;
+		bool took = (p != 0u || len >= n) &&
+			    radiant_act_strength_page_decode(p, in, v) >= 0;
+
+		zassert_true(known || !took, "page %u has a layout", p);
+		if (!known || !sweep_took("page", p, took)) {
 			continue;
 		}
 		zassert_true(radiant_act_strength_page_encode(p, v, x) >= 0);
 		zassert_true(radiant_act_strength_page_decode(p, x, v) >= 0);
 		zassert_true(radiant_act_strength_page_encode(p, v, y) >= 0);
-		zassert_mem_equal(x, y, p == 0u ? sizeof(x) : 8u, "page %u", p);
+		act_rx_same("page", in, n, x, y, n);
 	}
 	for (unsigned int attempt = 0u; attempt < 2u; attempt++) {
 		int n = radiant_act_strength_note_decode(attempt != 0u, data, len, &note);
 
 		zassert_true(n <= (int)len, "%d of %zu bytes", n, len);
-		act_rx_same += n > 0;
+		(void)sweep_took("note", attempt, n > 0);
 	}
 }
 
@@ -1135,7 +1143,9 @@ static void sweep_racp(void)
 		b[1] = (uint8_t)(sweep_rnd(&seed) % 7u);
 		b[2] = (uint8_t)(0x10u + sweep_rnd(&seed) % 4u);
 	}
-	(void)rig_write(&rig, 0u, RADIANT_BLE_ECOMP_CHR_RACP, b, len);
+	(void)sweep_took("record request", 0u,
+			 rig_write(&rig, 0u, RADIANT_BLE_ECOMP_CHR_RACP, b, len) ==
+				 RADIANT_BLE_ECOMP_ATT_OK);
 	for (unsigned int n = sweep_rnd(&seed) % 12u; n != 0u && rig_pop(&rig, &m); n--) {
 		zassert_true(m.len <= RADIANT_BLE_ECOMP_VALUE_MAX);
 	}

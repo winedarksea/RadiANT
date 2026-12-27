@@ -226,6 +226,7 @@ ZTEST(provenance_lobj, test_arbitrary_segment_requests)
 		for (uint32_t i = 0u; i < 100u; i++) {
 			uint32_t r = sweep_rnd(&seed);
 
+			sweep_at(obj_no * 100u + i);
 			sweep_bytes(&seed, pl, sizeof(pl));
 			if ((r & 3u) != 0u) {
 				pl[0] = (uint8_t)((RADIANT_SEC_PROV_KIND_CERT << 6) |
@@ -239,6 +240,7 @@ ZTEST(provenance_lobj, test_arbitrary_segment_requests)
 		}
 		k_sleep(K_SECONDS(31)); /* the hold ends */
 	}
+	sweep_end();
 	zassert_true(taken > 100u, "%u taken", taken);
 }
 

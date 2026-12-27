@@ -1039,7 +1039,8 @@ ZTEST(radiant_profile_compat, test_power_manufacturer_page_0xf1_is_not_tier1)
 }
 
 /* Any page into the compat receive, with and without the page-change toggle:
- * none is verified. */
+ * none is verified. Before the sender's own beacon the attestation pages are a
+ * stranger's, after it (half way) they are forgeries of either tier. */
 ZTEST(radiant_profile_compat, test_arbitrary_pages)
 {
 	static const uint8_t pages[] = { RADIANT_PROFILE_COMPAT_PAGE_BEACON,
@@ -1047,15 +1048,25 @@ ZTEST(radiant_profile_compat, test_arbitrary_pages)
 					 RADIANT_PROFILE_COMPAT_PAGE_ATTEST_II };
 	static uint8_t body[8];
 	struct radiant_sec_compat_stats st;
+	uint8_t hint[RADIANT_SEC_COMPAT_HINT_BYTES];
 	uint32_t seed = 0xC0FFu;
 
 	keys_up(TX_SWITCHES, RX_BOTH, RADIANT_PROFILE_HR_PERIOD);
+	zassert_ok(radiant_sec_compat_hint(TX_CH, TEST_EPOCH, hint));
 	for (uint32_t i = 0u; i < 20000u; i++) {
+		sweep_at(i);
+		if (i == 10000u) {
+			zassert_ok(radiant_sec_compat_rx_claim(RX_CH, hint));
+		}
 		sweep_body(&seed, pages, ARRAY_SIZE(pages), body);
 		(void)radiant_profile_compat_rx(RX_CH, body, (i & 1u) != 0u,
 						T_ORIGIN + (uint64_t)i * 250000u);
 	}
 	radiant_sec_compat_get_stats(RX_CH, &st);
 	zassert_equal(st.tier1_verified + st.tier2_verified, 0u);
-	zassert_true(st.foreign + st.tier1_unverified + st.tier2_unverified > 1000u);
+	sweep_end();
+	zassert_true(st.foreign > 1000u && st.tier1_unverified > 1000u &&
+			     st.tier2_unverified > 1000u,
+		     "%u foreign, forged %u of tier I and %u of tier II", st.foreign,
+		     st.tier1_unverified, st.tier2_unverified);
 }

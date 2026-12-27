@@ -1774,6 +1774,7 @@ ZTEST(radiant_profile_private, test_arbitrary_frames_move_nobody)
 		uint8_t *b = &frame[sizeof(frame) - len];
 		uint32_t r = sweep_rnd(&seed);
 
+		sweep_at(i);
 		sweep_bytes(&seed, frame, sizeof(frame));
 		if (len == 8u && (r & 3u) != 0u) {
 			b[0] = RADIANT_PROFILE_COMPAT_PAGE_BEACON;
@@ -1789,6 +1790,7 @@ ZTEST(radiant_profile_private, test_arbitrary_frames_move_nobody)
 		}
 		zassert_not_equal(0, radiant_profile_private_on_command(&g_pp, at(i), b, len));
 	}
+	sweep_end();
 	zassert_equal(0u, g_f[0].rx.verified);
 	zassert_true(g_f[0].rx.rejected > 1000u, "%u refused", g_f[0].rx.rejected);
 	zassert_equal(0u, g_pp.commands_ok);

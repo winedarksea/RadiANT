@@ -1171,7 +1171,7 @@ static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 		    radiant_act_tire_p3_encode);
 	ACT_RX_PAGE(page, radiant_act_tire_p4, radiant_act_tire_p4_decode,
 		    radiant_act_tire_p4_encode);
-	ACT_RX_DATA(data, len, radiant_act_tire_data, radiant_act_tire_data_decode,
+	ACT_RX_DATA(data, len, 0, radiant_act_tire_data, radiant_act_tire_data_decode,
 		    radiant_act_tire_data_encode);
 }
 

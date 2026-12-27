@@ -1110,8 +1110,9 @@ static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 
 	ACT_RX_PAGE(page, radiant_act_fan_page1, radiant_act_fan_page1_decode,
 		    radiant_act_fan_page1_encode);
-	(void)radiant_act_fan_decl16_decode(page, &feedback, &stepped, &steps, &lowest);
-	ACT_RX_DATA(data, len, radiant_act_fan_data, radiant_act_fan_data_decode,
+	ACT_RX_ARGS(page, radiant_act_fan_decl16_decode, radiant_act_fan_decl16_encode,
+		    (&feedback, &stepped, &steps, &lowest), (feedback, stepped, steps, lowest));
+	ACT_RX_DATA(data, len, 1, radiant_act_fan_data, radiant_act_fan_data_decode,
 		    radiant_act_fan_data_encode);
 }
 

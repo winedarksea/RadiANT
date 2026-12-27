@@ -425,13 +425,14 @@ ZTEST(rx_robust, test_page_decoders)
 	uint32_t seed = 0x5EEDu;
 
 	for (size_t d = 0u; d < ARRAY_SIZE(decoders); d++) {
-		unsigned int ok = 0u;
+		unsigned int ok[2] = { 0u, 0u }; /* of its page, of its second */
 		unsigned int same = 0u;
 
 		for (unsigned int i = 0u; i < 256u * 8u; i++) {
 			uint8_t page = (uint8_t)i;
 			int rc;
 
+			sweep_at((uint32_t)d * 2048u + i);
 			if (i >= 256u * 4u) {
 				page = decoders[d].page2 != 0u && (i & 1u) != 0u
 					       ? decoders[d].page2
@@ -446,6 +447,10 @@ ZTEST(rx_robust, test_page_decoders)
 				body[1] &= 63u;
 				body[2] = 0x52u;
 				body[3] = 0x01u;
+				body[5] &= 1u;
+			} else if ((i & 7u) >= 4u) {
+				body[4] = RADIANT_PROFILE_RD_DEVICE_TYPE; /* page 0x4A's */
+				body[7] = 1u; /* page 70's "request data page" */
 			}
 			memset(&out, 0xA5, sizeof(out));
 			rc = decoders[d].dec(body, &out);
@@ -457,7 +462,7 @@ ZTEST(rx_robust, test_page_decoders)
 				}
 				continue;
 			}
-			ok++;
+			ok[page == decoders[d].page ? 0 : 1]++;
 			zassert_true(page == decoders[d].page ||
 					     (decoders[d].page2 != 0u && page == decoders[d].page2),
 				     "%s took page 0x%02x", decoders[d].name, page);
@@ -477,10 +482,16 @@ ZTEST(rx_robust, test_page_decoders)
 					  decoders[d].name, body[0], body[1], body[2], body[3],
 					  body[4], body[5], body[6], body[7]);
 		}
-		zassert_true(ok > 0u, "%s never took its page", decoders[d].name);
-		zassert_true(decoders[d].enc == NULL || same > 0u, "%s: nothing re-encoded",
-			     decoders[d].name);
+		TC_PRINT("sweep: %s 0x%02x: %u, 0x%02x: %u, re-encoded %u\n", decoders[d].name,
+			 decoders[d].page, ok[0], decoders[d].page2, ok[1], same);
+		zassert_true(ok[0] >= 32u, "%s took its page %u times", decoders[d].name, ok[0]);
+		zassert_true(decoders[d].page2 == 0u || ok[1] >= 32u,
+			     "%s took page 0x%02x %u times", decoders[d].name, decoders[d].page2,
+			     ok[1]);
+		zassert_true(decoders[d].enc == NULL || same >= 10u, "%s: %u re-encoded",
+			     decoders[d].name, same);
 	}
+	sweep_end();
 }
 
 /* BSC's background pages carry a toggle in bit 7, so each takes two bytes. */
@@ -494,6 +505,7 @@ ZTEST(rx_robust, test_bsc_pages)
 		uint8_t v[3];
 		uint8_t page;
 
+		sweep_at(i);
 		sweep_bytes(&seed, body, sizeof(body));
 		body[0] = (i & 1u) != 0u ? (uint8_t)(i >> 1) : (uint8_t)((i >> 1) & 0x87u);
 		page = body[0] & RADIANT_PROFILE_BSC_PAGE_MASK;
@@ -505,7 +517,11 @@ ZTEST(rx_robust, test_bsc_pages)
 		zassert_equal(radiant_profile_bsc_decode_page4(body, &v[0], &v[1], &v[2]) == 0,
 			      page == 4u);
 		zassert_true(page != 4u || (v[1] <= 15u && v[2] <= 7u));
+		for (uint8_t p = 1u; p <= 4u; p++) {
+			(void)sweep_took("bsc page", p, page == p);
+		}
 	}
+	sweep_reached(100u);
 }
 
 /* Any bytes of any length as a frame: what is accepted has its payload inside
@@ -528,6 +544,7 @@ ZTEST(rx_robust, test_frames)
 		uint8_t ctrl;
 		uint8_t n;
 
+		sweep_at(i);
 		sweep_bytes(&seed, raw, sizeof(raw));
 		if (len > 0u && (i & 1u) != 0u) {
 			b[0] = (uint8_t)(len - RADIANT_FRAME_LR_LEN_BIAS);
@@ -536,7 +553,11 @@ ZTEST(rx_robust, test_frames)
 			int rc = radiant_frame_from_bytes((enum radiant_frame_cfg)cfg, b, len, &w);
 
 			zassert_true(rc <= (int)len, "%d of %zu bytes", rc, len);
-			if (rc <= 0) {
+			if (cfg == (int)RADIANT_FRAME_CFG_LR) { /* its decoder is below */
+				zassert_equal(rc, RADIANT_FRAME_EINVAL);
+				continue;
+			}
+			if (!sweep_took("frame, format", (unsigned int)cfg, rc > 0)) {
 				continue;
 			}
 			zassert_ok(radiant_frame_decode((enum radiant_frame_cfg)cfg, &w,
@@ -551,8 +572,10 @@ ZTEST(rx_robust, test_frames)
 		sweep_bytes(&seed, (uint8_t *)&w, sizeof(w));
 		w.body_len = (uint8_t)(w.body_len & 0x3Fu);
 		w.addr_len = (uint8_t)(w.addr_len & 7u);
-		if (radiant_frame_decode((enum radiant_frame_cfg)(i % 3u), &w,
-					 RADIANT_FRAME_TRUSTED_CRC, &f) == RADIANT_FRAME_OK) {
+		if (sweep_took("unchecked descriptor, format", i & 1u,
+			       radiant_frame_decode((enum radiant_frame_cfg)(i & 1u), &w,
+						    RADIANT_FRAME_TRUSTED_CRC, &f) ==
+				       RADIANT_FRAME_OK)) {
 			zassert_true(f.payload_len <= RADIANT_FRAME_PAYLOAD_MAX);
 		}
 		if (radiant_frame_lr_parse(b, (uint8_t)len, &id, &ctrl, &payload, &n) ==
@@ -562,6 +585,7 @@ ZTEST(rx_robust, test_frames)
 		}
 		(void)radiant_ctrl_decode((uint8_t)i, &ctl);
 	}
+	sweep_reached(50u);
 	zassert_true(taken > 1000u && lr > 1000u, "%u and %u", taken, lr);
 }
 
@@ -633,9 +657,10 @@ static int rd_rx(const uint8_t *b)
 	uint16_t leader;
 
 	now += 250u;
-	(void)radiant_profile_rd_apply_speed(&dev.rd, b, now);
+	(void)sweep_took("rd speed", 0u, radiant_profile_rd_apply_speed(&dev.rd, b, now) == 0);
 	if (radiant_profile_rd_decode_leader_request(b, &leader) == 0) {
-		(void)radiant_profile_rd_claim_leader(&dev.rd, leader, now);
+		(void)sweep_took("rd leader", 0u,
+				 radiant_profile_rd_claim_leader(&dev.rd, leader, now) == 0);
 	}
 	(void)radiant_profile_rd_tick(&dev.rd, now);
 	return radiant_profile_rd_handle_request(&dev.rd, b);
@@ -683,15 +708,15 @@ static int fec_rx(const uint8_t *b)
 	struct radiant_profile_fec_cmd_track_resistance t;
 	struct radiant_profile_fec_cmd_user_config u;
 
-	if (radiant_profile_fec_decode_wind_resistance(b, &w) == 0) {
+	if (sweep_took("fec wind", 0u, radiant_profile_fec_decode_wind_resistance(b, &w) == 0)) {
 		radiant_profile_fec_tx_set_wind(&dev.fec, &w);
 		radiant_profile_fec_tx_command_answered(&dev.fec, b[0], b[1], 0u, &b[4]);
 	}
-	if (radiant_profile_fec_decode_track_resistance(b, &t) == 0) {
+	if (sweep_took("fec track", 0u, radiant_profile_fec_decode_track_resistance(b, &t) == 0)) {
 		radiant_profile_fec_tx_set_track(&dev.fec, &t);
 		radiant_profile_fec_tx_command_answered(&dev.fec, b[0], b[1], 0u, &b[4]);
 	}
-	if (radiant_profile_fec_decode_user_config(b, &u) == 0) {
+	if (sweep_took("fec user", 0u, radiant_profile_fec_decode_user_config(b, &u) == 0)) {
 		radiant_profile_fec_tx_set_user(&dev.fec, &u);
 	}
 	return radiant_profile_fec_tx_handle_request(&dev.fec, b);
@@ -715,6 +740,7 @@ static int lev_rx(const uint8_t *b)
 	struct radiant_profile_lev_display disp;
 	int rc = radiant_profile_lev_rx(&dev.lev, b, &disp);
 
+	(void)sweep_took("lev display", 0u, rc == RADIANT_PROFILE_LEV_RX_DISPLAY);
 	return rc == RADIANT_PROFILE_LEV_RX_REQUEST ? 0 : -EINVAL;
 }
 
@@ -743,6 +769,8 @@ static int shift_rx(const uint8_t *b)
 {
 	int rc = radiant_profile_shift_rx(&dev.shift, b);
 
+	(void)sweep_took("shift API level", 0u,
+			 b[0] != RADIANT_PROFILE_SHIFT_PAGE_REQUEST && rc == 0);
 	return b[0] == RADIANT_PROFILE_SHIFT_PAGE_REQUEST ? rc : -EINVAL;
 }
 
@@ -763,6 +791,8 @@ static int radar_rx(const uint8_t *b)
 {
 	int rc = radiant_profile_radar_rx(&dev.radar, b);
 
+	(void)sweep_took("radar command", 0u,
+			 b[0] != RADIANT_PROFILE_RADAR_PAGE_REQUEST && rc == 0);
 	return b[0] == RADIANT_PROFILE_RADAR_PAGE_REQUEST ? rc : -EINVAL;
 }
 
@@ -813,11 +843,17 @@ ZTEST(rx_robust, test_sensors_take_requests)
 			bool answered = true;
 			unsigned int sends = 1u + sweep_rnd(&seed) % 4u;
 
+			sweep_at((uint32_t)d * 3000u + i);
 			sweep_body(&seed, devs[d].rx_pages, nrx, body);
 			if (body[0] == 0x46u && (sweep_rnd(&seed) & 3u) != 0u) {
 				body[7] = 1u; /* "request data page" ... */
 				body[6] = devs[d].pages[sweep_rnd(&seed) % devs[d].n];
 				body[3] = (i & 1u) != 0u ? 0xFFu : (uint8_t)(i >> 1) & 0x0Fu;
+			} else if (body[0] == RADIANT_PROFILE_SHIFT_PAGE_API) {
+				body[1] &= 3u; /* its type */
+			} else if (body[0] == RADIANT_PROFILE_RD_PAGE_LEADER_REQUEST) {
+				body[1] &= 3u; /* few leaders, so that one asks again */
+				body[2] = 0u;
 			}
 			if (devs[d].rx(body) == 0) {
 				taken++;
@@ -836,6 +872,7 @@ ZTEST(rx_robust, test_sensors_take_requests)
 		}
 		zassert_true(taken > 100u, "%s took %u requests", devs[d].name, taken);
 	}
+	sweep_reached(20u);
 }
 
 /* ---------------------------------------------------------------------------
@@ -876,11 +913,21 @@ ZTEST(rx_robust, test_display_views)
 		struct radiant_profile_rd_hrrd_action act;
 		struct radiant_profile_rd_pod_action pact;
 		uint8_t freq;
+		int rc;
 
+		sweep_at(i);
 		now += sweep_rnd(&seed) % 2000u;
 
 		sweep_body(&seed, lev_pages, ARRAY_SIZE(lev_pages), body);
-		(void)radiant_profile_lev_view_rx(&v, body);
+		if (body[0] == RADIANT_PROFILE_LEV_PAGE_EBIKE && (i & 1u) != 0u) {
+			body[1] = RADIANT_PROFILE_LEV_EBIKE_MARKER;
+			body[2] = RADIANT_PROFILE_LEV_EBIKE_VERSION;
+		}
+		rc = radiant_profile_lev_view_rx(&v, body);
+		for (size_t p = 0u; p < ARRAY_SIZE(lev_pages); p++) {
+			(void)sweep_took("lev view page", lev_pages[p],
+					 rc == 0 && body[0] == lev_pages[p]);
+		}
 		zassert_true(v.speed <= 0xFFFu, "a 12-bit speed");
 		if ((i & 15u) == 0u) {
 			(void)radiant_profile_lev_disp_request(&disp, body[6], body[5]);
@@ -897,24 +944,32 @@ ZTEST(rx_robust, test_display_views)
 			body[5] = RADIANT_PROFILE_RD_RF_2439;
 			body[6] = (uint8_t)RADIANT_PROFILE_RD_PERIOD_HR_RD;
 			body[7] = (uint8_t)(RADIANT_PROFILE_RD_PERIOD_HR_RD >> 8);
+		} else if (body[0] == RADIANT_PROFILE_RD_PAGE_B && (i & 4u) != 0u) {
+			/* Page 1 with no leader, or with the pod's display. */
+			body[6] = (i & 8u) != 0u ? 0xFFu : 0x34u;
+			body[7] = (i & 8u) != 0u ? 0xFFu : 0x12u;
 		}
 		if (radiant_profile_rd_session_on_open_cmd(&ses, body, now) ==
 		    RADIANT_PROFILE_RD_SESSION_OPEN) {
 			opened++;
 		}
-		(void)radiant_profile_rd_session_on_backchannel(&ses, body, now);
+		(void)sweep_took("rd session closed", 0u,
+				 radiant_profile_rd_session_on_backchannel(&ses, body, now) ==
+					 RADIANT_PROFILE_RD_SESSION_CLOSE);
 		(void)radiant_profile_rd_session_tick(&ses, now);
 		zassert_true(!ses.open || radiant_profile_rd_rf_index_enum(ses.rf_freq) !=
 						  RADIANT_PROFILE_RD_RF_ENUM_INVALID,
 			     "a session on %u", ses.rf_freq);
 
 		radiant_profile_rd_pod_on_page(&pod, body, &pact);
-		if (pact.kind == RADIANT_PROFILE_RD_POD_SEND_LEADER_REQUEST) {
+		if (sweep_took("rd leader request sent", 0u,
+			       pact.kind == RADIANT_PROFILE_RD_POD_SEND_LEADER_REQUEST)) {
 			radiant_profile_rd_pod_on_ack_result(&pod, (i & 1u) != 0u);
 		}
 
 		radiant_profile_rd_hrrd_on_page4(&hrrd, body[1], now, &act);
-		if (act.kind == RADIANT_PROFILE_RD_HRRD_SEND_OPEN_CMD) {
+		if (sweep_took("rd open command sent", 0u,
+			       act.kind == RADIANT_PROFILE_RD_HRRD_SEND_OPEN_CMD)) {
 			radiant_profile_rd_hrrd_on_open_cmd_result(&hrrd, (i & 1u) != 0u, now);
 		}
 		radiant_profile_rd_hrrd_on_open_cmd_reply(&hrrd, body);
@@ -922,6 +977,7 @@ ZTEST(rx_robust, test_display_views)
 		zassert_true(hrrd.rd_freq == 0u || radiant_profile_rd_rf_index_enum(hrrd.rd_freq) !=
 							   RADIANT_PROFILE_RD_RF_ENUM_INVALID,
 			     "listening on %u", hrrd.rd_freq);
+		(void)sweep_took("rd listening", 0u, hrrd.rd_freq != 0u);
 
 		radiant_profile_rd_hunt_on_byte1(&hunt, body[1]);
 		if ((i & 31u) == 0u) {
@@ -931,11 +987,14 @@ ZTEST(rx_robust, test_display_views)
 		zassert_true(freq == 0u || radiant_profile_rd_rf_index_enum(freq) !=
 						   RADIANT_PROFILE_RD_RF_ENUM_INVALID,
 			     "hunting on %u", freq);
+		(void)sweep_took("rd hunting", 0u, freq != 0u);
 
 		body[0] = (i & 1u) != 0u ? RADIANT_PROFILE_SCALE_PAGE_USER_PROFILE : body[0];
-		(void)radiant_profile_scale_on_message(&scale, body);
+		(void)sweep_took("scale user profile", 0u,
+				 radiant_profile_scale_on_message(&scale, body) == 0);
 		(void)radiant_profile_scale_next(&scale, out);
 	}
+	sweep_reached(5u);
 	zassert_true(opened > 10u, "opened %u", opened);
 }
 
@@ -969,12 +1028,18 @@ static void light_frame(uint32_t *seed, uint8_t b[8])
 		}
 		break;
 	case RADIANT_PROFILE_LIGHT_PAGE_REQUEST:
+		b[1] = (r & 0x10000u) != 0u ? 0xFFu : b[1]; /* any light */
+		b[6] = (r & 0x20000u) != 0u ? (uint8_t)(1u + ((r >> 18) & 1u)) : b[6];
 		b[7] = 1u;
 		break;
 	case RADIANT_LIGHT_PAGE_PHASE:
-	case RADIANT_LIGHT_PAGE_GROUP_CMD:
-		b[1] = RADIANT_LIGHT_GROUP_SIGNATURE;
-		b[2] = RADIANT_LIGHT_GROUP_VERSION;
+		b[1] = RADIANT_LIGHT_PHASE_SIGNATURE;
+		b[2] = RADIANT_LIGHT_PHASE_VERSION;
+		break;
+	case RADIANT_LIGHT_PAGE_GROUP_CMD: /* the light index comes first */
+		b[2] = RADIANT_LIGHT_GROUP_SIGNATURE;
+		b[3] = RADIANT_LIGHT_GROUP_VERSION;
+		b[5] &= RADIANT_LIGHT_GROUP_CMD_ON;
 		break;
 	default:
 		break;
@@ -1000,6 +1065,10 @@ ZTEST(rx_robust, test_light_master)
 		.device_number = 25738u,
 		.trans_type = 0x75u,
 	};
+	/* what a light takes on its own channel, and on the shared one */
+	static const uint8_t own[] = { 0x12, 0x20, 0x21, 0x22, 0x46,
+				       RADIANT_LIGHT_PAGE_GROUP_CMD };
+	static const uint8_t shared[] = { 0x01, 0x20, 0x22, 0x46, RADIANT_LIGHT_PAGE_PHASE };
 	uint32_t seed = 0x11647u;
 	unsigned int role[3] = { 0 };
 
@@ -1012,16 +1081,30 @@ ZTEST(rx_robust, test_light_master)
 		struct radiant_profile_light_state st;
 		uint32_t us = sweep_rnd(&seed) % 125000u;
 		uint8_t segment;
+		uint8_t page;
 		bool acked;
+		int rc;
 
+		sweep_at(i);
 		light_frame(&seed, body);
+		page = body[0];
 		if ((i & 1u) != 0u) {
-			(void)radiant_light_master_rx(&m, body);
+			rc = radiant_light_master_rx(&m, body);
 		} else {
-			if ((i & 2u) != 0u) {
+			if (page == RADIANT_LIGHT_PAGE_PHASE) { /* its number is in byte 1 */
+				memmove(&body[1], body, 7u);
+			} else if ((i & 2u) != 0u) {
 				(void)radiant_profile_light_to_shared(body);
 			}
-			(void)radiant_light_master_rx_shared(&m, body);
+			rc = radiant_light_master_rx_shared(&m, body);
+		}
+		for (size_t p = 0u; p < ARRAY_SIZE(own); p++) {
+			(void)sweep_took("light page", own[p],
+					 (i & 1u) != 0u && rc == 0 && page == own[p]);
+		}
+		for (size_t p = 0u; p < ARRAY_SIZE(shared); p++) {
+			(void)sweep_took("shared page", shared[p],
+					 (i & 1u) == 0u && rc == 0 && page == shared[p]);
 		}
 
 		zassert_true(m.role <= RADIANT_LIGHT_SECONDARY, "role %d", m.role);
@@ -1054,6 +1137,7 @@ ZTEST(rx_robust, test_light_master)
 			radiant_light_master_leave(&m); /* a button: start again */
 		}
 	}
+	sweep_reached(4u);
 	zassert_true(role[RADIANT_LIGHT_MAIN] > 1000u && role[RADIANT_LIGHT_SECONDARY] > 1000u,
 		     "main %u secondary %u", role[RADIANT_LIGHT_MAIN],
 		     role[RADIANT_LIGHT_SECONDARY]);
@@ -1065,8 +1149,10 @@ static void on_ctl_done(void *ctx, enum radiant_light_ctrl_cmd cmd,
 			enum radiant_light_ctrl_result r)
 {
 	ARG_UNUSED(ctx);
-	ARG_UNUSED(cmd);
-	ARG_UNUSED(r);
+	for (uint8_t c = RADIANT_LIGHT_CTRL_CONNECT; c <= RADIANT_LIGHT_CTRL_DISCONNECT; c++) {
+		(void)sweep_took("light command confirmed", c,
+				 c == cmd && r == RADIANT_LIGHT_CTRL_OK);
+	}
 	ctl_done++;
 }
 
@@ -1092,11 +1178,12 @@ ZTEST(rx_robust, test_light_controller_and_sync)
 		uint32_t r = sweep_rnd(&seed);
 		int32_t counts;
 
+		sweep_at(i);
 		now += r % 300u;
 		sweep_body(&seed, pages, ARRAY_SIZE(pages), body);
 		if ((r & 0x3000u) != 0u) {
 			body[1] = (uint8_t)((r >> 16) % 3u);
-			body[4] = c.seq;
+			body[4] = (r & 0x40000u) != 0u ? c.seq : cfg.controller_id;
 		}
 		if (!radiant_light_ctrl_busy(&c)) {
 			struct radiant_profile_light_settings set = {
@@ -1137,6 +1224,7 @@ ZTEST(rx_robust, test_light_controller_and_sync)
 		}
 		(void)radiant_light_sync_take_drift(&s, &counts);
 	}
+	sweep_reached(100u);
 	zassert_true(asked > 100u && s.stats.heard > 100u, "asked %u heard %u", asked,
 		     s.stats.heard);
 }
@@ -1171,6 +1259,7 @@ ZTEST(rx_robust, test_descriptor_and_data)
 		unsigned int changes = sweep_rnd(&seed) % 4u;
 		int n;
 
+		sweep_at(i);
 		for (unsigned int k = 0u; k < base.n_fields; k++) {
 			base.fields[k] = (struct radiant_profile_field){
 				.id = (uint8_t)(k + 1u),
@@ -1200,10 +1289,13 @@ ZTEST(rx_robust, test_descriptor_and_data)
 			sweep_bytes(&seed, body, sizeof(body));
 			(void)radiant_profile_desc_rx_feed(&rx, body);
 			memcpy(body, &frames[f * 8], 8u);
-			(void)radiant_profile_desc_rx_feed(&rx, body);
+			(void)sweep_took("set whole by frames", 0u,
+					 radiant_profile_desc_rx_feed(&rx, body) == 1);
 			zassert_true(rx.count <= RADIANT_PROFILE_TLM_MAX_FRAMES);
 		}
-		(void)radiant_profile_desc_rx_feed_long(&rx, frames, (uint8_t)(n * 8));
+		(void)sweep_took("set whole by one long frame", 0u,
+				 radiant_profile_desc_rx_feed_long(&rx, frames,
+								   (uint8_t)(n * 8)) == 1);
 
 		if (radiant_profile_desc_rx_take(&rx, &d) != 0) {
 			continue;
@@ -1221,13 +1313,15 @@ ZTEST(rx_robust, test_descriptor_and_data)
 			rc = radiant_profile_data_decode(&d, body, values, d.n_fields, &present);
 			zassert_true(rc <= (int)d.n_fields, "%d of %u", rc, d.n_fields);
 			zassert_true(rc < 0 || __builtin_popcount(present) == rc);
+			(void)sweep_took("data page", 0u, rc > 0);
 		}
 		n = radiant_profile_desc_encode(&d, wire, RADIANT_PROFILE_TLM_MAX_FRAMES);
-		if (n > 0) {
+		if (sweep_took("descriptor re-encoded", 0u, n > 0)) {
 			zassert_ok(radiant_profile_desc_decode(wire, (uint8_t)n, &back));
 			zassert_mem_equal(&back, &d, sizeof(d));
 		}
 	}
+	sweep_reached(500u);
 	zassert_true(ok > 1000u && changed_ok > 100u, "ok %u, of them changed %u", ok, changed_ok);
 }
 
@@ -1235,7 +1329,6 @@ ZTEST(rx_robust, test_tagged_command_lengths)
 {
 	static uint8_t buf[40];
 	uint32_t seed = 0x7A6u;
-	unsigned int ok = 0u;
 
 	for (unsigned int i = 0u; i < 20000u; i++) {
 		uint8_t len = (uint8_t)(sweep_rnd(&seed) % (sizeof(buf) + 1u));
@@ -1246,6 +1339,7 @@ ZTEST(rx_robust, test_tagged_command_lengths)
 		uint8_t cap = (uint8_t)(sweep_rnd(&seed) % (sizeof(tag) + 1u));
 		int rc;
 
+		sweep_at(i);
 		sweep_bytes(&seed, buf, sizeof(buf));
 		if (len != 0u && (i & 3u) != 0u) {
 			b[0] = (i & 1u) != 0u ? RADIANT_PROFILE_TLM_PAGE_COMMAND
@@ -1253,11 +1347,12 @@ ZTEST(rx_robust, test_tagged_command_lengths)
 		}
 		rc = radiant_profile_command_decode_tag(b, len, &cmd, tag, cap);
 		zassert_true(rc <= (int)cap && rc < (int)len + (rc < 0), "rc %d", rc);
-		ok += rc > 0;
+		(void)sweep_took("command and tag", 0u, rc > 0);
 		rc = radiant_profile_command_ack_decode_tag(b, len, &ack, tag, cap);
 		zassert_true(rc <= (int)cap && rc < (int)len + (rc < 0), "rc %d", rc);
+		(void)sweep_took("acknowledgement and tag", 0u, rc > 0);
 	}
-	zassert_true(ok > 10u, "ok %u", ok);
+	sweep_reached(30u);
 }
 
 ZTEST(rx_robust, test_handoff_and_frequency)
@@ -1276,6 +1371,7 @@ ZTEST(rx_robust, test_handoff_and_frequency)
 		uint8_t rf;
 		uint8_t n;
 
+		sweep_at(i);
 		sweep_body(&seed, pages, ARRAY_SIZE(pages), body);
 		body[1] = (i & 0x40u) != 0u ? 7u : body[1]; /* one counter for both halves */
 		if (body[0] == RADIANT_PROFILE_HANDOFF_PAGE) {
@@ -1305,6 +1401,7 @@ ZTEST(rx_robust, test_handoff_and_frequency)
 		n = radiant_profile_freq_reacquire_order(&frx, order, sizeof(order));
 		zassert_true(n >= 1u && n <= sizeof(order));
 	}
+	sweep_end();
 	zassert_true(handed > 10u && moved > 10u, "handed %u moved %u", handed, moved);
 }
 
@@ -1389,18 +1486,19 @@ ZTEST(rx_robust, test_bridge_adapters)
 		void (*init)(void);
 		uint32_t (*decode)(uint32_t src, uint64_t t);
 		uint8_t pages[4];
+		uint8_t n; /* how many of them, first to last, give a sample */
 	} adapters[] = {
-		{ "hr", 0x78, ai_hr, ad_hr, { 0x00, 0x04, 0x84, 0x80 } },
-		{ "power", 0x0B, ai_power, ad_power, { 0x10, 0x10, 0x11, 0x12 } },
-		{ "fec", 0x11, ai_fec, ad_fec, { 0x10, 0x19, 0x10, 0x19 } },
-		{ "bsc", 0x79, ai_bsc, ad_bsc, { 0x00, 0x01, 0x80, 0xFF } },
-		{ "speed", 0x7B, ai_speed, ad_speed, { 0x00, 0x05, 0x80, 0x85 } },
-		{ "cadence", 0x7A, ai_cadence, ad_cadence, { 0x00, 0x04, 0x80, 0x84 } },
-		{ "rd", 0x1E, ai_rd, ad_rd, { 0x00, 0x01, 0x00, 0x01 } },
-		{ "env", 0x19, ai_env, ad_env, { 0x00, 0x01, 0x01, 0x01 } },
-		{ "common", 0x19, ai_common, ad_common, { 0x54, 0x54, 0x54, 0x52 } },
-		{ "light", 0x23, ai_light, ad_light, { 0x01, 0x01, 0x02, 0x03 } },
-		{ "radar", 0x28, ai_radar, ad_radar, { 0x01, 0x30, 0x31, 0x57 } },
+		{ "hr", 0x78, ai_hr, ad_hr, { 0x00, 0x04, 0x84, 0x80 }, 4 },
+		{ "power", 0x0B, ai_power, ad_power, { 0x10, 0x10, 0x11, 0x12 }, 2 },
+		{ "fec", 0x11, ai_fec, ad_fec, { 0x10, 0x19, 0x10, 0x19 }, 4 },
+		{ "bsc", 0x79, ai_bsc, ad_bsc, { 0x00, 0x01, 0x80, 0xFF }, 4 },
+		{ "speed", 0x7B, ai_speed, ad_speed, { 0x00, 0x05, 0x80, 0x85 }, 4 },
+		{ "cadence", 0x7A, ai_cadence, ad_cadence, { 0x00, 0x04, 0x80, 0x84 }, 4 },
+		{ "rd", 0x1E, ai_rd, ad_rd, { 0x00, 0x01, 0x00, 0x01 }, 4 },
+		{ "env", 0x19, ai_env, ad_env, { 0x01, 0x01, 0x01, 0x00 }, 3 },
+		{ "common", 0x19, ai_common, ad_common, { 0x54, 0x54, 0x54, 0x52 }, 3 },
+		{ "light", 0x23, ai_light, ad_light, { 0x01, 0x01, 0x02, 0x03 }, 4 },
+		{ "radar", 0x28, ai_radar, ad_radar, { 0x01, 0x30, 0x31, 0x57 }, 4 },
 	};
 	uint32_t seed = 0xB41Du;
 
@@ -1425,6 +1523,7 @@ ZTEST(rx_robust, test_bridge_adapters)
 			uint32_t r = sweep_rnd(&seed);
 			uint32_t n;
 
+			sweep_at((uint32_t)a * 4000u + i);
 			t += (r & 0x3Fu) == 0u ? 60000000u : (r & 0x3Fu) == 1u ? 0u : r % 2000000u;
 			sweep_body(&seed, adapters[a].pages, 4u, body);
 			if (adapters[a].devtype == 0x19u) { /* a subpage in use */
@@ -1434,9 +1533,14 @@ ZTEST(rx_robust, test_bridge_adapters)
 			n = adapters[a].decode(src, t);
 			zassert_equal(radiant_bridge_stats_get()->posted - before, n,
 				      "%s said %u", adapters[a].name, n);
+			for (size_t p = 0u; p < adapters[a].n; p++) {
+				(void)sweep_took(adapters[a].name, adapters[a].pages[p],
+						 n != 0u && body[0] == adapters[a].pages[p]);
+			}
 			(void)radiant_bridge_drain();
 		}
 		watching = false;
+		sweep_reached(100u);
 		zassert_true(seen_samples > 500u, "%s posted %u", adapters[a].name, seen_samples);
 	}
 	radiant_bridge_reset();

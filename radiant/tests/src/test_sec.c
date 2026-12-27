@@ -3380,6 +3380,7 @@ ZTEST(radiant_sec, test_arbitrary_frames_are_never_verified)
 		for (uint32_t i = 0u; i < 3000u; i++) {
 			uint8_t air[8];
 
+			sweep_at((uint32_t)m * 3000u + i);
 			tx_hop(i, air);
 			log_n_pkt = 0u;
 			for (uint32_t k = (i & 64u) != 0u ? sweep_rnd(&seed) % 4u : 0u; k != 0u;
@@ -3419,4 +3420,5 @@ ZTEST(radiant_sec, test_arbitrary_frames_are_never_verified)
 		zassert_equal(delivered > 1000u, (modes[m] & RADIANT_SEC_SW_DROP_UNVER) != 0u,
 			      "mode 0x%02x delivered %u", modes[m], delivered);
 	}
+	sweep_end();
 }

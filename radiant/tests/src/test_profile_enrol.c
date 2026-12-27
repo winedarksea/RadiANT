@@ -1771,14 +1771,20 @@ ZTEST(radiant_profile_enrol, test_arbitrary_answers_enrol_nobody)
 	for (uint32_t i = 0u; i < 20000u; i++) {
 		uint8_t len = (i & 7u) != 0u ? 8u : (uint8_t)(sweep_rnd(&seed) % 9u);
 		uint8_t *b = &frame[sizeof(frame) - len];
+		int took;
 
+		sweep_at(i);
 		sweep_bytes(&seed, frame, sizeof(frame));
 		if (len > 1u && (i & 3u) != 0u) {
 			b[1] = (uint8_t)(((sweep_rnd(&seed) % 7u) << 4) |
 					 (RADIANT_PROFILE_ENROL_FRAMES - 1u));
 		}
-		zassert_not_equal(1, radiant_profile_enrol_on_ack_data(&pe, b, len));
+		took = radiant_profile_enrol_on_ack_data(&pe, b, len);
+		zassert_not_equal(1, took);
+		(void)sweep_took("frame kept", 0u, took == 0);
+		(void)sweep_took("whole set refused", 0u, took == -EBADMSG);
 	}
+	sweep_reached(100u);
 	zassert_true(pe.rx_rejected > 1000u, "%u refused", pe.rx_rejected);
 	zassert_true(radiant_profile_enrol_is_open(&pe));
 	zassert_not_equal(0, radiant_profile_enrol_fingerprint(&pe, &fp));

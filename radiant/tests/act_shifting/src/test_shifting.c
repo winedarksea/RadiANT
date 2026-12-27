@@ -2054,9 +2054,11 @@ static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 		    radiant_act_shifting_decl16_encode);
 	ACT_RX_PAGE(page, radiant_act_shifting_decl17, radiant_act_shifting_decl17_decode,
 		    radiant_act_shifting_decl17_encode);
-	(void)radiant_act_shifting_decl18_decode(page, &v[0], &v[1], &v[2], &value);
-	(void)radiant_act_shifting_decl19_decode(page, &v[0], &value);
-	ACT_RX_DATA(data, len, radiant_act_shifting_data, radiant_act_shifting_data_decode,
+	ACT_RX_ARGS(page, radiant_act_shifting_decl18_decode, radiant_act_shifting_decl18_encode,
+		    (&v[0], &v[1], &v[2], &value), (v[0], v[1], v[2], value));
+	ACT_RX_ARGS(page, radiant_act_shifting_decl19_decode, radiant_act_shifting_decl19_encode,
+		    (&v[0], &value), (v[0], value));
+	ACT_RX_DATA(data, len, 3, radiant_act_shifting_data, radiant_act_shifting_data_decode,
 		    radiant_act_shifting_data_encode);
 }
 

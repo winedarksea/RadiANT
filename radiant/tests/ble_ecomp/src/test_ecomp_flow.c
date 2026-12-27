@@ -1381,6 +1381,7 @@ ZTEST(ecomp_flow, test_arbitrary_writes)
 		uint32_t serial = fx.core.proc_serial;
 		uint8_t rc;
 
+		sweep_at(i);
 		if (i % 512u == 511u) { /* a command may have removed the slot */
 			fx_init(NULL);
 			zassert_true(fx_pair(0u, 1u, RADIANT_ACT_WINDOW_APP) >= 0);
@@ -1398,6 +1399,10 @@ ZTEST(ecomp_flow, test_arbitrary_writes)
 		}
 		rc = fx_write(link, chr, b, len);
 		ok += rc == RADIANT_BLE_ECOMP_ATT_OK;
+		(void)sweep_took("command", 0u,
+				 chr == CHR(CP) && rc == RADIANT_BLE_ECOMP_ATT_OK);
+		(void)sweep_took("record request", 0u,
+				 chr == CHR(RACP) && rc == RADIANT_BLE_ECOMP_ATT_OK);
 		if (link == 1u || link == 3u) {
 			zassert_not_equal(rc, RADIANT_BLE_ECOMP_ATT_OK, "link %u", link);
 			zassert_equal(fx.core.proc_serial, serial, "link %u ran a command", link);
@@ -1406,6 +1411,7 @@ ZTEST(ecomp_flow, test_arbitrary_writes)
 		fx_advance(sweep_rnd(&seed) % 100u);
 		sweep_drain();
 	}
+	sweep_reached(500u);
 	zassert_true(ok > 1000u, "%u writes taken", ok);
 }
 

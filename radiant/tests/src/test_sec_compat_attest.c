@@ -2255,6 +2255,7 @@ ZTEST(sec_compat_stream, test_a_verified_page_is_the_claim)
 ZTEST(sec_compat_stream, test_arbitrary_pages_are_never_verified)
 {
 	static uint8_t frame[RADIANT_SEC_COMPAT_MSG_BYTES];
+	static uint8_t tag[RADIANT_SEC_COMPAT_ANNOUNCE_TAG_BYTES];
 	struct radiant_sec_compat_stats st;
 	uint32_t seed = 0xC0Au;
 
@@ -2267,6 +2268,7 @@ ZTEST(sec_compat_stream, test_arbitrary_pages_are_never_verified)
 		uint8_t *b = &frame[sizeof(frame) - len];
 		uint64_t t = t_of(i) + sweep_rnd(&seed) % 100000u;
 
+		sweep_at(i);
 		(void)slot_run(i, true, -1, NULL, NULL);
 		if ((i & 0x200u) == 0u) {
 			continue;
@@ -2277,14 +2279,21 @@ ZTEST(sec_compat_stream, test_arbitrary_pages_are_never_verified)
 		for (uint32_t k = 0u; k < vlog_n && k < VLOG_MAX; k++) {
 			zassert_not_equal(vlog[k].verdict, RADIANT_SEC_VERDICT_VERIFIED);
 		}
-		zassert_not_equal(radiant_sec_compat_rx_claim(RX_CH, frame), RADIANT_SEC_OK);
-		zassert_not_equal(radiant_sec_compat_cmd_verify(RX_CH, t, frame, 3u, &frame[3]),
-				  RADIANT_SEC_OK);
-		zassert_not_equal(radiant_sec_compat_announce_verify(RX_CH, t, frame, 2u,
-								     &frame[2]),
-				  RADIANT_SEC_OK);
+		/* each refused for its tag, so for nothing before it */
+		zassert_equal(radiant_sec_compat_rx_claim(RX_CH, frame), RADIANT_SEC_EBADMAC);
+		zassert_equal(radiant_sec_compat_cmd_verify(RX_CH, t, frame,
+							    RADIANT_SEC_COMPAT_CMD_BYTES,
+							    &frame[RADIANT_SEC_COMPAT_CMD_BYTES]),
+			      RADIANT_SEC_EBADMAC);
+		sweep_bytes(&seed, tag, sizeof(tag));
+		zassert_equal(radiant_sec_compat_announce_verify(RX_CH, t, frame, sizeof(frame),
+								 tag),
+			      RADIANT_SEC_EBADMAC);
 	}
+	sweep_end();
 	radiant_sec_compat_get_stats(RX_CH, &st);
-	zassert_true(st.tier1_verified > 5u && st.tier1_unverified > 5u, "%u and %u",
-		     st.tier1_verified, st.tier1_unverified);
+	zassert_true(st.tier1_verified > 100u && st.tier1_unverified > 100u,
+		     "tier I: %u and %u", st.tier1_verified, st.tier1_unverified);
+	zassert_true(st.tier2_verified > 100u && st.tier2_unverified > 100u,
+		     "tier II: %u and %u", st.tier2_verified, st.tier2_unverified);
 }

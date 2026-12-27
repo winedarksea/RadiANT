@@ -88,6 +88,12 @@ static void act_rx_sweep(struct radiant_act_core *core, int64_t *now, uint32_t r
 	static uint8_t cp[20];
 	uint32_t seed = 0xAC7u + core->cfg.kind;
 	uint32_t counter = 1u;
+	/* what a stranger may ask for: pages 48 to 52, and the declaration */
+	static const uint8_t asked[] = {
+		RADIANT_ACT_PAGE_DISCOVERY, RADIANT_ACT_PAGE_DISCOVERY_2,
+		RADIANT_ACT_PAGE_DESCRIPTOR, RADIANT_ACT_PAGE_VALUE,
+		RADIANT_ACT_PAGE_SESSIONS, RADIANT_ACT_PAGE_DECLARATION,
+	};
 	unsigned int run = 0u;
 	unsigned int run_ble = 0u;
 	int slots[3];
@@ -107,13 +113,20 @@ static void act_rx_sweep(struct radiant_act_core *core, int64_t *now, uint32_t r
 		uint8_t body[8];
 		uint8_t len;
 		uint8_t res;
+		uint16_t queued;
+		uint8_t held;
 		int slot;
 
+		sweep_at(i);
 		*now += (r & 0x3FFu) == 0u ? 60000 : (int64_t)((r >> 10) % 120u);
 		radiant_act_advance(core, *now);
 		if (i % 256u == 255u) {
 			act_rx_pair(core, *now, slots, &ble);
 			counter = 1u;
+		}
+		if (i % 256u == 128u) { /* one that no bond closes */
+			(void)radiant_act_open_window(core, *now, RADIANT_ACT_WINDOW_REMOTE,
+						      RADIANT_ACT_LOCAL);
 		}
 		if ((i & 15u) == 0u) {
 			radiant_act_set_sensor(core, *now, (int8_t)(sweep_rnd(&seed) % 3u) - 1);
@@ -134,8 +147,21 @@ static void act_rx_sweep(struct radiant_act_core *core, int64_t *now, uint32_t r
 					 : RADIANT_ACT_PAGE_PAIRING_REPLY;
 		if (page[0] == RADIANT_ACT_PAGE_REQUEST && (r & 4u) != 0u) {
 			page[7] = RADIANT_ACT_REQ_DATA_PAGE;
+			if ((r & 0x300u) != 0u) {
+				page[3] &= 3u;
+				page[5] &= 0x83u; /* few: the queue is soon full */
+				page[6] = asked[(r >> 10) % ARRAY_SIZE(asked)];
+			}
+		} else if (page[0] == RADIANT_ACT_PAGE_PAIRING_REPLY && (r & 4u) != 0u) {
+			page[1] = (uint8_t)((((r >> 10) % RADIANT_ACT_PAIR_KEY_FRAMES) << 4) |
+					    (RADIANT_ACT_PAIR_KEY_FRAMES - 1u));
 		}
+		queued = core->public_q.n;
+		held = core->s28.held_mask;
 		zassert_is_null(radiant_act_radiant_receive(core, *now, page, sizeof(page)));
+		(void)sweep_took("page request", core->cfg.kind, core->public_q.n > queued);
+		(void)sweep_took("key frame", core->cfg.kind,
+				 (core->s28.held_mask & ~held) != 0u);
 
 		/* A controller: any body under a good tag, and the same frame
 		 * with one bit changed. */
@@ -147,7 +173,7 @@ static void act_rx_sweep(struct radiant_act_core *core, int64_t *now, uint32_t r
 				.max_age_code = (uint8_t)(r >> 20) & 15u,
 				.session_check = (uint8_t)core->session_id,
 				.counter = ++counter,
-				.age = (uint8_t)((r & 0x70000u) == 0u ? r >> 24 : 0u),
+				.age = (uint8_t)((r & 0x70000u) == 0u ? sweep_rnd(&seed) : 0u),
 			};
 			unsigned int bit = sweep_rnd(&seed) % (8u * sizeof(burst));
 
@@ -188,7 +214,8 @@ static void act_rx_sweep(struct radiant_act_core *core, int64_t *now, uint32_t r
 			};
 			radiant_act_p35_head(&in, page);
 			zassert_ok(radiant_act_ri_seal(&s->k_sess, &peer, counter, page));
-			(void)radiant_act_radiant_receive(core, *now, page, sizeof(page));
+			p = radiant_act_radiant_receive(core, *now, page, sizeof(page));
+			(void)sweep_took("page 35", core->cfg.kind, p != NULL);
 		}
 
 		/* The Control Point, from the bond and from no slot at all. */
@@ -206,52 +233,77 @@ static void act_rx_sweep(struct radiant_act_core *core, int64_t *now, uint32_t r
 			after();
 		}
 	}
+	sweep_reached(5u);
 	zassert_true(run > rounds / 8u, "%u of %u commands ran", run, rounds);
 	zassert_true(run_ble > rounds / 16u, "%u of %u writes ran", run_ble, rounds);
 }
 
-static unsigned int act_rx_same; /* long values taken (Data, records) */
+/* The input and its two encodings, which must be the same. */
+static inline void act_rx_same(const char *dec, const uint8_t *in, size_t len, const uint8_t *x,
+			       const uint8_t *y, size_t n)
+{
+	zassert_mem_equal(x, y, n, "%s in round %u: input %s", dec, sweep_round,
+			  sweep_hex(in, len));
+}
 
 /*
- * A kind's decoders. ACT_RX_PAGE and ACT_RX_DATA decode `b` and, if it was
- * taken, check that what was read survives an encode and a second decode.
+ * A kind's decoders, each counted by name. The macros decode `b` and, if it
+ * was taken, check that what was read survives an encode and a second decode.
+ * This is not a check of the fields against the specification (the vectors
+ * are): a decoder that reads the wrong byte twice alike passes.
+ *
+ * ACT_RX_ARGS is for a decoder that fills several outputs: `outs` its
+ * arguments after the page, `ins` the encoder's before it, both in brackets.
  */
-#define ACT_RX_PAGE(b, type, dec, enc)                                                             \
+#define ACT_RX_ARGS(b, dec, enc, outs, ins)                                                        \
 	do {                                                                                       \
-		struct type v_ = { 0 };                                                            \
 		uint8_t x_[8];                                                                     \
 		uint8_t y_[8];                                                                     \
                                                                                                    \
-		if (dec(b, &v_) == 0) {                                                            \
-			enc(&v_, x_);                                                              \
-			zassert_ok(dec(x_, &v_));                                                  \
-			enc(&v_, y_);                                                              \
-			zassert_mem_equal(x_, y_, 8u);                                             \
+		if (sweep_took(#dec, 0u, dec(b, __DEBRACKET outs) == 0)) {                         \
+			enc(__DEBRACKET ins, x_);                                                  \
+			zassert_ok(dec(x_, __DEBRACKET outs), "%s in round %u: input %s", #dec,    \
+				   sweep_round, sweep_hex(b, 8u));                                 \
+			enc(__DEBRACKET ins, y_);                                                  \
+			act_rx_same(#dec, b, 8u, x_, y_, 8u);                                      \
 		}                                                                                  \
 	} while (0)
 
-#define ACT_RX_DATA(b, len, type, dec, enc)                                                        \
+#define ACT_RX_PAGE(b, type, dec, enc)                                                             \
+	do {                                                                                       \
+		struct type v_ = { 0 };                                                            \
+                                                                                                   \
+		ACT_RX_ARGS(b, dec, enc, (&v_), (&v_));                                            \
+	} while (0)
+
+/* The Data characteristic. `nflags`: the flags the kind knows, bits 0 up, each
+ * counted as well. */
+#define ACT_RX_DATA(b, len, nflags, type, dec, enc)                                                \
 	do {                                                                                       \
 		struct type v_ = { 0 };                                                            \
 		uint8_t x_[64];                                                                    \
 		uint8_t y_[64];                                                                    \
+		int n_ = dec(b, len, &v_) >= 0 ? enc(&v_, x_, sizeof(x_)) : -1;                    \
                                                                                                    \
-		if (dec(b, len, &v_) >= 0) {                                                       \
-			int n_ = enc(&v_, x_, sizeof(x_));                                         \
-                                                                                                   \
-			if (n_ < 0) {                                                              \
-				break; /* a flag the kind does not know */                         \
-			}                                                                          \
-			act_rx_same++;                                                             \
-			zassert_true(dec(x_, (size_t)n_, &v_) >= 0);                               \
-			zassert_equal(enc(&v_, y_, sizeof(y_)), n_);                               \
-			zassert_mem_equal(x_, y_, (size_t)n_);                                     \
+		/* n_ < 0: too short, or a flag the kind does not know */                          \
+		for (int f_ = 0; f_ < (nflags); f_++) {                                            \
+			(void)sweep_took(#dec " with flag", (unsigned int)f_,                      \
+					 n_ >= 0 && (((b)[0] >> f_) & 1u) != 0u);                  \
+		}                                                                                  \
+		if (sweep_took(#dec, 0u, n_ >= 0)) {                                               \
+			zassert_true(dec(x_, (size_t)n_, &v_) >= 0, "%s in round %u: input %s",    \
+				     #dec, sweep_round, sweep_hex(b, len));                        \
+			zassert_equal(enc(&v_, y_, sizeof(y_)), n_, "%s in round %u: input %s",    \
+				      #dec, sweep_round, sweep_hex(b, len));                       \
+			act_rx_same(#dec, b, len, x_, y_, (size_t)n_);                             \
 		}                                                                                  \
 	} while (0)
 
 /* Random bytes to `one`: 8 for the page decoders, 0 to 40 for the Data
  * characteristic's. Both end where their object does, so ASan sees one byte
- * too far. */
+ * too far. Half the pages carry a header that some kind's decoder takes: page
+ * 1 to 5, or page 57 with a kind's element (16 to 19), which random bytes
+ * never give. */
 static inline void act_rx_decode(void (*one)(const uint8_t page[8], const uint8_t *data,
 					     size_t len))
 {
@@ -262,8 +314,16 @@ static inline void act_rx_decode(void (*one)(const uint8_t page[8], const uint8_
 	for (uint32_t i = 0u; i < 20000u; i++) {
 		size_t len = sweep_rnd(&seed) % (sizeof(data) + 1u);
 		uint8_t *d = &data[sizeof(data) - len];
+		uint32_t head = sweep_rnd(&seed) % 18u;
 
+		sweep_at(i);
 		sweep_bytes(&seed, page, sizeof(page));
+		if (head < 5u) {
+			page[0] = (uint8_t)(1u + head);
+		} else if (head < 9u) {
+			page[0] = RADIANT_ACT_PAGE_DECLARATION;
+			page[1] = (uint8_t)(16u + head - 5u);
+		}
 		sweep_bytes(&seed, data, sizeof(data));
 		if (len >= 2u && (i & 3u) != 0u) {
 			d[0] &= 7u; /* the flags a kind knows */
@@ -271,7 +331,7 @@ static inline void act_rx_decode(void (*one)(const uint8_t page[8], const uint8_
 		}
 		one(page, d, len);
 	}
-	zassert_true(act_rx_same > 100u, "%u Data values", act_rx_same);
+	sweep_reached(100u);
 }
 
 #endif /* ACT_RX_SWEEP_H_ */

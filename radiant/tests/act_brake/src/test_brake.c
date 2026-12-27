@@ -858,7 +858,7 @@ ZTEST(act_brake, test_page1_meets_the_refresh_interval_while_applied)
 
 static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 {
-	struct radiant_act_brake_summary sum;
+	struct radiant_act_brake_summary sum = { 0 };
 	uint8_t quantity;
 	uint16_t scale;
 
@@ -868,9 +868,15 @@ static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 		    radiant_act_brake_p2_encode);
 	ACT_RX_PAGE(page, radiant_act_brake_sources, radiant_act_brake_decl16_decode,
 		    radiant_act_brake_decl16_encode);
-	(void)radiant_act_brake_summary_decode(page, &sum);
-	(void)radiant_act_brake_decl17_decode(page, &quantity, &scale);
-	ACT_RX_DATA(data, len, radiant_act_brake_data, radiant_act_brake_data_decode,
+	ACT_RX_ARGS(page, radiant_act_brake_decl17_decode, radiant_act_brake_decl17_encode,
+		    (&quantity, &scale), (quantity, scale));
+	ACT_RX_ARGS(page, radiant_act_brake_summary_decode, radiant_act_brake_summary_encode,
+		    (&sum), (&sum, page[0]));
+	for (uint8_t p = 3u; p <= 5u; p++) {
+		(void)sweep_took("summary page", p,
+				 page[0] == p && radiant_act_brake_summary_decode(page, &sum) == 0);
+	}
+	ACT_RX_DATA(data, len, 3, radiant_act_brake_data, radiant_act_brake_data_decode,
 		    radiant_act_brake_data_encode);
 }
 

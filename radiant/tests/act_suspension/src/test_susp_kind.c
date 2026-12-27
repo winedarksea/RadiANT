@@ -1119,9 +1119,12 @@ static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 		    radiant_act_susp_page1_encode);
 	ACT_RX_PAGE(page, radiant_act_susp_page2, radiant_act_susp_page2_decode,
 		    radiant_act_susp_page2_encode);
-	(void)radiant_act_susp_decl16_decode(page, &v[0], &v[1], &v[2], &hold, &v[3], &travel);
-	(void)radiant_act_susp_decl18_decode(page, &v[0], &v[1], &v[2], &v[3]);
-	ACT_RX_DATA(data, len, radiant_act_susp_data, radiant_act_susp_data_decode,
+	ACT_RX_ARGS(page, radiant_act_susp_decl16_decode, radiant_act_susp_decl16_encode,
+		    (&v[0], &v[1], &v[2], &hold, &v[3], &travel),
+		    (v[0], v[1], v[2], hold, v[3], travel));
+	ACT_RX_ARGS(page, radiant_act_susp_decl18_decode, radiant_act_susp_decl18_encode,
+		    (&v[0], &v[1], &v[2], &v[3]), (v[0], v[1], v[2], v[3]));
+	ACT_RX_DATA(data, len, 1, radiant_act_susp_data, radiant_act_susp_data_decode,
 		    radiant_act_susp_data_encode);
 }
 
