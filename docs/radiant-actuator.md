@@ -1902,6 +1902,11 @@ rules recover it:
   within 1 s, also when another answer to that slot is waiting. When the
   controller repeats a command whose answer had to be sent again, that answer
   goes in such a slot too. In standby every slot sent is one of them.
+  **A burst that never went on the air has not failed in this sense**
+  (2026-12-27): beside Bluetooth the radio can be refused the slot. Nobody missed
+  anything, so the component sends the message again in a later slot, soon,
+  any tagged page and any state, unless it was superseded. That does not count as the
+  one resend.
 - **The controller SHOULD ask again.** When a broadcast page 33 names the
   controller's slot and an outstanding command's procedure number in a
   terminal state, and no terminal tagged answer to that command has

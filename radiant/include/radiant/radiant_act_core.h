@@ -884,6 +884,17 @@ void radiant_act_set_quiet(struct radiant_act_core *c, radiant_act_ms_t now,
  */
 bool radiant_act_tagged_failed(struct radiant_act_core *c,
 			       const struct radiant_act_tx *tx);
+/*
+ * The tagged message of `tx` never went on the air: the radio was refused the slot
+ * (Bluetooth had it), or had none. That is no failed burst, so it does not count as the
+ * one resend. Any tagged page goes in a later message, ahead of the answers that wait;
+ * one that had to go again before keeps waiting for the slot its controller listens to.
+ * Not one superseded since: the slot gone, or a newer counter accepted from it. True
+ * when it is queued. Call it after the next message is filled: the radio may be asked
+ * for the same slot again at once, and refuse that too.
+ */
+bool radiant_act_tagged_unsent(struct radiant_act_core *c,
+			       const struct radiant_act_tx *tx);
 /* The core's schedule (13.3), for a kind's own pick hook to fall back on. */
 void radiant_act_pick_default(struct radiant_act_core *c, uint32_t n,
 			      struct radiant_act_pick *out);
