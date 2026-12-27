@@ -47,4 +47,9 @@ Found on the way: pairing the lever again with the gear changer it is already pa
 (2 of 2). The gear changer uses the old bond, and a lever in its call ends such a link. The old pairing still works
 afterwards.
 
+Fixed the same evening. The limit, set before: every pairing joined within 15 s, in the lever's own slot, and 4 of 4
+presses after it. The first build (7f494036) paired 6 of 6 times but gave the lever a second slot twice:
+failed. The second (bc366a27): 7 of 7 in 5.8 to 11.9 s, four times in a row, after a restart of the gear changer,
+after the lever had forgotten its key, and again; always slot 1, no slot left over.
+
 Not tried: a phone's pairing dialog left open for 20 s, a second gear changer, an nRF52 lever.
