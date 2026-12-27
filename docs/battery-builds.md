@@ -542,7 +542,8 @@ the button stays down.
 - Who holds a button for 60 s on purpose notices it: a dropper post stops where it is and
   locks, as when the lever is let go, and a button with the *adjust* function stops trimming.
   A held shift has long ended its repeats by then (three gears as delivered).
-- A lever with one button sends *released* after 2.9 s already.
+- A lever with one button sends *released* after 2.9 s already. Held for 15 s it
+  looks for a new pairing, and keeps the old one unless a component accepts it.
 - Two buttons held together end after 0.4 s, but they pair after 3 s, and after 20 s
   the lever forgets its pairing (ruling 124). A strap over both does that too.
 
