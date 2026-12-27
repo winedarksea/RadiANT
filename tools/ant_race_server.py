@@ -125,9 +125,19 @@ MAX_FRAMES = {k: max(pv.object_frame_count(n)
               for k in {kk for kk, _sub in pv.OBJECT_SHAPES}}
 RESEND_MASK_FRAMES = 32
 
+# The longest record taken, as in the relay and the scorer (12.4).
+MAX_LINE_BYTES = 4096
+
 LOG = logging.getLogger("ant_race_server")
 # The settings reason when energy agrees (12.2.4); R184.
 AGREES = "energy agrees, settings ineligible"
+
+
+def parse_line(line):
+    """One record, its length checked before any decoding."""
+    if len(line) > MAX_LINE_BYTES:
+        raise pv.MalformedError("line too long")
+    return pv.parse_record(line)
 
 
 def header_count(kind: int, data: bytes) -> int | None:
@@ -954,7 +964,7 @@ class RaceServer:
         self._clock(now)
         self.stats["records"] += 1
         try:
-            rec = pv.parse_record(line)
+            rec = parse_line(line)
         except (pv.MalformedError, UnicodeDecodeError, ValueError,
                 RecursionError):
             self.stats["malformed"] += 1
@@ -3054,7 +3064,7 @@ class RaceServer:
             return
         fs = self.entrants[eid].feed
         try:
-            rec = pv.parse_record(line)
+            rec = parse_line(line)
         except (pv.MalformedError, UnicodeDecodeError, ValueError,
                 RecursionError):
             fs.stats["malformed"] += 1

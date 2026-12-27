@@ -3164,6 +3164,7 @@ pairing bit.
 - Hex: writers emit lower case; readers accept either case for byte fields.
   An odd-length hex token is malformed. The context-hash nonce is the one
   exception (12.4.5).
+- A line is at most 4096 bytes; a longer one is malformed and is never decoded.
 - **A malformed record is dropped, counted, and consumes no `seq`.**
 
 #### 12.4.1 Entrant binding

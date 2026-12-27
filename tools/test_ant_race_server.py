@@ -291,6 +291,30 @@ class TestBinding(Base):
         self.assertEqual(s.entrants["E1"].stats["rx"], 1)
         self.assertEqual(s.entrants["E1"].stats["rx_relay_lost"], 0)
 
+    def test_an_over_long_record_is_malformed_and_the_next_is_taken(self):
+        """Valid JSON over 4096 bytes is refused undecoded, on a relay
+        connection and on a feed; the next record is taken."""
+        w = self.world()
+        s, e1 = w.server, w.server.entrants["E1"]
+        hello = self.hello(e1.cfg.token)
+        feed = pv.format_record(pv.Feed(pv.REFERENCE_FEED, "instantaneous",
+                                        "E1", 0))
+        name = e1.cfg.feed.name
+
+        def long(line, size):
+            return line.replace("{", "{" + " " * (size - len(line)), 1)
+        for as_sent in (str, str.encode):
+            s.handle_line("c1", as_sent(long(hello, 4097)), 1)
+            s.handle_feed_line(name, as_sent(long(feed, 4097)), 1)
+        self.assertEqual(s.stats["malformed"], 2)
+        self.assertEqual(e1.feed.stats["malformed"], 2)
+        self.assertIsNone(e1.conn)
+        self.assertIsNone(e1.feed.header)
+        s.handle_line("c1", long(hello, 4096), 1)
+        s.handle_feed_line(name, long(feed, 4096), 1)
+        self.assertEqual(e1.conn, "c1")
+        self.assertIsNotNone(e1.feed.header)
+
     def test_the_relay_clock_never_places_anything(self):
         """12.4.2: the server stamps arrivals with its own clock; `rt` is
         the relay's claim. Two identical rides with relay clocks 10^6 s
