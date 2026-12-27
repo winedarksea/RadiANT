@@ -19,6 +19,7 @@
 #include <radiant/radiant_ble_ecomp.h>
 
 #include "fixture.h"
+#include "../../act_rx_sweep.h"
 
 #define CHR(x) RADIANT_BLE_ECOMP_CHR_##x
 #define ATT(x) RADIANT_BLE_ECOMP_ATT_##x
@@ -1395,6 +1396,71 @@ ZTEST(ecomp_flow, test_send_wait_follows_the_slowest_link)
 	zassert_equal(radiant_ble_ecomp_send_wait_ms(&fx.e), 5000);
 	radiant_ble_ecomp_disconnected(&fx.e, fx.now, 1);
 	zassert_equal(radiant_ble_ecomp_send_wait_ms(&fx.e), 1060);
+}
+
+static void sweep_drain(void)
+{
+	(void)fx_drain();
+	fx.n = 0;
+	fx.nunpaired = 0;
+}
+
+/* Arbitrary commands with this binding behind the core, then arbitrary writes
+ * to every characteristic from links at each level: one that is not
+ * encrypted never starts a procedure. */
+ZTEST(ecomp_flow, test_arbitrary_writes)
+{
+	static uint8_t v[RADIANT_BLE_ECOMP_VALUE_MAX];
+	uint32_t seed = 0xB1Eu;
+	unsigned int ok = 0u;
+
+	fx_init(NULL);
+	act_rx_sweep(&fx.core, &fx.now, 3000u, sweep_drain);
+
+	fx_init(NULL);
+	zassert_true(fx_pair(0u, 1u, RADIANT_ACT_WINDOW_APP) >= 0);
+	fx_link(1u, 2u, false, 1u);
+	fx_link(2u, 3u, false, 2u);
+	for (unsigned int i = 0u; i < 20000u; i++) {
+		uint8_t link = (uint8_t)(sweep_rnd(&seed) % 4u);
+		uint8_t chr = (uint8_t)(sweep_rnd(&seed) % (RADIANT_BLE_ECOMP_CHR_COUNT + 1u));
+		uint8_t len = (uint8_t)(sweep_rnd(&seed) % (sizeof(v) + 1u));
+		uint8_t *b = &v[sizeof(v) - len];
+		uint32_t serial = fx.core.proc_serial;
+		uint8_t rc;
+
+		sweep_at(i);
+		if (i % 512u == 511u) { /* a command may have removed the slot */
+			fx_init(NULL);
+			zassert_true(fx_pair(0u, 1u, RADIANT_ACT_WINDOW_APP) >= 0);
+			fx_link(1u, 2u, false, 1u);
+			fx_link(2u, 3u, false, 2u);
+			serial = fx.core.proc_serial;
+		}
+		if ((i & 1u) == 0u) {
+			chr = (i & 2u) != 0u ? RADIANT_BLE_ECOMP_CHR_CP
+					     : RADIANT_BLE_ECOMP_CHR_RACP;
+		}
+		sweep_bytes(&seed, v, sizeof(v));
+		if (len != 0u && (i & 4u) != 0u) {
+			b[0] = (uint8_t)(sweep_rnd(&seed) % 0x30u);
+		}
+		rc = fx_write(link, chr, b, len);
+		ok += rc == RADIANT_BLE_ECOMP_ATT_OK;
+		(void)sweep_took("command", 0u,
+				 chr == CHR(CP) && rc == RADIANT_BLE_ECOMP_ATT_OK);
+		(void)sweep_took("record request", 0u,
+				 chr == CHR(RACP) && rc == RADIANT_BLE_ECOMP_ATT_OK);
+		if (link == 1u || link == 3u) {
+			zassert_not_equal(rc, RADIANT_BLE_ECOMP_ATT_OK, "link %u", link);
+			zassert_equal(fx.core.proc_serial, serial, "link %u ran a command", link);
+		}
+		act_rx_check(&fx.core);
+		fx_advance(sweep_rnd(&seed) % 100u);
+		sweep_drain();
+	}
+	sweep_reached(500u);
+	zassert_true(ok > 1000u, "%u writes taken", ok);
 }
 
 ZTEST_SUITE(ecomp_flow, NULL, NULL, NULL, NULL, NULL);

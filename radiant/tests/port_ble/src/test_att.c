@@ -82,7 +82,9 @@ uint8_t peer_write(uint16_t h, const uint8_t *v, uint8_t len)
 	uint8_t in[BLE_ATT_MTU] = {0x12, (uint8_t)h, (uint8_t)(h >> 8)};
 	uint8_t n;
 
-	memcpy(&in[3], v, len);
+	if (len != 0u) {
+		memcpy(&in[3], v, len);
+	}
 	n = ask(in, 3u + len);
 	if (n == 1u) {
 		zassert_equal(out[0], 0x13);

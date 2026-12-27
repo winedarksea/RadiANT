@@ -15,6 +15,7 @@
 #include <radiant/radiant_act_core.h>
 #include <radiant/radiant_act_shifting.h>
 #include <radiant/radiant_profile_actuator.h>
+#include "../../act_rx_sweep.h"
 
 static const uint8_t ADDR[6] = { 1, 2, 3, 4, 5, 0xC0 };
 static const uint8_t ADDR2[6] = { 6, 7, 8, 9, 10, 0xC0 };
@@ -2128,6 +2129,41 @@ ZTEST(act_shifting, test_leader_events_from_auxiliary_inputs)
 	e[6] = 8;
 	e[3] = RADIANT_ACT_SHIFTING_EV_BUSY;    /* another event */
 	zassert_false(radiant_act_shifting_leader_event(e, &type, &id));
+}
+
+static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
+{
+	uint8_t v[3];
+	uint16_t value;
+
+	ACT_RX_PAGE(page, radiant_act_shifting_p1, radiant_act_shifting_p1_decode,
+		    radiant_act_shifting_p1_encode);
+	ACT_RX_PAGE(page, radiant_act_shifting_p2, radiant_act_shifting_p2_decode,
+		    radiant_act_shifting_p2_encode);
+	ACT_RX_PAGE(page, radiant_act_shifting_record, radiant_act_shifting_p3_decode,
+		    radiant_act_shifting_p3_encode);
+	ACT_RX_PAGE(page, radiant_act_shifting_decl16, radiant_act_shifting_decl16_decode,
+		    radiant_act_shifting_decl16_encode);
+	ACT_RX_PAGE(page, radiant_act_shifting_decl17, radiant_act_shifting_decl17_decode,
+		    radiant_act_shifting_decl17_encode);
+	ACT_RX_ARGS(page, radiant_act_shifting_decl18_decode, radiant_act_shifting_decl18_encode,
+		    (&v[0], &v[1], &v[2], &value), (v[0], v[1], v[2], value));
+	ACT_RX_ARGS(page, radiant_act_shifting_decl19_decode, radiant_act_shifting_decl19_encode,
+		    (&v[0], &value), (v[0], value));
+	ACT_RX_DATA(data, len, 3, radiant_act_shifting_data, radiant_act_shifting_data_decode,
+		    radiant_act_shifting_data_encode);
+}
+
+ZTEST(act_shifting, test_arbitrary_pages_to_the_decoders)
+{
+	act_rx_decode(decode_all);
+}
+
+/* Arbitrary frames and arbitrary commands (act_rx_sweep.h). */
+ZTEST(act_shifting, test_arbitrary_input)
+{
+	start();
+	act_rx_sweep(&fx.core, &fx.now, 6000u, NULL);
 }
 
 ZTEST_SUITE(act_shifting, NULL, NULL, NULL, NULL, NULL);

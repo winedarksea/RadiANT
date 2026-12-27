@@ -160,8 +160,10 @@ static void expect_bytes(const struct tire_run *run, uint16_t i,
 	hexs(got, b, n > 0 ? (size_t)n : 0u);
 	zassert_equal(n, s->m, "%s step %u t %d: %s %s, want %s", run->name, i,
 		      s->t, what, got, want);
-	zassert_mem_equal(b, s->expect, s->m, "%s step %u t %d: %s %s, want "
-			  "%s", run->name, i, s->t, what, got, want);
+	if (n > 0) {
+		zassert_mem_equal(b, s->expect, s->m, "%s step %u t %d: %s %s, want "
+				  "%s", run->name, i, s->t, what, got, want);
+	}
 }
 
 static void setup(const struct tire_run *run)
