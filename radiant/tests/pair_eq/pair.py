@@ -36,11 +36,12 @@ in, so no shift follows it either.
 
 LATE=<ms> checks that no forwarded shift begins to run at the front more than
 that after the rear took its press, prints the longest time and exits 1 when
-one did.
+one did, or when no shift was found at all.
 LOST=1 checks that the front had the command of every press of the rear's own lever
-("got") within a second, prints those it had not, and exits 1 when there is one. A
-press out of standby whose first beacon comes just behind the rear's own 0x22 frame
-(rear.conf;relay.conf and front.conf;relay.conf, until 2026-12-26 lost):
+("got") within a second, prints those it had not, and exits 1 when there is one, or
+when no press was found at all. A press out of standby whose first beacon comes just
+behind the rear's own 0x22 frame (rear.conf;relay.conf and front.conf;relay.conf,
+until 2026-12-26 lost):
   SEED=1015 F_START=654438 END=50000000 PRESS=6911167 PRESS_EVERY=2056122 AWAKE=2000 LOST=1
 """
 import os
@@ -120,6 +121,7 @@ if __name__ == "__main__":
         print("LOST %d of %d presses, at %s us" % (len(gone), len(ps), gone))
         if limit == 0:
             sys.exit(1 if gone or not ps else 0)
+    # nothing found is no pass: a node that never started prints nothing either
     took, bad = late(text, limit)
     print("LATE shifts %d max %.0f ms, over %.0f ms: %d" % (len(took), max(took or [0]), limit, len(bad)))
-    sys.exit(1 if bad or (check_lost and gone) else 0)
+    sys.exit(1 if bad or not took or (check_lost and (gone or not ps)) else 0)
