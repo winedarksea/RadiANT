@@ -942,28 +942,20 @@ group.
   `build-core` is cache-free and hash-locked; the other release jobs still use
   `action-zephyr-setup` and its caches. actionlint also flagged SC2206 in
   `release.yml` on 2026-11-23.
-- [ ] **USB_NEXT: a repeat SET_CONFIGURATION loses the next request** (found
-  2026-11-23). USBD ignores the repeat (`usbd_ch9.c`), so the device keeps its
-  data toggles, while Linux turns libusb `set_configuration()` into
-  `usb_reset_configuration()` and resets the host's: 9 of 10 one-request opens
-  lost the request on the Feather, 0 of 10 without it. The repo's tools no
-  longer send it when the configuration is active (d37cb8a9); other host
-  software may. Legacy stack unaffected; Windows untested. Fix: a USBD patch
-  (reset toggles / re-run the configuration). Fix before the USB_NEXT move.
-- [ ] **USB_NEXT: `arm_rx()` check-then-set race** (reviewer 2026-11-23,
-  older than the suspend leak fix). RESUME's `arm_rx()` (system workqueue) and
-  `usb_ant_resume_rx()` (bridge thread) both test then set `rx_armed`;
-  `usbd_ep_enqueue` can yield between, leaving one extra buffer that defeats
-  NAK back-pressure. A plain CAS with rollback can leave OUT unarmed for good
-  (claim held, ring-space check fails, the bridge's call already returned).
-  Fix: move all arming onto the USBD thread (class `.resumed` callback, same
-  thread as `ant_request`), or CAS plus a retry after rollback.
-- [ ] **USB_NEXT: a deferred RESET handled after `.enable` leaves the device
-  deaf** (reviewer 2026-11-23, older). With `USBD_MSG_DEFERRED_MODE` the
-  message callback runs on the system workqueue; if it is stalled for a whole
-  re-enumeration (~50 ms, e.g. a flash erase on that queue), a late RESET or
-  SUSPEND clears `configured` after the USBD thread already ran `.enable`,
-  until the next SET_CONFIGURATION.
+- [ ] **USB_NEXT: the first request after an open is usually lost** if the program
+  sends SET_CONFIGURATION again (ours no longer do on Linux). The Zephyr in
+  NCS v3.4.3 ignores the repeat and keeps its data toggles, and the class is not told.
+  Fixed upstream in zephyr PR #121844 (after 4.5). Before the USB_NEXT move: take
+  an NCS that has it, or carry the change. Then check Linux and Windows on the
+  bench. `ant_class_enable` and `ant_transport.h` say today that a repeat starts no
+  new session; that changes with it.
+- [ ] **USB_NEXT: check the receive buffer fixes on a board** (2026-12-26, tested on
+  Zephyr's virtual bus only). On Linux: `ant_probe.py` ten times and
+  `tools/bench_usb_stall.py`, also with `--suspend-cycles 40`. On Windows:
+  `ant_probe.py`, sleep and wake the PC, probe again.
+- [ ] **USB_NEXT: two differences from the old driver.** A reply queued before a
+  suspend is still read first after the resume (the old driver cancels it). An
+  unplug does not release a writer that already waits; it ends after its 1 s limit.
 
 ## Low
 
