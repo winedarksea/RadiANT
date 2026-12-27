@@ -115,8 +115,10 @@ EXPECTED_FRAMES = {"cert": 21, "plain": 20, "close": 22, "open": 26}
 SCALE_CERT_FIRST_PASS_S = 15
 SCALE_EXCHANGE_TIMEOUT_S = 60
 # Distinct statement objects that may fail one weigh-in challenge; past
-# this no more are checked until the next challenge.
-SCALE_FAILED_MAX = 8
+# this no more are checked until the next challenge. A statement is 20 pages
+# and a 4 Hz channel carries about 240 in the 60 s of a challenge, so a
+# stranger sending forged ones there fails about 12, short of the limit.
+SCALE_FAILED_MAX = 32
 
 # R175: the most frames any defined object of a kind has, and the frames a
 # RESEND mask can name (a u32).
@@ -132,10 +134,11 @@ MAX_LINE_BYTES = 4096
 # out is `outages_omitted` in its counts.
 OUTAGES_MAX = 100
 
-# The scored samples kept per entrant. A 4 Hz sensor gives about four a second,
-# so a 24 hour ride needs 346,000. At the limit a feed holds about 120 MB and
-# adds under a second to each of that entrant's receipts.
-FEED_SAMPLES_MAX = 400_000
+# The scored samples kept per entrant. A 4 Hz sensor gives four a second, and
+# the scorer adds a held one for each page that arrives late: 404,000 in 24
+# hours with pages up to 150 ms late. At the limit a feed holds about 310 MB
+# and adds under a second to each of that entrant's receipts.
+FEED_SAMPLES_MAX = 1_000_000
 
 LOG = logging.getLogger("ant_race_server")
 # The settings reason when energy agrees (12.2.4); R184.
@@ -5279,6 +5282,8 @@ class _Judge:
                             "one_key": flags["one_key"]},
             "counts": dict(st.stats),
             "feed_counts": dict(feed.stats),
+            "scale_counts": dict(self.s.scales[st.cfg.id].stats)
+            if st.cfg.id in self.s.scales else {},
             "evidence": self.evidence(),
         }
 

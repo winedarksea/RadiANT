@@ -168,7 +168,9 @@ POWER_PAGE = {
 MAX_LINE_BYTES = 4096
 # Lines waiting for the scorer: past this the reader stops reading and the
 # relay's connection holds the pages back. About 17 minutes at 4 Hz, so a
-# slow consumer does not delay an arrival stamp.
+# slow consumer does not delay an arrival stamp. A consumer of the scored
+# feed that stalls for longer also stops the relay feeding this scorer: its
+# send blocks, and with it its radio and its pages to the race server.
 LINES_MAX = 4096
 U32_MAX = 0xFFFFFFFF
 INF = float("inf")

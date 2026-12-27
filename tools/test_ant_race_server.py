@@ -38,8 +38,10 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import ant_pages  # noqa: E402
 import ant_provenance as pv  # noqa: E402
 import ant_race_relay as relay  # noqa: E402
+import ant_race_scorer as scorer  # noqa: E402
 import ant_race_server as srv  # noqa: E402
 import ant_race_sim as sim  # noqa: E402
 import gen_provenance_vectors as g1  # noqa: E402
@@ -543,29 +545,42 @@ class TestFeedOrigin(Base):
             self.assertEqual(other[k], alone[k], k)
 
     def test_a_day_long_feed_is_kept_whole(self):
-        """24 hours at the 4 Hz channel period stay under the limit, with
-        the scored and held energy of every sample."""
+        """24 hours of pages, each up to 150 ms late, through the reference
+        scorer: every sample is kept, with its scored and held energy. A
+        late page adds a held sample, so there are more than four a second."""
         s = sim.World([sim.RiderSpec("E1")], seed=5).server
         fs = s.entrants["E1"].feed
         ch = s.entrants["E1"].cfg.channel
-        s.feed_record(fs.input.name, pv.Feed(pv.REFERENCE_FEED,
-                                             "instantaneous", "E1", 0), 0)
-        n, t0, scored, held = 24 * 3600 * 32768 // 8182, 0, 0, 0
-        for i in range(n):
-            t1 = (i + 1) * 8182 * 1000 // 32768
-            w, fresh = 200 + i % 7, i % 20 != 0
-            s.feed_record(fs.input.name,
-                          pv.Sample(i, t0, t1 - t0, w, fresh, ch), 0)
-            scored += w * (t1 - t0)
-            held += 0 if fresh else w * (t1 - t0)
-            t0 = t1
-        self.assertEqual(fs.stats["samples"], n)
+        total = {True: 0, False: 0}
+
+        def emit(rec):
+            if rec["rec"] == "sample":
+                total[rec["fresh"]] += rec["w"] * rec["dt"]
+            s.handle_feed_line(fs.input.name, json.dumps(rec), 0)
+        sc = scorer.Scorer(scorer.ScorerConfig(
+            scorer.Channel(ch.dev, ch.type, ch.tt),
+            scorer.METHOD_INSTANTANEOUS, "E1", {"00" * 16: "E1"}),
+            emit, clock=lambda: 0)
+        sc.handle_record({"rec": "hello", "v": 1, "role": "legacy",
+                          "token": "00" * 16, "relay": "test"}, now=0)
+        rng, first, now = random.Random(5), None, 0
+        for i in range(24 * 3600 * 32768 // 8182):
+            now = i * 8182 * 1000 // 32768 + rng.randrange(150)
+            first = now if first is None else first
+            page = ant_pages.encode_power_std(i & 0xFF, 90, 0, 200 + i % 7)
+            sc.handle_record({"rec": "page", "seq": i, "ch": ch.to_obj(),
+                              "p": page.hex()}, now=now)
+        sc.finish(now)
+        self.assertGreater(sc.stats["samples"], 4.5 * 24 * 3600)
+        self.assertEqual(fs.stats["samples"], sc.stats["samples"])
         self.assertNotIn("over_limit", fs.stats)
         tr = srv.ScoredTrace(fs.samples, True)
-        end = t0 * 1000
-        self.assertAlmostEqual(tr.energy(0, end), scored / 1000, places=2)
-        self.assertAlmostEqual(tr.held(0, end)[1], held / 1000, places=2)
-        self.assertEqual(tr.unscored(0, end), (0, False))
+        a, b = first * 1000, now * 1000
+        self.assertAlmostEqual(tr.energy(a, b),
+                               sum(total.values()) / 1000, places=2)
+        self.assertAlmostEqual(tr.held(a, b)[1], total[False] / 1000,
+                               places=2)
+        self.assertEqual(tr.unscored(a, b), (0, False))
 
     def test_unscored_time_fails_closed(self):
         """R42, R44: a malformed scored feed leaves a span with no valid

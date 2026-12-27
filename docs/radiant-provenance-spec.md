@@ -3280,10 +3280,12 @@ authenticates.
   the held and 0 W samples without waiting for the next record.
 - **A span with no valid scored samples is unscored** (12.2.7: a window that
   contains it is ineligible, never a pass).
-- **The server keeps at most 400,000 samples per entrant**, more than 24 hours
-  at 4 samples a second. Later samples are dropped and counted `over_limit`,
-  so the time they cover is unscored. This stops one noisy feed from using up
-  the server.
+- **The server keeps at most 1,000,000 samples per entrant.** A 24 hour ride
+  needs about 346,000 at 4 pages a second, and more when pages arrive late,
+  because each late page adds a held sample (404,000 in a simulated day with
+  pages up to 150 ms late). Later samples are dropped and counted
+  `over_limit`, so the time they cover is unscored. This stops one noisy feed
+  from using up the server.
 - **A fresh value** is a page whose event count changed. FE-C instantaneous
   power `0xFFF` is a lost page; in accumulated mode it also drops the
   baseline.
@@ -3360,8 +3362,10 @@ Configure an entrant's `scale_channel` and the race's
 `weigh_in_window_us`. The race server's `request_weigh_in(entrant, now)`
 starts a one-off exchange on that channel. An optional `scale_cert` skips
 the initial certificate fetch. A statement that fails authentication is
-checked once per challenge, and after 8 different failed statements the server
-checks no more until the next challenge. The server derives the 16-byte challenge from
+checked once per challenge, and after 32 different failed statements the server
+checks no more until the next challenge. That is more than a 4 Hz channel can
+carry in the 60 s of a challenge. The race receipt's `scale_counts` shows the
+statements left unchecked (`weigh_in_unchecked`). The server derives the 16-byte challenge from
 SHA-256 over `radiant-weigh-in/1` followed by a zero byte, 32 random bytes,
 and the compact JSON array `[race, entrant, server_time_us]`. The challenge
 is the first 16 digest bytes. Server times are monotonic microseconds.

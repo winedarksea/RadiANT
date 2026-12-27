@@ -179,15 +179,27 @@ class TestRaceWeighIn(unittest.TestCase):
         """Different invalid statements stop being checked at the cap, the
         valid one included; the next challenge starts afresh."""
         good = self.challenge()
-        cost = [self.deliver(self.forged(good, i)) for i in range(20)]
-        self.assertEqual(cost, [1] * srv.SCALE_FAILED_MAX +
-                         [0] * (20 - srv.SCALE_FAILED_MAX))
+        cost = [self.deliver(self.forged(good, i))
+                for i in range(srv.SCALE_FAILED_MAX + 4)]
+        self.assertEqual(cost, [1] * srv.SCALE_FAILED_MAX + [0] * 4)
         self.assertEqual(self.deliver(good), 0)
         self.assertIsNone(self.server.weigh_in_receipt("E1"))
+        self.assertEqual(self.server.receipt("E1")["scale_counts"]
+                         ["weigh_in_unchecked"], 5)
         self.now = self.server.scales["E1"].deadline_us + 1
         self.server.race.weigh_in_window_us = (srv.US, 400 * srv.US)
         self.weigh_again()
         good = self.challenge()
+        self.assertGreater(self.deliver(good), 0)
+        self.assertTrue(self.server.weigh_in_receipt("E1")["verified"])
+
+    def test_forgeries_that_fit_the_air_do_not_lock_the_scale_out(self):
+        """As many forged statements as a 4 Hz channel carries during one
+        challenge leave the genuine one accepted."""
+        good = self.challenge()
+        for i in range(srv.SCALE_EXCHANGE_TIMEOUT_S * 4 //
+                       srv.EXPECTED_FRAMES["plain"]):
+            self.assertEqual(self.deliver(self.forged(good, i)), 1)
         self.assertGreater(self.deliver(good), 0)
         self.assertTrue(self.server.weigh_in_receipt("E1")["verified"])
 
