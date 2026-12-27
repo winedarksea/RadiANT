@@ -1,0 +1,58 @@
+direct off: on the air the rear sent evenly, +155.0 to +156.0 ppm fast; the neighbour slid past it by -112.2 to -111.4 us a second
+direct off: stamps left out as the stick got them wrong: 4 of 11023, at most 2 of 1429 in one proof
+direct on : on the air the rear sent its pattern, +35.4 to +35.8 ppm fast; the neighbour slid past it by -112.2 to -111.5 us a second
+direct on : stamps left out as the stick got them wrong: 133 of 9380, at most 34 of 1118 in one proof
+mpsl off: on the air the rear sent evenly, +146.0 to +149.0 ppm fast; the neighbour slid past it by -121.6 to -118.7 us a second
+mpsl off: stamps left out as the stick got them wrong: 31 of 10825, at most 30 of 1427 in one proof
+mpsl on : on the air the rear sent its pattern, +35.7 to +36.1 ppm fast; the neighbour slid past it by -111.7 to -111.5 us a second
+mpsl on : stamps left out as the stick got them wrong: 5 of 10913, at most 3 of 1433 in one proof
+direct alone off rear : presses 192, lost 0, doubled 0, late 0, P50 101.9, P95 188.6, max 207.2 ms
+direct alone off front: presses 144, lost 0, doubled 0, late 0, P50 91.7, P95 124.1, max 203.6 ms
+direct alone off: the front heard 59911 of 63424 beacons, under half in 0 of 336 stretches; displays missed rear 100 of 2115 (track lost 0), front 450 of 2115 (track lost 10)
+direct alone on  rear : presses 192, lost 0, doubled 0, late 0, P50 103.3, P95 196.0, max 208.2 ms
+direct alone on  front: presses 144, lost 0, doubled 0, late 0, P50 92.1, P95 122.6, max 142.8 ms
+direct alone on : the front heard 59989 of 63427 beacons, under half in 0 of 336 stretches; displays missed rear 5 of 2114 (track lost 0), front 6 of 2114 (track lost 0)
+direct near  off rear : presses 128, lost 9, doubled 0, late 8, P50 103.4, P95 664.5, max 1143.5 ms
+direct near  off front: presses 96, lost 7, doubled 0, late 4, P50 93.9, P95 144.3, max 1090.2 ms
+direct near  off: the front heard 34233 of 41994 beacons, under half in 30 of 224 stretches; displays missed rear 372 of 1400 (track lost 26), front 432 of 1400 (track lost 20)
+direct near  on  rear : presses 128, lost 0, doubled 0, late 0, P50 104.2, P95 201.0, max 208.3 ms
+direct near  on  front: presses 96, lost 0, doubled 0, late 0, P50 96.0, P95 146.4, max 187.3 ms
+direct near  on : the front heard 35004 of 41994 beacons, under half in 0 of 224 stretches; displays missed rear 231 of 1399 (track lost 28), front 14 of 1399 (track lost 0)
+mpsl alone off rear : presses 192, lost 0, doubled 0, late 0, P50 111.8, P95 219.0, max 223.5 ms
+mpsl alone off front: presses 144, lost 0, doubled 0, late 0, P50 117.5, P95 146.7, max 231.7 ms
+mpsl alone off: the front heard 48318 of 63066 beacons, under half in 0 of 336 stretches; displays missed rear 118 of 2102 (track lost 0), front 364 of 2102 (track lost 6)
+mpsl alone on  rear : presses 192, lost 0, doubled 0, late 0, P50 118.0, P95 227.8, max 239.6 ms
+mpsl alone on  front: presses 144, lost 0, doubled 0, late 0, P50 132.8, P95 146.8, max 179.1 ms
+mpsl alone on : the front heard 47643 of 63090 beacons, under half in 0 of 336 stretches; displays missed rear 110 of 2103 (track lost 0), front 120 of 2103 (track lost 1)
+mpsl near  off rear : presses 128, lost 13, doubled 0, late 8, P50 111.9, P95 768.5, max 1113.5 ms
+mpsl near  off front: presses 96, lost 8, doubled 0, late 4, P50 130.4, P95 186.0, max 864.3 ms
+mpsl near  off: the front heard 28355 of 42185 beacons, under half in 31 of 224 stretches; displays missed rear 406 of 1408 (track lost 24), front 380 of 1408 (track lost 17)
+mpsl near  on  rear : presses 128, lost 0, doubled 0, late 0, P50 118.9, P95 232.3, max 246.0 ms
+mpsl near  on  front: presses 96, lost 0, doubled 0, late 0, P50 135.2, P95 181.5, max 268.9 ms
+mpsl near  on : the front heard 28329 of 42191 beacons, under half in 9 of 224 stretches; displays missed rear 451 of 1408 (track lost 39), front 104 of 1408 (track lost 2)
+PASS: direct: no more lost shifts than with the old code, by more than chance [all: old 16, new 0, by chance 1.000; no neighbour: old 0, new 0, by chance 1.000]
+PASS: direct: no more doubled shifts than with the old code [old 0, new 0, by chance 1.000]
+PASS: direct: rear, no neighbour: P95 no more than 3 ms worse, by more than chance [+7.4 ms; 1 ms more would fail]
+PASS: direct: no more late shifts, by more than chance [all: old 12, new 0, by chance 1.000; no neighbour: old 0, new 0, by chance 1.000]
+PASS: direct: forwarded shifts: no more of them lost or late, by more than chance [all: old 11, new 0, by chance 1.000; no neighbour: old 0, new 0, by chance 1.000]
+PASS: direct: displays: missed frames no more than 0.5 points worse, by more than chance [all: old 1354, new 256, -15.62 points, by chance 1.000; clear of the neighbour: old 982, new 25, -17.00 points, by chance 1.000]
+PASS: direct: displays: no more losses of track over both, by more than chance [all: old 56, new 28, by chance 1.000; clear of the neighbour: old 30, new 0, by chance 1.000]
+PASS: mpsl: no more lost shifts than with the old code, by more than chance [all: old 21, new 0, by chance 1.000; no neighbour: old 0, new 0, by chance 1.000]
+PASS: mpsl: no more doubled shifts than with the old code [old 0, new 0, by chance 1.000]
+FAIL: mpsl: rear, no neighbour: P95 no more than 3 ms worse, by more than chance [+8.8 ms; 0 ms more would fail]
+PASS: mpsl: no more late shifts, by more than chance [all: old 12, new 0, by chance 1.000; no neighbour: old 0, new 0, by chance 1.000]
+PASS: mpsl: forwarded shifts: no more of them lost or late, by more than chance [all: old 12, new 0, by chance 1.000; no neighbour: old 0, new 0, by chance 1.000]
+PASS: mpsl: displays: missed frames no more than 0.5 points worse, by more than chance [all: old 1268, new 785, -6.88 points, by chance 1.000; clear of the neighbour: old 862, new 334, -9.41 points, by chance 1.000]
+PASS: mpsl: displays: no more losses of track over both, by more than chance [all: old 47, new 42, by chance 0.940; clear of the neighbour: old 23, new 3, by chance 1.000]
+PASS: both radios: no more lost shifts than with the old code, by more than chance [all: old 37, new 0, by chance 1.000; no neighbour: old 0, new 0, by chance 1.000]
+PASS: both radios: no more doubled shifts than with the old code [old 0, new 0, by chance 1.000]
+FAIL: both radios: rear, no neighbour: P95 no more than 3 ms worse, by more than chance [+7.5 ms; 0 ms more would fail]
+PASS: both radios: no more late shifts, by more than chance [all: old 24, new 0, by chance 1.000; no neighbour: old 0, new 0, by chance 1.000]
+PASS: both radios: forwarded shifts: no more of them lost or late, by more than chance [all: old 23, new 0, by chance 1.000; no neighbour: old 0, new 0, by chance 1.000]
+PASS: both radios: displays: missed frames no more than 0.5 points worse, by more than chance [all: old 2622, new 1041, -11.25 points, by chance 1.000; clear of the neighbour: old 1844, new 359, -13.21 points, by chance 1.000]
+PASS: both radios: displays: no more losses of track over both, by more than chance [all: old 103, new 70, by chance 1.000; clear of the neighbour: old 53, new 3, by chance 1.000]
+PASS: no board restarts with the new code [from every row of the file]
+PASS: direct: of the shifts sent while the two grids lie on one another, at most a quarter as many are lost or late, by more than chance [old 16 of 16, new 0 of 16, by chance 0.000]
+PASS: mpsl: of the shifts sent while the two grids lie on one another, at most a quarter as many are lost or late, by more than chance [old 16 of 16, new 0 of 16, by chance 0.000]
+PASS: both radios: of the shifts sent while the two grids lie on one another, at most a quarter as many are lost or late, by more than chance [old 32 of 32, new 0 of 32, by chance 0.000]
+RESULT: FAIL

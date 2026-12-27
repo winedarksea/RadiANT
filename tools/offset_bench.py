@@ -41,6 +41,7 @@ docs/evidence/bench/2026-12-26-timing-offset-runbook.md
 from __future__ import annotations
 
 import argparse
+import collections
 import contextlib
 import hashlib
 import io
@@ -53,6 +54,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -64,7 +66,9 @@ REPO = Path(__file__).resolve().parent.parent
 
 # ── Fixed before the first run ───────────────────────────────────────────────
 
-VERSION = 3
+VERSION = 4             # of the files it writes
+VERSIONS = (3, 4)       # of those it judges. In 3 a time was the end of the first answer that
+#                         showed the shift, 97 to 230 ms; from 4 on it is the shift's own
 RADIOS = {"d": "direct", "m": "mpsl"}
 CODES = ("off", "on")
 ORDER = [(r, c) for r in RADIOS for c in ("off", "on", "on", "off", "off", "on", "on", "off")]
@@ -75,9 +79,16 @@ SLIDE = (60.0, 200.0)  # us a second: so fast the two have to slide past each ot
 #                        to where they meet; faster, a meeting is over before it does harm
 SEGMENTS = {"near": 4, "alone": 6}      # of each block
 PRESSES = {"rear": 8, "front": 6}      # of each segment
-GAP_S = (1.45, 1.65)                    # from press to press
-READ_S = 0.25                           # of it, to read the boards before the next press:
-#                                         three answers take 0.2 at most beside Bluetooth
+GAP_S = (1.55, 1.75)                    # from press to press
+READ_S = 0.35                           # of it, to read the boards before the next press:
+#                                         three answers take 0.2 at most beside Bluetooth,
+#                                         and the times 0.1
+CLOCKS = 8                              # answers from which a board's clock is known
+EARLY_MS = 20.0                         # A shift may come out so long before its press. A time has the
+#                                         shortest answer of the gear changer in it, less the lever's,
+#                                         whose line alone takes 4 ms at 115200 baud: a few ms, either
+#                                         way. The shift of the press before is over 1.5 s away
+MOVED_S = 0.5                           # a clock that is so far back is that of a board that began again
 RESTART_S = 0.02                        # the neighbour starts within this time: two beacons
 SETTLE_S = 3.0                          # from the end of a scan to the first press
 AIR_S = 12.0                            # the proof of the pattern, before each block
@@ -129,11 +140,11 @@ LIMITS = {
              "many are lost or late, by more than chance",
 }
 
-# What a PASS may not be quoted for: from `simulate --rounds 1000`, also in the runbook.
+# What a PASS may not be quoted for: from `simulate --rounds 1000`, also in the runbook (section 9).
 PASS_MISSES = (
     "It does not exclude a small harm: of simulated new codes that lose 1 % more shifts a run "
-    "fails 29 %, of those 4 ms later 64 %, of those whose displays miss 1 point more frames "
-    "52 %. Nor does it show that our offset would do alone: the neighbour had one too.")
+    "fails 32 %, of those 4 ms later 73 %, of those whose displays miss 1 point more frames "
+    "56 %. Nor does it show that our offset would do alone: the neighbour had one too.")
 
 BOARDS = ("rear", "front", "lever", "near")
 
@@ -148,6 +159,8 @@ HEARD = re.compile(r"(\d+) broadcasts, (\d+) bursts begun")
 HELD = re.compile(r"PermissionError\(13, .*, None, 5\)|Errno 16\b|exclusively lock")
 UPTIME = re.compile(r"Uptime: (\d+) ms")
 LEVER = re.compile(r"inputs: presses (\d+) ")
+PRESSED = re.compile(r"control \d+ pressed for \d+ ms, now (\d+) ms")
+BEGAN = re.compile(r"began (-?\d+) now (\d+) ms")
 ADVERTISES = re.compile(r"radios: RadiANT \w+, BLE (on|off)(, advertising)?;")
 NEAR = re.compile(r"STATUS component .*?period=(\d+) .*?tx=(\d+) .*?freq=(\d+) asleep=(\d)")
 
@@ -217,16 +230,19 @@ def control(who, way, g):
     return 0 if way > 0 else 1
 
 
+def ms_between(press, shift):
+    """(ms from the press to the shift, None), or (None, why there is no time). Below 0 is no
+    fault: each board's own time to answer is in it, with either code alike (EARLY_MS)."""
+    if press is None or shift is None or 1000 * (shift - press) < -EARLY_MS:
+        return None, "a time could not be read"
+    return round(1000 * (shift - press), 1), None
+
+
 def executed(before, after):
     """How often a gear changer ran a press between two readings at rest. A step that found
     no further gear is one too: else a doubled front shift would not be seen."""
     return ((after["shifts"] - before["shifts"]) & 15) + (
         (after["refused"] - before["refused"]) & 255)
-
-
-def begun(before, now):
-    return (now["shifts"] != before["shifts"] or now["refused"] != before["refused"] or
-            now["moving"] or now["requested"] not in (255, before["gear"]))
 
 
 # ── The procedure, on the boards or on invented ones ─────────────────────────
@@ -254,11 +270,12 @@ class Held(Stop):
 
 class Runner:
     """rig: now(), sleep(s), prepare(code, radio) -> boards it flashed, labels(), look(who),
-    heard(), uptime(board) in ms, lever_presses(), press(control), neighbour(on)
-    (whether it said so), neighbour_sent(), displays() -> {who: (heard, losses of track)},
-    ready(): the rear is awake and the front in its group, advertises(who), devices: the
-    device number of each. The stick does one of two things: scan(seconds) -> {who: ticks}
-    of rear and near, or, from watch() on, the two displays."""
+    heard(), uptime(board) in ms, lever_presses(), press(control) -> what pressed_at() takes,
+    pressed_at() and began(who): when the lever took the press and when the last shift began, on
+    the clock of now() or None, neighbour(on) (whether it said so), neighbour_sent(),
+    displays() -> {who: (heard, losses of track)}, ready(): the rear is awake and the front in
+    its group, advertises(who), devices: the device number of each. The stick does one of two
+    things: scan(seconds) -> {who: ticks} of rear and near, or, from watch() on, the two displays."""
 
     def __init__(self, rig, put, say=print):
         self.rig, self.put, self.say = rig, put, say
@@ -480,11 +497,7 @@ class Runner:
                 pressed = rig.now()
                 row["slip"] = round(1000 * (pressed - t0 - t), 1)
                 row["at"] = round(pressed - begin, 4)
-                rig.press(control(who, way, state[who]))
-                while rig.now() < end and row["ms"] is None:
-                    g = rig.look(who)
-                    if g is not None and begun(state[who], g):
-                        row["ms"] = round(1000 * (rig.now() - pressed), 1)
+                said = rig.press(control(who, way, state[who]))
                 rows.append(row)
             rig.sleep(end - rig.now())
             new = {w: rig.look(w) for w in PRESSES}
@@ -495,6 +508,10 @@ class Runner:
                 else:
                     row["ran"] = executed(state[who], new[who])
                     row["other"] = executed(state[other], new[other])
+                    if row["ran"]:
+                        # The boards' own times, not the PC's look at a gear.
+                        shift = rig.began(who)
+                        row["ms"], row["invalid"] = ms_between(rig.pressed_at(said), shift)
                     if row["slip"] > SLIP_MS:
                         row["invalid"] = "it was not sent at its time"
             state = new
@@ -722,7 +739,8 @@ def not_measured(rows, done, notes, twice):
     """What is missing before anything can be said."""
     out = [f"block {n} is there twice" for n in twice]
     heads = [r for r in rows if r["row"] == "block"]
-    if any(r.get("version") != VERSION for r in heads):
+    if len({r.get("version") for r in heads}) > 1 or any(r.get("version") not in VERSIONS
+                                                         for r in heads):
         out.append("the file is of another version of this script")
     if len({r.get("commit") for r in heads}) > 1:
         out.append("mixed images: " + ", ".join(sorted({str(r.get("commit")) for r in heads})))
@@ -963,6 +981,7 @@ class Shell:
         self.s.dtr = True
         self.log = log
         self.label = None
+        self.at = 0.0       # when the line that `read` wanted was there, not the prompt after it
 
     def write(self, line):
         self.s.write(line.encode() + b"\r\n")
@@ -974,14 +993,16 @@ class Shell:
         self.log.write(self.s.read(self.s.in_waiting or 1))
         self.write(line)
         got, end, text = b"", time.perf_counter() + limit, ""
+        found = False
         while time.perf_counter() < end:
             new = self.s.read(max(1, self.s.in_waiting))
             if new:
                 got += new
                 text = ANSI.sub("", got.decode("utf-8", "replace"))
                 body = text.split("\n", 1)
-                if len(body) > 1 and LABEL.search(body[1]) and (
-                        read is None or read(body[1]) is not None):
+                if read and not found and len(body) > 1 and read(body[1]) is not None:
+                    found, self.at = True, time.perf_counter()
+                if len(body) > 1 and LABEL.search(body[1]) and (read is None or found):
                     break
         self.log.write(got)
         self.label = read_label(text) or self.label
@@ -1133,7 +1154,47 @@ class Neighbour:
         return None
 
 
-class Rig(Neighbour):
+class Times:
+    """When the lever took a press and when a shift began, from the boards' own clocks, over
+    self.ask. self.shell[board].at: when the line it was asked for was there. self.clock: board ->
+    how far its clock is behind ours, by its last answers.
+
+    The answer that came soonest after it was written tells the clock best. What it still took
+    stays in every time of that board: a time is the true one, and the gear changer's shortest
+    answer more, and the lever's less. A few ms, the same with both codes, and it can be below 0."""
+
+    def told(self, board, line, answer):
+        """The numbers of its answer; the last is its clock."""
+        asked = self.now()
+        m = answer.search(self.ask(board, line, 1.0, answer.search))
+        if m is None or not self.shell.get(board):
+            return None
+        said = [int(x) / 1000 for x in m.groups()]
+        behind = self.clock.setdefault(board, collections.deque(maxlen=CLOCKS))
+        # It wrote this after it was asked, so no slow answer looks like this: the board began
+        # again, and a debug probe keeps the port open over that.
+        if behind and asked - said[-1] > min(behind) + MOVED_S:
+            behind.clear()
+        behind.append(self.shell[board].at - said[-1])
+        return said
+
+    def press(self, c):
+        said = self.told("lever", f"rm press {c} 80", PRESSED)
+        return said and said[0]
+
+    def pressed_at(self, said):
+        behind = self.clock.get("lever")
+        return None if said is None or not behind else said + min(behind)
+
+    def began(self, who):
+        said = None
+        for _ in range(CLOCKS // 2):
+            said = self.told(who, "eq gear time", BEGAN) or said
+        behind = self.clock.get(who)
+        return None if said is None or not behind else said[0] + min(behind)
+
+
+class Rig(Neighbour, Times):
     now = staticmethod(time.perf_counter)
     boards = BOARDS
 
@@ -1141,6 +1202,7 @@ class Rig(Neighbour):
         self.args = args
         self.shell, self.stick = {}, None
         self.ran = {}       # board -> the code it last said it runs: it was there
+        self.clock = {}
         self.log = open(args.out + ".console.log", "ab")
         self.images = Path(args.images).resolve()
         sums = {}
@@ -1203,6 +1265,7 @@ class Rig(Neighbour):
             return self.open(board).ask(line, limit, read)
         except OSError as exc:      # pyserial's own is one: the port went away
             self.shell.pop(board).close()
+            self.clock.pop(board, None)
             self.log.write(f"\n[{board}: {exc}]\n".encode())
             return ""
 
@@ -1226,6 +1289,7 @@ class Rig(Neighbour):
                 pass
         if self.shell.get(board):
             shell = self.shell.pop(board)
+            self.clock.pop(board, None)         # it starts again
             if board in USB:
                 try:
                     shell.write("eq uf2")
@@ -1330,12 +1394,6 @@ class Rig(Neighbour):
             return m and int(m[1])
         return self.reading("lever", "rm status", read)
 
-    def press(self, c):
-        try:
-            self.open("lever").write(f"rm press {c} 80")
-        except OSError:
-            self.shell.pop("lever").close()
-
     def displays(self):
         return self.stick.take()
 
@@ -1365,6 +1423,10 @@ class Rig(Neighbour):
 # ── Invented boards, for the dry run and the tests ───────────────────────────
 
 PLAIN_PPM = 120.0       # how much faster a grid runs without the offset, on the nRF5340
+# How long a board's line takes to the PC at best, in seconds: 45 letters at 115200 baud and a debug
+# probe, or the board's own USB. Guesses, but that the first is the longer one.
+ANSWER_S = {"lever": 0.006, "rear": 0.002, "front": 0.002}
+FIRST_MS = {"rear": 1.0, "front": 96.0}     # from the beacon with the press to the shift
 
 
 class FakeSpike:
@@ -1399,7 +1461,7 @@ class FakeSpike:
         return ""
 
 
-class FakeRig(Neighbour):
+class FakeRig(Neighbour, Times):
     """Boards that behave as told, on a clock of their own. Two masters with a grid each: with
     the offset it is exact and each beacon late by its pattern, without it 120 ppm fast and
     even. A beacon of the rear with one of the neighbour on it is lost, a press waits for the
@@ -1407,7 +1469,8 @@ class FakeRig(Neighbour):
     chances for a press; `slow` ms more for each; `weak`: the neighbour covers nothing;
     `dud`: our offset does nothing; `flat`: ours changes the rate and no beacon is moved;
     `blind`: and the stick is told that all is well; `silent`: no advertising; `restart`: the
-    chance of a restart of `board` at a press; `mute`: the lever does not press. `ppm`: the
+    chance of a restart of `board` at a press; `mute`: the lever does not press. The times come
+    over consoles as slow as ANSWER_S says, from clocks that began with each board. `ppm`: the
     two crystals, `plain`: what the rear's grid gains without the offset. It tests this script
     and says nothing about a gear changer."""
 
@@ -1428,6 +1491,8 @@ class FakeRig(Neighbour):
         self.due, self.pressed, self.flashes = [], 0, 0
         self.beacons, self.slot = 0, 0
         self.shown = {w: [0.0, 0] for w in PRESSES}
+        self.shift, self.clock = {}, {}
+        self.shell = {b: types.SimpleNamespace(at=0.0) for b in ANSWER_S}
         self.start = {"rear": self.t, "near": self.t}
         self.grid = {w: (stamps.SLOT_US / 1e6, stamps.FLAT) for w in self.start}
 
@@ -1471,6 +1536,7 @@ class FakeRig(Neighbour):
             self.shown[w][0] += s * DISPLAY_S * 0.99
         for item in [d for d in self.due if d[0] <= self.t]:
             self.due.remove(item)
+            self.shift[item[1]] = item[0]
             g = self.gears[item[1]]
             if 0 <= g[0] + item[2] < g[1]:
                 g[0] += item[2]
@@ -1486,6 +1552,7 @@ class FakeRig(Neighbour):
                 self.pass_time(25.0)
                 self.flashes += 1
                 self.born[b] = self.t
+                self.clock.pop(b, None)
                 flashed.append(b)
         self.code, self.radio = code, radio
         if flashed:
@@ -1520,7 +1587,13 @@ class FakeRig(Neighbour):
         return self.pressed
 
     def ask(self, board, line, limit=1.0, read=None):
-        assert board == "near"
+        if board in ANSWER_S:
+            self.pass_time(0.001)
+            said = self.pushed(line) if board == "lever" else self.last_shift(board)
+            self.pass_time(ANSWER_S[board] + self.rng.uniform(0, 0.002))
+            self.shell[board].at = self.t
+            self.pass_time(0.002)
+            return said
         self.pass_time(0.02)
         said = self.spike.says(line)
         if line == "act master on":
@@ -1575,25 +1648,36 @@ class FakeRig(Neighbour):
         self.grid = true
         return out
 
-    def press(self, c):
-        d = self.does[self.code]
+    def clock_of(self, board, t):
+        return round(1000 * (t - self.born[board]))
+
+    def last_shift(self, who):
+        if self.does[self.code].get("timeless") or who not in self.shift:
+            return "no shift yet"
+        return (f"began {self.clock_of(who, self.shift[who])} now {self.clock_of(who, self.t)} ms")
+
+    def pushed(self, line):
+        """`rm press`: a press waits for the rear's next beacon, 0 to 9 ms."""
+        c, d, at = int(line.split()[2]), self.does[self.code], self.t
+        said = f"control {c} pressed for 80 ms, now {self.clock_of('lever', at)} ms"
         if d.get("mute"):
-            return
+            return said
         self.pressed += 1
         if self.rng.random() < d.get("restart", 0):
             self.born[d.get("board", "rear")] = self.t
         who = "rear" if c < 2 else "front"
-        k = self.slot + 1
-        while self.covered(k) and self.sends("rear", k) < self.t + 1:
+        k = self.slot
+        while self.covered(k) and self.sends("rear", k) < at + 1:
             k += 1
-        waits = self.sends("rear", k) - self.t
+        waits = self.sends("rear", k) - at
         if waits > 1 or self.rng.random() < d.get("lose", 0):
-            return
-        ms = (36 if who == "rear" else 131) + 1000 * waits + d.get("slow", 0)
+            return said
+        ms = FIRST_MS[who] + 1000 * waits + d.get("slow", 0)
         if self.rng.random() < d.get("late", 0):
             ms += 500
         for i in range(2 if self.rng.random() < d.get("twice", 0) else 1):
-            self.due.append((self.t + ms / 1000 + 0.2 * i, who, 1 if c % 2 == 0 else -1))
+            self.due.append((at + ms / 1000 + 0.2 * i, who, 1 if c % 2 == 0 else -1))
+        return said
 
 
 def stopped(exc, n, runner):
@@ -1634,9 +1718,9 @@ BENCH = -111.6          # us a second: how the two boards slid with the new code
 
 def invented_rows(rng, off, on, seed=1):
     """The rows of a whole run, made without boards. The numbers are guesses from the runs of
-    2026-12-16 to 12-23: the PC asks a gear changer every 8 ms; a press waits for a beacon and
-    for one more with each lost frame (5 %); one in 50 is held up by up to 0.2 s; a forwarded
-    one takes about 145 ms; every flash moves the times by 0.5 ms rms.
+    2026-12-16 to 12-23: a press waits for a beacon and for one more with each lost frame (5 %);
+    one in 50 is held up by up to 0.2 s; a forwarded one takes about 125 ms; every flash moves
+    the times by 0.5 ms rms. The two boards' own time to answer (ANSWER_S) takes 4 ms from each.
 
     Beside the neighbour the two grids slide past each other by `rate` microseconds a second:
     by BENCH with either code, as the two boards of 2026-12-26 did. While they lie on one another, every
@@ -1687,14 +1771,15 @@ def invented_rows(rng, off, on, seed=1):
                     p["ran"] = 0
                     continue
                 p["ran"] += rng.random() < w["twice"]
-                ms = 40 + shift + w["slow"] + rng.uniform(0, 8.33) + held
+                ms = FIRST_MS["rear"] + shift + w["slow"] + rng.uniform(0, 8.33) + held
                 while rng.random() < w["loss"]:
                     ms += 8.33
                 ms += rng.uniform(20, 200) if rng.random() < 0.02 else 0
                 ms += 20 if w["tail"] and rng.random() < w["tail"] else 0
                 ms += rng.uniform(100, 600) if rng.random() < w["late"] else 0
                 ms += 95 + rng.expovariate(1 / 25) if who == "front" else 0
-                p["ms"] = round(8 * -(-ms // 8) + rng.uniform(0, 1), 1)
+                ms += rng.uniform(-1, 1) + 1000 * (ANSWER_S[who] - ANSWER_S["lever"])  # the clocks
+                p["ms"], p["invalid"] = ms_between(0.0, ms / 1000)
             frames = round(seg["length"] * DISPLAY_S)
             # One beacon in 30, always the same: with a pattern it is covered all that time or
             # not at all. The front's lies elsewhere in the slot.
@@ -1889,7 +1974,7 @@ class NearRig(Rig):
     boards = ("near",)
 
     def __init__(self, args):
-        self.args, self.shell, self.ran = args, {}, {}
+        self.args, self.shell, self.ran, self.clock = args, {}, {}, {}
         self.log = open(args.out, "ab")
         self.devices = {"near": NEAR_DEVICE}
         self.stick = Stick(args.stick, self.devices)

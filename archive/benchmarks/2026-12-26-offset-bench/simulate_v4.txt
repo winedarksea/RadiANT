@@ -1,0 +1,28 @@
+good: the offset ends the collisions: pass 93.0%, fail 6.9%, not measured 0.1%, not shown 0.0%; fails by limit: p95 3.4%, late 0.7%, forwarded 0.2%, missed 2.8%
+good, the old code's grids slide by 60: pass 95.0%, fail 4.9%, not measured 0.1%, not shown 0.0%; fails by limit: p95 2.0%, late 0.6%, forwarded 0.1%, missed 2.3%
+good, the new code's slide by 60: pass 94.6%, fail 5.4%, not measured 0.0%, not shown 0.0%; fails by limit: lost 0.1%, p95 2.8%, late 1.0%, forwarded 0.2%, missed 1.6%
+good, 15 % of the frames lost: pass 95.7%, fail 4.0%, not measured 0.3%, not shown 0.0%; fails by limit: p95 1.0%, late 0.7%, missed 2.4%
+good, 0.5 ms later, the offset's mean: pass 88.8%, fail 11.1%, not measured 0.1%, not shown 0.0%; fails by limit: p95 8.0%, late 0.7%, forwarded 0.2%, missed 2.8%
+good, 1 ms later, the offset's most: pass 79.2%, fail 20.7%, not measured 0.1%, not shown 0.0%; fails by limit: p95 17.8%, late 0.7%, forwarded 0.2%, missed 2.8%
+our offset does nothing, the neighbour's works: pass 0.0%, fail 0.0%, not measured 100.0%, not shown 0.0%; fails by limit: none
+the same, if nobody had looked on the air: pass 0.0%, fail 5.9%, not measured 94.1%, not shown 0.0%; fails by limit: lost 0.1%, p95 3.1%, late 0.8%, missed 1.9%
+the offset changes only the rate, of both: pass 0.0%, fail 0.0%, not measured 100.0%, not shown 0.0%; fails by limit: none
+the same, not looked: pass 0.0%, fail 9.7%, not measured 0.0%, not shown 90.3%; fails by limit: lost 0.6%, p95 1.8%, late 1.6%, forwarded 1.8%, missed 3.8%, track 1.0%
+the same, not looked: the new code's slide by 60: pass 0.0%, fail 99.9%, not measured 0.1%, not shown 0.0%; fails by limit: lost 99.9%, p95 2.9%, late 0.5%, forwarded 44.9%, missed 77.8%, track 79.8%
+the same, not looked: by 200: pass 0.0%, fail 11.1%, not measured 0.0%, not shown 88.9%; fails by limit: lost 0.1%, p95 2.6%, late 6.2%, forwarded 0.4%, missed 2.2%
+the neighbour is too weak to cover the rear: pass 0.0%, fail 6.8%, not measured 93.2%, not shown 0.0%; fails by limit: lost 0.3%, p95 2.3%, late 1.1%, forwarded 0.2%, missed 3.2%
+equal codes, 1 press in 1000 doubled by both: pass 51.0%, fail 6.9%, not measured 0.1%, not shown 42.0%; fails by limit: doubled 0.1%, p95 3.4%, late 0.7%, forwarded 0.2%, missed 2.8%
+the new code loses 1 % more: pass 68.3%, fail 31.6%, not measured 0.1%, not shown 0.0%; fails by limit: lost 27.0%, p95 2.2%, late 0.5%, forwarded 3.9%, missed 2.5% (it breaks lost)
+the new code loses 3 % more: pass 2.6%, fail 97.4%, not measured 0.0%, not shown 0.0%; fails by limit: lost 97.1%, p95 2.1%, late 1.1%, forwarded 44.3%, missed 1.5% (it breaks lost)
+the new code loses 5 % more: pass 0.0%, fail 99.9%, not measured 0.1%, not shown 0.0%; fails by limit: lost 99.9%, p95 1.4%, late 0.8%, forwarded 84.6%, missed 2.2% (it breaks lost)
+the new code loses 8 % of the forwarded: pass 0.3%, fail 99.6%, not measured 0.1%, not shown 0.0%; fails by limit: lost 99.4%, p95 2.6%, late 0.3%, forwarded 99.1%, missed 2.4% (it breaks forwarded)
+the new code doubles 1 %: pass 0.0%, fail 98.7%, not measured 0.1%, not shown 1.2%; fails by limit: doubled 98.7%, p95 3.4%, late 0.7%, forwarded 0.2%, missed 2.8% (it breaks doubled)
+4 ms later: pass 27.2%, fail 72.7%, not measured 0.1%, not shown 0.0%; fails by limit: p95 71.4%, late 0.7%, forwarded 0.2%, missed 2.8% (it breaks p95)
+6 ms later: pass 7.7%, fail 92.2%, not measured 0.1%, not shown 0.0%; fails by limit: p95 91.9%, late 0.8%, forwarded 0.2%, missed 2.8% (it breaks p95)
+one press in ten 20 ms later: pass 0.5%, fail 99.5%, not measured 0.0%, not shown 0.0%; fails by limit: lost 0.1%, p95 99.4%, late 0.8%, missed 2.1% (it breaks p95)
+one beacon later (8.3 ms): pass 0.5%, fail 99.5%, not measured 0.0%, not shown 0.0%; fails by limit: p95 99.5%, late 0.8%, forwarded 0.2%, missed 2.8% (it breaks p95)
+one beacon later on one radio of the two: pass 7.8%, fail 92.1%, not measured 0.1%, not shown 0.0%; fails by limit: p95 92.0%, late 0.8%, forwarded 0.2%, missed 2.8% (it breaks p95)
+4 % of the presses 0.1 to 0.6 s late: pass 3.6%, fail 96.4%, not measured 0.0%, not shown 0.0%; fails by limit: p95 40.7%, late 95.4%, forwarded 47.6%, missed 2.1% (it breaks late)
+displays miss 1 point more: pass 44.2%, fail 55.8%, not measured 0.0%, not shown 0.0%; fails by limit: p95 3.6%, late 1.1%, forwarded 0.1%, missed 54.0% (it breaks missed)
+displays miss 3 points more: pass 0.0%, fail 100.0%, not measured 0.0%, not shown 0.0%; fails by limit: lost 0.1%, p95 3.0%, late 0.8%, missed 100.0% (it breaks missed)
+displays lose track in one segment of five: pass 11.2%, fail 88.7%, not measured 0.1%, not shown 0.0%; fails by limit: p95 3.4%, late 0.7%, forwarded 0.2%, missed 2.8%, track 88.0% (it breaks track)

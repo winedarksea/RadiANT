@@ -21,6 +21,8 @@
  *   eq gear protect <mask>         gears the protection refuses (bit n: gear n)
  *   eq gear hear <gear> [age ms]   a member's page 1 heard (front trim, 3.7)
  *   eq gear wake                   a motion wake (the optional IMU)
+ *   eq gear time                   when the last step of one gear began, by this
+ *                                  board's clock
  *   eq gear link on|off            the in-process front member reachable
  *
  * Device 4 with CONFIG_EQUIPMENT_SHIFTING_LISTEN hears the rear's page 1 on
@@ -3688,6 +3690,30 @@ static int cmd_heard(const struct shell *sh, size_t argc, char **argv)
 }
 #endif
 
+/* One short line, so that a script that asks can tell this clock's time from
+ * when the line comes (tools/offset_bench.py). */
+static int cmd_time(const struct shell *sh, size_t argc, char **argv)
+{
+	int64_t now;
+	int64_t began;
+	bool none;
+
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	(void)eq_lock();
+	now = eq_now();
+	/* once it has ended, step_t is one gear's time after it began */
+	began = gc.step_t - (gc.has_step_t ? 0 : (int64_t)gc.cfg.shift_time_ms);
+	none = !gc.has_step_t && gc.step_t == 0;
+	eq_unlock();
+	if (none) {
+		shell_print(sh, "no shift since the start, now %lld ms", (long long)now);
+		return 0;
+	}
+	shell_print(sh, "began %lld now %lld ms", (long long)began, (long long)now);
+	return 0;
+}
+
 static int cmd_impact(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
@@ -4016,6 +4042,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(gear_cmds,
 	SHELL_CMD_ARG(hear, NULL, "<gear> [age ms]: a member's page 1 heard",
 		      cmd_hear, 2, 1),
 	SHELL_CMD(wake, NULL, "a motion wake (IMU)", cmd_wake),
+	SHELL_CMD(time, NULL, "when the last step of one gear began", cmd_time),
 #if defined(CONFIG_EQUIPMENT_SHIFTING_SIM_FRONT)
 	SHELL_CMD_ARG(link, NULL, "on|off: the front member reachable",
 		      cmd_link, 2, 0),
