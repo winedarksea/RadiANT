@@ -64,12 +64,15 @@ REPO = Path(__file__).resolve().parent.parent
 
 # ── Fixed before the first run ───────────────────────────────────────────────
 
-VERSION = 2
+VERSION = 3
 RADIOS = {"d": "direct", "m": "mpsl"}
 CODES = ("off", "on")
 ORDER = [(r, c) for r in RADIOS for c in ("off", "on", "on", "off", "off", "on", "on", "off")]
 TRIAL = (0, 1, 9)      # `run --trial`: old and new without Bluetooth, new beside it
-LEAST_SLIDE = 5.0      # us a second. Slower than this, the two hardly ever meet with the old code
+NEAR_RATE = -1         # us added to each period of the neighbour, with either code
+SLIDE = (60.0, 200.0)  # us a second: so fast the two have to slide past each other, either way.
+#                        Slower, a segment is too short to come from where the stick hears both
+#                        to where they meet; faster, a meeting is over before it does harm
 SEGMENTS = {"near": 4, "alone": 6}      # of each block
 PRESSES = {"rear": 8, "front": 6}      # of each segment
 GAP_S = (1.30, 1.50)                    # from press to press
@@ -78,11 +81,13 @@ SETTLE_S = 3.0                          # from the end of a scan to the first pr
 AIR_S = 12.0                            # the proof of the pattern, before each block
 SCAN_S = 1.0                            # where the two grids lie: good to about 5 us
 LEAST = 40                              # beacons of each in that second, or it is not known
-TRIES = 250                             # starts of the neighbour for one segment: at 7 us a
-#                                         second it takes 80 on average
+TRIES = 40                              # starts of the neighbour for one segment: it takes
+#                                         about 5
 LEFT_S = 0.25                           # a press that meets the neighbour has so long to go
 #                                         in it, at least: far over what counts as late here
-AWAY_US = 100.0                         # the two may lie so far from where they should
+AWAY_US = 200.0                         # the two may lie so far from where they should: the
+#                                         old code's grid jumps by up to 80 us at a press
+CLEAR_US = 800.0                        # the last look waits until they are so far apart
 TRANSMISSION = 5
 NEAR_DEVICE = 30003
 PAIR_S = 45 * 60                        # the two blocks of a pair start within this time
@@ -316,8 +321,10 @@ class Runner:
         for _ in range(8):
             took = self.start_near()
             got = self.rig.scan(AIR_S)
-            # Even beacons that lie on one another hide one of the two: start it again.
-            if took and min(map(len, got.values())) > 0.6 * AIR_S * SLOTS_S:
+            # Two that lie too near for the stick hide one another: start it again.
+            if took and min(map(len, got.values())) > 0.6 * AIR_S * SLOTS_S and not any(
+                    stamps.clean(t, self.delays(w))[2] > stamps.MOST_WRONG * len(t)
+                    for w, t in got.items()):
                 break
         if not took:
             raise Stop("the neighbour does not take its command")
@@ -335,9 +342,12 @@ class Runner:
             raise Stop("no proof on the air: " + "; ".join(bad))
         self.say(f"  on the air: {row['boards']['rear']['said']}; the neighbour slides by "
                  f"{row['slide']} us a second")
-        if not want and abs(row["slide"]) < LEAST_SLIDE:
-            raise Stop(f"the two slide by {row['slide']} us a second with the old code, under "
-                       f"{LEAST_SLIDE:.0f}: they would hardly meet, and nothing would be measured")
+        if not SLIDE[0] <= abs(row["slide"]) <= SLIDE[1]:
+            raise Stop(f"the two slide by {row['slide']} us a second, not by {SLIDE[0]:.0f} to "
+                       f"{SLIDE[1]:.0f}: they would not meet as they should")
+
+    def delays(self, who):
+        return pattern(self.rig.devices[who], TRANSMISSION) if self.code == "on" else stamps.FLAT
 
     def both(self):
         return self.grids["rear"], self.grids["near"]
@@ -348,19 +358,32 @@ class Runner:
         return self.rig.neighbour(True) and took
 
     def place(self):
-        """(how long after the rear's beacon the neighbour's is due, at this moment), without
-        their patterns; or None where only one of the two is heard."""
+        """(how long after the rear's beacon the neighbour's is due, and when), without
+        their patterns; or None where the stick cannot tell, as they are too near."""
         got = self.rig.scan(SCAN_S)
         at, now = {}, self.rig.now() - SCAN_S / 2
         if min(map(len, got.values())) < LEAST:
             return None, now
         for who, ticks in got.items():
-            delays = pattern(self.rig.devices[who], TRANSMISSION) if self.code == "on" else (
-                stamps.FLAT)
-            at[who] = stamps.fit(ticks, delays, period=self.grids[who].period)
-            if at[who].rms > stamps.FITS_US:
+            at[who], _, wrong = stamps.clean(ticks, self.delays(who), self.grids[who].period)
+            if at[who].rms > stamps.FITS_US or wrong > stamps.MOST_WRONG * len(ticks):
                 return None, now
-        return stamps.phase(at["rear"], at["near"], at["rear"].middle), now
+        phase = stamps.phase(at["rear"], at["near"], at["rear"].middle)
+        return None if abs(phase) < stamps.CLOSE_US else phase, now
+
+    def part(self, begin, first, rate):
+        """After the presses: wait until the two are CLEAR_US apart, then see where they lie.
+        (where they should, where they do)"""
+        due = stamps.wrap(first + rate * (self.rig.now() + SCAN_S / 2 - begin))
+        ahead = due if rate < 0 else -due       # until they lie on one another; less: since
+        if abs(due) < CLEAR_US:
+            self.rig.sleep((ahead + CLEAR_US) / abs(rate))
+        for _ in range(3):
+            after, now = self.place()
+            due = stamps.wrap(first + rate * (now - begin))
+            if after is not None:
+                return due, due + stamps.wrap(after - due), now
+        return due, None, now
 
     def approach(self, seg):
         """Start the neighbour until a press of this segment will meet it. Both codes by the
@@ -490,17 +513,18 @@ class Runner:
         elif not seg["near"] and sent2 != sent:
             why = "the neighbour was not silent"
         if place:
-            sent = [i for i, r in enumerate(rows) if "at" in r]
-            met = stamps.meeting(place["phase"], place["rate"], [rows[i]["at"] for i in sent],
-                                 LEFT_S)
-            if met is not None:
-                rows[sent[met]]["met"] = True
-            after, now = self.place()
-            due = stamps.wrap(place["phase"] + place["rate"] * (now - begin))
-            # Only one of two even ones is heard while they lie on one another.
-            if why is None and (abs(due) > FRAME_US + AWAY_US if after is None else
-                                abs(stamps.wrap(after - due)) > AWAY_US):
-                why = "the two grids did not end where they should"
+            due, after, now = self.part(begin, place["phase"], place["rate"])
+            if after is None or abs(after - due) > AWAY_US:
+                why = why or ("the two grids were not seen at the end" if after is None else
+                              "the two grids did not end where they should")
+            else:
+                # Seen before and after the presses, the line between the two says when they met:
+                # the rate of the old code is not the same from minute to minute.
+                rate = place["rate"] + (after - due) / (now - begin)
+                sent = [i for i, r in enumerate(rows) if "at" in r]
+                met = stamps.meeting(place["phase"], rate, [rows[i]["at"] for i in sent], LEFT_S)
+                if met is not None:
+                    rows[sent[met]]["met"] = True
             place = {**{k: v for k, v in place.items() if k != "begin"},
                      "due": round(due, 1), "after": after and round(after, 1)}
         return {"near": seg["near"], "place": place, "presses": rows, "covered": covered,
@@ -1065,10 +1089,11 @@ class Neighbour:
         return self.near_took(f"act offset {word}", rf"offset {word} \(rc 0\)")
 
     def near_setup(self, offset=False):
-        for line in ("act stop", "act standby 0", "act link ri", f"act devnum {NEAR_DEVICE}",
+        for line in ("act stop", f"act rate {NEAR_RATE}", "act standby 0", "act link ri", f"act devnum {NEAR_DEVICE}",
                      "act period 273", "act freq 57"):
             self.ask("near", line, 3.0)
-        if not (self.near_took("act master on", r"master on rc 0") and self.near_offset(offset)
+        if not (self.near_took("act rate", rf"rate {NEAR_RATE} us") and
+                self.near_took("act master on", r"master on rc 0") and self.near_offset(offset)
                 and self.neighbour(False)):
             raise Stop("the neighbour does not do as it is told")
         self.near_on = offset
@@ -1334,7 +1359,7 @@ class FakeSpike:
     closed, and the setting is kept all the same. It sends as soon as it has started."""
 
     def __init__(self):
-        self.open, self.offset, self.tx, self.stuck = True, False, 0.0, False
+        self.open, self.offset, self.tx, self.stuck, self.rate = True, False, 0.0, False, 0
 
     def says(self, line):
         what, how = (*line.split()[1:], "")[:2]
@@ -1348,6 +1373,9 @@ class FakeSpike:
                 self.offset = how == "on"
             return (f"offset {'on' if self.offset else 'off'} "
                     f"(rc {0 if self.open or not how else 21})")
+        if what == "rate":
+            self.rate = int(how or self.rate)
+            return f"rate {self.rate} us"
         if what in ("devnum", "period", "freq"):
             self.open = True
             return f"{what} {how} reopen rc 0"
@@ -1406,7 +1434,8 @@ class FakeRig(Neighbour):
         d = self.does[self.code]
         ours = self.code == "on" and not d.get("dud")
         for who, on, more, crystal in (("rear", ours, self.plain, self.ppm),
-                                       ("near", self.spike.offset, PLAIN_PPM, 0.0)):
+                                       ("near", self.spike.offset, PLAIN_PPM,
+                                        -self.spike.rate * 1e6 / stamps.SLOT_US)):
             delays = pattern(self.devices[who], TRANSMISSION) if on and not (
                 who == "rear" and d.get("flat")) else stamps.FLAT
             fast = crystal + (0.0 if on else more)
@@ -1500,8 +1529,9 @@ class FakeRig(Neighbour):
         self.spike.stuck = self.watched > 1 and bool(self.does[self.code].get("stuck"))
 
     def scan(self, seconds):
-        """The stick hears one of two frames that lie on one another, stamps to a tick, and in
-        a `blind` one it sees what it should."""
+        """The stick hears the first of two frames that are close together, sometimes with the
+        time of the second (offset_stamps.WRONG_LATE_US), stamps to a tick, and in a `blind`
+        run it sees what it should."""
         begin, k = self.t, self.slot
         self.pass_time(seconds)
         out = {"rear": [], "near": []}
@@ -1512,19 +1542,24 @@ class FakeRig(Neighbour):
                 self.grid[who] = (period, pattern(self.devices[who], TRANSMISSION))
         k = {"rear": k, "near": max(0, math.ceil((begin - self.start["near"]) /
                                                  self.grid["near"][0]))}
-        for who, ticks in out.items():
+        sent = []
+        for who in out:
             while (who == "rear" or self.spike.open) and self.sends(who, k[who]) < self.t:
-                t = self.sends(who, k[who])
+                sent.append((self.sends(who, k[who]), who))
                 k[who] += 1
-                if self.rng.random() < 0.98 and not (who == "near" and self.hides(t)):
-                    ticks.append(round((t + self.rng.gauss(0, 12e-6)) * 32768))
+        sent.sort()
+        last = (0.0, None)
+        for t, who in sent:
+            apart = t - last[0]
+            if last[1] and apart < (450e-6 if self.rng.random() < 0.3 else 560e-6):
+                if apart > 450e-6 and self.rng.random() < 0.5 and out[last[1]]:
+                    out[last[1]][-1] = round(t * 32768)
+                continue
+            last = (t, who)
+            if self.rng.random() < 0.98:
+                out[who].append(round((t + self.rng.gauss(0, 12e-6)) * 32768))
         self.grid = true
         return out
-
-    def hides(self, t):
-        period = self.grid["rear"][0]
-        return abs(self.sends("rear", round((t - self.start["rear"]) / period)) - t
-                   ) < FRAME_US / 1e6
 
     def press(self, c):
         d = self.does[self.code]
@@ -1580,6 +1615,9 @@ def missed(rng, n, p):
     return k
 
 
+BENCH = -111.6          # us a second: how the two boards slid with the new code (2026-12-26)
+
+
 def invented_rows(rng, off, on, seed=1):
     """The rows of a whole run, made without boards. The numbers are guesses from the runs of
     2026-12-16 to 12-23: the PC asks a gear changer every 8 ms; a press waits for a beacon and
@@ -1587,8 +1625,7 @@ def invented_rows(rng, off, on, seed=1):
     one takes about 145 ms; every flash moves the times by 0.5 ms rms.
 
     Beside the neighbour the two grids slide past each other by `rate` microseconds a second:
-    by the two crystals, 20, with either code if the two chips gain alike without the offset,
-    and by up to 120 or 240 more with the old code if not. While they lie on one another, every
+    by BENCH with either code, as the two boards of 2026-12-26 did. While they lie on one another, every
     beacon is covered if both are even: a press waits for the end of that, or is given up after
     0.95 s. With a `pattern` on either side only those beacons are covered where the two delays
     are alike, 29 % at most. `fault`: what the proof on the air says. `kill`: the chance that a
@@ -1597,7 +1634,7 @@ def invented_rows(rng, off, on, seed=1):
     `lost`, `late`, `twice`, `front_lost`: chances for any press; `slow`: ms more;
     `slow_mpsl`: ms more on that radio; `tail`: of the presses, 20 ms later; `miss`: of a
     display's frames, and 0.1 more in a segment of ten; `track`: losses of track a segment."""
-    base = {"rate": 20.0, "kill": 1.0, "fault": None, "lost": 0.002, "front_lost": 0.003,
+    base = {"rate": BENCH, "kill": 1.0, "fault": None, "lost": 0.002, "front_lost": 0.003,
             "late": 0.002, "twice": 0.0, "tail": 0.0, "slow": 0.0, "miss": 0.02,
             "track": 0.01, "loss": 0.05}
     rows = []
@@ -1671,8 +1708,8 @@ def invented_place(rng, w, seg):
     times = [p[0] for p in seg["presses"]]
     for tries in range(1, TRIES + 1):
         at = rng.uniform(-0.5, 0.5) * stamps.SLOT_US
-        if not w["pattern"] and abs(at) < FRAME_US:
-            continue                    # only one of the two is heard
+        if abs(at) < stamps.CLOSE_US:
+            continue                    # the stick cannot tell
         first = stamps.wrap(at + w["rate"] * (SETTLE_S + SCAN_S / 2))
         meets = stamps.meeting(first, w["rate"], times, LEFT_S)
         if meets is not None:
@@ -1689,22 +1726,22 @@ def plan_of(seed, n):
     return _plans[seed, n]
 
 
-OLD = {"rate": 20.0}        # the rear's chip gains without the offset what the neighbour's does
+OLD = {}
 SEEN = "it does not send the pattern of its number"
 FLAT = {"pattern": False}
 CASES = [   # what, old, new, the limit it breaks (or None)
     ("good: the offset ends the collisions", OLD, {}, None),
-    ("good, the old code's grids slide by 140 and not 20", {"rate": 140.0}, {}, None),
-    ("good, the new code's slide by 140 and not 20", OLD, {"rate": 140.0}, None),
+    ("good, the old code's grids slide by 60", {"rate": -60.0}, {}, None),
+    ("good, the new code's slide by 60", OLD, {"rate": -60.0}, None),
     ("good, 15 % of the frames lost", {"loss": 0.15}, {"loss": 0.15}, None),
     ("good, 0.5 ms later, the offset's mean", OLD, {"slow": 0.5}, None),
     ("good, 1 ms later, the offset's most", OLD, {"slow": 1.0}, None),
-    ("our offset does nothing, the neighbour's works", OLD, {"rate": -100.0, "fault": SEEN}, None),
-    ("the same, if nobody had looked on the air", OLD, {"rate": -100.0}, None),
-    ("the offset changes only the rate, of both", {"rate": 140.0}, {**FLAT, "fault": SEEN}, None),
-    ("the same, not looked: it slides by 20 and not 140", {"rate": 140.0}, FLAT, None),
-    ("the same, not looked: by 140 and not 20", OLD, {**FLAT, "rate": 140.0}, None),
-    ("the same, not looked: by 260 and not 20", OLD, {**FLAT, "rate": 260.0}, None),
+    ("our offset does nothing, the neighbour's works", OLD, {"rate": 8.5, "fault": SEEN}, None),
+    ("the same, if nobody had looked on the air", OLD, {"rate": 8.5}, None),
+    ("the offset changes only the rate, of both", OLD, {**FLAT, "fault": SEEN}, None),
+    ("the same, not looked", OLD, FLAT, None),
+    ("the same, not looked: the new code's slide by 60", OLD, {**FLAT, "rate": -60.0}, None),
+    ("the same, not looked: by 200", OLD, {**FLAT, "rate": -200.0}, None),
     ("the neighbour is too weak to cover the rear", {"kill": 0.0}, {"kill": 0.0}, None),
     ("equal codes, 1 press in 1000 doubled by both", {"twice": 0.001}, {"twice": 0.001}, None),
     ("the new code loses 1 % more", OLD, {"lost": 0.012}, "lost"),

@@ -67,7 +67,7 @@ class Reading(unittest.TestCase):
         self.assertIn("inputs: presses %u ", src("apps/remote/src/rm_shell.c"))
         near = src("archive/spikes/act_latency/src/component.c")
         for text in ("STATUS component r1=%d period=%u ", "tx=%ld", "freq=%u asleep=%d",
-                     "offset %s (rc %d)", "master %s rc %d"):
+                     "offset %s (rc %d)", "master %s rc %d", "rate %d us"):
             self.assertIn(text, near)
 
     def test_neighbour_status(self):
@@ -133,7 +133,25 @@ class Stamps(unittest.TestCase):
             self.assertIn("pattern", T.judge(moved, 20432, 5, True)[0])
             self.assertIn("pattern", T.judge(even, 20431, 5, True)[0])
             self.assertIsNone(T.judge(even, 20431, 5, False)[0])
+        self.assertIsNone(T.clean(moved, T.pattern(20431, 5))[2] or None)
         self.assertIn("only", T.judge(self.ticks(20431, seconds=1), 20431, 5, True)[0])
+
+    def test_a_beacon_with_the_time_of_the_one_after_it(self):
+        """The stick does that when another frame begins 0.45 to 0.56 ms after it (measured on
+        2026-12-26: 27 of 1323 beacons, and 70 us rms where it is 15)."""
+        for device in (20431, None):
+            delays, good = T.pattern(20431, 5) if device else T.FLAT, self.ticks(device, 27.5)
+            bad = [x + 15 if 300 < i < 420 and i % 2 else x for i, x in enumerate(good)]
+            self.assertGreater(T.fit(bad, delays).rms, T.FITS_US)
+            fault, grid, text = T.judge(bad, 20431, 5, bool(device))
+            self.assertIsNone(fault)
+            self.assertIn("60 with the time of another", text)
+            self.assertAlmostEqual(T.phase(T.fit(good, delays), grid, grid.middle), 0, delta=3)
+            # As late, and too many; or a stray one that is late by something else.
+            many = [x + 15 * (i % 4 == 0) for i, x in enumerate(good)]
+            self.assertIsNotNone(T.judge(many, 20431, 5, bool(device))[0])
+            stray = [x + 7 * (i % 8 == 0) for i, x in enumerate(good)]
+            self.assertIsNotNone(T.judge(stray, 20431, 5, bool(device))[0])
 
     def test_where_one_grid_lies_against_the_other(self):
         for first in (-4000.0, -200.0, 300.0, 4100.0):
@@ -289,9 +307,10 @@ class Boards(unittest.TestCase):
             with self.assertRaisesRegex(B.Stop, "no proof on the air: the rear: it does not send "
                                                 "the pattern"):
                 B.fake_rows(blocks=[0, 1], on={fault: True})
-        # The proof is what catches the first: the neighbour's pattern is enough to end the
-        # collisions. The second is caught by the presses too.
-        self.assertEqual(B.judge(B.fake_rows(on={"dud": True, "blind": True}))[0], 0)
+        # Were the proof blind: the first also slides at another rate than it should. The
+        # second does not, and is caught by the presses.
+        with self.assertRaisesRegex(B.Stop, "the two slide by 20"):
+            B.fake_rows(blocks=[0, 1], on={"dud": True, "blind": True})
 
     def test_a_pattern_in_the_old_image_is_refused(self):
         def tune(rig, really=B.FakeRig.tune):
@@ -302,8 +321,8 @@ class Boards(unittest.TestCase):
             B.fake_rows(blocks=[0])
 
     def test_the_press_that_met_the_neighbour(self):
-        """Whatever the rates do: with the old code it is lost or late, with the new one not."""
-        for ppm, plain in ((20, 120), (20, 0), (-30, 240)):
+        """At any rate that the run allows: with the old code it is lost or late, with the new one not."""
+        for ppm, plain in ((20, 120), (-10, 70), (-50, 170)):
             rs = B.fake_rows(blocks=[0, 1], ppm=ppm, plain=plain)
             for code in B.CODES:
                 near = [r for r in segments(rs, code) if r["near"]]
@@ -324,7 +343,8 @@ class Boards(unittest.TestCase):
         rig.watch = bump
         runner.block(0, 1)
         self.assertEqual({r["invalid"] for r in out if r["row"] == "segment" and r["place"]},
-                         {"the two grids did not end where they should"})
+                         {"the two grids did not end where they should",
+                          "the two grids were not seen at the end"})
 
     def test_a_neighbour_too_weak_to_cover(self):
         weak = {"weak": True}
@@ -519,7 +539,7 @@ class Judging(unittest.TestCase):
     def test_the_rate_alone_is_no_help(self):
         """Both without a pattern. However fast they slide, what becomes of the press that meets
         the neighbour stays the same."""
-        for off, on in ((140.0, 20.0), (20.0, 140.0), (20.0, 260.0)):
+        for off, on in ((-111.0, -60.0), (-60.0, -111.0), (111.0, 200.0)):
             rs = B.invented_rows(random.Random(5), {"rate": off}, {"rate": on, "pattern": False})
             code, lines = B.judge(rs)
             self.assertIn(code, (1, 3))
@@ -590,7 +610,7 @@ class Judging(unittest.TestCase):
                     r["displays"]["front"][0] = 0
 
         def scatter(rs):
-            rng = random.Random(1)
+            rng = random.Random(2)
             for r in rs:
                 for p in r.get("presses", []):
                     p["ms"] = p["ms"] and rng.uniform(30, 700)
@@ -660,11 +680,28 @@ class Files(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(sum("stopped before block 1 began" in x for x in lines), 3)
 
-    def test_two_that_hardly_slide_stop_the_run(self):
-        """5 us a second with the old code: found in the first block, not after two hours."""
-        with self.assertRaisesRegex(B.Stop, "hardly meet"):
-            B.fake_rows(blocks=[0], ppm=5.0, plain=B.PLAIN_PPM)
-        B.fake_rows(blocks=[1], ppm=5.0)        # with the new code it is no reason to stop
+    def test_two_that_slide_too_slowly_or_too_fast_stop_the_run(self):
+        """Found in the first block, not after two hours; with either code."""
+        for code in (0, 1):
+            for ppm in (75.0, -90.0):
+                with self.assertRaisesRegex(B.Stop, "the two slide by"):
+                    B.fake_rows(blocks=[code], ppm=ppm)
+
+    def test_the_neighbours_rate_is_as_ordered(self):
+        rig = B.FakeRig()
+        rig.prepare("off", "d")
+        self.assertEqual(rig.spike.rate, B.NEAR_RATE)
+        with unittest.mock.patch.object(B.FakeSpike, "says", lambda _s, line: "not found"), \
+                self.assertRaisesRegex(B.Stop, "does not do as it is told"):
+            rig.prepare("off", "d")
+
+    def test_starts_of_the_neighbour(self):
+        """Two so near that the stick is deaf to one, or stamps it wrongly, are not placed."""
+        rs = B.fake_rows(blocks=[0, 1])
+        near = [r["place"] for r in rs if r["row"] == "segment" and r["near"]]
+        self.assertLess(sum(p["tries"] for p in near), 12 * len(near))
+        for p in near:
+            self.assertLess(abs(p["after"] - p["due"]), 40)
 
     def test_a_trial(self):
         """Old and new, and new beside Bluetooth; in a file of its own, which never counts."""
