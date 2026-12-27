@@ -123,6 +123,9 @@ void radiant_on_message(const struct radiant_msg *msg)
 	zassert_not_null(msg);
 	zassert_not_null(msg->data);
 	zassert_true(msg->len <= RADIANT_EVENT_MSG_MAX, "%u", msg->len);
+	/* What radiant_ant_stack_reset() waits on: a message off the ring is
+	 * always covered by it. */
+	zassert_true(radiant_event_draining());
 
 	if (n_recs < REC_MAX) {
 		n = msg->len;
@@ -1344,6 +1347,7 @@ ZTEST(radiant_event, test_flush_discards_without_delivering)
 	zassert_equal(0u, radiant_event_queued());
 	zassert_false(radiant_event_pending());
 	zassert_equal(0u, radiant_event_drain(0u));
+	zassert_false(radiant_event_draining());
 	zassert_equal(0u, n_recs);
 	zassert_equal(2u, radiant_event_stats_get()->dropped_flush);
 
