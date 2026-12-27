@@ -1195,8 +1195,8 @@ controller, the same descriptors, the same endpoints. What it buys is that
 that does not, and that the two can be measured against each other:
 
 ```powershell
-west -z C:\ncs\v3.4.3\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
-  -d C:\Users\Colin\ant_dongle\build\feather_next `
+west -z C:\ncs\v3.4.3\zephyr build -s <repo>\apps\dongle `
+  -d <repo>\build\feather_next `
   -b adafruit_feather_nrf52840/nrf52840/uf2 -p always -- "-DEXTRA_CONF_FILE=next.conf"
 ```
 
@@ -1291,6 +1291,9 @@ lines it surrounds. Every one of these is built by
 > comparison build, needs `-NcsVersion v3.2.4`, and it needs it explicitly (see
 > [Stub build](#stub-build) for why).
 >
+> **Run the `west` commands from `C:\ncs\v3.4.3`.** `<repo>` is the full path of
+> your copy of this repository.
+>
 > **The Feather target carries the RGB activity indicator.** Its release row
 > applies `rgb.conf` together with `-DEXTRA_DTC_OVERLAY_FILE=rgb_feather.overlay`;
 > either without the other fails the build by design. There is no separate
@@ -1310,10 +1313,11 @@ lines it surrounds. Every one of these is built by
 Same source, different board target, and a DFU package instead of a UF2:
 
 ```powershell
-west -z C:\ncs\v3.4.3\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
-  -d C:\Users\Colin\ant_dongle\build\dongle `
+west -z C:\ncs\v3.4.3\zephyr build -s <repo>\apps\dongle `
+  -d <repo>\build\dongle `
   -b nrf52840dongle/nrf52840 -p always
 
+cd <repo>
 .\scripts\package_dfu.ps1     # -> dist\radiant_dongle_nrf52840dongle.zip
 ```
 
@@ -1337,12 +1341,12 @@ the Feather uses — so it shares
 no map of its own. Build two images:
 
 ```powershell
-west -z C:\ncs\v3.4.3\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
-  -d C:\Users\Colin\ant_dongle\build\promicro `
+west -z C:\ncs\v3.4.3\zephyr build -s <repo>\apps\dongle `
+  -d <repo>\build\promicro `
   -b promicro_nrf52840/nrf52840/uf2 -p always
 
-west -z C:\ncs\v3.4.3\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
-  -d C:\Users\Colin\ant_dongle\build\promicro_synth `
+west -z C:\ncs\v3.4.3\zephyr build -s <repo>\apps\dongle `
+  -d <repo>\build\promicro_synth `
   -b promicro_nrf52840/nrf52840/uf2 -p always -- "-DEXTRA_CONF_FILE=synth.conf"
 ```
 
@@ -1361,11 +1365,11 @@ Two nRF54 targets exist. Neither is a product yet — cheap nRF54 dongles are no
 on sale — and both build with the `core` radio like every other target.
 
 ```powershell
-west -z C:\ncs\v3.4.3\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
-  -d C:\Users\Colin\ant_dongle\build\l15 -b nrf54l15dk/nrf54l15/cpuapp -p always
+west -z C:\ncs\v3.4.3\zephyr build -s <repo>\apps\dongle `
+  -d <repo>\build\l15 -b nrf54l15dk/nrf54l15/cpuapp -p always
 
-west -z C:\ncs\v3.4.3\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
-  -d C:\Users\Colin\ant_dongle\build\lm20 -b nrf54lm20dk/nrf54lm20a/cpuapp -p always
+west -z C:\ncs\v3.4.3\zephyr build -s <repo>\apps\dongle `
+  -d <repo>\build\lm20 -b nrf54lm20dk/nrf54lm20a/cpuapp -p always
 ```
 
 **nRF54L15 has no USB device peripheral at all.** This is not a DK leaving a
@@ -1453,8 +1457,8 @@ board sdk-ant does not target:
 ```powershell
 . .\scripts\env.ps1 -NcsVersion v3.4.3
 Push-Location C:\ncs\v3.4.3
-west -z C:\ncs\v3.4.3\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
-  -d C:\Users\Colin\ant_dongle\build\stub `
+west -z C:\ncs\v3.4.3\zephyr build -s <repo>\apps\dongle `
+  -d <repo>\build\stub `
   -b adafruit_feather_nrf52840/nrf52840/uf2 -p always -- "-DEXTRA_CONF_FILE=stub.conf"
 Pop-Location
 ```

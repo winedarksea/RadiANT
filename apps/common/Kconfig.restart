@@ -1,22 +1,29 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Restart after a crash or a hang (app_restart.h). rsourced by
-# apps/equipment and apps/remote, whose prj.conf turns it on, and by
-# apps/bike_light (light.conf).
+# apps/equipment and apps/remote, whose prj.conf turns it on, by
+# apps/bike_light (light.conf), and by apps/dongle_thread, which takes the
+# record only: no watchdog and no wait before a start.
 
 config APP_RESTART
 	bool "restart after a crash or a hang, and say why"
 	select HWINFO
 	select REBOOT
 	imply HW_STACK_PROTECTION
-	imply THREAD_MONITOR
-	imply THREAD_NAME
+	imply BT_CTLR_ASSERT_HANDLER
+	# RAM per thread that a Matter dongle does not have; the record then
+	# holds the thread's address.
+	imply THREAD_MONITOR if !ANT_DONGLE_MAIN
+	imply THREAD_NAME if !ANT_DONGLE_MAIN
 	help
 	  Owner ruling 103 (2026-12-23). A fatal error (a fault, a stack
 	  overflow, k_oops, k_panic) resets the board, and a hang resets it
 	  through the watchdog (APP_RESTART_WATCHDOG). What happened is kept
 	  in RAM through the reset, with a count since power-up, for the
-	  app's `status` command.
+	  app's `status` command. An assert of MPSL or the SoftDevice
+	  Controller is kept too, with its file and line. A dongle logs it
+	  at the next start; a Matter one also reports it as the Software
+	  Diagnostics cluster's SoftwareFault event.
 
 	  A board that keeps crashing within a minute of its start waits
 	  before it starts again: the first two restarts are immediate, then
@@ -34,9 +41,11 @@ config APP_RESTART_WAIT_MAX_S
 	help
 	  Caps the waits above. 60 leaves them as they are.
 
+# Not on a dongle: nothing there calls app_restart_alive(), so nothing would
+# feed it.
 config APP_RESTART_WATCHDOG
 	bool "the hardware watchdog resets a hang"
-	depends on APP_RESTART
+	depends on APP_RESTART && !ANT_DONGLE_MAIN
 	default y if $(dt_alias_enabled,watchdog0)
 	select WATCHDOG
 	help
@@ -63,7 +72,16 @@ config APP_RESTART_WATCHDOG_MS
 	  garbage collection takes many.
 
 config APP_RESTART_TEST
-	bool "BENCH ONLY: a shell command that crashes or hangs the board"
-	depends on APP_RESTART && SHELL
+	bool "BENCH ONLY: crash or hang the board on purpose"
+	depends on APP_RESTART
 	help
-	  `eq crash <how>` / `rm crash <how>` / `light crash <how>`.
+	  `eq crash <how>` / `rm crash <how>` / `light crash <how>`. An image
+	  without a shell crashes by itself (APP_RESTART_TEST_ONCE).
+
+config APP_RESTART_TEST_ONCE
+	string "BENCH ONLY: how to crash, once, 30 s after a start"
+	depends on APP_RESTART_TEST && !SHELL
+	default "panic"
+	help
+	  panic, fault, overflow, abort, mpsl_assert or sdc_assert. The start
+	  after the crash does not crash again; the one after that does.

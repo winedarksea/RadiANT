@@ -28,8 +28,12 @@ bool ant_reset_cause(uint32_t *cause)
 			read_ok = true;
 			/* The register latches until cleared; left alone, the
 			 * next boot would report this cause on top of its own.
+			 * CHIP reads it after us and clears it itself; cleared
+			 * here, its BootReason said "power on" at every start.
 			 */
-			(void)hwinfo_clear_reset_cause();
+			if (!IS_ENABLED(CONFIG_CHIP)) {
+				(void)hwinfo_clear_reset_cause();
+			}
 		}
 #endif
 	}

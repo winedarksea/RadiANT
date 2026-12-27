@@ -126,7 +126,7 @@ board comes up silent on its ANT UART and `ant_probe.py` fails all three checks
 exactly as if the image were broken. That flag's help in `scripts\flash_ti.ps1`
 has the measurements.
 
-If a build picks up `C:\Users\Colin\zephyr` instead of the NCS tree - the
+If a build picks up another Zephyr tree instead of the NCS tree - the
 give-away is `Zephyr version: 4.2.99` and a `Zephyr-sdk ... version 0.16`
 mismatch - set `ZEPHYR_BASE` and build from inside the workspace, as
 `scripts\env.ps1` prints on every invocation.

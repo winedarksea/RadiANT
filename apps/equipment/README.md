@@ -372,7 +372,8 @@ up with `k_work_init()` is not seen, so keep the radio out of those.
 
 - **A fatal error** (a fault, a stack overflow, `k_oops`, `k_panic`) resets
   the board. The nRF52840 images turn on the MPU stack guard for this: without
-  it a stack overflow is not noticed.
+  it a stack overflow is not noticed. An assert of MPSL or the SoftDevice
+  Controller does the same, and its file and line are kept.
 - **A hang** ends in a watchdog reset after 20 s. The `eq` thread feeds the
   watchdog every 2 s, on a wakeup it has anyway, and only when the system work
   queue, MPSL's work queue and the Bluetooth receive queue have each run an

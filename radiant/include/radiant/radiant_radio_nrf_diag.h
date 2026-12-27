@@ -39,6 +39,15 @@ extern "C" {
  */
 int radiant_radio_nrf_die_temp_c(int16_t *out);
 
+/*
+ * The end of an MPSL assert (CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL): the gate
+ * has printed what it knows. Must not return. The weak default reboots with
+ * CONFIG_RESET_ON_FATAL_ERROR and halts without it. An application that keeps
+ * a crash record defines its own (apps/common/app_restart.c). It can run in a
+ * zero-latency interrupt: no k_panic(), no flash write, no waiting.
+ */
+void radiant_radio_nrf_mpsl_assert_end(const char *file, uint32_t line);
+
 #ifdef __cplusplus
 }
 #endif
