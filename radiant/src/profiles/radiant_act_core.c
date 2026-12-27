@@ -5901,6 +5901,62 @@ bool radiant_act_tagged_failed(struct radiant_act_core *c,
 	return true;
 }
 
+/* A tagged message taken and not given to the radio. See radiant_act_core.h. */
+bool radiant_act_tagged_back(struct radiant_act_core *c, const struct radiant_act_tx *tx)
+{
+	struct radiant_act_queued *e;
+	struct radiant_act_slot *s;
+
+	if (c == NULL || tx == NULL || tx->npackets != 2u || tx->tagged_to == 0xFFu) {
+		return false;
+	}
+	s = radiant_act_slot_of(c, tx->tagged_to);
+	if (c->slot_index != 0u && s != NULL) {
+		const struct radiant_act_result_ref *r = result_ref(s, tx->counter);
+
+		if (r != NULL && r->resent && s->last_counter == tx->counter &&
+		    tx->page == RADIANT_ACT_PAGE_STATUS) {
+			s->late = true; /* until late_until, as before */
+			return true;
+		}
+	} else if (c->slot_index != 0u && c->removed_resent &&
+		   c->removed_counter == tx->counter) {
+		c->removed_late = true;
+		return true;
+	}
+	if (c->tagged_q.n == RADIANT_ACT_TAGGED_Q) {
+		c->dropped++;
+		return false;   /* full: the queue's cap stands */
+	}
+	c->tagged_q.head = (uint16_t)((c->tagged_q.head + RADIANT_ACT_TAGGED_Q - 1u) %
+				      RADIANT_ACT_TAGGED_Q);
+	c->tagged_q.n++;
+	e = q_at(c->tagged, &c->tagged_q, RADIANT_ACT_TAGGED_Q, 0);
+	memset(e, 0, sizeof(*e));
+	memcpy(e->page, tx->packets[0], 8);
+	e->slot = tx->tagged_to;
+	e->counter = tx->counter;
+	return true;
+}
+
+/* A tagged message that never went on the air. See radiant_act_core.h. */
+bool radiant_act_tagged_unsent(struct radiant_act_core *c,
+			       const struct radiant_act_tx *tx)
+{
+	const struct radiant_act_slot *s;
+
+	if (c == NULL || tx == NULL) {
+		return false;
+	}
+	s = radiant_act_slot_of(c, tx->tagged_to);
+	if (s != NULL ? !s->has_last_counter || s->last_counter != tx->counter
+		      : !c->removed_key_valid || c->removed_slot != tx->tagged_to ||
+				c->removed_counter != tx->counter) {
+		return false;   /* another holder, or a newer command */
+	}
+	return radiant_act_tagged_back(c, tx);
+}
+
 bool radiant_act_pairing_busy(const struct radiant_act_core *c)
 {
 	return s28_keeps_awake(c);

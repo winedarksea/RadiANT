@@ -700,8 +700,20 @@ again sends bursts, and sometimes the simulated rear goes on with its beacons fo
 Until the join is through, the lever refuses presses. In 40 runs each, with the first press 2 s after the lever wakes,
 **82 of 880 presses were refused with the old code and 240 with the new,** in 25 runs and in 37; on the direct radio none. In the last line of the
 table above, 12 presses of one run are left out for this reason, so that line is better than what a rider would have
-had. The cause is not known and is being looked for, and so is whether real boards do it. Run 2 could
+had. Run 2 could
 not have seen it, since its boards had joined before the first press. No limit of section 1 covers a join.
+
+**The cause was found on 2026-12-27, and it is not the offset.** When Bluetooth had the slot of an answer, the
+gear changer took the answer for one that had failed on the air. Such an answer goes once more, in the one slot in
+30 that a controller at 8190 counts hears, and when that slot was refused too it did not go at all; the lever then
+asked again after 400 ms. The offset made the first refusal more frequent. After a lever's burst the
+answer more often misses the second slot, because the radio stack compares without the slot's own shift, and
+in the third slot this simulated Bluetooth has the radio more often: 34 % of the first answers were
+refused with the offset and 12 % without. An answer that never went on the air now goes in one of the next slots
+([actuator document](../../radiant-actuator.md) section 14.3). In the same 40 runs with an unchanged simulation,
+the presses refused went from 222 to 16 of 880 with the new code and from 55 to 21 with the old. (The 240 and 82 above are
+from a slightly different setup.) With a Bluetooth connection that takes 2.5 ms of every 50, none was refused before or after.
+Whether real boards do it has not been measured.
 
 ### How a repeat would measure
 

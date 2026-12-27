@@ -223,6 +223,12 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
 
 - [ ] **Side work bench sitting: ready, not run.** 42 minutes unattended, then 10 with the owner (heart rate
   strap and watch, TI LaunchPad): [runbook](docs/evidence/bench/2026-12-27-side-work-runbook.md).
+- [ ] **Rear gear changer beside heavy Bluetooth** (simulation, 2026-12-27; no board yet). Refused presses while a
+  lever joins are fixed (222 of 880 before, 16 now). Left: an answer that was sent and not acknowledged has one
+  slot in 30 for its second try; a forward burst refused at the call leaves `flight` set until the next one
+  (`eq_fwd_primary`); and with Bluetooth on 3.5 ms of every 23, about 70 % of the rear's own front
+  presses had not reached the front after 1 s, with the old code as with the new. First measure on
+  boards how much time a real phone or lever takes.
 - [ ] **Two levers pressed together: owner decision.** Both runs are done
   ([record](docs/evidence/bench/2026-12-26-two-levers.md)). Adopt the retry of actuator 14.4.1,
   now that every lost press is shown? And do levers keep answering tagged answers meant for

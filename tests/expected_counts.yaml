@@ -220,7 +220,8 @@
 # 2026-12-26 (wip/lr-sec-fixes): 130, radiant.act.sec_lock.
 # 2026-12-26 (wip/lr-standby): 129, equipment.slots.rear and .rear.no_offset (the rear beside its 0x22 leader).
 # 2026-12-26 (wip/sp-usb): 135, dongle_thread.usb_next (the class for Zephyr's new USB stack).
-min_scenarios: 136
+# 2026-12-27 (wip/sp-late): 134, equipment.slots.bluetooth.
+min_scenarios: 137
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -1014,7 +1015,11 @@ min_scenarios: 136
 # 2026-12-26 (cassandra, wip/sp-levbat): a stuck button has an end, +10 (remote.link +2 in both, remote.ble +1,
 # remote.radio +1 in all five).
 # Then remote.ble_thread 4 (new), the Bluetooth lever's own thread.
-min_testcases: 37617
+# 2026-12-27 (wip/sp-late): an answer the radio had no slot for, the three radiant.act +2 and
+# equipment.slots.bluetooth (2, new).
+# 2026-12-27 (wip/sp-late, review): the answers behind a refused one, the three radiant.act +1; and
+# a burst the radio does not take, equipment.slots.bluetooth +2.
+min_testcases: 37630
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1933,7 +1938,8 @@ min_cases.radiant.ftms: 42
 # 2026-12-24 (wip/ec-11o): +1, key frames heard before the window's frame 0 count.
 # 2026-12-24 (wip/ec-12a, review): +2, a late answer of a removal ends with the next one; held windows refuse an app.
 # 2026-12-26 (cassandra, wip/lr-late-release): +1, how a page 35 frame's 2 press-id bits are read.
-min_cases.radiant.act: 82
+# 2026-12-27 (wip/sp-late): +2, an answer that never went on the air; +1, one that was not tried.
+min_cases.radiant.act: 85
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
@@ -1952,7 +1958,8 @@ min_cases.radiant.act: 82
 # 2026-12-24 (wip/ec-11o): +1, as radiant.act.
 # 2026-12-24 (wip/ec-12a, review): +2, as radiant.act.
 # 2026-12-26 (cassandra, wip/lr-late-release): +1, as radiant.act.
-min_cases.radiant.act.production_queues: 81
+# 2026-12-27 (wip/sp-late): +3, as radiant.act.
+min_cases.radiant.act.production_queues: 84
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
@@ -2671,6 +2678,9 @@ min_cases.equipment.queue.aero: 8
 min_cases.equipment.slots.grid: 1
 min_cases.equipment.slots.other_kind: 1
 min_cases.equipment.slots.no_offset: 1
+# equipment.slots.bluetooth (2026-12-27, wip/sp-late): as .grid, and the answer to a command when
+# Bluetooth has its slot, the answers behind that one, and a burst the radio does not take.
+min_cases.equipment.slots.bluetooth: 4
 # equipment.slots.rear and .no_offset (2026-12-26, wip/lr-standby): main.c with the gear changer's rear and
 # its 0x22 leader: the first beacon after a press, and the slot each standby keeps.
 min_cases.equipment.slots.rear: 2
@@ -2845,4 +2855,5 @@ min_cases.radiant.port_ble.button: 111
 # radiant.act.sec_lock (2026-12-26, cassandra sec1a, wip/lr-sec-fixes): radiant.act.production_queues
 # with CONFIG_RADIANT_ACT_SEC_LOCK, and its own case.
 min_cases.radiant.ch572_bond: 9
-min_cases.radiant.act.sec_lock: 82
+# 2026-12-27 (wip/sp-late): +3, as radiant.act.
+min_cases.radiant.act.sec_lock: 85

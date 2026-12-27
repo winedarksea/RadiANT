@@ -1020,6 +1020,118 @@ ZTEST(act_core, test_failed_terminal_answer_goes_again_once)
 	zassert_equal(fx.core.tagged_resent, 1u);
 }
 
+/* The answer that never went on the air, the radio having no slot for it: it goes in
+ * a later message, however often that happens and whatever its state, and has its one
+ * resend still. Not when a newer command came. */
+ZTEST(act_core, test_unsent_answer_goes_again)
+{
+	struct radiant_act_tx lost;
+	struct radiant_act_tx tx;
+	uint32_t n;
+
+	start(false);
+	slot_paired();
+	request_control();
+	n = move_to(40);
+	lose_until(n, false, &lost);
+	zassert_true(radiant_act_tagged_unsent(&fx.core, &lost));
+	message_lost(&tx);
+	zassert_mem_equal(tx.packets[0], lost.packets[0], 7, "a state that is not the last one");
+
+	lose_until(n, true, &lost);
+	for (int i = 0; i < 5; i++) {
+		zassert_true(radiant_act_tagged_unsent(&fx.core, &lost));
+		zassert_equal(fx.core.tagged_q.n, 1u);
+		message_lost(&tx);
+		zassert_mem_equal(tx.packets[0], lost.packets[0], 7, "the same answer");
+	}
+	zassert_equal(fx.core.tagged_resent, 0u, "not the one resend");
+	zassert_true(radiant_act_tagged_failed(&fx.core, &tx), "that one is still there");
+	zassert_true(next_tagged(8, &tx));
+	zassert_equal(fx.kind.handled, 1, "never run again");
+
+	tx.npackets = 1u;
+	zassert_false(radiant_act_tagged_unsent(&fx.core, &tx), "not tagged");
+	zassert_false(radiant_act_tagged_unsent(&fx.core, NULL));
+	(void)move_to(50);
+	zassert_false(radiant_act_tagged_unsent(&fx.core, &lost), "a newer command");
+}
+
+/* The answer that was taken for the next slot and not tried goes back, though a newer
+ * command came since: the queue held it rightly. No answer that waits is lost for it when
+ * the queue is full. The one the radio was refused has no room then. */
+ZTEST(act_core, test_untried_answer_goes_back)
+{
+	struct radiant_act_queue *q = &fx.core.tagged_q;
+	struct radiant_act_tx first;
+	struct radiant_act_tx tx;
+	uint32_t dropped;
+	uint32_t n;
+
+	start(false);
+	slot_paired();
+	request_control();
+	n = move_to(40);
+	(void)move_to(50);
+	message_lost(&first);
+	zassert_equal(first.npackets, 2u);
+	zassert_equal(first.counter, n);
+	zassert_false(radiant_act_tagged_unsent(&fx.core, &first), "superseded");
+	zassert_true(radiant_act_tagged_back(&fx.core, &first));
+	message_lost(&tx);
+	zassert_mem_equal(tx.packets[0], first.packets[0], 7, "the same one, first again");
+
+	zassert_true(q->n > 0u);
+	for (; q->n < RADIANT_ACT_TAGGED_Q; q->n++) {
+		fx.core.tagged[(q->head + q->n) % RADIANT_ACT_TAGGED_Q] =
+			fx.core.tagged[q->head];
+	}
+	dropped = fx.core.dropped;
+	message_lost(&tx);
+	zassert_equal(tx.npackets, 2u);
+	zassert_true(radiant_act_tagged_back(&fx.core, &tx), "there is room for it");
+	zassert_equal(q->n, RADIANT_ACT_TAGGED_Q);
+	zassert_equal(fx.core.dropped, dropped);
+	tx.counter = fx.core.slots[tx.tagged_to].last_counter;
+	zassert_false(radiant_act_tagged_unsent(&fx.core, &tx), "full");
+	zassert_equal(fx.core.dropped, dropped + 1u);
+	tx.npackets = 1u;
+	zassert_false(radiant_act_tagged_back(&fx.core, &tx), "not tagged");
+}
+
+/* On the standby grid too, ahead of the answers that wait. The second copy of an
+ * answer that failed on the air keeps to the slot its controller listens to. */
+ZTEST(act_core, test_unsent_answer_on_the_grid)
+{
+	struct radiant_act_tx lost;
+	struct radiant_act_tx tx;
+	struct radiant_act_slot *s;
+	uint32_t n;
+
+	start(false);
+	s = &fx.core.slots[slot_paired()];
+	request_control();
+	n = move_to(40);
+	lose_until(n, true, &lost);
+	fx.core.slot_index = 1u;
+	zassert_true(radiant_act_tagged_unsent(&fx.core, &lost));
+	zassert_false(s->late, "it need not wait");
+	zassert_equal(fx.core.tagged_q.n, 1u);
+	zassert_true(next_tagged(1, &tx));
+	zassert_mem_equal(tx.packets[0], lost.packets[0], 7);
+
+	zassert_true(radiant_act_tagged_failed(&fx.core, &tx));
+	zassert_true(s->late);
+	s->late = false;                /* taken for its slot, and refused */
+	zassert_true(radiant_act_tagged_unsent(&fx.core, &tx));
+	zassert_true(s->late);
+	s->late = false;                /* or not tried */
+	zassert_true(radiant_act_tagged_back(&fx.core, &tx));
+	zassert_true(s->late);
+	zassert_equal(fx.core.tagged_q.n, 0u);
+	zassert_equal(fx.core.tagged_resent, 1u);
+}
+
 /* A non-terminal answer is not sent again (the terminal one follows), nor
  * an untagged page, nor a tagged page other than page 33. */
 ZTEST(act_core, test_failed_nonterminal_answer_not_resent)
