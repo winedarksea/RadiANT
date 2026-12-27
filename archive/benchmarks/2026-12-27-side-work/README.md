@@ -11,6 +11,6 @@ Raw data of [the result](../../../docs/evidence/bench/2026-12-27-side-work.md).
 SHA-256 as recorded:
 
 ```text
-2dc6676e89dfd5cf58a5a1ad3d0b05930a96b531507a4cbfc547561366bf715c  all.jsonl
+8cd7b6443b42c683269f19cd19027bb094546c36e6a06da4fe3bc7cde51fb0f7  all.jsonl
 4fa8711a3f5a63bb08bf22071e2aec3be75f5725f231c993f385166de74cd893  masters8.jsonl
 ```

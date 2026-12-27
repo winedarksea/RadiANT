@@ -1574,16 +1574,17 @@ In simulation a press was answered after 34 ms on average at 273 counts and
 
 #### 13.1.1 The timing offset of the awake grid
 
-*(Proposed, 2026-12-26. The owner decided on 2026-12-25 to adopt it. It stays
-a proposal until the bench with real gear changers and levers passes: nothing
-in this section, neither the pattern nor the slave's steps, has been tried on
-air.)*
+*(Owner ruling 2026-12-27: it stays on.
+[The bench with real gear changers and a lever](evidence/bench/2026-12-26-timing-offset-runbook.md#9-the-counted-run-evening-of-2026-12-26)
+lost 0 of 448 presses beside another gear changer, against 37 without the offset. It
+**failed** its limit on the delay of the slowest 5 % of presses. The times of that
+run cannot say how much later a shift begins, and no second run is planned.)*
 
 Two awake components on one RF channel can start side by side and then collide
 slot after slot. So a component on the standby grid may send each awake slot 0
 to 1 ms late, by a pattern that differs from one component to the next.
 
-**Level** (proposed, the owner decides after the bench). Only on a channel of 273
+**Level** (proposed, the owner has not decided). Only on a channel of 273
 counts. No page announces the offset, so a slave cannot know beforehand:
 
 - a slave that listens at 273 counts for longer than its first reply MUST follow
@@ -2044,10 +2045,9 @@ is one 8-byte frame in a beacon's reply slot.
 
 #### 14.4.1 What a lever does until a press has ended
 
-*(Proposed, 2026-12-26: `apps/remote` does this. Every figure here is simulated.
+*(Owner ruling 2026-12-27; `apps/remote` does this. Every figure here is simulated.
 [The bench with two real levers](evidence/bench/2026-12-26-two-levers.md) broke no
-limit and every lost press was shown, but it did not show that fewer are lost.
-Whether to adopt the rule on that is the owner's decision.)*
+limit and every lost press was shown, but it did not show that fewer are lost.)*
 
 Two levers of one gear changer may answer the same beacon. Then it hears
 neither, or only the stronger one, and its acknowledgement does not say whose
