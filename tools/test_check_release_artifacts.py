@@ -7,8 +7,8 @@ artifact under a different name, with a matching sidecar, used to stand in
 for a required board image and pass a count-based check. Here that case, an
 extra file, a missing row and a bad sum each run against fake download
 directories laid out the way download-artifact (merge-multiple off) writes
-them, and the real release.yml is parsed so the expected set tracks the
-shipping jobs rather than a list in this file.
+them, and the real release/shipping.toml and release.yml are read so the
+expected set is theirs rather than a list in this file.
 
 Here rather than beside the script because host-tests runs
 `python -m unittest discover -s tools -p "test_*.py"`.
@@ -27,6 +27,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
 
 import check_release_artifacts as cra  # noqa: E402
+import ship_manifest  # noqa: E402
 
 WORKFLOW = REPO / ".github" / "workflows" / "release.yml"
 
@@ -35,20 +36,21 @@ name: x
 jobs:
   ship-a:
     env:
-      ARTIFACT: a.uf2
-      ASSERT_CONFIG: |
-        CONFIG_X=y
+      SHIP_ROW: ship-a
+    steps: *core-steps
   build-core:
     env:
-      ARTIFACT: b.uf2
+      BOARD: b
   ship-c:
     env:
-      BOARD: foo
-      ARTIFACT: "c.zip"
+      SHIP_ROW: ship-c
   publish:
+    needs:
+      - ship-a
     steps:
       - run: true
 """
+MINI_ROWS = {"ship-a": {}, "ship-c": {}}
 
 
 def sum_line(name, data):
@@ -67,10 +69,9 @@ def make_artifact(root, name, data=None, files=None):
     return d
 
 
-class ParseTest(unittest.TestCase):
-    def test_real_workflow_has_the_nine_shipping_files(self):
-        names = cra.release_artifacts(WORKFLOW.read_text(encoding="utf-8"))
-        self.assertEqual(names, [
+class JobsAndRowsTest(unittest.TestCase):
+    def test_the_real_manifest_has_the_nine_shipping_files(self):
+        self.assertEqual(ship_manifest.artifacts(ship_manifest.load()), [
             "radiant_dongle.uf2",
             "radiant_dongle_feather_quiet.uf2",
             "radiant_dongle_nrf52840dongle.zip",
@@ -82,24 +83,25 @@ class ParseTest(unittest.TestCase):
             "radiant_sbom.spdx.json",
         ])
 
+    def test_the_real_jobs_are_the_manifests_rows(self):
+        cra.check_jobs(WORKFLOW.read_text(encoding="utf-8"), ship_manifest.load())
+
     def test_publisher_downloads_only_the_shipping_job_outputs(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        shipping_jobs = set(cra.shipping_jobs(workflow))
+        rows = ship_manifest.load()
         publish = workflow.split("\n  publish:\n", 1)[1].split("\n  honest-corpus:\n", 1)[0]
         dependencies = set(re.findall(r"^      - (ship-[\w-]+)$", publish, re.M))
         sources = re.findall(r"\$\{\{ needs\.([\w-]+)\.outputs\.(artifact-id[\w-]*) \}\}", publish)
-        self.assertEqual(dependencies, shipping_jobs)
-        # One output per image: artifact-id for ARTIFACT, artifact-id-<x>
-        # for ARTIFACT_<X>.
+        self.assertEqual(dependencies, set(rows))
+        # One output per file: artifact-id for artifact, artifact-id-ota for
+        # artifact_ota.
         want = []
-        for job, names in cra.shipping_jobs(workflow).items():
-            body = workflow.split(f"\n  {job}:\n", 1)[1]
-            keys = re.findall(r"^      (ARTIFACT(?:_[A-Z0-9]+)?):", body.split("\n    steps", 1)[0], re.M)
-            self.assertEqual(len(keys), len(names), job)
-            want += [(job, "artifact-id" + k[len("ARTIFACT"):].lower().replace("_", "-")) for k in keys]
-            for k in keys[1:]:
-                out = "artifact-id" + k[len("ARTIFACT"):].lower().replace("_", "-")
-                self.assertRegex(body, rf"(?m)^      {re.escape(out)}: \$\{{\{{ steps\.[\w-]+\.outputs\.artifact-id \}}\}}$", job)
+        for job, row in rows.items():
+            want.append((job, "artifact-id"))
+            if "artifact_ota" in row:
+                want.append((job, "artifact-id-ota"))
+                body = workflow.split(f"\n  {job}:\n", 1)[1]
+                self.assertRegex(body, r"(?m)^      artifact-id-ota: \$\{\{ steps\.[\w-]+\.outputs\.artifact-id \}\}$", job)
         self.assertCountEqual(sources, want)
         download = publish.split("uses: actions/download-artifact@", 1)[1]
         download = download.split("\n      - ", 1)[0]
@@ -107,55 +109,32 @@ class ParseTest(unittest.TestCase):
         self.assertNotRegex(download, r"(?m)^          (name|pattern):")
 
     def test_mini(self):
-        self.assertEqual(cra.release_artifacts(MINI), ["a.uf2", "c.zip"])
+        cra.check_jobs(MINI, MINI_ROWS)
 
-    def test_shipping_job_without_artifact(self):
-        bad = MINI.replace('      ARTIFACT: "c.zip"\n', "")
-        with self.assertRaisesRegex(cra.CheckError, "expected exactly one ARTIFACT"):
-            cra.release_artifacts(bad)
+    def test_a_job_with_no_row(self):
+        with self.assertRaisesRegex(cra.CheckError, "ship-c has no row"):
+            cra.check_jobs(MINI, {"ship-a": {}})
 
-    def test_duplicate_name(self):
-        bad = MINI.replace('"c.zip"', "a.uf2")
-        with self.assertRaisesRegex(cra.CheckError, "appears twice"):
-            cra.release_artifacts(bad)
-
-    def test_path_in_name(self):
-        bad = MINI.replace('"c.zip"', "../c.zip")
-        with self.assertRaisesRegex(cra.CheckError, "plain file name"):
-            cra.release_artifacts(bad)
-
-    def test_shipping_job_with_two_artifact_settings(self):
-        bad = MINI.replace('      ARTIFACT: "c.zip"\n',
-                           '      ARTIFACT: "c.zip"\n      ARTIFACT: d.uf2\n')
-        with self.assertRaisesRegex(cra.CheckError, "expected exactly one ARTIFACT"):
-            cra.release_artifacts(bad)
-
-    def test_a_job_may_ship_more_than_one_image(self):
-        two = MINI.replace('      ARTIFACT: "c.zip"\n',
-                           '      ARTIFACT: "c.zip"\n      ARTIFACT_OTA: c.ota\n')
-        self.assertEqual(cra.release_artifacts(two), ["a.uf2", "c.zip", "c.ota"])
-        self.assertEqual(cra.shipping_jobs(two)["ship-c"], ["c.zip", "c.ota"])
-
-    def test_an_extra_image_still_needs_the_main_one(self):
-        bad = MINI.replace('      ARTIFACT: "c.zip"\n', '      ARTIFACT_OTA: c.ota\n')
-        with self.assertRaisesRegex(cra.CheckError, "expected exactly one ARTIFACT"):
-            cra.release_artifacts(bad)
-
-    def test_an_extra_image_setting_twice(self):
-        bad = MINI.replace('      ARTIFACT: "c.zip"\n',
-                           '      ARTIFACT: "c.zip"\n      ARTIFACT_OTA: c.ota\n      ARTIFACT_OTA: d.ota\n')
-        with self.assertRaisesRegex(cra.CheckError, "appears twice"):
-            cra.release_artifacts(bad)
-
-    def test_an_extra_image_with_a_duplicate_name(self):
-        bad = MINI.replace('      ARTIFACT: "c.zip"\n',
-                           '      ARTIFACT: "c.zip"\n      ARTIFACT_OTA: a.uf2\n')
-        with self.assertRaisesRegex(cra.CheckError, "appears twice"):
-            cra.release_artifacts(bad)
+    def test_a_row_with_no_job(self):
+        with self.assertRaisesRegex(cra.CheckError, "ship-d has no job"):
+            cra.check_jobs(MINI, {**MINI_ROWS, "ship-d": {}})
 
     def test_no_shipping_jobs(self):
-        with self.assertRaisesRegex(cra.CheckError, "no shipping jobs"):
-            cra.release_artifacts(MINI.replace("ship-", "build-"))
+        with self.assertRaisesRegex(cra.CheckError, "has no job"):
+            cra.check_jobs(MINI.replace("ship-", "build-"), MINI_ROWS)
+
+    def test_a_job_that_loads_another_row(self):
+        with self.assertRaisesRegex(cra.CheckError, "ship-c: SHIP_ROW is"):
+            cra.check_jobs(MINI.replace("SHIP_ROW: ship-c", "SHIP_ROW: ship-a"), MINI_ROWS)
+
+    def test_a_job_that_loads_no_row(self):
+        with self.assertRaisesRegex(cra.CheckError, "ship-c: SHIP_ROW is"):
+            cra.check_jobs(MINI.replace("SHIP_ROW: ship-c", "BOARD: b"), MINI_ROWS)
+
+    def test_a_job_that_loads_two_rows(self):
+        with self.assertRaisesRegex(cra.CheckError, "ship-c: SHIP_ROW is"):
+            cra.check_jobs(MINI.replace("      SHIP_ROW: ship-c\n",
+                                        "      SHIP_ROW: ship-c\n      SHIP_ROW: ship-a\n"), MINI_ROWS)
 
 
 class VerifyTest(unittest.TestCase):
@@ -279,8 +258,9 @@ class VerifyTest(unittest.TestCase):
 
 
 class MainTest(unittest.TestCase):
-    def test_end_to_end_against_the_real_workflow(self):
-        names = cra.release_artifacts(WORKFLOW.read_text(encoding="utf-8"))
+    def test_end_to_end_against_the_real_manifest_and_workflow(self):
+        names = ship_manifest.artifacts(ship_manifest.load())
+        real = ["--manifest", str(ship_manifest.MANIFEST), "--workflow", str(WORKFLOW)]
         with tempfile.TemporaryDirectory() as t:
             t = Path(t)
             for n in names:
@@ -288,7 +268,7 @@ class MainTest(unittest.TestCase):
             gho = t / "gh_output"
             buf = io.StringIO()
             with redirect_stdout(buf):
-                rc = cra.main(["--workflow", str(WORKFLOW), "--downloads", str(t / "dist"),
+                rc = cra.main([*real, "--downloads", str(t / "dist"),
                                "--out", str(t / "publish"), "--github-output", str(gho)])
             self.assertEqual(rc, 0, buf.getvalue())
             lines = gho.read_text(encoding="utf-8").splitlines()
@@ -301,10 +281,23 @@ class MainTest(unittest.TestCase):
             (t / "dist" / ("release-" + names[0])).rename(t / "dist" / "release-other.uf2")
             gho.unlink()
             with redirect_stdout(io.StringIO()):
-                rc = cra.main(["--workflow", str(WORKFLOW), "--downloads", str(t / "dist"),
+                rc = cra.main([*real, "--downloads", str(t / "dist"),
                                "--out", str(t / "publish2"), "--github-output", str(gho)])
             self.assertEqual(rc, 1)
             self.assertFalse(gho.exists())
+
+            # And a manifest that does not match the jobs publishes nothing.
+            (t / "dist" / "release-other.uf2").rename(t / "dist" / ("release-" + names[0]))
+            short = t / "shipping.toml"
+            text = ship_manifest.MANIFEST.read_text(encoding="utf-8")
+            short.write_text(text[:text.index("[image.ship-sbom]")], encoding="utf-8")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cra.main(["--manifest", str(short), "--workflow", str(WORKFLOW),
+                               "--downloads", str(t / "dist"), "--out", str(t / "publish3")])
+            self.assertEqual(rc, 1)
+            self.assertIn("ship-sbom has no row", buf.getvalue())
+            self.assertFalse((t / "publish3").exists())
 
 
 if __name__ == "__main__":

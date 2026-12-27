@@ -346,11 +346,15 @@ A release attaches nine files from eight `ship-*` jobs in
 `.github/workflows/release.yml`, and the `publish` job refuses to run without
 every one of them. Eight are firmware. The ninth is the bill of materials,
 `radiant_sbom.spdx.json`, from `ship-sbom` ([SBOM note](eu/sbom.md)). Six are USB dongle images, which build `apps/dongle` with
-`-DANT_RADIO=core` on the legacy USB stack (`TRANSPORT: USB_LEGACY`). The
+`-DANT_RADIO=core` on the legacy USB stack (`transport = "USB_LEGACY"`). The
 seventh job builds the Matter bridge (`apps/dongle_thread`) for the Seeed XIAO
 nRF54LM20A and ships two files: a merged hex with MCUboot, and the same image
 as a Matter `.ota`. That image is signed with MCUboot's default ed25519 key,
 on purpose ([ADR 0027](decisions.md#adr-0027)).
+
+Each job's settings are the row of its name in
+[`release/shipping.toml`](../release/shipping.toml), which
+`scripts/build_all.ps1` builds from too:
 
 | Job | Board | Extra conf | Artifact |
 |---|---|---|---|

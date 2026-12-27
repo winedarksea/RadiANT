@@ -28,7 +28,8 @@ on:
 # contents: write (plus id-token/attestations: write for provenance). It runs
 # checkout, setup-python, download-artifact and git first (the tagged commit
 # is on master; the tag still names it), then exactly one repository script,
-# check_release_artifacts.py, then the attestation action and the release
+# check_release_artifacts.py (with ship_manifest.py, which it imports to read
+# release/shipping.toml), then the attestation action and the release
 # action. The tag-vs-VERSION check (version_int.py) runs in the read-only
 # `verify-tag` job that `publish` needs, not in the job holding the token.
 # The release body is CHANGELOG.md's section for VERSION, cut by
@@ -219,6 +220,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+
+      # A ship-* job's settings are its row of release/shipping.toml. This step
+      # checks the row and puts it in the job's environment, where build-core's
+      # rows have theirs from the matrix. It fails on a missing or misspelled
+      # field, because the steps below skip a check whose setting is empty.
+      - name: Load the shipping row
+        if: env.SHIP_ROW != ''
+        run: python app/scripts/ship_manifest.py --row "${SHIP_ROW}" --github-env "${GITHUB_ENV}"
 
       # ── NO CACHES AND A PINNED TOOLCHAIN (security review 2026-11-22) ────
       #
@@ -725,6 +734,10 @@ jobs:
             dist/${{ env.ARTIFACT }}.sha256
 
   # Each shipping build owns one job output and runs on tags and dispatches.
+  # What a ship-* job builds, checks and names its file is its row in
+  # release/shipping.toml. The jobs stay separate, not one matrix: `publish`
+  # takes each upload by its ID, and matrix rows would share one output.
+  #
   # THE FEATHER SHIPS AS TWO IMAGES, and they differ only in the LED:
   # this one (NeoPixel activity indicator plus the red led0 heartbeat)
   # and "core: feather, quiet (no led)" below it, which drives no LED at
@@ -732,8 +745,8 @@ jobs:
   # combinations. This row keeps the file name radiant_dongle.uf2 so
   # existing download links still work.
   #
-  # The assertions are the reason that row existed and they are kept
-  # verbatim. CONFIG_WS2812_STRIP_SPI is `default y` gated purely on a
+  # The assertions (in its row) are the reason that row existed and they are
+  # kept verbatim. CONFIG_WS2812_STRIP_SPI is `default y` gated purely on a
   # devicetree compatible, so it is exactly the kind of symbol that can
   # silently stop being selected when an overlay or a board file moves -
   # and the module would then fail to LINK rather than fail to work,
@@ -747,30 +760,7 @@ jobs:
     outputs: &shipping-outputs
       artifact-id: ${{ steps.release-upload.outputs.artifact-id }}
     env:
-      BOARD: adafruit_feather_nrf52840/nrf52840/uf2
-      RADIO: core
-      EXTRA_CONF: rgb.conf
-      EXTRA_OVERLAY: rgb_feather.overlay
-      TRANSPORT: USB_LEGACY
-      ARTIFACT: radiant_dongle.uf2
-      PACKAGE: uf2
-      OFFSET: "0x26000"
-      ASSERT_CONFIG: |
-        CONFIG_ANT_DONGLE_RGB_LED=y
-        # The driver the no-cost-to-the-radio argument depends on. If
-        # this is absent the LED is being driven some other way - the
-        # GPIO bit-bang holds irq_lock() for ~30 us per pixel against a
-        # maskable priority-0 radio ISR - and the row must fail.
-        CONFIG_WS2812_STRIP_SPI=y
-        CONFIG_LED_STRIP=y
-        # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
-        # 2026-11-15). PROFILE_SANITY is its third refutation and
-        # must travel with it.
-        CONFIG_RADIANT_CRC_REPAIR=y
-        CONFIG_RADIANT_PROFILE_SANITY=y
-        # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
-        # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
-        CONFIG_RADIANT_HOT_PATH_O2=y
+      SHIP_ROW: ship-feather
     steps: *core-steps
 
   # THE SECOND FEATHER IMAGE: NO LED AT ALL, for users who find a
@@ -785,27 +775,7 @@ jobs:
     defaults: *core-defaults
     outputs: *shipping-outputs
     env:
-      BOARD: adafruit_feather_nrf52840/nrf52840/uf2
-      RADIO: core
-      EXTRA_CONF: quiet.conf
-      TRANSPORT: USB_LEGACY
-      ARTIFACT: radiant_dongle_feather_quiet.uf2
-      PACKAGE: uf2
-      OFFSET: "0x26000"
-      ASSERT_CONFIG: |
-        # The whole off-switch. If this stops reading back as unset,
-        # the board blinks again and the row must fail.
-        # CONFIG_ANT_DONGLE_HEARTBEAT_LED is not set
-        # CONFIG_ANT_DONGLE_RGB_LED is not set
-        # CONFIG_LED_STRIP is not set
-        # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
-        # 2026-11-15). PROFILE_SANITY is its third refutation and
-        # must travel with it.
-        CONFIG_RADIANT_CRC_REPAIR=y
-        CONFIG_RADIANT_PROFILE_SANITY=y
-        # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
-        # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
-        CONFIG_RADIANT_HOT_PATH_O2=y
+      SHIP_ROW: ship-feather-quiet
     steps: *core-steps
 
   ship-nrf52840dongle:
@@ -815,21 +785,7 @@ jobs:
     defaults: *core-defaults
     outputs: *shipping-outputs
     env:
-      BOARD: nrf52840dongle/nrf52840
-      RADIO: core
-      TRANSPORT: USB_LEGACY
-      ARTIFACT: radiant_dongle_nrf52840dongle.zip
-      PACKAGE: dfu
-      OFFSET: "0x1000"
-      ASSERT_CONFIG: |
-        # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
-        # 2026-11-15). PROFILE_SANITY is its third refutation and
-        # must travel with it.
-        CONFIG_RADIANT_CRC_REPAIR=y
-        CONFIG_RADIANT_PROFILE_SANITY=y
-        # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
-        # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
-        CONFIG_RADIANT_HOT_PATH_O2=y
+      SHIP_ROW: ship-nrf52840dongle
     steps: *core-steps
 
   ship-promicro:
@@ -839,24 +795,7 @@ jobs:
     defaults: *core-defaults
     outputs: *shipping-outputs
     env:
-      BOARD: promicro_nrf52840/nrf52840/uf2
-      RADIO: core
-      TRANSPORT: USB_LEGACY
-      ARTIFACT: radiant_dongle_promicro.uf2
-      PACKAGE: uf2
-      OFFSET: "0x26000"
-      ASSERT_CONFIG: |
-        # Most of these boards have no RESET button. Without this
-        # every reflash means shorting RST to GND twice.
-        CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y
-        # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
-        # 2026-11-15). PROFILE_SANITY is its third refutation and
-        # must travel with it.
-        CONFIG_RADIANT_CRC_REPAIR=y
-        CONFIG_RADIANT_PROFILE_SANITY=y
-        # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
-        # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
-        CONFIG_RADIANT_HOT_PATH_O2=y
+      SHIP_ROW: ship-promicro
     steps: *core-steps
 
   # The Pro Micro sold without the 32.768 kHz crystal. Same image, a
@@ -868,25 +807,7 @@ jobs:
     defaults: *core-defaults
     outputs: *shipping-outputs
     env:
-      BOARD: promicro_nrf52840/nrf52840/uf2
-      RADIO: core
-      EXTRA_CONF: synth.conf
-      TRANSPORT: USB_LEGACY
-      ARTIFACT: radiant_dongle_promicro_synth.uf2
-      PACKAGE: uf2
-      OFFSET: "0x26000"
-      ASSERT_CONFIG: |
-        # Most of these boards have no RESET button. Without this
-        # every reflash means shorting RST to GND twice.
-        CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y
-        # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
-        # 2026-11-15). PROFILE_SANITY is its third refutation and
-        # must travel with it.
-        CONFIG_RADIANT_CRC_REPAIR=y
-        CONFIG_RADIANT_PROFILE_SANITY=y
-        # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
-        # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
-        CONFIG_RADIANT_HOT_PATH_O2=y
+      SHIP_ROW: ship-promicro-synth
     steps: *core-steps
 
   # THE PRO MICRO WITH PAYLOAD SECURITY: apps/dongle/security.conf on
@@ -904,45 +825,14 @@ jobs:
     defaults: *core-defaults
     outputs: *shipping-outputs
     env:
-      BOARD: promicro_nrf52840/nrf52840/uf2
-      RADIO: core
-      EXTRA_CONF: security.conf
-      TRANSPORT: USB_LEGACY
-      ARTIFACT: radiant_dongle_promicro_security.uf2
-      PACKAGE: uf2
-      OFFSET: "0x26000"
-      ASSERT_CONFIG: |
-        # Most of these boards have no RESET button. Without this
-        # every reflash means shorting RST to GND twice.
-        CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y
-        # The reason this image exists. HOST_MESSAGES has no default of
-        # its own in radiant/Kconfig; apps/common/Kconfig.ant_api turns
-        # it on wherever the adapter and RADIANT_SEC both are, and a
-        # security image a host cannot configure is a plain image.
-        CONFIG_RADIANT_SEC=y
-        CONFIG_RADIANT_SEC_HOST_MESSAGES=y
-        # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
-        # 2026-11-15). PROFILE_SANITY is its third refutation and
-        # must travel with it.
-        CONFIG_RADIANT_CRC_REPAIR=y
-        CONFIG_RADIANT_PROFILE_SANITY=y
-        # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
-        # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
-        CONFIG_RADIANT_HOT_PATH_O2=y
-        # Off, and visible (the parent is on), so the `# ` form: a
-        # rename fails here instead of passing as absent. Provenance is
-        # a node feature and no dongle carries it; pairing and compat
-        # stay off by owner ruling.
-        # CONFIG_RADIANT_SEC_PROVENANCE is not set
-        # CONFIG_RADIANT_SEC_PAIRING_X25519 is not set
-        # CONFIG_RADIANT_SEC_COMPAT is not set
+      SHIP_ROW: ship-promicro-security
     steps: *core-steps
 
   # THE MATTER BRIDGE ON THE SEEED XIAO nRF54LM20A: the one shipping image
   # that is not apps/dongle and the one that ships two files, the merged hex
   # for a first flash over the board's own debugger and the .ota a Matter
-  # controller serves for updates (ARTIFACT and ARTIFACT_OTA; the publish
-  # job's check reads both). Its own steps rather than *core-steps: it is a
+  # controller serves for updates (artifact and artifact_ota in its row; the
+  # publish job's check reads both). Its own steps, not *core-steps: it is a
   # sysbuild build of apps/dongle_thread with MCUboot, CHIP needs gn and its
   # code generator's packages, and the image is signed. The setup steps are
   # build-core's, copied; tools/test_ci_actions.py holds the two copies to
@@ -976,13 +866,7 @@ jobs:
       artifact-id: ${{ steps.release-upload.outputs.artifact-id }}
       artifact-id-ota: ${{ steps.release-upload-ota.outputs.artifact-id }}
     env:
-      APP: apps/dongle_thread
-      BOARD: xiao_nrf54lm20a/nrf54lm20a/cpuapp
-      EXTRA_CONF: thread.conf;matter.conf;matter_release.conf;rgb_pwm.conf
-      EXTRA_OVERLAY: matter_release_xiao.overlay;../dongle/rgb_xiao_nrf54lm20a.overlay
-      SYSBUILD_CONF: matter_release_sysbuild.conf
-      ARTIFACT: radiant_matter_xiao_nrf54lm20a.hex
-      ARTIFACT_OTA: radiant_matter_xiao_nrf54lm20a.ota
+      SHIP_ROW: ship-xiao-matter
     steps:
       - name: Checkout application
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -993,6 +877,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+
+      - name: Load the shipping row
+        run: python app/scripts/ship_manifest.py --row "${SHIP_ROW}" --github-env "${GITHUB_ENV}"
 
       # build-core's lock, then the Matter gate's (code generation), then the
       # signing and factory-data tools'. One install, so --force-reinstall
@@ -1092,11 +979,10 @@ jobs:
         run: |
           set -euo pipefail
           sb="build/zephyr/.config"
-          for want in SB_CONFIG_MATTER=y SB_CONFIG_BOOTLOADER_MCUBOOT=y \
-                      SB_CONFIG_MATTER_OTA=y SB_CONFIG_MATTER_FACTORY_DATA_GENERATE=y \
-                      SB_CONFIG_MERGED_HEX_FILES=y SB_CONFIG_BOOT_SIGNATURE_TYPE_ED25519=y; do
+          while IFS= read -r want; do
+            test -n "${want}"
             grep -qxF "${want}" "${sb}" || { echo "::error::expected ${want} in ${sb}"; exit 1; }
-          done
+          done <<< "${ASSERT_SYSBUILD}"
           grep -qE '^SB_CONFIG_BOOT_SIGNATURE_KEY_FILE=".*/bootloader/mcuboot/root-ed25519\.pem"$' "${sb}" \
             || { echo "::error::the image is not signed with MCUboot's default ed25519 key"; exit 1; }
 
@@ -1106,34 +992,7 @@ jobs:
           app: apps/dongle_thread
           release-check: true
           accept-test-matter-credentials: true
-          expect: |
-            CONFIG_CHIP=y
-            CONFIG_BT=y
-            CONFIG_ANT_DONGLE_MATTER=y
-            CONFIG_ANT_DONGLE_MATTER_MAP=y
-            CONFIG_ANT_DONGLE_MATTER_DISCOVERY_SWITCH=y
-            # CONFIG_RADIANT_MATTER_BIKE_LIGHT is not set
-            CONFIG_CHIP_ENABLE_PAIRING_AUTOSTART=y
-            CONFIG_CHIP_BLE_ADVERTISING_DURATION=15
-            CONFIG_CHIP_LAST_FABRIC_REMOVED_ERASE_AND_REBOOT=y
-            CONFIG_OPENTHREAD_MANUAL_START=y
-            # CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT is not set
-            CONFIG_OPENTHREAD_SLAAC=y
-            CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS=20000
-            CONFIG_OPENTHREAD_MTD=y
-            # CONFIG_OPENTHREAD_FTD is not set
-            CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y
-            CONFIG_ANT_DONGLE_RADIO_CORE=y
-            CONFIG_RADIANT_BACKEND_NRF=y
-            # CONFIG_RADIANT_ACK_FAULTS is not set
-            CONFIG_BOOTLOADER_MCUBOOT=y
-            CONFIG_CHIP_OTA_REQUESTOR=y
-            CONFIG_CHIP_FACTORY_DATA=y
-            CONFIG_CHIP_FACTORY_DATA_BUILD=y
-            CONFIG_HEAP_MEM_POOL_SIZE=0
-            CONFIG_ANT_DONGLE_RGB_LED=y
-            CONFIG_PWM=y
-            # CONFIG_LED_STRIP is not set
+          expect: ${{ env.ASSERT_CONFIG }}
 
       - name: Resolve arm-zephyr-eabi binutils
         id: binutils
@@ -1247,7 +1106,7 @@ jobs:
   # manufacturer how to make the SBOM of their own build with `west spdx`.
   #
   # A ship-* job on purpose: check_release_artifacts.py takes the expected
-  # release files from the ship-* jobs' ARTIFACT settings, so the SBOM gets
+  # release files from release/shipping.toml's rows, so the SBOM gets
   # the same sidecar, the same exact-set check and the same attestation as
   # the images, with no second list to keep in step.
   #
@@ -1265,7 +1124,7 @@ jobs:
         shell: bash
     outputs: *shipping-outputs
     env:
-      ARTIFACT: radiant_sbom.spdx.json
+      SHIP_ROW: ship-sbom
     steps:
       - name: Checkout application
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1276,6 +1135,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+
+      - name: Load the shipping row
+        run: python app/scripts/ship_manifest.py --row "${SHIP_ROW}" --github-env "${GITHUB_ENV}"
 
       - name: Write the SPDX bill of materials
         run: |
@@ -2273,7 +2135,6 @@ jobs:
         env:
           BOARD: ${{ matrix.board }}
           IMAGE_CONF: ${{ matrix.image_conf }}
-          EXTRA_CMAKE: ${{ matrix.extra_cmake }}
           EXPECT_FAIL: ${{ matrix.expect_fail }}
         run: |
           set -euxo pipefail
@@ -2296,9 +2157,6 @@ jobs:
           # pass.
           if [[ -n "${IMAGE_CONF}" ]]; then
             extra+=("-Dhrm_ble_EXTRA_CONF_FILE=${IMAGE_CONF}")
-          fi
-          if [[ -n "${EXTRA_CMAKE}" ]]; then
-            extra+=(${EXTRA_CMAKE})
           fi
           if [[ -n "${EXPECT_FAIL}" ]]; then
             # An expected-failure row: refused, and for the stated reason -
@@ -4231,6 +4089,20 @@ jobs:
       # one that is written down in a design document becomes a historical note
       # about what somebody once hoped.
       #
+      # ── WHAT STOPS A RELEASE HERE (owner ruling 2026-12-26) ────────────────
+      #
+      #   security text, pairing text   no ceiling. Compared with the figures in
+      #       scripts/security_size.toml: growth is a warning in this run's
+      #       summary, growth of more than 512 B is an error. The 8092 B and
+      #       4096 B ceilings were 28 B and 80 B away, so the next security fix
+      #       would have stopped a release on a chip with most of its flash free.
+      #   security bss                  7168 B, a ceiling as before.
+      #   compat code, linked           288 B, a ceiling as before.
+      #   compat code, the object file  reported only: no shipped app calls it.
+      #
+      # The text comments below are the record of what past growth was for. The
+      # text ceilings they raise no longer exist.
+      #
       # ── THE CEILINGS ARE MEASURED, AND THEY USED TO BE GUESSED ─────────────
       #
       # This step asserted `.text` growth under 4096 B from the day the Kconfig
@@ -4518,11 +4390,13 @@ jobs:
           #     28  radiant_sec_rx_ingest  eviction charged to the victim's ctx
           #     20  api_search_acquired    the 64-bit key and the count
           # Bss: 8 entries of 16 B instead of 12 (+32) and the 4 B count.
-          check "security text" "$(( on_text - off_text ))" 8092
+          #
+          # The text is compared with the recorded figure after the pairing
+          # comment below.
           check "security bss"  "$(( on_bss  - off_bss  ))" 7168
 
           # X25519 and the pairing logic, on top of the above and under their
-          # own Kconfig symbol - so they get their own budget rather than
+          # own Kconfig symbol - so they get their own figure rather than
           # hiding inside a bigger one. Measured 2812 B of text, which is a
           # field arithmetic implementation and a Montgomery ladder.
           #
@@ -4552,7 +4426,9 @@ jobs:
           # item 1; this recipe, NCS v3.4.0, pairing text 104848 -> 104852 B
           # against 3677a18): fe_cswap 96 -> 68 B (no select path left),
           # radiant_sec_x25519 864 -> 896 B. Ceiling unchanged.
-          check "pairing text" "$(( pair_text - on_text ))" 4096
+          python app/scripts/check_security_size.py \
+            "security-text=$(( on_text - off_text ))" \
+            "pairing-text=$(( pair_text - on_text ))" || fail=1
 
           # THE CONDITIONAL SWAP IS CONSTANT TIME ONLY IF THIS PASSES. The
           # masked-XOR fe_cswap() compiled to `cmp / beq` on the swap flag
@@ -4586,13 +4462,15 @@ jobs:
           # the correction the 4096-to-6144 story above bought. C4 to C8 build
           # under this gate instead of meeting it at the end.
           #
-          # TWO NUMBERS, BECAUSE ONE OF THEM IS ZERO TODAY AND WILL LIE. Still
-          # nothing in the application calls this layer - src/profiles/ wires it
-          # up at C5 - so the linker never pulls the archive member in and the
-          # LINKED delta is measured at exactly 0 B. A ceiling on that alone
-          # would be a gate that cannot fail until somebody writes a caller, so
-          # the compiled object is measured too, and that is the number that
-          # bites now.
+          # TWO NUMBERS. Nothing in the application calls this layer, so the
+          # linker leaves nearly all of it out. The LINKED growth has a ceiling:
+          # it is what a user's image carries, and it bites as soon as somebody
+          # writes a caller. The compiled object is printed with no ceiling
+          # since 2026-12-26 (owner ruling: no shipped app runs that code). It
+          # must exist, or the linked number would say nothing.
+          #
+          # The history below is of the object's former ceiling, 5120 B at the
+          # end.
           #
           # ── C2 -> C4, and why the object ceiling moved ────────────────────
           #
@@ -4682,7 +4560,7 @@ jobs:
           else
             obj_text="$("${size}" -A "${compat_obj}" |
                           awk '$1 ~ /^\.text/ { total += $2 } END { print total+0 }')"
-            check "compat object text" "${obj_text}" 5120
+            echo "compat object text: ${obj_text} B (reported, no ceiling)"
           fi
 
           # The check people forget, in the direction that catches a rename:
@@ -4695,7 +4573,7 @@ jobs:
           fi
 
           # security.conf does not turn provenance on (it is a node feature,
-          # and the 8092 B text ceiling above was measured without it). The
+          # and the recorded security text was measured without it). The
           # `# ` form, because the symbol is visible here: a rename fails.
           on_cfg="$(find build-enabled -name .config -path '*/dongle/*' -print -quit)"
           if ! grep -qxF '# CONFIG_RADIANT_SEC_PROVENANCE is not set' "${on_cfg}"; then
@@ -4888,8 +4766,9 @@ jobs:
   # all build jobs and release gates pass.
   #
   # The shipping jobs pass their upload IDs directly to publish. The
-  # checker verifies the directory, image and SHA-256 sidecar declared for
-  # each shipping job and stages the verified release assets.
+  # checker verifies the directory, image and SHA-256 sidecar of every row in
+  # release/shipping.toml, and that the rows and the ship-* jobs agree. It
+  # stages the verified release assets.
   #
   # TRUST ORDER. Git-only checks come before any repository script: the
   # tagged commit is on master (also checked in `verify-tag`, kept here as
@@ -5060,6 +4939,7 @@ jobs:
           set -euo pipefail
           ls -lR dist
           python app/scripts/check_release_artifacts.py \
+            --manifest app/release/shipping.toml \
             --workflow app/.github/workflows/release.yml \
             --downloads dist \
             --out publish \
