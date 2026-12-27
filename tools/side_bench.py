@@ -1995,7 +1995,7 @@ class FakeRig(Rig):
         self.air, self.n, self.radio, self.opened, self.held = [], 0, 0.0, 0, None
         self.started = dict.fromkeys(self.really, 0.0)
         self.trims = {b: {"now": 0, "at": None, "stored": 0} for b in DUTS}
-        self.gears = {"gear": 5, "shifts": 0, "began": 0.0}
+        self.gears, self.due = {"gear": 5, "shifts": 0, "began": 0.0}, []       # due: the shifts to come
         self.joined, self.ble_until = False, 0.0
 
     def is_(self, what, board, old):
@@ -2159,12 +2159,16 @@ class FakeRig(Rig):
             self.started[board] = self.t
         if line == "eq status":
             return f"kind gear changer (7) device type 0x67 #{20431 + DUTS.index(board)}"
+        g = self.gears
+        while self.due and self.due[0][0] <= self.t:
+            g["began"], step = self.due.pop(0)
+            g["gear"] += step
+            g["shifts"] += 1
         if line == "eq gear":
-            g = self.gears
             return (f"gear {g['gear']} of 12, requested 255, mode 0, shifts {g['shifts'] & 15}, last state 0\r\n"
                     f"trim {self.trims[board]['now']}, refused easier 0 harder 0")
         if line == "eq gear time":
-            return f"began {round(1000 * self.gears['began'])} now {round(1000 * self.t)} ms"
+            return f"began {round(1000 * g['began'])} now {round(1000 * self.t)} ms"
         if line == "rm forget":
             self.joined = False
             return "pairing 0: there was none"
@@ -2199,9 +2203,7 @@ class FakeRig(Rig):
             return
         ms = self.rng.uniform(4, 14) + (8 if self.rng.random() < 0.05 else 0) + (
             6 if battery and "late" in self.bad else 0) + (3500 if arm == "ble" and "late" in self.bad else 0)
-        self.gears["gear"] += 1 if way == 0 else -1
-        self.gears["shifts"] += 1
-        self.gears["began"] = self.t + ms / 1000
+        self.due.append((self.t + ms / 1000, 1 if way == 0 else -1))
 
 
 # ── Main ─────────────────────────────────────────────────────────────────────

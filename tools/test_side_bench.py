@@ -58,8 +58,10 @@ class Dry(unittest.TestCase):
 
     def test_a_press_that_opens_no_radio_measures_nothing(self):
         # A closed radio is then no sign that it closes.
-        self.assertEqual(failing(["shut"], ["ends"], ("NOT MEASURED",)), {"ends"})
-        self.assertEqual(failing(["shut"], ["ends"], ("FAIL",)), set())
+        rig = B.FakeRig(["shut"])
+        self.assertEqual([v[1] for v in sit(rig, ["ends"])], ["NOT MEASURED"])
+        row = next(r for r in rig.rows if "gone" in r)
+        self.assertEqual([row[k] for k in ("gone", "rejoin", "hold")], ["?"] * 3)
 
     def test_a_lever_that_does_not_pair_measures_nothing(self):
         got = sit(B.FakeRig(["pair"]), ["idle", "ends", "press"])
@@ -95,9 +97,11 @@ class Dry(unittest.TestCase):
             self.assertEqual(B.show(got, lambda _: None), 2)
 
     def test_one_reply_in_twenty_is_lost(self):
-        for seed in (1, 2, 3):
-            self.assertEqual(failing(["reply"], ["trim", "idle", "press", "ble"], ("FAIL",), seed=seed), set())
-            self.assertEqual(failing(["reply"], ["press"], seed=seed), set())
+        for seed in range(1, 7):
+            rig = B.FakeRig(["reply"], seed)
+            got = sit(rig, ["trim", "idle", "ends", "press", "ble"])
+            self.assertNotIn("FAIL", [v[1] for v in got])
+            self.assertEqual([r for r in rig.rows if "stopped" in r], [])
 
     def test_a_press_whose_answer_is_lost_is_not_read(self):
         # It may have shifted or not: neither a time nor a lost press.
@@ -149,7 +153,8 @@ class Dry(unittest.TestCase):
         self.assertGreater(len(had), B.PRESSES)
         rig.bad.clear()
         self.assertEqual([v[1] for v in sit(rig, ["press"])], ["PASS", "PASS"])
-        self.assertEqual([r for r in rig.rows if "ms" in r][:len(had)], had)
+        now = [r for r in rig.rows if "ms" in r]
+        self.assertEqual((now[:len(had)], len(now)), (had, len(B.LEVER_ORDER) * B.PRESSES))
 
     def test_an_ended_step_run_again_replaces_its_result(self):
         rig = B.FakeRig(["matter"])
