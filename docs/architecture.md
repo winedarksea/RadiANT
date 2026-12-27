@@ -10,8 +10,9 @@ that way. The page behind each link has the detail.
 at a fixed rate on its *channel*, and anyone may listen. A receiver is a
 *slave*: it searches until it hears the master, then wakes just before each
 message. A channel is named by a device number, a *device type* (heart rate is
-`0x78`) and a transmission type, on one frequency and one network. An ANT+
-*profile* says what the pages of one device type mean.
+`0x78`) and a transmission type, on one frequency and one *network*: an 8-byte
+key that sets the address its frames carry. An ANT+ *profile* says what the pages
+of one device type mean.
 
 **RadiANT** is an open implementation of that radio link, compatible with
 ANT+, with ANT+ profiles on top and a few of its own. From the same library
@@ -54,29 +55,35 @@ trainers, lights and bike components to build products from.
 
 ### A host opens a channel, and hears a sensor
 
+The host first assigns the channel, sets its ID, frequency and period, and opens
+it, one message each.
+
 1. The USB class or the UART transport puts the bytes in a ring and wakes the
    bridge thread. No transport parses anything (`apps/common/ant_transport.h`).
 2. `ant_serial_bridge.c` checks the frame and calls the function for that
    message, here `radiant_ant_channel_open()`. The return value is the response
    code the host gets.
 3. `radiant_ant.c` updates the channel and runs one planning pass on the
-   calling thread. A channel that has no sensor yet joins the shared search;
-   one that has a sensor asks for its next receive window; a master asks for
-   its next transmit.
+   calling thread. A channel that has no sensor yet joins the shared search.
+   Once the search hears a sensor that matches, the channel *tracks* it: it asks
+   for one short receive window each period. A master asks for its next transmit.
 4. `radiant_sched.c` turns those requests into one radio operation at a time.
    Windows of several channels that lie close together become one receive with
    several addresses. No other file starts a transmit or a receive.
-5. The backend checks the request, gets the radio if it has to share it, and
-   programs the hardware to act at that microsecond.
+5. The backend checks the request and *arms* it: it programs the hardware to
+   act at that microsecond. Beside Bluetooth or Thread on nRF it first gets the
+   radio from *MPSL*, Nordic's radio arbiter.
 6. A frame comes back in the radio interrupt. What cannot wait is done there: an
    acknowledgement is due about 1.55 ms after the message. The rest is queued.
 7. The event thread takes the message from the queue and calls
    `radiant_ant_on_message()`. Every image defines that function once and
-   nothing registers it. In a dongle it is the serial bridge, which sends the
-   message to the host.
+   nothing registers it. In a dongle it is the serial bridge.
+8. The bridge sends the host a Broadcast Data message (`0x4E`: the channel number
+   and the 8-byte page) over USB or the UART.
 
 A sensor uses the same path from step 3 down. Its code opens a master channel
-and gives it a new page after each transmit.
+and gives it a new page after each transmit. Without an operating system there are
+no threads: the main loop does the event thread's work.
 
 ### A sensor reaches MQTT or Matter
 
@@ -97,6 +104,9 @@ Only `apps/dongle_thread` does this. The host still gets every message.
    [MQTT](radiant-bridge.md#9-the-mqtt-plane), or
    [Matter](radiant-bridge.md#8-the-matter-plane), where Matter's own thread
    picks the values up once a second.
+
+Commands go the other way, as an option: from MQTT to a paired light or
+component, and from Matter to a paired light.
 
 ### A lever shifts a gear
 
@@ -122,16 +132,17 @@ Only `apps/dongle_thread` does this. The host still gets every message.
 | Host thread, priority 5 (dongles) | Host commands, with the planning pass each one causes | Runs before the event thread, or an event could reach the host ahead of the reply to its own command |
 | Event thread, priority 6 | Planning, time-outs, `radiant_ant_on_message()` | Your code in that function must not block |
 | Bridge threads, priority 7 | The bus, sinks, MQTT, pairing | May wait for the network. The pump never takes Matter's lock ([threads](matter-bringup.md#7-what-runs-where-threads-sinks-and-deadbands)) |
-| Main loop (no operating system) | All of the above but the interrupt, in `radiant_ant_poll()` | One pass must stay well under 1.55 ms ([why](../radiant/port/README.md#how-the-core-runs)) |
+| Main loop (no operating system) | The event thread's work, in `radiant_ant_poll()`, and the product's own. There are no host or bridge threads | Keep it short ([why](../radiant/port/README.md#how-the-core-runs)) |
 
 A lower number runs first.
 
-**On which chip.** Exactly one backend is compiled into an image. Kconfig picks
-the chip's own radio ([contract and backends](backends.md#hal-contract)).
+**On which chip.** Exactly one backend is compiled into an image. On Zephyr,
+Kconfig picks the chip's own radio; in `radiant/port/`, CMake does
+([contract and backends](backends.md#hal-contract)).
 
 | Chip | Backend | Another stack on the same radio |
 |---|---|---|
-| nRF52, nRF54L, nRF5340 network core | `radiant_radio_nrf.c` | The *direct gate* owns the radio. The *MPSL gate* (nRF52840, nRF54L) asks Nordic's arbiter for time slots, beside Bluetooth, Thread or Matter. It needs the nRF Connect SDK |
+| nRF52, nRF54L, nRF5340 network core | `radiant_radio_nrf.c` | The *direct gate* owns the radio. The *MPSL gate* (nRF52840, nRF54L) asks MPSL for time slots, beside Bluetooth, Thread or Matter. It needs the nRF Connect SDK |
 | TI CC13x2/CC26x2 | `radiant_radio_cc26xx.c` | 802.15.4 through TI's RF driver; built, never run against a live peer |
 | CH572 | `radiant_radio_ch572.c`, on the shared `radiant_radio_simple.c` | A small Bluetooth peripheral of our own (`radiant/port/ble`): a demonstrator, not a product |
 | PHY6222/PHY6252 | `radiant_radio_phy62xx.c` | None |
@@ -176,9 +187,10 @@ The owner settled these. Where a decision record exists, the link goes to it.
 - **Do what ANT+ does.** Pages, periods and answers follow the published ANT
   documents unless another way is clearly much better, because a watch or an app
   must not notice the difference. On Bluetooth, follow what deployed devices do.
-- **Extend beside ANT+, never inside its pages.** New device types and new page
-  numbers only: a receiver skips what it does not know, and a changed page would
-  break it ([ADR 0008](decisions.md#adr-0008)).
+- **Extend beside ANT+, never inside its pages.** Add new device types and new page
+  numbers, which a receiver skips. Never change the layout of a page that real
+  products use, which would break them. One exception: two types that no real
+  product used, `0x73` and `0x74`, are redefined ([ADR 0008](decisions.md#adr-0008)).
 - **Stay on the ANT+ network and frequency by default.** Channels on one
   frequency can share a receive window, which is what makes 32 of them fit
   ([ADR 0005](decisions.md#adr-0005)).
@@ -215,15 +227,16 @@ The owner settled these. Where a decision record exists, the link goes to it.
   one that does otherwise must say so ([failure](radiant-actuator.md#9-failure-behaviour)).
 - **Keep the common model small.** Every addition is work for every maker, so it
   needs a clear value.
-- **A small maker can afford it.** Bluetooth's modulation is the default on nRF
-  so that ANT frames suit pre-certified modules
-  ([ADR 0032](decisions.md#adr-0032), [the goal](radiant-link-review.md#the-goal)).
+- **A small maker can afford it**, with a pre-certified Bluetooth module
+  ([the goal](radiant-link-review.md#the-goal)). On nRF, Bluetooth's modulation is
+  the default because the stock receivers measured needed less power with it. That
+  it also suits such modules is hoped for, not shown
+  ([ADR 0032](decisions.md#adr-0032)).
 
 **The bridge, security and evidence**
 
-- **The bridge translates and never puts Matter or MQTT on the air**, so nothing
-  it does can upset an ANT+ receiver ([ADR 0010](decisions.md#adr-0010)). It is
-  only ever a leaf of the Thread network: it misses frames while it listens to
+- **The bridge translates.** No Matter or MQTT identifier ever goes into an ANT
+  frame ([ADR 0010](decisions.md#adr-0010)). It is only ever a leaf of the Thread network: it misses frames while it listens to
   ANT, and a router's misses would hurt others
   ([ADR 0011](decisions.md#adr-0011)).
 - **Open by default, security by choice.** Strangers being able to read a sensor
