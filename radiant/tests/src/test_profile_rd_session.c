@@ -408,7 +408,8 @@ ZTEST(radiant_profile_rd_session, test_hr_pages_6_7_9)
 ZTEST(radiant_profile_rd_session, test_hr_background_rotation)
 {
 	static const uint8_t without[] = {0u, 1u, 2u, 3u, 6u, 0u, 1u, 2u, 3u, 6u, 0u};
-	static const uint8_t with[] = {0u, 1u, 2u, 3u, 6u, 7u, 0u, 1u, 2u, 3u, 6u, 7u, 0u};
+	static const uint8_t with[] = {0u, 1u, 2u, 3u, 6u, 7u, 2u,
+				       0u, 1u, 2u, 3u, 6u, 7u, 2u, 0u};
 	struct radiant_profile_hr hr;
 	uint8_t body[8];
 

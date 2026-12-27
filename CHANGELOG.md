@@ -292,11 +292,10 @@ reads.
 - nRF52840: Nordic's workaround for lost packets on the long-range radio mode
   (erratum 191). Not yet on air.
 - **The heart-rate adapter skips pages without a heart rate.** The common pages
-  and RadiANT's own compat pages have other data where the rate is. The bridge
-  filtered them; a program that hands every page to
-  `radiant_hr_adapter_decode()`, like the dual receiver sample and the example in
-  the integration guide, read 0 bpm and a jump in the beat count from a strap's
-  common pages, about every 30 s.
+  and RadiANT's own compat pages have other data where the rate is. The Matter
+  bridge filtered them. The MQTT bridge, the dual receiver sample and the example
+  in the integration guide did not, and read 0 bpm and a jump in the beat count
+  from a strap's common pages, about every 30 s.
 - **A heart-rate receiver at half the rate hears the strap's background pages.**
   Our strap sent one every 64 data pages, so such a receiver heard all of them or
   none (maker, model, battery). It is every 65 now, as in our other profiles.
