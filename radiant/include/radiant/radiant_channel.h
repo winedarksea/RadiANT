@@ -255,8 +255,9 @@ typedef uint8_t radiant_channel_err_t;
  */
 #define RADIANT_CHANNEL_DRIFT_WORST_US 25u
 
-/* Widest the guard ever gets, and its value whenever the estimator has
- * nothing to say: RX_FAIL_TO_SEARCH * DRIFT_WORST_US, with margin. */
+/* The guard's ordinary ceiling, and its value whenever the estimator has nothing
+ * to say: RX_FAIL_TO_SEARCH * DRIFT_WORST_US, with margin. Only two things go
+ * past it: an announced clock, and the window after two misses in a row. */
 #define RADIANT_CHANNEL_GUARD_MAX_US 400u
 
 /*
@@ -781,7 +782,8 @@ radiant_time_t radiant_channel_next_slot(uint8_t channel);
  * The window after exactly two misses reaches GUARD_MAX further on each side,
  * past the clamp: some masters move their slots (a heart-rate strap answering a
  * watch moves about 370 us in a second), and the miss term never catches up
- * with that. Not when three or more windows of the run were denied. A channel
+ * with that. Asked for again if it is denied, but not when three or more windows
+ * of the run were denied, so at most three times. A channel
  * with the fast-beacon offset has its own, wider one.
  *
  * GUARD_MAX_US unconditionally whenever the estimator has nothing to say

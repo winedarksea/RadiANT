@@ -1487,8 +1487,10 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      were denied (`guard_core_us()`); a channel with the fast-beacon offset keeps its
      own rule. In a model, 11 searches in 23 rounds become 1. Not tested on air. The
      cost, also from the model: 1 µs of receive time a slot at 5 % loss, 33 µs at
-     30 %; that one window is refused more often beside another stack. Data, and the rules
-     compared: `archive/benchmarks/2026-12-26-strap-jumps/`.
+     30 %; that window is refused more often beside another stack, and is then asked for
+     again, three times at most. It also opens 400 µs earlier: beside Bluetooth, a
+     sensor 1350 to 1750 µs behind the strap no longer fits the same receive window
+     and can lose that one message. Data, and the rules compared: `archive/benchmarks/2026-12-26-strap-jumps/`.
 - **Why:** When two windows can neither merge nor both be armed, the earliest
   always won, so the later channel lost every period until drift parted them,
   and eight such losses sent it to search: FE-C, which carries Zwift's
