@@ -3295,6 +3295,7 @@ int radiant_radio_disable(void)
 						 RX_READY_INT_MASK);
 	} else {
 		nrf_radio_int_disable(NRF_RADIO, ~0u);
+		errata_191_write(false); /* the gate build did this at its last grant's end */
 	}
 	/* While disabled the RADIO is anyone's (a host could hand it to another user). */
 	reg_shadow_forget();
