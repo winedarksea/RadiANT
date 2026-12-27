@@ -94,6 +94,7 @@ static bool constlat_held;
 
 #include "radiant_radio_nrf_gate.h"
 #include "radiant_addr_split.h"
+#include "radiant_hal_shared.h"
 #include "radiant_rx_torn.h"
 #include <radiant/radiant_diag.h>
 
@@ -101,14 +102,14 @@ static bool constlat_held;
 #if defined(CONFIG_RADIANT_DIAG_COUNTERS)
 static struct {
 	uint32_t rx_posted, rx_refused;
-	uint32_t term_ok, term_empty, term_error;
+	struct radiant_hal_diag_term term;
 	uint32_t frames, sw_mismatch, crc_fail;
 	/* Page 7: search frame cut by close or abort; END within RADIANT_DIAG_SRCH_NEAR_CLOSE_US of close. */
 	uint32_t srch_cut_close, srch_cut_abort, srch_end_near_close;
 	/* Page 7 fields 6-7: an arm's start compare written behind the counter (ETIME at programming). */
 	uint32_t tx_start_missed, rx_start_missed;
 	/* Page 9 fields 5-7: the early arm check (see nrf_diag_early()). */
-	uint32_t pass_to_arm_max_us, arm_slack_min_us, early_etime;
+	struct radiant_hal_diag_arm arm;
 	/* Page 10 fields 4-5: frames the late-ISR guard dropped as torn (see
 	 * radiant_rx_torn() and the END branch), and the worst END-interrupt
 	 * lateness of a frame it accepted. */
@@ -117,44 +118,19 @@ static struct {
 	 * t_sync fell outside [t_open, t_close] (the END branch). */
 	uint32_t window_drops;
 } nrf_diag = {
-	.arm_slack_min_us = RADIANT_DIAG_NO_SAMPLE,
+	.arm.arm_slack_min_us = RADIANT_DIAG_NO_SAMPLE,
 };
 #define NRF_DIAG(...) do { __VA_ARGS__; } while (0)
 
 /*
- * Page 9 fields 5-7, at a transmit's or receive window's early ETIME check:
- * `now` is the backend's own clock read, `at` the instant checked and `lead`
- * the air lead it must clear. Field 5 is sampled only for an arm a scheduler
- * pass is making (radiant_diag_pass_now set), and never inside the MPSL
- * signal handler: a stamp seen there belongs to whatever thread pass it
- * interrupted. A refused arm counts in field 7 and never in field 6, so field
- * 6 is never negative.
+ * Page 9 fields 5-7, at a transmit's or receive window's early ETIME check.
+ * Without the pass's stamp inside the MPSL signal handler: one seen there
+ * belongs to whatever thread pass it interrupted.
  */
 static void nrf_diag_early(radiant_time_t now, radiant_time_t at, uint32_t lead)
 {
-	const radiant_time_t floor = now + (radiant_time_t)lead;
-	const uint32_t stamp = radiant_diag_pass_now;
-
-	if (stamp != 0u && !gate_in_signal()) {
-		/* Low 32 bits of the radio clock: a pass-to-arm span is far
-		 * below the 71-minute wrap, so the unsigned difference is it. */
-		const uint32_t us = (uint32_t)now - stamp;
-
-		if (us > nrf_diag.pass_to_arm_max_us) {
-			nrf_diag.pass_to_arm_max_us = us;
-		}
-	}
-	if (at < floor) {
-		nrf_diag.early_etime++;
-	} else {
-		const uint64_t slack = at - floor;
-		const uint32_t s32 = (slack > RADIANT_DIAG_NO_SAMPLE - 1u)
-					     ? RADIANT_DIAG_NO_SAMPLE - 1u : (uint32_t)slack;
-
-		if (s32 < nrf_diag.arm_slack_min_us) {
-			nrf_diag.arm_slack_min_us = s32;
-		}
-	}
+	radiant_hal_diag_arm(&nrf_diag.arm, now, at, lead,
+			     gate_in_signal() ? 0u : radiant_diag_pass_now);
 }
 #else
 #define NRF_DIAG(...) do { } while (0)
@@ -1959,19 +1935,15 @@ static const struct radiant_txp radiant_txp_table[] = {
 static void apply_power(const struct radiant_tx_power *p)
 {
 	size_t best = 0;
-	int    best_err;
 
 	if (p->use_raw) {
 		NRF_RADIO->TXPOWER = p->raw;
 		return;
 	}
 
-	best_err = abs((int)p->dbm - (int)radiant_txp_table[0].dbm);
 	for (size_t i = 1; i < ARRAY_SIZE(radiant_txp_table); i++) {
-		int err = abs((int)p->dbm - (int)radiant_txp_table[i].dbm);
-
-		if (err < best_err) {
-			best_err = err;
+		if (radiant_hal_dbm_nearer(p->dbm, radiant_txp_table[i].dbm,
+					   radiant_txp_table[best].dbm)) {
 			best = i;
 		}
 	}
@@ -3486,10 +3458,7 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 		goto fail;
 	}
 
-	radiant_op.id = radiant_op.next_id++;
-	if (radiant_op.next_id == 0u) {
-		radiant_op.next_id = 1u;   /* ids are non-zero by contract */
-	}
+	radiant_op.id = radiant_hal_op_id_next(&radiant_op.next_id);
 	/*
 	 * The id is taken only now, after gate_acquire(), and no terminal can
 	 * carry the previous one: every asynchronous terminal waits for this arm.
@@ -3846,20 +3815,6 @@ static int program_rx(const struct radiant_rx_req *req,
 
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
 /*
- * radiant_radio_rx()'s class rule, plus RADIANT_RX_ELASTIC, which a booking
- * build's scheduler sets on scan chunks so a short gap is not mistaken for a
- * tracked window.
- */
-static uint8_t rx_gate_prio(const struct radiant_rx_req *req)
-{
-	if ((req->flags & RADIANT_RX_ELASTIC) != 0u) {
-		return RADIANT_GATE_PRIO_NORMAL;
-	}
-	return ((req->t_close - req->t_open) >= 10000u) ? RADIANT_GATE_PRIO_NORMAL
-							: RADIANT_GATE_PRIO_HIGH;
-}
-
-/*
  * ADR 0018 (d2): book air for an operation armed later. The instants match those
  * gate_acquire() gets in rx/tx, so the later arm's air is the booked air. Only the
  * fixed class is bookable; an elastic window is the scan, which gives way.
@@ -3884,7 +3839,7 @@ int radiant_radio_book(const struct radiant_rx_req *rx,
 		if (rx->fmt == NULL || rx->t_close < rx->t_open) {
 			return RADIANT_RADIO_EINVAL;
 		}
-		if (rx_gate_prio(rx) != RADIANT_GATE_PRIO_HIGH) {
+		if (radiant_hal_rx_gives_way(rx)) {
 			return RADIANT_RADIO_ENOTSUP;
 		}
 		from = rx->t_open -
@@ -4019,26 +3974,14 @@ static int rx_arm(const struct radiant_rx_req *req, uint32_t *op)
 						   2u) *
 						  US_PER_BYTE),
 			 req->follow_on_us,
-			 /*
-			  * Which requests give way, from duration alone (ADR 0013): tracked windows
-			  * are under a millisecond, scan chunks and ED sweeps run tens of milliseconds.
-			  */
-#if defined(CONFIG_RADIANT_SCHED_BOOKING)
-			 rx_gate_prio(req));
-#else
-			 ((req->t_close - req->t_open) >= 10000u)
-				 ? RADIANT_GATE_PRIO_NORMAL
-				 : RADIANT_GATE_PRIO_HIGH);
-#endif
+			 radiant_hal_rx_gives_way(req) ? RADIANT_GATE_PRIO_NORMAL
+						       : RADIANT_GATE_PRIO_HIGH);
 	if (g == GATE_DENIED) {
 		rc = RADIANT_RADIO_EDENIED;
 		goto fail;
 	}
 
-	radiant_op.id = radiant_op.next_id++;
-	if (radiant_op.next_id == 0u) {
-		radiant_op.next_id = 1u;   /* ids are non-zero by contract */
-	}
+	radiant_op.id = radiant_hal_op_id_next(&radiant_op.next_id);
 	*op = radiant_op.id;
 
 	if (g == GATE_PENDING) {
@@ -4317,10 +4260,7 @@ int radiant_radio_ed(const struct radiant_ed_req *req, uint32_t *op)
 		goto fail;
 	}
 
-	radiant_op.id = radiant_op.next_id++;
-	if (radiant_op.next_id == 0u) {
-		radiant_op.next_id = 1u;
-	}
+	radiant_op.id = radiant_hal_op_id_next(&radiant_op.next_id);
 	*op = radiant_op.id;
 
 	if (g == GATE_PENDING) {
@@ -5125,13 +5065,7 @@ static void deliver_terminal(enum radiant_radio_status st)
 		rx_diag_window_end(st != RADIANT_RADIO_STATUS_TIMEOUT);
 #endif
 		/* "OK" means the window heard any frame, however it ended. */
-		NRF_DIAG(if (radiant_op.rx_any) {
-				nrf_diag.term_ok++;
-			} else if (st == RADIANT_RADIO_STATUS_TIMEOUT) {
-				nrf_diag.term_empty++;
-			} else {
-				nrf_diag.term_error++;
-			});
+		NRF_DIAG(radiant_hal_diag_term(&nrf_diag.term, radiant_op.rx_any, st));
 		memset(&evt, 0, sizeof(evt));
 		evt.op = radiant_op.id;
 		evt.status = st;
@@ -5619,7 +5553,7 @@ rx_end_again:
 				if (radiant_op.stop_on_first && crc_ok) {
 					/* This event IS the terminal one, and counts as one. */
 					radiant_op.terminal_sent = true;
-					NRF_DIAG(nrf_diag.term_ok++);
+					NRF_DIAG(nrf_diag.term.ok++);
 					nrfx_gppi_conn_disable(radiant_op.conn_start);
 					nrfx_gppi_conn_disable(radiant_op.conn_close);
 					nrf_radio_shorts_set(NRF_RADIO, 0);
@@ -5691,9 +5625,9 @@ uint8_t radiant_radio_diag_get(struct radiant_radio_diag *out)
 
 	out->v[RADIANT_RADIO_DIAG_RX_POSTED] = nrf_diag.rx_posted;
 	out->v[RADIANT_RADIO_DIAG_RX_REFUSED] = nrf_diag.rx_refused;
-	out->v[RADIANT_RADIO_DIAG_TERM_OK] = nrf_diag.term_ok;
-	out->v[RADIANT_RADIO_DIAG_TERM_EMPTY] = nrf_diag.term_empty;
-	out->v[RADIANT_RADIO_DIAG_TERM_ERROR] = nrf_diag.term_error;
+	out->v[RADIANT_RADIO_DIAG_TERM_OK] = nrf_diag.term.ok;
+	out->v[RADIANT_RADIO_DIAG_TERM_EMPTY] = nrf_diag.term.empty;
+	out->v[RADIANT_RADIO_DIAG_TERM_ERROR] = nrf_diag.term.error;
 	out->v[RADIANT_RADIO_DIAG_SYNC_ENTRIES] = nrf_diag.frames;
 	out->v[RADIANT_RADIO_DIAG_SW_ADDR_MISMATCH] = nrf_diag.sw_mismatch;
 	out->v[RADIANT_RADIO_DIAG_WINDOW_DROPS] = nrf_diag.window_drops;
@@ -5703,9 +5637,9 @@ uint8_t radiant_radio_diag_get(struct radiant_radio_diag *out)
 	out->v[RADIANT_RADIO_DIAG_SRCH_END_NEAR_CLOSE] = nrf_diag.srch_end_near_close;
 	out->v[RADIANT_RADIO_DIAG_TX_START_MISSED] = nrf_diag.tx_start_missed;
 	out->v[RADIANT_RADIO_DIAG_RX_START_MISSED] = nrf_diag.rx_start_missed;
-	out->v[RADIANT_RADIO_DIAG_PASS_TO_ARM_MAX_US] = nrf_diag.pass_to_arm_max_us;
-	out->v[RADIANT_RADIO_DIAG_ARM_SLACK_MIN_US] = nrf_diag.arm_slack_min_us;
-	out->v[RADIANT_RADIO_DIAG_EARLY_ETIME] = nrf_diag.early_etime;
+	out->v[RADIANT_RADIO_DIAG_PASS_TO_ARM_MAX_US] = nrf_diag.arm.pass_to_arm_max_us;
+	out->v[RADIANT_RADIO_DIAG_ARM_SLACK_MIN_US] = nrf_diag.arm.arm_slack_min_us;
+	out->v[RADIANT_RADIO_DIAG_EARLY_ETIME] = nrf_diag.arm.early_etime;
 	out->v[RADIANT_RADIO_DIAG_LATE_ISR_DROPS] = nrf_diag.late_isr_drops;
 	out->v[RADIANT_RADIO_DIAG_END_LATE_MAX_US] = nrf_diag.end_late_max_us;
 	/* Page 10 fields 6-7 (cc26xx's per-entry split) stay "not measured". */
