@@ -29,13 +29,6 @@ Checks and decisions left over from work that has otherwise landed.
   signing tools, and their lock (`.github/matter-release-requirements.txt`) is
   untested on a runner.
 
-- [x] **XIAO Matter OTA on the bench** (2026-12-13, XIAO plan bench item 5;
-  [record](archive/benchmarks/2026-12-12-xiao-matter/README.md#5-ota-130--131-pass-interrupted-ota-skipped-owner-12-13)).
-  1.3.0 → 1.3.1 in about 7 min over Thread, endpoints 10–16 kept. The
-  provider is built from source on Bluefin (`~/chip-ota`). Not done, by owner
-  decision: power cut mid-download and mid-swap, and an on-board check of
-  the 20 s factory-reset hold.
-
 - [ ] **XIAO: a Matter image with no log backend does not come up**
   (2026-12-12; [record](archive/benchmarks/2026-12-12-xiao-matter/README.md#6-coexistence-coex)).
   `bench_xiao_wire.conf` on the Matter release row (UART console off, no log
@@ -49,8 +42,7 @@ Checks and decisions left over from work that has otherwise landed.
   log backend and the SEGGER RTT symbols, including RTT's own RAM section
   `.rtt_buff_data`. So the cause is either `CONFIG_LOG=y` with no backend
   (deferred mode) or the RAM layout shifting by that section. A
-  `CONFIG_LOG=n` build of the same row tells the two apart. It needs the board,
-  which is on the soak until 2026-12-13.
+  `CONFIG_LOG=n` build of the same row tells the two apart. It needs the board.
 
 - [ ] **XIAO plan phase 2b: up to 6 self channels build; not on air yet**
   (2026-12-12, owner: defaults stay at 3 or below, allow at least 6).
@@ -66,60 +58,39 @@ Checks and decisions left over from work that has otherwise landed.
   910 832 B (46.72 %). Still in no row. Open: a bench sitting with more than
   3 self channels (STALE burst, no ring drops) before any row ships it.
 
-- [x] **Factory-reset hold shortened to 20 s** (2026-12-12, owner: 30 s is
-  too long on small buttons; the LED change when the wipe starts is the
-  signal, no countdown wanted). The XIAO owner released early twice at 30 s,
-  and each hold past 3 s evicted the newest sensor. Bench check of the 20 s
-  hold on the XIAO after the soak.
-
 - [ ] **Release workflow.** One `workflow_dispatch` run of `release.yml` before
-  the next tag. It is the first real Linux run of the pinned nrfutil bootstrap
-  and of the hash-locked Matter gate install (sec review 2026-11-20 item 8,
-  2026-11-21). Only a tag exercises the `publish` job and
+  the next tag. It is the first real Linux run of the pinned nrfutil bootstrap,
+  of the hash-locked Matter gate install (sec review 2026-11-20 item 8,
+  2026-11-21), of the shipping manifest (`release/shipping.toml`) and of the
+  security size report. Only a tag exercises the `publish` job and
   `scripts/check_release_artifacts.py`. Known residual: a compromised build row
   can still upload an image with a matching sum.
-- [ ] **Release settings in the GitHub UI** (2026-11-24, with the
-  `publish` hardening below). `publish` now runs in a `release` environment,
-  which the first tag run creates *unprotected*: add a required reviewer and a
-  `v*`-tags-only deployment rule. Also turn on immutable releases and add a tag
-  ruleset for `v*` (restrict creation, updates and deletion). The in-workflow
-  checks (`verify-tag`, the tag re-check in `publish`) run from the tagged
-  commit, so this ruleset and the environment reviewer are the real control:
-  confirm both before tagging v1.3.0.
-  After the v1.3.0 tag run publishes, download one image and run
-  `gh attestation verify <image> -R winedarksea/RadiANT --signer-workflow winedarksea/RadiANT/.github/workflows/release.yml --source-ref refs/tags/v1.3.0`:
-  it must pass. **Negative check:** the same command on the same image with
-  `--source-ref refs/tags/v1.2.0` must reject it. If it passes,
-  `--source-ref` is not enforced or wants another ref form (the gh manual
-  gives none), and `SECURITY.md`'s documented check must be fixed.
-- [ ] **Release notes.** `publish` takes the release body from the
-  `[1.3.0]` section of `CHANGELOG.md`, cut by `scripts/changelog_section.py`:
-  read the dispatch run's `release-notes` step summary before tagging, and put
-  the release date on the `## [1.3.0]` heading in the tagging commit.
-- [ ] **Matter onboarding: what is left after the nRF54L15 DK run.** On
-  December 1 the
-  [nRF54L15 DK](docs/evidence/matter/hardware-bringup.md#nrf54l15-dk-first-time-matter-onboarding)
-  passed BLE PASE, Thread dataset delivery, off-mesh reachability from the
-  Mac, CASE after a reset, and last-fabric removal with recommissioning. The
-  commissioner was Bluefin's Python CHIP controller over BlueZ, using the
-  nRF52840 Dongle reflashed with Zephyr `hci_usb`. Still open:
+- [ ] **Release settings in the GitHub UI** (2026-11-24). `publish` runs in a
+  `release` environment, which the first tag run creates *unprotected*. Confirm
+  that it has a required reviewer and a `v*`-tags-only deployment rule, that
+  immutable releases are on, and that a tag ruleset for `v*` restricts creation,
+  updates and deletion. The in-workflow checks (`verify-tag`, the tag re-check
+  in `publish`) run from the tagged commit, so the ruleset and the reviewer are
+  the real control. Then download one published image and run
+  `gh attestation verify <image> -R winedarksea/RadiANT --signer-workflow winedarksea/RadiANT/.github/workflows/release.yml --source-ref refs/tags/<its tag>`:
+  it must pass. **Negative check:** the same command on the same image with an
+  older tag in `--source-ref` must reject it. If it passes, `--source-ref` is
+  not enforced or wants another ref form (the gh manual gives none), and
+  `SECURITY.md`'s documented check must be fixed.
+- [ ] **Release notes.** `publish` takes the release body from the tagged
+  version's section of `CHANGELOG.md`, cut by `scripts/changelog_section.py`.
+  Before the next tag, read the dispatch run's `release-notes` step summary, and
+  put the release date on that heading in the tagging commit.
+- [ ] **Matter onboarding: what is left.** The
+  [nRF54L15 DK run](docs/evidence/matter/hardware-bringup.md#nrf54l15-dk-first-time-matter-onboarding)
+  passed commissioning, CASE after a reset and recommissioning; the factory
+  reset passed there on 2026-12-05 (`archive/benchmarks/2026-12-05-matter-ep-freeze/`),
+  and the XIAO passed a button reset and unplug/replug persistence
+  ([record](archive/benchmarks/2026-12-12-xiao-matter/README.md)). Open:
   1. Read a live sensor endpoint: wear the strap, press `sw0`, and read
      `Reachable` and occupancy over CASE.
-  2. Repeat the reattach check with a real power removal, not a reset.
-  3. Commissioning window: decided 2026-12-04. The window opens by itself,
-     and only while the fabric table is empty. An owner with no controller
-     empties the table by holding `sw0` for 30 s (the factory reset,
-     `apps/dongle_thread/README.md` "Starting over"). The window then
-     reopens. Still to check on the bench (wip/prerel-b, plan stream D2):
-     commission, bind a strap, hold 30 s. The node no longer answers its
-     fabric, the BLE window reopens, the binding is gone, and a recommission
-     works. A 20 s hold must do nothing beyond the 3 s evict. *2026-12-05:
-     all PASS on the L15* (`archive/benchmarks/2026-12-05-matter-ep-freeze/`),
-     including a readback showing the old records are erased from RRAM.
-     When the XIAO
-     nRF54LM20A board port lands, confirm its user button is the `sw0` alias:
-     without it there is neither pairing nor reset.
-  4. Optional, for a macOS commissioner: install Apple's "Bluetooth Central
+  2. Repeat the L15 reattach check with a real power removal, not a reset.
+  3. Optional, for a macOS commissioner: install Apple's "Bluetooth Central
      Matter Client Developer Mode" profile. macOS rejects `FFF6` writes
      without it, which caused the Mac failures.
 - [ ] **Matter/ANT+ coexistence with an attached Thread peer.** Repeat a
@@ -189,12 +160,21 @@ Checks and decisions left over from work that has otherwise landed.
 - [ ] **Treadmill machine range on a real deck** (sec review 2026-11-22,
   merge 88507c6). FE-C page 51 grade clamps to `TREADMILL_MIN/MAX_INCLINE_DECI`
   and page 71 answers PASS; an out-of-range FTMS set incline/speed is refused.
-- [ ] **Bridge long press on air** (2026-11-24, wip/s24-bridge-prox). A
-  `CONFIG_ANT_DONGLE_PAIRING_LONG_PRESS_MS` press evicts the most recently
-  bound sensor even while it tracks; repeated presses walk back, a fifth in
-  one window is refused. Needs a hand on the button. Also unrun: proximity
-  search failing closed with no RSSI (the TI always reports it).
-- [ ] **udev rule on a device.** `host/linux/70-radiant-ant.rules` (fb5914d)
+- [ ] **Bridge long press: what has not run** (2026-11-24). Eviction and walking
+  back passed on the L15 (`archive/benchmarks/2026-12-05-matter-ep-freeze/`).
+  Still unrun: a fifth press in one window being refused, and proximity search
+  failing closed with no RSSI (the TI always reports it).
+- [ ] **FTMS records on air.** The cross trainer, climber and rower records are
+  library code covered by host tests only; no app sends them, and no phone or
+  head unit has read them.
+- [ ] **OpenOCD path of `scripts/flash_ti.ps1` on a board.** It has only run
+  against stubs (`tools/test_flash_windows.py`): OpenOCD cannot scan the
+  LaunchXL's chain.
+- [ ] **XIAO Matter update: power cut, and the 20 s hold.** Skipped by owner
+  decision ([record](archive/benchmarks/2026-12-12-xiao-matter/README.md#5-ota-130--131-pass-interrupted-ota-skipped-owner-12-13)):
+  a power cut during the download and during the swap, and the 20 s
+  factory-reset hold on the board itself.
+- [ ] **udev rule on a device.** `host/linux/70-radiant-ant.rules` (67b9569d)
   passes `udevadm verify` but was never tried with a dongle plugged in.
 - [ ] **Nordic report on MPSL assert 69:108.** A draft is in
   `archive/benchmarks/2026-11-15-assert-69108/nordic-report-draft.md`; posting
@@ -202,6 +182,14 @@ Checks and decisions left over from work that has otherwise landed.
   Nordic's ESB timeslot code.
 - [ ] **Hardware test round on a Mac.** Most host testing runs on Windows here
   and Linux (Bluefin); repeat the device tests from macOS.
+
+**Bench checks left from 2026-12-26:**
+
+- [ ] The bike light's device number made from the chip's ID has not run on a
+  chip (`apps/bike_light` and the CH572 light).
+- [ ] The host tools now leave out SET_CONFIGURATION when the configuration is
+  already active; tested with fakes only. Check on Linux with a USB_NEXT dongle
+  that the first request is answered.
 
 # Matter bridge
 
@@ -215,30 +203,6 @@ Checks and decisions left over from work that has otherwise landed.
   (restored endpoints Reachable true, Occupancy 0, measured values null); a
   long-press unbind removes the endpoints. `l15_commission.py subscribe`
   covers all of these attributes.
-- [x] **A failed list write during removal leaves a ghost reservation**
-  (review 2026-12-08). `ForgetStoredRecord()` (`ant_bridge.cpp` ~:596)
-  unlists the index, calls `PersistIndexes()` and then deletes the record.
-  `PersistIndexes()` returns void and only logs a failed write, so the delete
-  goes ahead and flash is left with a listed index and no record: the state
-  2572ae8a removed for power loss. Reached by an unbind
-  (`RemoveEndpointForRow()`), an orphan collection or any retirement
-  (`RetireRestored()`). RAM is correct, so a later successful list write in
-  the same boot repairs it. Otherwise the next boot cannot load the record,
-  reserves the slot (`RestoreFromList()`), and reads it again every minute
-  for ever: storage cannot tell a missing key from a failed read. The entry
-  takes one of the 16 device slots, has no UniqueID for the purge to match,
-  and only `Orphans::PickOldest` can reach it, in list order, so a full
-  bridge can evict older healthy unclaimed endpoints first. Needs a settings
-  write to fail; not seen on hardware. Fix: have `PersistIndexes()` return a
-  bool (both keys written), and on failure keep the record and put the index
-  back in `sStored`. A record that is still listed and readable restores as an
-  ordinary unclaimed endpoint that the purge and collector can retire.
-  Regression: fault-inject the list write on one removal, reboot, and check
-  that no slot is reserved and the endpoint comes back unclaimed (or that a
-  later removal rewrote the list).
-  DONE, fixed in 5e72f664 differently from the fix proposed above: on a failed
-  list write the record is kept and the index stays out of `sStored`, because
-  re-listing it would let a new device inherit the old list position.
 - [ ] **Kept-record corner cases after a failed Matter list write** (review
   2026-12-09, after 5e72f664). Both need the list write to keep failing for
   the rest of the boot. (1) A new device that reuses the slot restores at the
@@ -306,22 +270,19 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
   three kinds and the simulator. The MQTT broker is settled (runbook section 0), but
   only on the network that Bluefin is on.
 - [ ] **Scenario traces through the C core on both radios** (EC plan Phase
-  6). The 73 traces in `tests/vectors/ecomp/traces/` run on both bindings in
-  the Python model only (`tools/ec_trace_runner.py`, 59 of them on both, 14
-  on RadiANT only). C reaches the same behaviour through byte vectors and
-  random parity corpora against the model, never through the traces, and no
-  C test compares the RadiANT path with the BLE path on one scenario.
-  Missing: (1) a recorder in `ec_trace_runner.Runner` that writes each
-  trace's inputs and expectations as a transcript header (as
-  `tools/ec_core_parity.py` does for its corpora), (2) a C replayer per suite
-  that drives `radiant_act_core` through the page path and
-  `radiant_ble_ecomp_core` through the GATT path and compares outcomes and
-  bytes, with the kind plants of `tools/ec_reference.py` as transcript ops
-  (`ec_kind_parity`'s OP_KIND_* style), (3) a wider cross-check than the
-  runner's outcomes plus page 1 (heard pages, Data and notify values, group
-  outcomes), (4) BLE corpora for brake, shifting and strength, and (5) a CI
-  `--check` step. Estimated 600-900 lines of Python and 400-600 of C per
-  suite family.
+  6). The traces in `tests/vectors/ecomp/traces/` run on both bindings in the
+  Python model (`tools/ec_trace_runner.py`). Some C suites replay their kind's
+  traces, written out by hand (aero, brake, dropper, fan, gear changer, suspension,
+  tire).
+  Missing: (1) a recorder in `ec_trace_runner.Runner` that writes each trace's
+  inputs and expectations as a transcript header (as `tools/ec_core_parity.py`
+  does for its corpora), (2) a C replayer per suite that drives
+  `radiant_act_core` through the page path and `radiant_ble_ecomp_core` through
+  the GATT path and compares outcomes and bytes, with the kind plants of
+  `tools/ec_reference.py` as transcript ops (`ec_kind_parity`'s OP_KIND_*
+  style), (3) a wider cross-check than the runner's outcomes plus page 1 (heard
+  pages, Data and notify values, group outcomes), (4) a BLE corpus for the brake,
+  and (5) a CI `--check` step.
 
 # MPSL
 
@@ -464,14 +425,6 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
   error: +7.6 us against the L15 with `RADIANT_NRF_LOW_POWER`, well inside the
   window, and every burst completed. Fix if it ever matters: predict with the
   drift-tracked period.
-- [ ] **Bridge reset fence vs a popped terminal** (review 2026-12-09, low
-  confidence, older than 3eb29bec). `handle_system_reset()`'s fence waits on
-  `evt_inflight`, which `radiant_ant_on_message()` raises only after the event
-  thread has popped the slot. A terminal popped just before SYSTEM_RESET and
-  preempted before the increment escapes the fence. If it is delivered after
-  `reset_in_progress` clears, its `blocks_released` count can free a new
-  burst's buffer. The fence comment ("any delivery that had already left the
-  ring has returned") overstates it.
 
 # Scheduler and core timing
 
@@ -577,25 +530,11 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
 
 # FE-C coverage
 
-- [x] **Correct page 71 status in apps/trainer and apps/treadmill.** The shared
-  inbox counts supported controls only. Page 55 applies configuration, and
-  page 70 uses `radiant_profile_fec_tx_handle_request()`. Both leave the
-  command status and sequence intact.
-- [ ] **Never run on air:** 0x31 ERG, 0x30 and 0x32; page 70 -> 54/55/71 round
-  trips; acked replies from the master; Zwift against the sim; a commercial
-  trainer's page 71.
-
-# FTMS coverage
-
-- [ ] **Add the four missing FTMS machine types: Rower, Cross Trainer, Step
-  Climber and Stair Climber Data** (owner, 2026-12-15). Comes before motorised
-  strength control (`docs/radiant-strength.md` section 7). Only Treadmill and
-  Indoor Bike Data have an encoder (`radiant_ble_ftms_data.h`) and a decoder
-  (`radiant_ble_decode.h`); the other types are only type bits in
-  `radiant_ble_ftms.h`. Needed for each: encoder, decoder, More Data splitting
-  (FTMS 4.19), vectors, and the random-input sweep in
-  `tests/ble_decode/src/test_decode_robust.c`. Check field widths against the
-  GATT Specification Supplement and deployed devices, as for the first two.
+- [ ] **Never run on air with `apps/trainer`.** 0x30, 0x31, 0x32 and page 70/71
+  have run against `port/trainer`
+  ([record](docs/evidence/bench/2026-12-25-ch572.md)). Still not: `apps/trainer`
+  itself, acked replies from the master, Zwift against the sim over ANT+, and a
+  commercial trainer's page 71.
 
 # Security
 
@@ -604,29 +543,6 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
 Static review with GPT-6 Luna across firmware, bridge, host tools, verifier,
 and release workflows.
 
-- [x] **Medium — Windows flashing scripts can execute commands from image
-  paths.** The UF2 copy passes the path to `cmd.exe`. The TI script builds
-  a `cmd.exe` command for UniFlash and embeds the image path in OpenOCD's
-  Tcl command. An operator who selects a firmware file with a crafted name
-  or flashes from a crafted directory can run commands under the flashing
-  process's account. Pass paths as literal arguments, preserve binary-copy
-  behavior on UF2, and encode the OpenOCD path as one Tcl data argument.
-  Check paths containing spaces and shell punctuation with stub tools.
-  [UF2 copy](scripts/flash_uf2.ps1#L106),
-  [UniFlash](scripts/flash_ti.ps1#L352),
-  [OpenOCD](scripts/flash_ti.ps1#L408).
-  **Fixed 2026-12-07** in 6d945073 (UF2) and 96be1362 (TI). The UF2 copy
-  still uses `cmd copy /b`, but the two paths reach cmd only as environment
-  variables behind a constant command line. The UniFlash path calls
-  DSLite.exe with an argv array and never runs `dslite.bat`. OpenOCD
-  programs a staged copy named `image<ext>`, so its Tcl command holds no
-  user data. `-Serial` accepts letters and digits only. Stub tests are in
-  [test_flash_windows.py](tools/test_flash_windows.py) (local-only, 8
-  tests; 6 of them fail against the old scripts). Hardware: the Pro Micro
-  (UF2) and the LaunchXL (DSLite.exe) were each flashed from a hostile-named
-  path and passed ant_probe. The OpenOCD path cannot be checked on this
-  board, because OpenOCD cannot scan its chain, so the stub tests are its
-  only check.
 - [ ] **Medium — An unpaired BLE central can end an active provenance
   session.** The experimental smart-trainer service admits writes from
   the selected connection without authenticating the peer. Invalid session
@@ -635,118 +551,13 @@ and release workflows.
   authorized peer, and keep the session's failure budget isolated from
   unauthorized connects and reconnects. Check that authorized controls
   still complete and rejected peers leave the session and its budget intact.
-  [GATT request](apps/smart_trainer/src/trainer_prov_ble.c#L172),
-  [BLE request dispatch](radiant/src/radiant_sec_provenance.c#L1965),
-  [Session failure accounting](radiant/src/radiant_sec_prov_session.c#L792).
-- [x] **Medium — A failed Matter reset-marker write leaves old endpoints
-  visible after recommissioning.** Last-fabric removal schedules a reboot,
-  but a failed `br_reset` write only logs an error. If CHIP clears its own
-  state and restarts, the empty fabric table can accept a new commissioner
-  while the bridge restores old endpoint records, including labels for
-  devices that are no longer present. Ensure endpoint cleanup is durable
-  before recommissioning can expose the bridge. Fault-inject a marker-write
-  failure and check that a new fabric cannot read the old records. Keep the
-  documented ANT+ pairing behavior for this reset.
-  [Reset event](apps/dongle_thread/src/matter/matter_app.cpp#L129),
-  [Marker write](apps/dongle_thread/src/matter/core/bridge_storage_manager.cpp#L130),
-  [Boot check](apps/dongle_thread/src/matter/core/bridge_storage_manager.cpp#L82).
-  **Fixed (local master, 2026-12-08, d934cc25):** a bridge with no Matter
-  fabric clears its `br/` store before restoring endpoints. A failed clear is
-  recorded as `br_refuse`, so every boot retries it and restores no bridged
-  endpoints until one succeeds. The `br_reset` marker is gone; ANT+ pairings
-  are kept. **On air PASS (2026-12-09)**, removal clear and fault modes 1 and 2:
-  [bench record](archive/benchmarks/2026-12-09-matter-br-clear/README.md).
-  The power-cut case was not run.
-- [ ] **Low — A refused bridge store skips the binding handler and the app
-  queue.** Found on air 2026-12-09 (fault mode 2). While `br_refuse` stands,
-  `BridgeManager::Init()` returns `CHIP_ERROR_INTERNAL` before
-  `BindingHandler::Init()`, `StartServer()` logs "CHIP server initialization
-  failed [Error: 172]", and `MatterAppThreadFn` returns without draining the
-  application task queue. The node still commissions and serves endpoints
-  0-2, so no bridged endpoint leaks, but bindings are dead and the logs read
-  as a whole-server failure. Keep the bridged endpoints off without failing
-  the server init.
-  [Init return](apps/dongle_thread/src/matter/core/bridge_manager.cpp#L68),
-  [App thread](apps/dongle_thread/src/matter/matter_app.cpp#L151),
-  [bench record](archive/benchmarks/2026-12-09-matter-br-clear/README.md).
-- [x] **Medium — A later revocation can leave a weigh-in eligible for
-  verified W/kg.** The race server checks the scale's trust chain when it
-  receives the signed reading, then reuses the cached receipt. A revocation
-  learned before race adjudication that was already effective at the weigh-in
-  can therefore leave that reading eligible for verified W/kg. Retain the
-  accepted evidence and recheck scale trust at adjudication using the time
-  of the weigh-in. Check that a revocation effective by that time blocks
-  verified W/kg and a later effective date preserves the earlier reading.
-  [Initial check](tools/ant_provenance_weight_verify.py#L102),
-  [Cached reading](tools/ant_race_server.py#L2171),
-  [W/kg receipt](tools/ant_race_server.py#L1481).
-  **Fixed (local master, 2026-12-08, 74979b03):** scale trust is rechecked at
-  adjudication, judged at the weigh-in request's time. A revocation effective
-  by then blocks verified W/kg; a later one keeps the reading.
-- [x] **Medium — Late scored-feed records can change a final race verdict.**
-  The server accepts samples after `close_feed()`, and `receipt()` rebuilds
-  the verdict from current samples on every call. A delayed or retried
-  platform record can fill a previously unscored interval after the race
-  already returned a final result. Enforce the feed close and retain the
-  published adjudication once it is final. Check that two reads of the final
-  verdict agree after late input and that an open feed can still complete a
-  preliminary receipt.
-  [Feed intake](tools/ant_race_server.py#L2949),
-  [Feed close](tools/ant_race_server.py#L2978),
-  [Receipt finality](tools/ant_race_server.py#L5368).
-  **Fixed (local master, 2026-12-08, 74979b03):** the first final receipt
-  latches and is served unchanged at or after the race end. A receipt is final
-  only once the scored feed is closed, and records after `close_feed()` are
-  dropped and counted. An open feed keeps the receipt preliminary.
-- [x] **Decide whether a scored-feed close bound is wanted.** A scored feed
-  that is never closed keeps the receipt preliminary for ever: neither the
-  spec nor the code has a close bound (2026-12-08, from the finding 4 fix).
-  **Decided (owner, 2026-12-09):** the platform closes the feed; no server
-  deadline; expected 5-60 s after the race end (spec 12.4.4).
-
-## Review of b28680f on 2026-11-25
-
-Static review against the 2026-11-22 baseline (`8b7e0c3`). The five shipping
-images use the USB RadiANT backend. The security overlay, host tools and
-treadmill have different exposure, identified below.
-Fixed for 1.3.0 and removed here (local master, 2026-11-25): acquiring keeps
-the message kind, a tracked window counts as heard only after decode, release
-trust before tag code (`verify-tag`), the pinned attestation check, empty
-replays fail, and FTMS Stop/Reset report actuator failures. Also fixed
-(local master, 2026-12-04): the host's Tier II receive buffer is bounded and
-absent with Tier II off, and rejected Tier II tags no longer steer the host's
-window-index reconstruction; a full secure RX queue charges the loss to the
-channel whose packet it evicted, and a released secure frame's sender ID and
-RSSI are matched on the full 64-bit `t_sync` and forgotten at a stack reset.
-
-### Host diagnostics and device selection
-
-- [ ] **Record the sender ID with each received sample.** In `--record`
-  mode, `ant_verify.py:1784` saves the channel with each payload and keeps
-  only the latest extended sender ID per channel. At line 2630 the exporter
-  applies that final ID to every earlier record on the channel. If a wildcard
-  channel reacquires a different sensor, replay attributes the first sensor's
-  measurements to the second. Capture the extended ID at receipt, with a
-  pinned-ID fallback only for a channel explicitly bound to that device.
-- [ ] **Require an explicit whole-hub USB capture.** When the caller supplies
-  `-Interface`, `cap_zwift.ps1:271` searches only top-level devices. If
-  nothing matches, line 284 selects every device even when `-All` was
-  omitted. A capture intended for one dongle can record unrelated devices'
-  USB traffic. Use the same addressable-device test as automatic discovery
-  and stop on a missing or ambiguous match unless the caller requested `-All`.
-- [ ] **Accept private compat roots outside the command line.** Both
-  `ant_verify.py:2325` and `ant_sim.py:1289` accept a custom root as literal
-  hex in `--compat-key`. A real group root can remain in shell history or be
-  visible to process inspection. Provide a non-echoing prompt or protected
-  input stream for private roots and keep demo examples on the public test key.
-- [ ] **Revalidate the Zwift shim's held port on a new open.**
-  `open_port()` succeeds on an existing handle when selection now fails or
-  opening the newly selected port fails (`dsi_siusbxp.c:430,447`).
-  `SI_GetNumDevices()` also reports one in that state (line 540). A new
-  session can send writes, including key commands, through a still-live
-  previous handle after selection changes to a different, unavailable port.
-  Reuse a handle only when it matches the current unambiguous selection.
-  Cover selection changes while an existing handle is held.
+  [GATT request](apps/smart_trainer/src/trainer_prov_ble.c),
+  [BLE request dispatch](radiant/src/radiant_sec_provenance.c),
+  [Session failure accounting](radiant/src/radiant_sec_prov_session.c).
+- [ ] **Low — Refused bridge store: fixed, not built or run for Matter.**
+  50c7e50b lets the server start go on while the store is refused. Build
+  `matter_xiao` and repeat fault mode 2 on air
+  ([bench record](archive/benchmarks/2026-12-09-matter-br-clear/README.md)).
 
 ## Earlier open items
 
@@ -772,10 +583,6 @@ RSSI are matched on the full 64-bit `t_sync` and forgotten at a stack reset.
   old root is destroyed** (sec review 2026-11-14 item 7b). Fail-closed by
   reading. Test it when an opaque (PSA) backend lands; the portable backend
   cannot reach the branch.
-- [ ] **Host Tier I announcement check** (low, host tool; sec review 2026-11-17
-  item 6). The host checks an announcement at the last verified Tier I counter,
-  but the firmware tags at the clock's interval index. An announcement whose
-  Tier I page was lost, or sent before it, fails on the host.
 - [ ] **Escape binding labels in MQTT discovery JSON before any path sets one**
   (deferred 2026-11-20: not reachable today, since the only production bind
   passes a NULL label). Whoever adds editable labels must first add a bounded
@@ -795,8 +602,8 @@ Remove an item when it lands or when a later pass takes it.
 - [ ] **Default-on is provisional.** Device provenance defaults on in the
   separate trainer simulator (apps/trainer) and the power meter, with hardware
   timing and the raised flash budgets still provisional (pass 2 added
-  apps/smart_trainer, all presets, both SoCs). [Provenance decision (line 66)](docs/decisions.md#adr-0026)
-  · [Flash budgets (line 2902)](.github/workflows/release.yml)
+  apps/smart_trainer, all presets, both SoCs). [Provenance decision](docs/decisions.md#adr-0026)
+  · [Flash budgets](.github/workflows/release.yml)
 - [ ] **Does provenance cut the power data rate too low?** (owner concern.)
   With no verifier it sends nothing: the build-level zero-cost check
   (2026-11-30) and byte-identity tests show a device with provenance compiled
@@ -806,9 +613,10 @@ Remove an item when it lands or when a later pass takes it.
   takes up to 24 % on Bicycle Power (C1, C2; worst gap between power pages
   0.749 s) and up to 18.5 % of FE-C's slot 3 only; pass 2's line
   densification (R161) takes about 7.2 % for 40 s around the gun and the
-  finish. Answered by pass 2 bench step 4c: the power page rate, loss and
-  latency at the receiver with no verifier, in a session and during a
-  transfer, against same-window controls. If the rate is too low for a
+  finish. [Bench 4c](docs/evidence/provenance-bench-results-20261201.md)
+  found no measurable difference between provenance on but idle and off.
+  Left: the power page rate, loss and latency at a separate receiver in a
+  session and during a transfer. If the rate is too low for a
   platform, the levers are the transfer share (C1, C2), T, and the
   densification span.
 
@@ -858,9 +666,6 @@ Details and reproducers are in the phase B audit report (outside the repo).
 - [ ] Device: PSA key re-import after a wipe on NOT_SUPPORTED.
 - [ ] A no-gun ride also skips R166's interval and straddle bounds (as it
   skips R154 coverage, R121).
-- [ ] §12.6 (phase D): a sentence on a relay forwarding a different
-  certified device's pages (the one-key flag and the channel binding are the
-  defence).
 - [ ] R181 residual (was R177's): a genuine certificate refused for any
   reason (for example another device's revoked certificate, recorded off the
   air) injected while the pen fetch runs is no longer final, but it delays
@@ -885,8 +690,6 @@ Details and reproducers are in the phase B audit report (outside the repo).
   R140's bound; the 3.8 s race side case dropped from +23.9 kJ to +9.7 kJ.
   With relay delay (R182 F4, docs): +19.3 kJ with SPV kept at 2.2 s up-link
   delay; eligible-only with 6 s delay +20.9 kJ.
-- [ ] A ride with no session chain at all is not eligible with every reason
-  list empty; name a reason ("no verified session").
 
 ### Pass 2 SPV rules (1b, R158-R173)
 
@@ -904,47 +707,7 @@ Details and reproducers are in the phase B audit report (outside the repo).
 
 ### Race server and tools (4c-server, 4c-cases)
 
-- [x] **Check the firmware blocklist on every signed race statement.**
-  In `tools/ant_race_server.py`, `chain_reasons()` checks only the first
-  verified opening, and `settings_view()` omits firmware ID. Apply the
-  blocklist to each session's signed statements as required by
-  `docs/radiant-security.md` §12.2.4. Extend the eligible same-key reboot
-  test with a blocklisted build in the second session. The final receipt
-  should mark the race ineligible and identify the session and firmware ID.
-  Done 2026-12-05 (39a6627c): settings_view() blocklists every statement of the boot; row names the sessions.
-- [x] **Preserve revocations across concurrent verifier CLI runs.**
-  `tools/ant_provenance_verify.py` rewrites the shared `--state` file even
-  for a certificate check. An older snapshot can overwrite a signed
-  revocation learned by another process. Serialize the read, update and
-  save for each state file, and replace it atomically before emitting the
-  receipt. Test overlapping runs against one file, then confirm a fresh
-  process still rejects the certificate revoked by the saved list.
-  Done 2026-12-05 (39a6627c): `<state>.lock` OS lock, fsync + os.replace, receipt after save.
-- [ ] **Bound scored-feed sample retention per entrant.** In
-  `tools/ant_race_server.py`, `feed_record()` retains every sample with a
-  new sequence number from an accepted platform feed. Each receipt sorts
-  that history again, including intervals that fully overlap. Bound the
-  retained work per feed and mark any lost coverage unscored. Test that a
-  noisy feed leaves another entrant's receipt available and that a normal
-  long race keeps its scored and held energy totals.
-- [ ] **Bound the relay outage history in race receipts.** An authenticated
-  entrant's disconnects and connection replacements append to `st.outages`,
-  which every receipt copies in full. Keep the active outage and a bounded
-  history, with a count of omitted entries. Test repeated replacements and
-  a final disconnect so the receipt still shows the current outage.
 - [ ] Localhost/loopback NIT in the race server.
-- [ ] **Bound JSON Lines input in the race server and its planned TCP/TLS
-  service.** `handle_line()` parses relay input before token validation, and
-  `handle_feed_line()` also parses without a byte limit. Use the relay and
-  scorer's existing 4096-byte limit before JSON decoding. Bound the socket
-  reader while assembling each line. Test an oversized record followed by
-  a valid one on the same connection. The server CLI and service remain a
-  separate package.
-- [ ] **Bound the scorer and relay CLI input queues.** Both readers limit
-  individual lines but enqueue them without a count limit. Apply backpressure
-  when a consumer stalls. In the relay, limit the number of commands drained
-  before the next radio pump. Test a slow consumer for bounded queue depth,
-  ordered delivery, and continued radio service.
 - [ ] R138 segments shorter than 2T.
 - [ ] Policy note on the absolute coverage threshold.
 - [ ] Test gaps: X4 (refetch pacing), X7 (certain-side placement).
@@ -972,8 +735,6 @@ Details and reproducers are in the phase B audit report (outside the repo).
 
 - [ ] Stale "keepalive" wording in comments and Kconfig help.
 - [ ] Port contract docs in `radiant_sec_provenance.h`.
-- [ ] C tests for the T-change notice paths (`tchange_post`, MARK_TCH, the
-  per-slot buffer).
 - [ ] The start notice can be lost before a close (R132, pre-existing).
 - [ ] The verifier must order T-change notices by counter.
 
@@ -982,9 +743,7 @@ Details and reproducers are in the phase B audit report (outside the repo).
 - [ ] Prefetch lock on idle.
 - [ ] Vouch floor: refuse bit 2.
 - [ ] Claimed-this-step flag.
-- [ ] `gen_prov_glue_vectors.py --check` is not in ci.yml.
 - [ ] No test pins the apps' provenance config.
-- [ ] The `statement_hist` contract is undocumented.
 
 ### Device statements and vectors (5c)
 
@@ -1015,28 +774,11 @@ certificate and nonce-bound statement fetched over the air through the
 Garmin USB-m relay; strict freshness, held reading after step-off, a
 20-frame statement in 10.0 s. Open:
 
-- [x] **Apply competition trust policy to signed weigh-ins.**
-  `verify_weigh_in()` in `tools/ant_provenance_weight_verify.py` checks the
-  signature and certificate chain but skips the shared eligibility check.
-  Apply `TrustContext.eligibility(chain, statement_check)` alongside the
-  scale-specific checks. Test blocklisted firmware, assurance below the
-  policy minimum and stale revocation data separately. In each case, the
-  reading should remain authenticated, the receipt should name the reason,
-  and the reading must be ineligible for verified W/kg.
-  Done 2026-12-05 (39a6627c): eligibility() in competition mode; W/kg receipt gives `weigh_in_reasons`.
-- [ ] **Limit scale signature checks per weigh-in challenge.** In
-  `tools/ant_race_server.py`, `_on_weigh_in()` clears the completed-object
-  cache after failed authentication. While the challenge is open, the same
-  invalid statement can consume another P-256 check each time it arrives.
-  Cache failed object digests for that challenge and cap checks on distinct
-  objects. Test that repeats spend one check, a valid retry within budget
-  succeeds, and a new challenge gets a fresh budget.
 - [ ] Stock head-unit check (phase 11): untestable here. The Edge 1040,
   Forerunner 965 and Garmin Connect offer no ANT+ weight scale search any
   more (the profile is deprecated); the only stock evidence is the Garmin
   USB-m stack hearing the broadcasts and acknowledging page 58. Retry if an
   older scale-capable head unit turns up.
-- [ ] scripts/build_all.ps1 has no apps/scale row; release.yml builds it.
 - [ ] Bench at a second loss level: the four runs here needed 1 to 4
   RESENDs and never ran past the 30 s wake hold.
 
@@ -1096,13 +838,6 @@ standby (`CONFIG_PM`) is deferred (owner, 2026-11-19).
   subscriptions and Discovery switch latency, and MQTT reconnect and publish
   behavior.
   [ANT search follow-up](docs/radiant-bridge.md#72-the-insight-that-makes-single-chip-survivable)
-- [ ] **HR strap: standby while off-body** (battery review, 2026-12-05).
-  `apps/hrm_ble/src/main.c` invalidates HR on contact loss while ANT, optional
-  BLE and the sensor poll continue. For a real strap with a low-power contact
-  detector or wake pin, debounce contact loss, give connected collectors time
-  to see the contact-loss update, then suspend radio and measurement activity.
-  Keep the wake detector active. Measure off-body current, false wakes, time to
-  first valid HR after re-wear and reacquisition by ANT and BLE collectors.
 - [ ] **Scale: limit fast BLE advertising to weigh-ins** (battery review,
   2026-12-05). `apps/scale/src/main.c` closes ANT after the inactivity hold.
   In the optional BLE build, `scale_ble.c` starts fast advertising at boot and
@@ -1143,23 +878,14 @@ standby (`CONFIG_PM`) is deferred (owner, 2026-11-19).
   reliably at 2x and 4x the period, since window drift grows with the gap. Then
   document it alongside bounded search, with the acquisition-latency tradeoff,
   which `radiant/samples/hr_transmitter/README.md` gives one sentence today.
-- [ ] **Wake the API thread for work or a deadline.**
-  `radiant_ant.c` wakes every `RADIANT_API_HOUSEKEEP_MS` (50 ms) even when
-  idle. Block on events when there is no timed work, and arm a wakeup for the
-  next retry, search timeout or transfer watchdog. The tick does more than
-  housekeeping:
-  - `radiant_sched.c` has no timer, so the tick is the only retry path for arms
-    refused with EBUSY or ESTATE. Give that retry an explicit deadline.
-  - Each denied search chunk extends the search and ACQUIRE deadlines by exactly
-    `RADIANT_API_HOUSEKEEP_MS` (`radiant_search_note_denied()`,
-    `radiant_channel_search_note_denied()`). Credit measured elapsed time
-    instead, or search timeouts will come out wrong.
 - [ ] **Run the battery-preset bench gates P1-P4.** The presets for
   `apps/power_meter` and `apps/hrm_ble` (`lowpower.conf`, sense overlays,
   build rows) are build-verified only. Recipes and pass criteria are in
   `docs/battery-builds.md` section 8: preset power, on-air loss against the
   accepted TI residual, power meter idle sleep, HR off-body standby. DKs only;
-  never a battery image on the Pro Micro.
+  never a battery image on the Pro Micro. The HR gate simulates contact loss
+  with a button; the standby current, and false wakes with a real contact
+  detector, are not measured.
 - [ ] **Decide slow BLE advertising for the battery HR node.** Unconnected,
   `hrm_ble` advertises at 1 s (`CONFIG_HRM_BLE_ADV_INTERVAL_MS`) until standby.
   P1 measures what that adds to the ANT+-only node. If it is a large share,
@@ -1172,9 +898,6 @@ standby (`CONFIG_PM`) is deferred (owner, 2026-11-19).
 
 # Repository, packaging and docs
 
-- [ ] **Bike light: a device number for each light without a build for each** (2026-12-26, review of the
-  [maker guide](docs/radiant-light-maker-guide.md)). `CONFIG_BIKE_LIGHT_DEVICE_NUMBER` is built in, so a batch
-  needs one build per light. Take the number from the chip's ID or from flash instead.
 - [ ] **Move nRF52/53 to USB_NEXT** (firmware, bench, deferred). Nordic USBD
   parts default to `ANT_DONGLE_TRANSPORT_USB_LEGACY`; USB_NEXT is opt-in
   (`apps/dongle/next.conf`).
@@ -1185,43 +908,6 @@ standby (`CONFIG_PM`) is deferred (owner, 2026-11-19).
   `xiao` build_all row stays a non-release UART image for tool users. The
   candidate board is Nordic's nRF54LM20 Dongle (native USB, in NCS v3.4.0):
   buy one and add a USB row.
-- [ ] **Finish the docs cleanup.** Users should be able to understand RadiANT
-  as it works today without reconstructing its history. The ADRs are now one
-  `docs/decisions.md`; still to do: one short current architecture and
-  design-principles document, supported by the integration, security and
-  backend references.
-- [ ] **One manifest for the six shipping images** (build/CI, not started;
-  scoped 2026-12-10). Board, conf, overlay, transport, package, artifact name,
-  flash offset and `ASSERT_CONFIG` are written twice, in
-  `scripts/build_all.ps1`'s `release=$true` rows and in release.yml's six
-  `ship-*` jobs, and `scripts/check_release_artifacts.py` regex-scrapes
-  `ARTIFACT:` out of the workflow. The copies have already drifted: the
-  local Feather RGB row asserts nothing (CI asserts `RGB_LED`,
-  `WS2812_STRIP_SPI`, `LED_STRIP`), and five of six local rows skip
-  `CRC_REPAIR`/`PROFILE_SANITY`/`HOT_PATH_O2`, so a local build passes images
-  the release lane rejects. Plan:
-  - `release/shipping.toml` (TOML, so the assertion rationale keeps its
-    comments; the publisher reads it with stdlib `tomllib`, and
-    `build_all.ps1` gets JSON from it via the NCS Python, since PS 5.1 has no
-    TOML parser). Bench-only rows stay handwritten in `build_all.ps1`.
-  - **Keep six separate `ship-*` jobs; do not make them a `fromJSON` matrix.**
-    The publisher downloads each upload by its artifact ID, from per-job
-    outputs, and matrix legs share one output (last writer wins). Each job
-    shrinks to its name plus `SHIP_ROW: <key>`. A step in `core-steps`
-    loads that row into `GITHUB_ENV`, checking every field (a newline in a
-    value would inject other variables).
-  - The checker drops the regex parser: it reads the manifest and fails if
-    the set of `ship-*` jobs differs from the manifest's rows. Update
-    `tools/test_check_release_artifacts.py` and `tools/test_ci_actions.py`.
-  - Proof needs one `workflow_dispatch` run of release.yml; nothing local
-    exercises the workflow half. The names in README.md (:330) and
-    docs/architecture.md (:356) stay handwritten unless a check is added.
-- [x] **`radiant_bridge.h` lacks the `0x27` time-interval field** (library).
-  Done 2026-12-11 with the running dynamics work, which also allocated `0x29`
-  cadence in all three copies.
-- [ ] **Power adapter cadence onto `0x29`** (library). `radiant_power_adapter.h`
-  still leaves crank rpm unpublished for want of a type; `0x29` cadence (1/min)
-  now exists. Follow-up from the running dynamics plan (2026-12-11).
 - [ ] **List RadiANT in Zephyr's External Modules docs. Deferred until the
   project matures** (owner 2026-11-22); still the eventual aim, and nothing
   blocks it now that the root `zephyr/module.yml` exists. Open a "New External
@@ -1230,7 +916,7 @@ standby (`CONFIG_PM`) is deferred (owner, 2026-11-19).
   Apache-2.0 skips the licence review. Use the "compatible, not certified"
   wording from ADR 0003. The default manifest is not the target.
 
-- [ ] **`Provenance:` lines in `radiant/src`** (ADR 0002). 55 of the 96
+- [ ] **`Provenance:` lines in `radiant/src`** (ADR 0002). 89 of the 150
   `radiant/src/**/*.c` files have no `Provenance:` line in their first 40
   lines; add one to each.
 
@@ -1254,18 +940,16 @@ group.
 - [ ] **Release: the non-shipping jobs still restore caches and use unpinned
   inputs** (low; leftover of the cache and pin fixes merged in f45a4eb).
   `build-core` is cache-free and hash-locked; the other release jobs still use
-  `action-zephyr-setup` and its caches. actionlint also flagged two older
-  findings near `release.yml` :1601 on 2026-11-23 (`matrix.extra_cmake`
-  undefined; SC2206).
-- [ ] **USB_NEXT: the first request after an open is usually lost** (found
-  2026-11-23 fixing the USB_NEXT suspend/resume buffer leak). USBD ignores a repeat SET_CONFIGURATION
-  (`usbd_ch9.c` ~:142), so the device keeps its data toggles, while Linux
-  turns libusb `set_configuration()` into `usb_reset_configuration()` and
-  resets the host's. `ant_probe.open_device` sends it on every open: 9 of 10
-  one-request opens lost the request on the Feather, 0 of 10 without it.
-  Legacy stack unaffected; Windows untested. Fix: USBD patch (reset toggles /
-  re-run the configuration) or skip the redundant SET_CONFIGURATION in the
-  tools. Fix before the USB_NEXT move.
+  `action-zephyr-setup` and its caches. actionlint also flagged SC2206 in
+  `release.yml` on 2026-11-23.
+- [ ] **USB_NEXT: a repeat SET_CONFIGURATION loses the next request** (found
+  2026-11-23). USBD ignores the repeat (`usbd_ch9.c`), so the device keeps its
+  data toggles, while Linux turns libusb `set_configuration()` into
+  `usb_reset_configuration()` and resets the host's: 9 of 10 one-request opens
+  lost the request on the Feather, 0 of 10 without it. The repo's tools no
+  longer send it when the configuration is active (d37cb8a9); other host
+  software may. Legacy stack unaffected; Windows untested. Fix: a USBD patch
+  (reset toggles / re-run the configuration). Fix before the USB_NEXT move.
 - [ ] **USB_NEXT: `arm_rx()` check-then-set race** (reviewer 2026-11-23,
   older than the suspend leak fix). RESUME's `arm_rx()` (system workqueue) and
   `usb_ant_resume_rx()` (bridge thread) both test then set `rx_armed`;
@@ -1280,16 +964,6 @@ group.
   re-enumeration (~50 ms, e.g. a flash erase on that queue), a late RESET or
   SUSPEND clears `configured` after the USBD thread already ran `.enable`,
   until the next SET_CONFIGURATION.
-- [ ] **Security size headroom is nearly gone** (measured 2026-11-23 on
-  6cb4e1d). Security text 7828/7856 B (+4 since 7824), compat object
-  4768/5120 B (+112 since 4656), compat linked 188/288 B. Not traced; the
-  next security change should measure before and after.
-  2026-11-24 (wip/s24-sec-host-api): the review 2026-11-22 host-API fixes
-  measured 7828 -> 8036 B text (+208, breakdown in release.yml); bss
-  6979/7168; compat object unchanged. 2026-11-24 (wip/s24-scan-xauth): 7884 B
-  alone after the scan guess budget (+56 in `rx_close_window()`, +2 in
-  `radiant_sec_pump()`). Both merged to master: 8060 B measured, ceiling
-  raised 7856 -> 8092 (32 B left).
 
 ## Low
 
@@ -1346,11 +1020,11 @@ group.
   nodes that enable node identity (sensor images), which have no reset path.
 - [ ] **Matter: one spoofed common page creates persistent endpoints, and
   restored endpoints that are never claimed are never removed.**
-  `endpoint_get_or_add()` (`radiant_matter.c` ~:487) instantiates on first
+  `endpoint_get_or_add()` (`radiant_matter.c`) instantiates on first
   sight, and page 84 is decoded on every bound channel, so one frame on a
   heart-rate strap's ID adds Temp/Humidity/Pressure endpoints with stored
   records. Removal exists only for rows of a source at unbind
-  (`ant_bridge.cpp` ~:1220). Without an attacker, replacing a sensor after a
+  (`ant_bridge.cpp`). Without an attacker, replacing a sensor after a
   power cycle orphans its endpoints, and 16 fill the table. Fix: require a
   field to be seen several times before creating an endpoint, and collect
   unclaimed restored endpoints (oldest first when the table is full).
@@ -1391,24 +1065,11 @@ group.
   only bench boards hold older ids. The scheme is now frozen
   ([ADR 0028](docs/decisions.md#adr-0028)), and
   golden vectors in `tests/matter_storage` fail on any change to it.
-- [x] **Release: tie published firmware to the six shipping build jobs.**
-  Each shipping job exports its upload's artifact ID. The publisher requires
-  all six IDs and downloads those exact uploads before checking the images
-  and their SHA-256 sidecars.
 - [ ] **Release: a published release can be replaced, and nothing ties a tag to
-  master.** `softprops/action-gh-release` is used without
-  `overwrite_files: false` (its default overwrites), `publish` has no
-  `environment:`, and the only gate is `version_int.py --check-tag`. A re-run
-  of an old tag run rebuilds with whatever the unpinned inputs resolve to and
-  replaces assets and sums under the same version. Fix: immutable releases,
-  `overwrite_files: false`, a tag ruleset for `v*`, a protected `release`
-  environment, and `git merge-base --is-ancestor "$GITHUB_SHA" origin/master`
-  in `publish`. Repository rulesets were not checked.
-  *2026-11-24:* the workflow half is done: `overwrite_files: false`,
-  `environment: release`, and a "Tagged commit is on master" step
-  (checkout now `fetch-depth: 0` so `origin/master` is there). Not run yet:
-  only a tag exercises `publish`. The settings half (environment protection,
-  immutable releases, `v*` ruleset) is an owner step above.
+  master.** The workflow half is done (`overwrite_files: false`,
+  `environment: release`, a "Tagged commit is on master" step) and has not been
+  confirmed on a tag run. The settings half is *Release settings in the GitHub
+  UI* under Owner steps.
 
 ## Hardening
 
@@ -1428,118 +1089,36 @@ group.
   libFuzzer or OSS-Fuzz infrastructure.
 
 - [ ] **A foreign frame inside one of our transfers skips the transmission-type
-  check** (residual of the 2026-11-24 ttype fix). A frame reaching a non-idle
-  transfer (`api_sched_rx()`'s non-idle branch, burst continuations in
-  WAIT_NEXT) goes to the transfer engine unchecked, so a foreign packet
-  mid-burst could be taken as ours. Known, not worse than before: two channels
+  check** (residual of the 2026-11-24 ttype fix). The burst window between
+  packets (WAIT_NEXT) now drops another transmission type (b618d20a). A frame
+  reaching a transfer in any other non-idle state (`api_sched_rx()`) is still
+  unchecked. Known, not worse than before: two channels
   on one dongle tracking sensors that differ only in transmission type share
   RX filters, so the merged window's leader drops the other's frames.
 - [ ] **A master's packet-0 retry still passes the opener gate** (rare;
   residual of the 2026-11-24 opener gate). A repeated 0x8A/0xAA (+3.7 ms)
   carries the opener bit and cannot be told apart from the frame alone.
-- [ ] **UART transport can emit a truncated frame.** `ant_uart_write()`
-  (`ant_uart_transport.c` ~:311) queues the head of a frame, and on a 1 s
-  stall returns with it queued, so the next frame follows a fragment and a
-  host parser may resynchronise on a `0xA4` inside air payload. Needs a wedged
-  UART today (no overlay sets flow control). Fix: all-or-nothing writes.
 - [ ] **Lock assertions miss most users of the shared AES schedule.**
   `RADIANT_SEC_ASSERT_LOCKED` is absent from `radiant_sec_compat.c` and from
   the primitives that `radiant_profile_command.c`, `radiant_profile_telemetry.c`,
   `radiant_profile_enrol.c` and `radiant_node_ident.c` call, some of which key the schedule
   with the public all-zero key. Fix: assert in `select_key()`
-  (`radiant_sec_aes.c` ~:161).
+  (`radiant_sec_aes.c`).
 - [ ] **`epoch_search()` has no rate limit** (library). One forged beacon or
   Tier I page can cost 65,537 CMACs or KDF+CMACs synchronously
-  (`radiant_sec_compat.c` ~:1590). The first caller must rate-limit it or tie
+  (`radiant_sec_compat.c`). The first caller must rate-limit it or tie
   it to a user action; say so in 11.3. Likewise cap refused small-order peer
-  keys per enrolment window (`radiant_sec_pair.c` ~:455; each costs an X25519
+  keys per enrolment window (`radiant_sec_pair.c`; each costs an X25519
   under the port lock), and throttle failures in
   `radiant_profile_private_on_command()` as `radiant_profile_command` does.
-- [x] **Bench Thread and Matter credentials compile in with no guard.**
-  `thread.conf` sets the well-known network key with
-  `OPENTHREAD_MANUAL_START=n`, and `matter.conf` sets `CHIP_FACTORY_DATA_NONE`
-  (test DAC, default passcode). These images are built but not published.
-  *2026-12-04:* done. `CONFIG_ANT_DONGLE_BENCH_THREAD_CREDENTIALS` (set by
-  `thread.conf`, cleared by `bridge.conf`, `matter.conf` and `network.conf`)
-  and `CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS` (`matter.conf`) mark the
-  images, and each warns at boot. `CMakeLists.txt` refuses an auto-starting
-  Thread build with the well-known, placeholder or empty key unless the bench
-  marker is set, so the MQTT image is source-only (`network.conf.example`,
-  README "Building the MQTT bridge for your network"). The assert-kconfig
-  action's `release-check` refuses the bench marker, auto-starting Thread and
-  the bench endpoint poke, and refuses the test DAC unless the row sets
-  `accept_test_matter_credentials` (ADR 0027). Wired into the L15 Matter row.
-- [ ] **ADR 0011 says the leaf role is enforced with `BUILD_ASSERT`; no such
-  assert exists.** The role rests on `CONFIG_OPENTHREAD_MTD=y` alone. Add
-  `BUILD_ASSERT(!IS_ENABLED(CONFIG_OPENTHREAD_FTD))` and a `.config` check in
-  the Thread, MQTT and Matter CI rows.
-- [x] **State the bridge's adversary in the docs.** Neither
-  `docs/radiant-security.md` 6 nor `docs/radiant-bridge.md` 13 says that the
-  Matter occupancy, temperature, pressure and humidity endpoints and the MQTT
-  values are driven by unauthenticated ANT+, and that a pinned channel
-  acquires a spoofer by itself when the real sensor is off. Add a paragraph:
-  do not key security-relevant automations on these entities.
-  *2026-12-04:* done: `radiant-security.md` §6, `radiant-bridge.md` §10.1c
-  with a pointer from §13, and a warning in `apps/dongle_thread/README.md`.
-- [x] **MQTT backoff resets on every CONNACK.** `clear_backoff()`
-  (`mqtt_sink.c` ~:675) runs before the session has done anything, so a peer
-  that accepts and then stops reading costs the drain thread a 3 s blocked
-  send every few seconds. Fix: clear only after a minimum session time or N
-  successful publishes.
-  *2026-12-04:* done as planned. The policy is in `src/mqtt_backoff.h`
-  (native_sim suite `tests/mqtt_backoff`): no reset at CONNACK, then a reset
-  only after 60 s connected, judged at the disconnect. The plan also had a
-  "3 successful publishes" arm; it was dropped at integration because it did
-  not cover this item's own case. A QoS 0 publish "succeeds" once it is in
-  the TCP send buffer, and each session sends "online", discovery,
-  availability and a value within a second, so a peer that stops reading, or
-  a duplicate-client-id kick, still earned the reset and kept the 5 s cycle.
-  Counting PUBACKs (QoS 1) would be the other fix; not needed.
-- [ ] **Release provenance.** Add `actions/attest-build-provenance` in
-  `publish` only, which covers the "attacker who can write to the release"
-  case `SECURITY.md` lists as unaddressed, and a `github-actions` dependabot
-  entry so the SHA pins move. `linkcheck.yml` downloads the lychee binary with
-  no checksum in a weekly default-branch job.
-  *2026-11-24:* attestation (v4.2.2, SHA-pinned, before the attach step) and
-  `.github/dependabot.yml` (github-actions, monthly, grouped) added. Open:
-  the lychee binary checksum.
-
-# Core device stability review (2026-12-04)
-
-Reviewed `2f5da9ac` across the Nordic USB and TI UART dongles, shared ANT
-scheduling and recovery, the nRF54L15 Matter bridge, and fitness-device apps.
-
-- [x] **High: a failed Matter endpoint restore can become permanent.** DONE
-  2026-12-05, merged 20fee4c4: a skipped record keeps its slot (reserved) and
-  its place in the stored list, comes back with its original id when its
-  sensor is heard (rebuild, 5 tries with backoff, then a new endpoint), and an
-  unreadable list is rebuilt by probing the record keys. On air PASS on the
-  L15, all three regression sittings:
-  [archive](archive/benchmarks/2026-12-05-matter-restore-skip/README.md).
-  Original finding: If an
-  endpoint record cannot be read or registered on the nRF54L15 bridge, the
-  boot code keeps its storage index only in a local `skipped` array. The next
-  normal endpoint addition, removal, or orphan retirement rewrites the saved
-  list from the live manager, dropping any skipped indexes. A new endpoint can
-  also claim a skipped index and overwrite its record because the allocator
-  sees that slot as free. Even after the original fault clears, the old Matter
-  endpoint ID cannot be recovered through a reboot, and the controller may
-  lose the entity its automations reference. Keep skipped records in the
-  persisted list and reserve their slots until restore succeeds or an explicit
-  retirement deletes them. Regression: fail one record read during boot, add
-  a sensor and remove another endpoint, clear the fault, then reboot and verify
-  that the skipped endpoint comes back with its original ID and record.
-  [Restore](apps/dongle_thread/src/matter/ant/ant_bridge.cpp#L1370),
-  [index persistence](apps/dongle_thread/src/matter/ant/ant_bridge.cpp#L530),
-  [slot allocation](apps/dongle_thread/src/matter/core/bridge_manager.cpp#L330).
 
 
 ## General Items
 - Frequency hopping needs more implementation but is currently not done because the need for it isn't clear
 - Large object transport also needs more implementation work, but also is holding on clearer use cases
-- Update all versions (CI, Nordic SDK, etc) to latest versions, although probably not USB_NEXT yet
-- Aerodynamics profile, racquet (reuse old device type number), disc brakes, and weight lifting devices (beyond what fitness device covers there) new profiles in both RadiANT and BLE
-- tire pressure (tire pressure can parallel the example of the BLE Tire Pressure Monitoring System Service)
+- Update all versions (CI, etc) to latest versions (the Nordic SDK is at v3.4.3), although probably not USB_NEXT yet
+- Racquet profile (reuse old device type number) in both RadiANT and BLE
+- tire pressure telemetry: ANT+ Tire Pressure `0x30` and the SIG TPMS Service ([future components 5.13](docs/radiant-future-components.md#513-tire-pressure-telemetry-for-existing-head-units))
 - some sort of IMU/classifier sensor (ie cornering stats, braking, etc)
 - foot pressure and saddle pressure map data
 - heating or cooling vests
@@ -1582,9 +1161,6 @@ so the RadiANT command link matters as much.
   one then runs its 120 Hz beacon beside the BLE link.
 - [ ] **Still to measure for the BLE link**: two pairs side by side, charge with a current meter,
   and the time and success of a pairing (once it is built).
-- [ ] **The gear changer's trim is lost at a restart** (read, 2026-12-26): `TRIM` sets parameter 18 in RAM
-  only, and a stored parameter 18 does not become the trim, so it can differ from page 2. Decide whether
-  a rider's trim should survive a restart, then fix both halves together.
 - [ ] **A lever can take a gear changer's tag packet for page 48** (simulation, 2026-12-26): it overhears the
   front's answer to the rear, and a tag that begins with `0x30` (1 in 256) reads as a session page. Seen in 1 of 122
   logs; the lever recovered in 0.13 s and the press ran. Find where the lever could tell them apart
