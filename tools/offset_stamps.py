@@ -27,6 +27,15 @@ FITS_US = 45.0
 WRONG_US = 120.0
 MEET_US = FRAME_US - 24.0   # so near, two frames of 144 us overlap by 24 us or more
 
+# What the stick does with two frames close together, measured on 2026-12-26 with two even
+# grids that slid past each other: of two that begin under 450 us apart it hears the first
+# alone, and at 450 to 560 it often gives the first the time of the second, and loses the
+# second. So the first is stamped that much late, and a grid read from such stamps alone lies
+# at a place where nobody is.
+WRONG_LATE_US = (350.0, 600.0)
+MOST_WRONG = 0.15           # of the stamps. More, and nothing is said about them
+CLOSE_US = 600.0            # two even grids so near are not placed
+
 
 @dataclass
 class Grid:
@@ -83,16 +92,37 @@ def fit(ticks, delays, turn=None, period=None):
     return best
 
 
+def clean(ticks, delays, period=None):
+    """(Grid, the stamps it is from, how many were left out): `fit`, without the stamps that
+    are late as WRONG_LATE_US says. Any other stray stamp stays, and spoils the fit."""
+    kept = ticks
+    for _ in range(6):
+        grid, ks = fit(kept, delays, period=period), numbers(kept)
+        off = [x * US - grid.start - k * grid.period - delays[(k + grid.turn) % SLOTS]
+               for x, k in zip(kept, ks)]
+        middle = sorted(off)[len(off) // 2]
+        left = [x for x, e in zip(kept, off)
+                if not WRONG_LATE_US[0] < e - middle < WRONG_LATE_US[1]]
+        if len(left) == len(kept):
+            break
+        kept = left
+    return fit(kept, delays, period=period), kept, len(ticks) - len(kept)
+
+
 def judge(ticks, device, transmission, want):
     """(fault or None, Grid, text) of one gear changer that should send the pattern of its
     device number (`want`) or none."""
     if len(ticks) < 10 * SLOTS:
         return f"only {len(ticks)} beacons heard", None, ""
-    delays = pattern(device, transmission)
+    heard, delays = len(ticks), pattern(device, transmission)
+    _, kept, wrong = clean(ticks, delays if want else FLAT)
+    if wrong > MOST_WRONG * heard:
+        kept, wrong = ticks, 0      # that is no slip of the stick: judge all of them
+    ticks = kept
     flat, at = fit(ticks, FLAT), fit(ticks, delays)
     other = min(fit(ticks, delays, t).rms for t in range(SLOTS) if t != at.turn)
     good = at if want else flat
-    text = (f"{len(ticks)} beacons, off the pattern of #{device} by {at.rms:.0f} us rms (next "
+    text = (f"{heard} beacons, {wrong} with the time of another, off the pattern of #{device} by {at.rms:.0f} us rms (next "
             f"best place {other:.0f}), off an even beat by {flat.rms:.0f}; "
             f"{good.early_ppm:+.1f} ppm fast")
     if want and not (at.rms < FITS_US and other > WRONG_US and flat.rms > WRONG_US):
