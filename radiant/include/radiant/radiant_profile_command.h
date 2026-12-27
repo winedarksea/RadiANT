@@ -276,8 +276,8 @@ struct radiant_profile_cmd_node {
 	struct radiant_profile_schedule sched;
 	radiant_time_t          anchor;
 	bool                    have_window;
-	uint32_t                expect_left;
 	uint8_t                 top_ups; /* RADIANT_PROFILE_CMD_RETRY_TOP_UPS left */
+	uint32_t                expect_left;
 	radiant_time_t          armed_open;
 	radiant_time_t          armed_close;
 
