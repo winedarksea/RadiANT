@@ -39,11 +39,14 @@
  *     switch_at = messages_sent_after_this_one + c * 8
  *
  * Rounded UP rather than down, since down would retune a receiver LATE (up
- * to seven messages late) instead of early. K = 64 is ~16 s at 4 Hz, eight
- * promoted beacon slots (two complete announcement pairs; four at K = 128);
- * at the characterised ~0.4% loss floor, losing both is not worth designing
- * around, so the fallback is the derived locator, which does not depend on
- * hearing anything.
+ * to seven messages late) instead of early. The node sends no further copy in
+ * the last eight messages: frame B would come too late to verify it, so only
+ * the node would move.
+ *
+ * K = 64 is ~16 s at 4 Hz, eight promoted beacon slots (two complete
+ * announcement pairs; four at K = 128); at the characterised ~0.4% loss floor,
+ * losing both is not worth designing around, so the fallback is the derived
+ * locator, which does not depend on hearing anything.
  *
  * `silent` announce mode emits no announcement frame, publishes no locator,
  * never promotes the beacon - the channel just closes and keyholders
@@ -559,10 +562,20 @@ struct radiant_profile_private_rx {
 	uint16_t target_period;
 	uint8_t  target_reason;
 
+	/* Announcements as heard, frame A then its tag: [0] the one armed now,
+	 * [1] and [2] the last two followed, which is a switch and its return.
+	 * All zeros where nothing was followed, which is no destination. */
+	uint8_t  heard[3][RADIANT_PROFILE_COMPAT_FRAME_LEN +
+			  RADIANT_PROFILE_PRIVATE_FRAME_PAYLOAD];
+
 	uint32_t verified;
-	uint32_t rejected;    /* a tag that did not verify, and was ignored */
+	uint32_t rejected;    /* ignored: the tag did not verify, or a replay */
 };
 
+/* Once, when the receiver starts. It also forgets the moves already followed, so
+ * calling it again on a retune would let a replay through. To change the period
+ * on a retune, write rx->period_us and leave the rest: only the silence rule
+ * (radiant_profile_private_rx_lost()) reads it. */
 int radiant_profile_private_rx_init(struct radiant_profile_private_rx *rx, uint8_t ch,
 			    uint64_t period_us);
 
@@ -574,7 +587,16 @@ int radiant_profile_private_rx_init(struct radiant_profile_private_rx *rx, uint8
  * Returns 1 when an announcement has just been VERIFIED and the receiver is now
  * armed, 0 for anything else, -EACCES for a frame whose tag did not verify (it
  * is counted and IGNORED, which is the rule: the cost of ignoring it is the
- * re-acquisition path, and that is already built), or -EINVAL.
+ * re-acquisition path, and that is already built), -EALREADY for a replay
+ * (counted and ignored the same way), or -EINVAL.
+ *
+ * Two things count as a replay. A move this receiver already followed in the
+ * same Tier I interval, because a replay looks exactly like it. And, while
+ * armed, a copy of the same announcement whose count is not lower than the last
+ * copy's, or which puts the retune off by eight messages or more: the node's
+ * own copies count down and move the switch by at most seven each. At K = 128
+ * a receiver that lost a copy can, rarely, see two such moves at once and refuse
+ * a genuine one; it then retunes 8 to 16 messages early.
  */
 int radiant_profile_private_rx_message(struct radiant_profile_private_rx *rx,
 			       const uint8_t *body, uint8_t len,
@@ -599,7 +621,8 @@ int radiant_profile_private_rx_target(const struct radiant_profile_private_rx *r
 			      uint8_t *device_type, uint16_t *devnum,
 			      uint16_t *period, uint8_t *reason);
 
-/* Done retuning; forget the announcement. */
+/* Done retuning; forget the announcement. Call it once per retune, after
+ * radiant_profile_private_rx_due(): that is what marks the move as followed. */
 void radiant_profile_private_rx_clear(struct radiant_profile_private_rx *rx);
 
 /*

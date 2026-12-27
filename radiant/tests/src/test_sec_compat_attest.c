@@ -1228,6 +1228,52 @@ ZTEST(sec_compat_stream, test_a_forged_first_page_fails_once_and_moves_nothing)
 	zassert_equal(4u, vlog_n);
 }
 
+ZTEST(sec_compat_stream, test_a_forged_page_moves_nothing_on_a_locked_receiver)
+{
+	/* The same rule once locked. The receiver sits in the upper half of the
+	 * counter's range, where low on-air bits read as the next rollover, so
+	 * any page with a small counter asks for the next epoch. Its tag must
+	 * match before the epoch moves. */
+	const uint32_t                  k = 0x9000u;
+	const uint8_t                   pinned = RADIANT_SEC_COMPAT_SW_TIER_I |
+						 RADIANT_SEC_COMPAT_SW_PIN;
+	struct radiant_sec_compat_stats st;
+	uint8_t                         air[RADIANT_SEC_COMPAT_MSG_BYTES];
+	uint8_t                         bad[RADIANT_SEC_COMPAT_MSG_BYTES];
+	uint64_t                        t;
+
+	setup_pair(RADIANT_SEC_COMPAT_SW_TIER_I, pinned, 500u, 500u);
+	t = tier1_page(T_ORIGIN, k, 0u, air);
+	zassert_equal(RADIANT_SEC_OK, deliver(air, t));
+
+	/* Counter 5 resolves to 0x10005: one wrap ahead. */
+	memcpy(bad, air, sizeof(bad));
+	bad[1] = 5u;
+	bad[2] = 0u;
+	zassert_equal(RADIANT_SEC_EBADMAC, deliver(bad, t + PERIOD_US));
+	radiant_sec_compat_get_stats(RX_CH, &st);
+	zassert_equal(1u, st.tier1_unverified);
+	zassert_equal(0u, st.epoch_advances, "%u", st.epoch_advances);
+
+	/* The stream goes on in the epoch it was in. */
+	t = tier1_page(T_ORIGIN, k + 1u, 0u, air);
+	zassert_equal(RADIANT_SEC_OK, deliver(air, t));
+
+	/* Past a genuine wrap, a counter from before it asks for the epoch
+	 * just left. That is a replay, and moves nothing either. */
+	t = tier1_page(T_ORIGIN, WRAPPED_K, 0u, air);
+	zassert_equal(RADIANT_SEC_OK, deliver(air, t));
+	radiant_sec_compat_get_stats(RX_CH, &st);
+	zassert_equal(3u, st.tier1_verified);
+	zassert_equal(1u, st.epoch_advances);
+	bad[1] = 0xF0u;
+	bad[2] = 0xFFu;
+	zassert_equal(RADIANT_SEC_EREPLAY, deliver(bad, t + PERIOD_US));
+	radiant_sec_compat_get_stats(RX_CH, &st);
+	zassert_equal(1u, st.tier1_replays);
+	zassert_equal(1u, st.epoch_advances, "%u", st.epoch_advances);
+}
+
 /* One slot the emit hook must not claim, to move the sender's message count. */
 static void tx_filler(uint64_t t)
 {

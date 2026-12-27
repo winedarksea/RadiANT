@@ -51,9 +51,8 @@
  * would run the receiver at full announced duty forever. So arming is
  * explicit and consumable: radiant_profile_cmd_expect() buys windows,
  * radiant_profile_cmd_arm_listen() spends one, and a node expecting nothing arms
- * nothing. Any authenticated answer (accepted, duplicate or 0x02) leaves at
- * least RADIANT_PROFILE_CMD_RETRY_WINDOWS windows open, so a lost-ack retry lands in
- * a window that's still open.
+ * nothing. An accepted command leaves at least RADIANT_PROFILE_CMD_RETRY_WINDOWS
+ * windows open, so a lost-ack retry lands in a window that's still open.
  *
  * THE TAG, AND THE ONE THING THE LONG-RANGE PHY CHANGED. Section 9 fixed the
  * inline tag at 16 bits pending a measured way to put a longer frame on the
@@ -62,7 +61,7 @@
  * preference: radiant_profile_cmd_tag_bytes() returns 8 for RADIANT_FRAME_CFG_LR, 2
  * otherwise. At 16 bits forgery succeeds with probability 2^-16 and the
  * backoff below is load-bearing; at 64 bits it's 2^-64 and the backoff is
- * belt and braces.
+ * belt and braces, capped at 800 ms.
  *
  * A CONTROL CHANNEL IS CODED S=8, AND THAT IS A CONFIGURATION RULE. Not a
  * latency fix (an S=8 frame is ~1.23 ms against a period in hundreds of ms)
@@ -168,15 +167,32 @@ int radiant_profile_cmd_channel_check(const struct radiant_profile_schedule *s,
  * Accepted commands are not rate-limited: a brute-force attacker produces
  * 65535 rejections per acceptance, so throttling acceptances would throttle
  * 0.002% of the traffic. Throttle the failures instead.
+ *
+ * The price: a blocked node drops the owner's commands too, since it cannot
+ * tell them apart without the work it is saving. With a 16-bit tag one forged
+ * frame as each block ends keeps the owner out, up to 819.2 s per frame; that
+ * is the trade for not being guessable. A 64-bit tag cannot be guessed, so
+ * there the ladder stops at 100 ms << 3 = 800 ms: it limits the work a forger
+ * can cause, and the block ends within a second of the last forged frame. One
+ * forged frame every 800 ms still keeps the node deaf. And with response windows
+ * a forged frame also wastes the window it lands in: after the
+ * RADIANT_PROFILE_CMD_RETRY_WINDOWS an accepted command leaves open, the node is
+ * closed to the owner until radiant_profile_cmd_expect() buys more.
  */
-#define RADIANT_PROFILE_CMD_BACKOFF_BASE_US   100000u
-#define RADIANT_PROFILE_CMD_BACKOFF_SHIFT_MAX 13u
+#define RADIANT_PROFILE_CMD_BACKOFF_BASE_US      100000u
+#define RADIANT_PROFILE_CMD_BACKOFF_SHIFT_MAX    13u
+#define RADIANT_PROFILE_CMD_BACKOFF_SHIFT_MAX_LR 3u
 
-/* Windows left open after any authenticated answer, so a retry lands unasked.
+/* Windows left open after an accepted command, so a retry lands unasked.
  * Two, not one, because the lost ack may be lost again. The answer raises
  * expect_left to this count and never adds to it, so replays cannot bank
  * windows. */
 #define RADIANT_PROFILE_CMD_RETRY_WINDOWS 2u
+
+/* How often a duplicate or a 0x02 may raise expect_left again before the next
+ * accepted command. Anyone can replay those, so without a limit one recorded
+ * command per window would keep the receiver on and the acks going forever. */
+#define RADIANT_PROFILE_CMD_RETRY_TOP_UPS 2u
 
 /* The node. */
 
@@ -260,6 +276,7 @@ struct radiant_profile_cmd_node {
 	struct radiant_profile_schedule sched;
 	radiant_time_t          anchor;
 	bool                    have_window;
+	uint8_t                 top_ups; /* RADIANT_PROFILE_CMD_RETRY_TOP_UPS left */
 	uint32_t                expect_left;
 	radiant_time_t          armed_open;
 	radiant_time_t          armed_close;
