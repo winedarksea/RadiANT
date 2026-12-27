@@ -40,7 +40,10 @@
  *     keep-alive interval while a control is down. The age is checked at
  *     the one write boundary (send_head), whatever asks for the write: an
  *     input past it is given up, never written; a press given up before it
- *     was ever written takes its keep-alives and release with it.
+ *     was ever written takes its keep-alives and release with it. The
+ *     *released* of a press that was written goes past its age too: the
+ *     component may still hold that press. Its press age counts to the write,
+ *     so a late one can end its press, and never run as a tap of its own.
  *   - A write not answered in RM_RETRY_MS is a miss (owner ruling 28). An
  *     INPUT missed is never written again (owner ruling 23: it may have run
  *     with its answer lost; the rider taps again): it is dropped and the

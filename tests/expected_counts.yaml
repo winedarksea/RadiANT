@@ -996,7 +996,8 @@ min_scenarios: 133
 # Then remote.ble +2, radiant.ble_ecomp +1.
 # 2026-12-26 (cassandra, wip/sp-levbat): a lever that sleeps, +29 (remote.radio +4 in all five, remote.link
 # +4 in both, remote.ble +1).
-min_testcases: 36860
+# Then remote.ble +4.
+min_testcases: 36864
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2712,7 +2713,8 @@ min_cases.remote.multi: 14
 # 2026-12-26 (cassandra, wip/sp-lever): +1, a join refused every time has an end. Then +1, an answer
 # past the press's second still counts.
 # 2026-12-26 (cassandra, wip/sp-levbat): +1, when the lever has nothing to do.
-min_cases.remote.ble: 55
+# past the press's second still counts. Then +4, a tap written late keeps its *released*.
+min_cases.remote.ble: 59
 # dongle_thread.act_ctrl (2026-12-19, bluefin dng, EC plan 5a): the dongle's component
 # kinds (page values, records, gear changer included; commands and page 1 against the
 # tools' own encoder and decoder), the coordinator's group outcome, the brake-light relay
