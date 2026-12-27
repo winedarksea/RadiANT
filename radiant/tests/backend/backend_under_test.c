@@ -399,6 +399,15 @@ uint32_t backend_torn_air_us(void) { return rx_torn_air_us(); }
 void backend_set_sw_addr_len(uint8_t n) { radiant_op.sw_addr_len = n; }
 void backend_set_report_crc_fail(void) { radiant_op.report_crc_fail = true; }
 uint32_t backend_late_isr_drops(void) { return nrf_diag.late_isr_drops; }
+void backend_terminals(uint32_t *ok, uint32_t *empty, uint32_t *error)
+{
+	struct radiant_radio_diag d;
+
+	(void)radiant_radio_diag_get(&d);
+	*ok = d.v[RADIANT_RADIO_DIAG_TERM_OK];
+	*empty = d.v[RADIANT_RADIO_DIAG_TERM_EMPTY];
+	*error = d.v[RADIANT_RADIO_DIAG_TERM_ERROR];
+}
 
 /* Two filters: logical address 0 is filter 0, logical address 3 is filter 1. */
 void backend_two_filters(void)

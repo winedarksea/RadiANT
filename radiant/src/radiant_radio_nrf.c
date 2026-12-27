@@ -5617,8 +5617,9 @@ rx_end_again:
 
 				/* The first accepted frame ends a STOP_ON_FIRST window. A CRC failure reported for repair is not accepted. */
 				if (radiant_op.stop_on_first && crc_ok) {
-					/* This event IS the terminal one. */
+					/* This event IS the terminal one, and counts as one. */
 					radiant_op.terminal_sent = true;
+					NRF_DIAG(nrf_diag.term_ok++);
 					nrfx_gppi_conn_disable(radiant_op.conn_start);
 					nrfx_gppi_conn_disable(radiant_op.conn_close);
 					nrf_radio_shorts_set(NRF_RADIO, 0);

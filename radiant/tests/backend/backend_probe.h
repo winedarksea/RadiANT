@@ -46,6 +46,8 @@ uint32_t backend_torn_air_us(void);
 void     backend_set_sw_addr_len(uint8_t n);
 void     backend_set_report_crc_fail(void);
 uint32_t backend_late_isr_drops(void);
+/* 0xF7 page 3's receive terminals. */
+void     backend_terminals(uint32_t *ok, uint32_t *empty, uint32_t *error);
 void     backend_two_filters(void);
 int      backend_program_rx(void);
 void     backend_tx_end(void);

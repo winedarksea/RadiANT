@@ -406,6 +406,39 @@ ZTEST(radiant_backend_terminal, test_a_timeout_after_a_frame_reports_t_close_wit
 	zassert_false(backend_probe()->last_rx_has_noise);
 }
 
+/* 0xF7 page 3: every window that ended counts in exactly one terminal field,
+ * also one a STOP_ON_FIRST frame ended. */
+ZTEST(radiant_backend_terminal, test_every_window_counts_one_terminal)
+{
+	uint64_t t_open = backend_now() + 10000u;
+	uint32_t ok, empty, error, op = 0u;
+
+	zassert_equal(RADIANT_RADIO_OK_RC,
+		      backend_rx_window(t_open, t_open + 1000u, RADIANT_RX_STOP_ON_FIRST, &op));
+	backend_frame_t_sync(true, t_open + 100u);
+	backend_dispatch();
+	zassert_true(backend_op_retired());
+	backend_terminals(&ok, &empty, &error);
+	zassert_true(ok == 1u && empty == 0u && error == 0u, "a STOP_ON_FIRST frame: %u %u %u",
+		     ok, empty, error);
+
+	t_open = backend_now() + 10000u;
+	zassert_equal(RADIANT_RADIO_OK_RC, backend_rx_window(t_open, t_open + 1000u, 0u, &op));
+	backend_window_close();
+	backend_dispatch();
+	backend_terminals(&ok, &empty, &error);
+	zassert_true(ok == 1u && empty == 1u && error == 0u, "an empty window: %u %u %u",
+		     ok, empty, error);
+
+	t_open = backend_now() + 10000u;
+	zassert_equal(RADIANT_RADIO_OK_RC, backend_rx_window(t_open, t_open + 1000u, 0u, &op));
+	zassert_equal(RADIANT_RADIO_OK_RC, backend_abort());
+	backend_dispatch();
+	backend_terminals(&ok, &empty, &error);
+	zassert_true(ok == 1u && empty == 1u && error == 1u, "an aborted window: %u %u %u",
+		     ok, empty, error);
+}
+
 ZTEST(radiant_backend_terminal, test_an_aborted_window_reports_t_close)
 {
 	const uint64_t t_open = backend_now() + 10000u;
