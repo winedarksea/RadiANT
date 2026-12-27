@@ -3164,6 +3164,7 @@ pairing bit.
 - Hex: writers emit lower case; readers accept either case for byte fields.
   An odd-length hex token is malformed. The context-hash nonce is the one
   exception (12.4.5).
+- A line is at most 4096 bytes; a longer one is malformed and is never decoded.
 - **A malformed record is dropped, counted, and consumes no `seq`.**
 
 #### 12.4.1 Entrant binding
@@ -3184,7 +3185,8 @@ address must be loopback (or the connected peer is checked), never the name
 - **One connection per (token, role).** A new connection with a token already
   bound in that role **replaces** the old one: only the holder of the secret
   can rebind, and the server closes the old connection. The gap between them is
-  a relay outage (12.2.6). An unknown token is refused.
+  a relay outage (12.2.6). An unknown token is refused. A receipt lists the
+  latest 100 relay outages and counts the older ones (`outages_omitted`).
 - Each `hello` starts a new sequence space: the sequence space belongs to the
   connection. A refused `hello` (an unknown token, or one issued to another
   entrant) leaves any existing binding and its sequence space untouched; only
@@ -3278,6 +3280,12 @@ authenticates.
   the held and 0 W samples without waiting for the next record.
 - **A span with no valid scored samples is unscored** (12.2.7: a window that
   contains it is ineligible, never a pass).
+- **The server keeps at most 1,000,000 samples per entrant.** A 24 hour ride
+  needs about 346,000 at 4 pages a second, and more when pages arrive late,
+  because each late page adds a held sample (404,000 in a simulated day with
+  pages up to 150 ms late). Later samples are dropped and counted
+  `over_limit`, so the time they cover is unscored. This stops one noisy feed
+  from using up the server.
 - **A fresh value** is a page whose event count changed. FE-C instantaneous
   power `0xFFF` is a lost page; in accumulated mode it also drops the
   baseline.
@@ -3353,7 +3361,11 @@ interprets it.
 Configure an entrant's `scale_channel` and the race's
 `weigh_in_window_us`. The race server's `request_weigh_in(entrant, now)`
 starts a one-off exchange on that channel. An optional `scale_cert` skips
-the initial certificate fetch. The server derives the 16-byte challenge from
+the initial certificate fetch. A statement that fails authentication is
+checked once per challenge, and after 32 different failed statements the server
+checks no more until the next challenge. That is more than a 4 Hz channel can
+carry in the 60 s of a challenge. The race receipt's `scale_counts` shows the
+statements left unchecked (`weigh_in_unchecked`). The server derives the 16-byte challenge from
 SHA-256 over `radiant-weigh-in/1` followed by a zero byte, 32 random bytes,
 and the compact JSON array `[race, entrant, server_time_us]`. The challenge
 is the first 16 digest bytes. Server times are monotonic microseconds.

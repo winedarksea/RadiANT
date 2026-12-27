@@ -114,6 +114,11 @@ WKG_VERIFIED = "verified W/kg"
 EXPECTED_FRAMES = {"cert": 21, "plain": 20, "close": 22, "open": 26}
 SCALE_CERT_FIRST_PASS_S = 15
 SCALE_EXCHANGE_TIMEOUT_S = 60
+# Distinct statement objects that may fail one weigh-in challenge; past
+# this no more are checked until the next challenge. A statement is 20 pages
+# and a 4 Hz channel carries about 240 in the 60 s of a challenge, so a
+# stranger sending forged ones there fails about 12, short of the limit.
+SCALE_FAILED_MAX = 32
 
 # R175: the most frames any defined object of a kind has, and the frames a
 # RESEND mask can name (a u32).
@@ -122,9 +127,29 @@ MAX_FRAMES = {k: max(pv.object_frame_count(n)
               for k in {kk for kk, _sub in pv.OBJECT_SHAPES}}
 RESEND_MASK_FRAMES = 32
 
+# The longest record taken, as in the relay and the scorer (12.4).
+MAX_LINE_BYTES = 4096
+
+# The relay outages a receipt lists: the latest. The number of older ones left
+# out is `outages_omitted` in its counts.
+OUTAGES_MAX = 100
+
+# The scored samples kept per entrant. A 4 Hz sensor gives four a second, and
+# the scorer adds a held one for each page that arrives late: 404,000 in 24
+# hours with pages up to 150 ms late. At the limit a feed holds about 310 MB
+# and adds under a second to each of that entrant's receipts.
+FEED_SAMPLES_MAX = 1_000_000
+
 LOG = logging.getLogger("ant_race_server")
 # The settings reason when energy agrees (12.2.4); R184.
 AGREES = "energy agrees, settings ineligible"
+
+
+def parse_line(line):
+    """One record, its length checked before any decoding."""
+    if len(line) > MAX_LINE_BYTES:
+        raise pv.MalformedError("line too long")
+    return pv.parse_record(line)
 
 
 def header_count(kind: int, data: bytes) -> int | None:
@@ -845,6 +870,12 @@ class EntrantState:
         times (queueing behind other frames only adds to it)."""
         return min(self.rt_samples) if self.rt_samples else 0
 
+    def outage(self, start: int, end: int | None) -> None:
+        self.outages.append([start, end])
+        if len(self.outages) > OUTAGES_MAX:
+            del self.outages[0]
+            self.stats["outages_omitted"] += 1
+
     def note(self, at, what, detail=None):
         if len(self.notes) < 5000:
             self.notes.append((at, what, detail))
@@ -869,6 +900,9 @@ class ScaleState(EntrantState):
         self.reading: WeighInReceipt | None = None
         self.requested_at_us: int | None = None
         self.platform_weight_centi_kg: int | None = None
+        # Digests of the statements that failed this challenge: each costs
+        # its signature check once.
+        self.failed_statements: set[bytes] = set()
 
 
 # ── The scored feed (12.4.4) ───────────────────────────────────────────────
@@ -948,7 +982,7 @@ class RaceServer:
         self._clock(now)
         self.stats["records"] += 1
         try:
-            rec = pv.parse_record(line)
+            rec = parse_line(line)
         except (pv.MalformedError, UnicodeDecodeError, ValueError,
                 RecursionError):
             self.stats["malformed"] += 1
@@ -1066,7 +1100,7 @@ class RaceServer:
         if st.outages and st.outages[-1][1] is None:
             st.outages[-1][1] = now
         elif old is not None and old != conn:
-            st.outages.append([now, now])
+            st.outage(now, now)
         st.note(now, "relay connected", conn)
         # 12.2.6: a keepalive as soon as the relay returns.
         for r in st.sessions:
@@ -1084,7 +1118,7 @@ class RaceServer:
         st = self.entrants[bound[0]]
         if st.conn == conn:
             st.conn = None
-            st.outages.append([now, None])
+            st.outage(now, None)
             self._lost_sends(st, now)
             st.note(now, "relay disconnected", conn)
             scale = self.scales.get(bound[0])
@@ -1447,6 +1481,10 @@ class RaceServer:
         scale.no_provenance = False
         scale.probes = scale.probe_failures = 0
         scale.probe_at = None
+        # A new challenge starts with fresh check budgets.
+        scale.failed_statements.clear()
+        scale.cert_checks = 0
+        scale.cert_failed_since = None
         scale.cert_wanted = scale.cert is None
         return scale.challenge
 
@@ -2249,6 +2287,12 @@ class RaceServer:
         if (req is None or req.purpose != "weigh-in" or
                 req.next_index < len(req.frames)):
             return
+        digest = _digest(obj)
+        if digest in scale.failed_statements or \
+                len(scale.failed_statements) >= SCALE_FAILED_MAX:
+            scale.stats["weigh_in_unchecked"] += 1
+            scale.completed.clear()
+            return
         # The weigh-in's time is its request's, on the server clock: trust
         # is judged there, at intake and again at adjudication
         # (_weigh_in_trust), never at the (later) arrival.
@@ -2258,6 +2302,7 @@ class RaceServer:
             now_us=req.issued, unix_s=self.race.unix_s(req.issued),
             replay=self.event.weight_replay)
         if not receipt.authenticated:
+            scale.failed_statements.add(digest)
             scale.completed.clear()
             return
         receipt = replace(receipt, received_at_us=now)
@@ -3037,7 +3082,7 @@ class RaceServer:
             return
         fs = self.entrants[eid].feed
         try:
-            rec = pv.parse_record(line)
+            rec = parse_line(line)
         except (pv.MalformedError, UnicodeDecodeError, ValueError,
                 RecursionError):
             fs.stats["malformed"] += 1
@@ -3073,6 +3118,9 @@ class RaceServer:
             return
         fs.stats["feed_lost"] += rec.seq - fs.last_seq - 1
         fs.last_seq = rec.seq
+        if len(fs.samples) >= FEED_SAMPLES_MAX:
+            fs.stats["over_limit"] += 1      # its time stays unscored
+            return
         # The scorer stamps on the race server's clock (12.4.3); the offset
         # it states was checked against this input's at the header.
         t0 = rec.t0 * MS
@@ -5234,6 +5282,8 @@ class _Judge:
                             "one_key": flags["one_key"]},
             "counts": dict(st.stats),
             "feed_counts": dict(feed.stats),
+            "scale_counts": dict(self.s.scales[st.cfg.id].stats)
+            if st.cfg.id in self.s.scales else {},
             "evidence": self.evidence(),
         }
 
