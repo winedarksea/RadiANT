@@ -442,9 +442,11 @@ class TestRootKeyOffTheCommandLine(unittest.TestCase):
     def test_a_piped_and_a_typed_key_agree(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "s.antcap")
-            self.run_tool(ant_sim, "--dry-run", "--attest", "--seconds", "60",
-                          "--record", path, "--compat-key", "-",
-                          line=self.KEY + "\n")
+            _, err = self.run_tool(
+                ant_sim, "--dry-run", "--attest", "--seconds", "60",
+                "--record", path, "--compat-key", "-", line=self.KEY + "\n")
+            # Git Bash's window is not a terminal to Python: say it echoes.
+            self.assertIn("visible", err)
             for typed, verdict in ((self.KEY, ant_verify.ATTEST_VERIFIED),
                                    ("a5" * 16, ant_verify.ATTEST_UNVERIFIED)):
                 with self.subTest(typed=typed):

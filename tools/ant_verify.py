@@ -194,6 +194,13 @@ COMPAT_WIN_EXTRA = 2
 #: Allowed between this host's clock and the sensor's when an announcement's
 #: Tier I interval is worked out from the time it arrived.
 ANNOUNCE_SLACK_S = 1.0
+#: How old, in messages, a frame A may be when frame B arrives. The sensor
+#: sends one frame of its four-frame beacon set every 8 messages
+#: (radiant_profile_compat.c compat_claim()), 9 across the end of the
+#: 121-message cycle, and an attestation page can push a frame back by one or
+#: two. So a frame A's own B is at most 11 messages behind it and the next
+#: copy's B at least 38; 24 is between the two.
+ANNOUNCE_A_MAX_MESSAGES = 3 * ap.COMPAT_BEACON_PROMOTED_INTERVAL
 
 
 def resolve_low(expected: int, low: int, span: int) -> int:
@@ -280,7 +287,8 @@ class CompatVerifier:
         self.announce_verified = 0
         self.announce_unverified = 0
         # Announcement tags with nothing to check them against: no Tier I
-        # page verified yet, so the counter is unknown, or frame A was lost.
+        # page verified yet, so the counter is unknown, or their own frame A
+        # was lost.
         self.announce_unchecked = 0
         # The sender claimed compat: a beacon frame 0 with this key's hint,
         # or a page that verified (radiant_sec_compat.c `claimed`). Until
@@ -318,6 +326,7 @@ class CompatVerifier:
         self.pending: list[bytes] = []
         self.pending_overflow = False
         self.announce_frame_a: bytes | None = None
+        self.announce_a_t = 0.0
         self.beacon: ap.CompatBeacon | None = None
         self._frames: dict = {}
 
@@ -391,6 +400,7 @@ class CompatVerifier:
         index = got["frame_index"]
         if index == ap.COMPAT_FRAME_ANNOUNCE_A:
             self.announce_frame_a = bytes(payload)
+            self.announce_a_t = t
             return None
         if index == ap.COMPAT_FRAME_ANNOUNCE_B:
             return self._feed_announce_b(got["tag"], t)
@@ -426,6 +436,9 @@ class CompatVerifier:
         anywhere in its own.
         """
         frame_a, self.announce_frame_a = self.announce_frame_a, None
+        if self.period_s and (t - self.announce_a_t
+                              > ANNOUNCE_A_MAX_MESSAGES * self.period_s):
+            frame_a = None      # an earlier copy's: this tag is not over it
         if self.t1_floor is None or frame_a is None:
             self.announce_unchecked += 1
             return None
@@ -2624,6 +2637,10 @@ def report(result: dict) -> None:
                   + (f" - Tier I {rate * 100:.1f}% of delivered pages verified"
                      if rate is not None else " - no Tier I page delivered")
                   + f", {tier1['lost']} never arrived")
+            unchecked = attestation["announce"]["unchecked"]
+            if unchecked:
+                print(f"  announcements: {unchecked} not checked - no Tier I "
+                      "page had verified yet, or the first frame was lost")
             if no_channel_id_at_all(attestation):
                 print(f"  ! {NO_CHANNEL_ID_TEXT}")
             if attestation["tier_ii"]["verdict"] != ATTEST_CLEAR:
@@ -2763,7 +2780,9 @@ def main() -> int:
                         help="16-byte root key as hex, or - to type it unseen "
                              "or pipe it in, as a private key should be: the "
                              "command line is kept in the shell history and "
-                             "shown to other programs. WITHOUT IT EVERY CHANNEL "
+                             "shown to other programs. In Git Bash's own "
+                             "window a typed key is visible. "
+                             "WITHOUT IT EVERY CHANNEL "
                              "REPORTS 'clear', which means 'no key here' and "
                              "not 'unprotected'. With it, a channel that "
                              "delivers no attestation at all reports "

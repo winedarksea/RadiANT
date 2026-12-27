@@ -1965,7 +1965,8 @@ def main() -> int:
                         default=DEFAULT_COMPAT_ROOT.hex(),
                         help="16-byte root key as hex, for the attestation "
                              "tags, or - to type it unseen or pipe it in, as "
-                             "a private key should be. The default is a "
+                             "a private key should be. In Git Bash's own "
+                             "window a typed key is visible. The default is a "
                              "published demonstration key and is not a secret")
     parser.add_argument("--epoch", type=int, default=1,
                         help="epoch the keys and nonces are derived under "

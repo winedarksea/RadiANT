@@ -1327,6 +1327,33 @@ class TestCompatTierIAuthenticatedFloor(unittest.TestCase):
         self.assertEqual(self.v.summary()["announce"],
                          {"verified": 0, "unverified": 0, "unchecked": 1})
 
+    def test_an_earlier_copys_frame_a_is_not_checked_against(self):
+        # Two copies of one announcement, a frame A and its B every 32
+        # messages; the countdown differs, so the tags do too. Frame A of the
+        # first copy leaves at message 0. Its own B comes 8 to 11 messages
+        # later; the second copy's B at least 38.
+        ap, rc = ant_verify.ap, ant_verify.rc
+        period = 8070 / 32768
+        frame_a, frame_b = self.announcement(5)
+        later = frame_a[:7] + bytes([frame_a[7] - 4])
+        later_b = ap.encode_compat_announce_b(rc.compat_announce_tag(
+            self.v.k_auth, self.EPOCH, self.DEVNUM, 5, later))
+        for messages, tag, outcome, counts in (
+                (8, frame_b, ant_verify.ATTEST_VERIFIED, (1, 0, 0)),
+                (11, frame_b, ant_verify.ATTEST_VERIFIED, (1, 0, 0)),
+                (11, later_b, ant_verify.ATTEST_UNVERIFIED, (0, 1, 0)),
+                (38, later_b, None, (0, 0, 1)),
+                (40, later_b, None, (0, 0, 1))):
+            with self.subTest(messages=messages, outcome=outcome):
+                self.setUp()
+                self.v.period_s = period
+                self.v.feed(self.genuine(5), 100.0)
+                self.v.feed(frame_a, 101.0)
+                self.assertEqual(
+                    self.v.feed(tag, 101.0 + messages * period), outcome)
+                self.assertEqual(
+                    tuple(self.v.summary()["announce"].values()), counts)
+
     def test_an_announcement_binds_to_the_last_authenticated_counter(self):
         # The firmware tags and checks an announcement at the counter its
         # anchor gives, and only a VERIFIED Tier I page moves the anchor; a
@@ -1661,6 +1688,25 @@ class TestKeyedWildcard(unittest.TestCase):
         # The unattributed payload contributed no page and no sample.
         self.assertEqual(sum(self.analyzer.pages.values()), 5)
         self.assertEqual(self.analyzer.packets, 6)
+
+    def test_the_report_names_unchecked_announcements(self):
+        frame_b = ap.encode_compat_announce_b(bytes(6))
+        self.feed(self.tier1(), self.ident())
+        for unchecked in (0, 2):
+            with self.subTest(unchecked=unchecked):
+                for _ in range(unchecked):
+                    self.feed(frame_b, self.ident())    # no frame A heard
+                summary = self.analyzer.summary(100.0, 10.0, None)
+                self.assertEqual(summary["attestation"]["verdict"],
+                                 ant_verify.ATTEST_VERIFIED)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    ant_verify.report({"channels": [summary]})
+                lines = [line for line in out.getvalue().splitlines()
+                         if "announcements:" in line]
+                self.assertEqual(len(lines), 1 if unchecked else 0)
+                if unchecked:
+                    self.assertIn("2 not checked", lines[0])
 
     def test_a_payload_without_an_extended_id_is_unattributed(self):
         self.feed(self.tier1(), self.ident())

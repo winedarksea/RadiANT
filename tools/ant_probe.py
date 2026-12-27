@@ -293,12 +293,14 @@ def read_root_key(arg: str) -> bytes:
     """The 16-byte root key a tool's --compat-key names: hex, or "-" to keep
     it out of the shell history and the process list. "-" asks at the terminal
     without echo, or takes a line from standard input when that is redirected.
+    Git Bash's own window looks redirected too, and shows what is typed.
     """
     if arg == "-":
         if sys.stdin.isatty():
             arg = getpass.getpass("root key (32 hex digits, not shown): ")
         else:
-            print("reading the root key from standard input", file=sys.stderr)
+            print("reading the root key from standard input (typed here, it "
+                  "will be visible)", file=sys.stderr)
             arg = sys.stdin.readline()
     try:
         root = bytes.fromhex(arg)
