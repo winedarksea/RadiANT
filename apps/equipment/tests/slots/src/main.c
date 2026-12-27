@@ -357,18 +357,20 @@ radiant_ant_err_t __wrap_radiant_ant_broadcast_message_tx(uint8_t channel, uint8
 /* The page loaded before stays the next one, and is still written again when Bluetooth
  * has its slot (eq_glue_late()): the radio stack may wait 50 ms with it, and a front
  * gives a silent rear up after 67 ms. */
-ZTEST(eq_slots, test_the_slots_after_a_burst_not_taken)
+static void burst_not_taken(bool *ask)
 {
 	radiant_time_t t0;
 	radiant_time_t t1;
 
+	kb_refused = 0u;
+	page_at = 0u;
 	bring_up();
 	awake_for(60000u);
 	run_us(3000000u);
 	next_arm = fake_radio_arm_count();
 	t0 = next_tx(1000000u);
 	run_us(3000u);
-	kb_wanted = true;
+	*ask = true;
 	bluetooth_at(t0 + 2u * 8331u, 1u);
 	t0 = next_tx(1000000u);
 	t1 = next_tx(1000000u);
@@ -376,5 +378,16 @@ ZTEST(eq_slots, test_the_slots_after_a_burst_not_taken)
 	zassert_equal(kb_refused, 1u, "%u", kb_refused);
 	zassert_true(t1 - t0 > 2u * 8331u + 1000u, "the slots were not refused");
 	zassert_true(page_at != 0u && page_at < t1, "the page was left alone");
+}
+
+ZTEST(eq_slots, test_the_slots_after_a_burst_not_taken)
+{
+	burst_not_taken(&kb_wanted);
+}
+
+/* The same when a slot asks for the burst: nothing was loaded for the next one. */
+ZTEST(eq_slots, test_the_slots_after_a_burst_not_taken_at_a_slot)
+{
+	burst_not_taken(&kb_due);
 }
 #endif /* CONFIG_RADIANT_SCHED_BOOKING */

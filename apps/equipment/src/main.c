@@ -590,6 +590,12 @@ static void eq_thread_fn(void *a, void *b, void *c)
 			/* Refused, as the channel is receiving: a page loaded before
 			 * is still the next one, and eq_glue_late() watches it. */
 			kb = kb_inflight;
+			if (!kb && e.type != EV_BURST_WAIT && page_tx.npackets == 1u) {
+				/* A slot went by, and this one has nothing: the last
+				 * page is written again, as after an unsent answer. */
+				tx = page_tx;
+				have = true;
+			}
 		}
 #endif
 		if (have) {
