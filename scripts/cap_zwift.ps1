@@ -27,10 +27,13 @@
     leaves a usable file. 0 means run until Ctrl-C with no time limit.
 
 .PARAMETER Interface
-    Force a USBPcap filter device, e.g. \\.\USBPcap2. Skips auto-detection.
+    Force a USBPcap filter device, e.g. \\.\USBPcap2. Only that one is
+    searched, and exactly one device on it must match -DeviceMatch, or the
+    script stops: capturing the whole hub instead takes -All.
 
 .PARAMETER DeviceMatch
-    Regex matched against the device descriptions USBPcap reports.
+    Regex matched against the device descriptions USBPcap reports, which
+    start with the device's address: '\[6\]' names device 6.
 
     The default matches BOTH shapes of this project's dongles, which do not
     enumerate alike: 'ANT USB-m' is the nRF52840 builds (apps/dongle), native
@@ -266,11 +269,17 @@ if (-not $Interface) {
         ) -join [Environment]::NewLine
         throw $hint
     }
-} else {
-    $hit = Get-UsbPcapTree -Iface $Interface |
-           Where-Object { $_.IsTopLevel -and $_.Display -match $DeviceMatch } |
-           Select-Object -First 1
-    if ($hit) { $address = $hit.Address }
+} elseif (-not $All) {
+    $devices = @(Get-UsbPcapTree -Iface $Interface | Where-Object IsDevice)
+    $hits = @($devices | Where-Object { $_.Display -match $DeviceMatch })
+    if ($hits.Count -ne 1) {
+        Write-Host "Devices USBPcap can see on ${Interface}:" -ForegroundColor Yellow
+        $devices | ForEach-Object { Write-Host "  $($_.Display)" }
+        throw ("$($hits.Count) devices on $Interface match /$DeviceMatch/; one is " +
+               "needed. Narrow -DeviceMatch (e.g. '\[6\]' for device 6), or pass " +
+               "-All to capture every device on it.")
+    }
+    $address = $hits[0].Address
 }
 
 # No --inject-descriptors. It looks harmless - prepend the descriptors of
@@ -278,7 +287,7 @@ if (-not $Interface) {
 # immediately with status 0 and a zero-byte file, i.e. a capture that silently
 # never runs. Verified 2026-08-18 by A/B against the identical command line.
 $capArgs = @('-d', $Interface, '-o', $Out, '--snaplen', '65535')
-if ($address -and -not $All) {
+if (-not $All) {
     $capArgs += @('--devices', $address)
 } else {
     $capArgs += '-A'
