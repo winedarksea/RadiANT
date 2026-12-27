@@ -94,6 +94,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <radiant/radiant_count.h>
 #include <radiant/radiant_frame.h>
 #include <radiant/radiant_radio_hal.h>
 /*
@@ -899,7 +900,9 @@ struct radiant_transfer {
 	 * terminal event. */
 	struct radiant_rx_filter filter;
 
+#if RADIANT_COUNTERS
 	struct radiant_transfer_stats stats;
+#endif
 };
 
 /* ---------------------------------------------------------------------------

@@ -61,6 +61,7 @@
 #include "radiant_ant_internal.h"
 #include "radiant_ant_priv.h"
 #include <radiant/radiant_channel.h>
+#include <radiant/radiant_count.h>
 #include <radiant/radiant_crc_repair.h>
 #include <radiant/radiant_diag.h>
 #include <radiant/radiant_event.h>
@@ -446,7 +447,14 @@ static void api_repair_forget(uint8_t ch)
 #define api_repair_forget(ch) ((void)(ch))
 #endif
 
+#if RADIANT_COUNTERS
 static struct radiant_api_stats api_stats;
+#else
+/* Each use is a zeroed object of its own, gone after the block it is in, so the
+ * compiler drops `api_stats.x++` and a read is 0. The lines that count need no
+ * RADIANT_COUNT() this way. Never take its address. */
+#define api_stats ((struct radiant_api_stats){0})
+#endif
 
 /*
  * Serialises thread-context scheduling passes (the parser and event threads).
@@ -5215,7 +5223,7 @@ radiant_ant_err_t radiant_ant_init(void)
 	k_mutex_lock(&api_lock, K_FOREVER);
 	api_reset_state();
 	k_mutex_unlock(&api_lock);
-	memset(&api_stats, 0, sizeof(api_stats));
+	RADIANT_COUNT(memset(&api_stats, 0, sizeof(api_stats)));
 #if defined(CONFIG_RADIANT_DIAG_CRC_BITS)
 	memset(&api_crc_bits, 0, sizeof(api_crc_bits));
 #endif
@@ -6939,10 +6947,12 @@ radiant_ant_err_t radiant_ant_crypto_info_get(uint8_t type, uint8_t *info)
  * ---------------------------------------------------------------------------
  */
 
+#if RADIANT_COUNTERS
 const struct radiant_api_stats *radiant_api_stats_get(void)
 {
 	return &api_stats;
 }
+#endif
 
 #if defined(CONFIG_RADIANT_DIAG_COUNTERS)
 /* One 0xF7 page: see radiant_diag.h and ADR 0023 for the layout. */

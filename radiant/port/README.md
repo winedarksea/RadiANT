@@ -81,7 +81,8 @@ application's own work in the loop short, and print through a buffer.
    what the product changes and then includes
    [`radiant_baremetal_config.h`](baremetal/include/radiant/radiant_baremetal_config.h)
    for the rest. Set `CONFIG_RADIANT_MAX_CHANNELS` to what the product opens: the
-   default, 32, is a dongle's. An example:
+   default, 32, is a dongle's. The core's counters are off here; an image that
+   prints them sets `RADIANT_COUNTERS` to 1. An example:
    [`light/light_radiant_config.h`](light/light_radiant_config.h).
 4. **Start-up, clocks and a link** for the chip, as for any bare-metal image.
 

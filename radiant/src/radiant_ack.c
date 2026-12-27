@@ -295,7 +295,7 @@ int radiant_transfer_on_data(struct radiant_transfer *t, const struct radiant_fr
 		 * 0x8A/0xAA used to land here and no longer do (gap 2 in
 		 * radiant_transfer.h), which is what unblocked master-originated
 		 * acknowledged data; the counter stays for whatever is left. */
-		t->stats.unackable_openers++;
+		RADIANT_COUNT(t->stats.unackable_openers++);
 		return RADIANT_TRANSFER_ENOTSUP;
 	}
 
@@ -304,7 +304,7 @@ int radiant_transfer_on_data(struct radiant_transfer *t, const struct radiant_fr
 	 * broadcast-buffer check because a receive-only channel has no reason
 	 * to hold one. */
 	if (t->cfg.rx_only) {
-		t->stats.rx_only_unacked++;
+		RADIANT_COUNT(t->stats.rx_only_unacked++);
 		if (t->cfg.ops != NULL && t->cfg.ops->rx_data != NULL) {
 			t->cfg.ops->rx_data(t->cfg.ctx, f->payload,
 					    f->payload_len,
@@ -331,7 +331,7 @@ int radiant_transfer_on_data(struct radiant_transfer *t, const struct radiant_fr
 		}
 		t->state = RADIANT_TRANSFER_STATE_TX_REPLY;
 		t->in_ack_at = reply_at;
-		t->stats.rx_duplicates++;
+		RADIANT_COUNT(t->stats.rx_duplicates++);
 		return RADIANT_TRANSFER_OK;
 	}
 
@@ -340,7 +340,7 @@ int radiant_transfer_on_data(struct radiant_transfer *t, const struct radiant_fr
 	 * untested item 4, so no substitute is invented here. */
 	if (t->cfg.ops == NULL || t->cfg.ops->broadcast_payload == NULL ||
 	    !t->cfg.ops->broadcast_payload(t->cfg.ctx, payload)) {
-		t->stats.no_broadcast++;
+		RADIANT_COUNT(t->stats.no_broadcast++);
 		return RADIANT_TRANSFER_ESTATE;
 	}
 
@@ -382,7 +382,7 @@ int radiant_transfer_on_data(struct radiant_transfer *t, const struct radiant_fr
 			 * be a different fault from the one asked for. */
 			if (reply_at < radiant_radio_now() +
 					       (radiant_time_t)t->min_lead_us) {
-				t->stats.reply_plan_too_early++;
+				RADIANT_COUNT(t->stats.reply_plan_too_early++);
 				plan.action = RADIANT_REPLY_MUTE;
 			}
 		}
@@ -476,7 +476,7 @@ int radiant_transfer_reply_repeat(struct radiant_transfer *t,
 		    (radiant_time_t)RADIANT_TRANSFER_REPLY_VALID_US) {
 		t->reply_ctrl = 0u;
 		t->reply_attempts = 0u;
-		t->stats.stale_replies++;
+		RADIANT_COUNT(t->stats.stale_replies++);
 		return RADIANT_TRANSFER_ESTATE;
 	}
 
@@ -487,7 +487,7 @@ int radiant_transfer_reply_repeat(struct radiant_transfer *t,
 	}
 
 	t->reply_attempts++;
-	t->stats.ack_retransmits++;
+	RADIANT_COUNT(t->stats.ack_retransmits++);
 	t->state = RADIANT_TRANSFER_STATE_TX_REPLY;
 	t->in_ack_at = t_sync_at;
 	return RADIANT_TRANSFER_OK;
