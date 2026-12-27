@@ -38,7 +38,7 @@ in the table below; update both together.
 | NCS Matter bridge ZAP output (`.../matter/default_zap/zap-generated/`) | Apache-2.0 (long form, no SPDX line) | Yes — vendored verbatim | Yes, freely |
 | NCS Matter bridge ZAP source (`bridge.zap`, `bridge.matter`) | Unmarked upstream — see note below | Yes — vendored verbatim | Yes, freely |
 | Zephyr's `xiao_nrf54lm20a` board (`boards/seeed/xiao_nrf54lm20a/`) | Apache-2.0 | Yes, backported, some files changed | Yes, freely |
-| PHY62xx SDK (Phyplus), for `radiant/port/phy62xx/` | Vendor's own text, `SDK_LICENSE`: "confidential and proprietary" | No, neither the SDK nor an image built with it | Source and headers: yes. The chip's ROM: called, never read |
+| PHY62xx SDK (Phyplus), for `radiant/port/phy62xx/` | Vendor's own text, `SDK_LICENSE`: "confidential and proprietary" | No, neither the SDK nor an image built with it | We read source and headers; this is not a licence grant. The chip's ROM: called, never read |
 | WCH's CH570/CH572 SDK and its radio library `libCH57xRF.a`, for `radiant/port/ch572/` | Repository `LICENSE` is Apache-2.0; notices in some files limit use to WCH's chips. The library is a closed binary | No, neither the SDK nor an image built with it | Headers: yes. The library: **no**, never disassembled |
 | rtl_433 | GPL-3.0-or-later | No | Facts only, never expression |
 | ANT Message Protocol Rev 5.1 (D00000652) | Free download, Garmin copyright | No — pointers only | Yes, freely |
@@ -163,14 +163,18 @@ rights reserved." and says:
 > Your use of this Software is limited to those specific rights granted under
 > the terms of the business contract, the confidential agreement, the
 > non-disclosure agreement and any other forms of agreements as a customer or a
-> partner of Phyplus. [...] You acknowledge that the Software may not be
+> partner of Phyplus. You may not use this Software unless you agree to abide by
+> the terms of these agreements. You acknowledge that the Software may not be
 > modified, copied, distributed or disclosed unless embedded on a Phyplus
 > Bluetooth Low Energy (BLE) integrated circuit, either as a product or is
-> integrated into your products.
+> integrated into your products. Other than for the aforementioned purposes, you
+> may not use, reproduce, copy, prepare derivative works of, modify, distribute,
+> perform, display or sell this Software and/or its documentation for any
+> purposes.
 
 **Posture.** Nothing of it is in this repository. The compiled
 `rf_phy_driver.c` does end up in a built PB-03F image. No CI job builds that
-image and no release contains it.
+image and no release contains it. Nothing here gives permission to use the SDK.
 
 ## WCH's CH572 SDK and radio library
 

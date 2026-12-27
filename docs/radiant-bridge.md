@@ -695,7 +695,7 @@ documented property rather than an error.
 
 Never at the rate the strap transmits: that is the rule, and the Matter sink
 keeps it. The MQTT sink does not yet, and publishes every sample it is given. A
-sink obeys a change-or-heartbeat contract — `publish if (changed by more than deadband) or
+sink should obey a change-or-heartbeat contract — `publish if (changed by more than deadband) or
 (max_interval elapsed)`, floored by `min_interval`. ~4 Hz into MQTT is 345,000
 messages a day per strap, and Matter's attribute reporting has its own
 minimum-interval negotiation that a 4 Hz writer simply violates.
@@ -800,8 +800,8 @@ radio left for Thread. These are both true, so a sparse node and Thread cannot
 share one chip today. A bridge that reads the sparse flag must refuse the node
 and say so — which is section 8's existing rule, reached for a new reason.
 
-The escape is specified, and its codec and receiving side are built
-(`radiant_profile_handoff.c`), but no application sends it yet: the **sync handoff
+The escape is specified, and its codec and the function that applies it are built
+(`radiant_profile_handoff.c`), but no application sends or receives it yet: the **sync handoff
 page `0x12`** lets a second, ANT-only receiver hand over every parameter, so the
 bridge never sweeps at all. That turns sparse-plus-Thread from impossible into
 a two-box deployment, and it is the strongest argument yet for building the

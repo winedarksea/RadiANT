@@ -42,9 +42,9 @@ int main(void)
 A loop that sleeps can sleep until the returned time or the next interrupt.
 The PHY62xx light does not sleep yet.
 
-Because `radiant_ant_on_message()` runs inside `radiant_ant_poll()`, the
-application and the stack never run at the same time, and the application needs
-no locks. Calling `radiant_ant_*` functions from inside `radiant_ant_on_message()`
+Because `radiant_ant_on_message()` runs inside `radiant_ant_poll()`, your code
+never runs in the radio's interrupt, and needs no locks around the callback. The
+stack's radio handling can interrupt your code at any point. Calling `radiant_ant_*` functions from inside `radiant_ant_on_message()`
 is allowed, as in the Zephyr build.
 
 **Speed matters.** An acknowledged message must be answered 1.56 ms after it

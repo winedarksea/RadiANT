@@ -1082,9 +1082,9 @@ Three smaller notes, one nastier than it looks:
 - **Binding is explicit opt-in, always** (§10.1 rule 1: "no promiscuous ingest,
   ever"). Reasonable for a gym operator, and it means a provisioning flow for N
   machines.
-- **An eviction ends a binding's identity.** Pairings survive a reboot
-  (`CONFIG_ANT_DONGLE_BINDING_STORE`, default y). A machine that is evicted and
-  paired again gets a **new uuid**, hence new MQTT topics and a fresh set of Home
+- **Removing a pairing ends its identity.** Pairings survive a reboot
+  (`CONFIG_ANT_DONGLE_BINDING_STORE`, default y). A machine whose pairing is
+  removed by a button press and paired again gets a **new uuid**, hence new MQTT topics and a fresh set of Home
   Assistant entities, and the old ones stay behind as orphans.
 - **Publish pacing is specified and not implemented.** `mqtt_sink.c` publishes
   every sample it is handed. The derived booleans are change-only so occupancy
