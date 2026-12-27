@@ -2184,10 +2184,11 @@ def listen(dev, reader, analyzers: dict, seconds: float, verbose: bool,
             payload = body[1:9]
             fields = extended_fields(body)
             analyzer.feed(now, payload, fields)
-            # Device number filled in from the identity extended messages
-            # carry - unknown at first arrival, and an anonymous capture
-            # can't be split back into per-sensor streams on replay.
-            records.append([now, analyzer.device_type, channel, payload])
+            # The sender's device number as heard with THIS payload, 0 when it
+            # came without one. A wildcard can reacquire another sensor, so
+            # no later payload may name this one's sender.
+            records.append([now, analyzer.device_type, channel, payload,
+                            fields.get("device_number", 0)])
             # The channel id after the payload is the only way to know which
             # sensor was actually heard, versus which one was asked for.
             if "device_number" in fields:
@@ -3085,15 +3086,12 @@ def main() -> int:
     if args.record and not args.replay:
         # The device number splits a capture back into per-sensor streams on
         # replay; sensors all #0 can't be split, and the merge reports as
-        # loss. So: the identity actually heard first, then the PINNED
-        # device number. Zero only survives a wildcard that heard nothing.
-        identities = extra.get("identities", {})
+        # loss. So: the identity heard with each payload, then the PINNED
+        # device number. Zero is a wildcard's payload that came without one.
         pinned = dict(zip(channels, device_numbers, strict=True))
         resolved = [
-            (t, device_type,
-             identities.get(str(channel), {}).get("device_number", 0)
-             or pinned.get(channel, 0), payload)
-            for t, device_type, channel, payload in records
+            (t, device_type, sender or pinned.get(channel, 0), payload)
+            for t, device_type, channel, payload, sender in records
         ]
         ap.write_capture(args.record, resolved, comments=[
             f"ant_verify.py, {args.seconds:.0f} s, profiles: "

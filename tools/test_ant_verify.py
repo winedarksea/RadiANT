@@ -1882,6 +1882,60 @@ class TestFreshnessIsJudgedAtTheEndOfTheRun(unittest.TestCase):
 
 
 @unittest.skipIf(ant_verify is None, "pyusb is not installed")
+class TestRecordKeepsEachSender(unittest.TestCase):
+    """--record names the sender each payload arrived with, not the last one
+    its channel heard."""
+
+    def record(self, device_number: int, senders: list) -> list:
+        """main() against a receiver that delivers one heart-rate payload per
+        entry of `senders`, None meaning no extended channel id; what
+        --record wrote, as (device number, computed heart rate)."""
+        frames = []
+        for i, sender in enumerate(senders):
+            body = bytes([0]) + ap.encode_hr_default(
+                event_time=0, beat_count=i, computed_hr=100 + i, toggle=False)
+            if sender is not None:
+                body += bytes([ant_verify.EXT_FLAG_CHANNEL_ID, sender & 0xFF,
+                               sender >> 8, ap.HRM_DEVICE_TYPE, 1])
+            frames.append((ant_verify.MESG_BROADCAST_DATA_ID, body))
+
+        class Reader:
+            def __init__(self, dev):
+                pass
+
+            def next_frame(self, deadline):
+                return frames.pop(0) if frames else None
+
+        fakes = {name: unittest.mock.Mock(return_value=True) for name in (
+            "open_device", "reset_stack", "enable_extended_messages",
+            "command", "open_slave", "wait_for_close", "close_device")}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "out.antcap")
+            argv = ["ant_verify.py", "--profile", "heart-rate",
+                    "--device-number", str(device_number), "--seconds", "0.2",
+                    "--record", path]
+            with (unittest.mock.patch.multiple(ant_verify, FrameReader=Reader,
+                                               **fakes),
+                  unittest.mock.patch.object(sys, "argv", argv),
+                  contextlib.redirect_stdout(io.StringIO())):
+                ant_verify.main()
+            return [(number, payload[7])
+                    for _, _, number, payload in ap.read_capture(path)]
+
+    def test_a_reacquired_wildcard_keeps_both_senders_apart(self):
+        self.assertEqual(self.record(0, [0x1111, 0x1111, 0x2222]),
+                         [(0x1111, 100), (0x1111, 101), (0x2222, 102)])
+
+    def test_a_wildcard_payload_without_an_id_stays_unattributed(self):
+        self.assertEqual(self.record(0, [None, 0x1111]),
+                         [(0, 100), (0x1111, 101)])
+
+    def test_a_pinned_channel_names_a_payload_without_an_id(self):
+        self.assertEqual(self.record(0x1111, [None, 0x1111]),
+                         [(0x1111, 100), (0x1111, 101)])
+
+
+@unittest.skipIf(ant_verify is None, "pyusb is not installed")
 class TestAttestIntervalMustBePositive(unittest.TestCase):
 
     def test_zero_and_negative_are_refused(self):
