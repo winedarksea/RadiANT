@@ -37,7 +37,8 @@ static const uint8_t hr_background[RADIANT_PROFILE_HR_BACKGROUND_PAGES] = {
 	RADIANT_PROFILE_HR_PAGE_MANUFACTURER,
 	RADIANT_PROFILE_HR_PAGE_PRODUCT,
 	RADIANT_PROFILE_HR_PAGE_CAPABILITIES,
-	RADIANT_PROFILE_HR_PAGE_BATTERY, /* skipped while unknown */
+	RADIANT_PROFILE_HR_PAGE_BATTERY,      /* while unknown, back to the start */
+	RADIANT_PROFILE_HR_PAGE_MANUFACTURER, /* again: the number must be odd */
 };
 
 /* ── The pages ──────────────────────────────────────────────────────────── */

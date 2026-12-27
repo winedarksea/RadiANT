@@ -382,8 +382,10 @@ ZTEST(radiant_bridge, test_hr_adapter_event_time_conversion_exact_across_wrap)
  * the rate, the beat count and the beat times must come out as at full rate.
  * And no page may hide from such a receiver, whichever messages it lands on.
  */
-ZTEST(radiant_bridge, test_hr_adapter_at_a_fraction_of_the_straps_rate)
+static void at_a_fraction_of_the_rate(bool battery)
 {
+	static const uint8_t background[] = { 0x00u, 0x01u, 0x02u, 0x03u, 0x06u };
+
 	for (uint32_t every = 1u; every <= 4u; every *= 2u) {
 		for (uint32_t phase = 0u; phase < every; phase++) {
 			struct radiant_hr_adapter a;
@@ -396,6 +398,9 @@ ZTEST(radiant_bridge, test_hr_adapter_at_a_fraction_of_the_straps_rate)
 			radiant_hr_adapter_init(&a);
 			zassert_equal(0, radiant_profile_hr_init(&hr, &cfg));
 			radiant_profile_hr_set_computed(&hr, 150u);
+			if (battery) {
+				radiant_profile_hr_set_battery_level(&hr, 80u);
+			}
 
 			for (uint32_t n = 0u; n < 4096u; n++) {
 				uint64_t t_us = (uint64_t)n * 246277u;
@@ -442,10 +447,20 @@ ZTEST(radiant_bridge, test_hr_adapter_at_a_fraction_of_the_straps_rate)
 				heard++;
 			}
 			zassert_within(flips, 4096u / 4u, 1u, "%ux: %u flips", every, flips);
-			zassert_true(pages[0x02] && pages[0x03] && pages[0x04] && pages[0x50] &&
-				     pages[0x51], "%ux phase %u misses a page", every, phase);
+			zassert_true(pages[0x04] && pages[0x50] && pages[0x51]);
+			for (unsigned int i = 0u; i < ARRAY_SIZE(background); i++) {
+				zassert_true(pages[background[i]], "%ux phase %u misses 0x%02x",
+					     every, phase, background[i]);
+			}
+			zassert_equal(pages[0x07], battery ? 1u : 0u, "%ux phase %u", every, phase);
 		}
 	}
+}
+
+ZTEST(radiant_bridge, test_hr_adapter_at_a_fraction_of_the_straps_rate)
+{
+	at_a_fraction_of_the_rate(false);
+	at_a_fraction_of_the_rate(true);
 }
 
 static void *bridge_setup(void)
