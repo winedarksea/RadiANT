@@ -993,8 +993,8 @@ min_scenarios: 133
 # 2026-12-26 (cassandra, wip/lr-pair-again): radiant.ble_ecomp +3, one lever, one slot.
 # 2026-12-26 (wip/lr-twice-test): fast taps with losses, remote.link +1 in both.
 # 2026-12-26 (cassandra, wip/sp-lever): +5 (remote.radio, all five).
-# Then remote.ble +2.
-min_testcases: 36830
+# Then remote.ble +2, radiant.ble_ecomp +1.
+min_testcases: 36831
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1926,7 +1926,8 @@ min_cases.radiant.act.production_queues: 78
 # 2026-12-26 (cassandra, wip/lr-pair-again): +1, a bond deleted for a new pairing keeps its slot.
 # 2026-12-26 (cassandra, wip/lr-pair-again): +3, a described remote pairs into its own slot,
 # a start removes doubles and slots without a bond, a renewal that fails frees the slot.
-min_cases.radiant.ble_ecomp: 48
+# 2026-12-26 (cassandra, wip/sp-lever): +1, one key is one slot.
+min_cases.radiant.ble_ecomp: 49
 # radiant.fan (2026-12-19, bluefin fan, EC plan 4 wave A): radiant/tests/fan - every
 # tests/vectors/ecomp/fan.json vector byte-exact (1), the section 12 cases and
 # the fan traces hand-ported (21), and the fan model's parity transcripts on

@@ -4205,7 +4205,16 @@ class Component:
 
     def op_add_controller(self, proc):
         f = proc.fields
+        same = None
         if f["transport"] == TRANSPORT_RADIANT:
+            # by the key itself: after record 7 the identity is that value
+            same = next((s for s in self.used_slots()
+                         if s.k_slot == bytes.fromhex(f["k_slot"]) and
+                         s.route != ROUTE_OPEN), None)
+        if same is not None:
+            # added before: it stays, with its counters
+            got = same if self._set_role(same, f["role"]) else R_CONTROLLERS_FULL
+        elif f["transport"] == TRANSPORT_RADIANT:
             got = self._add_slot(f["role"], TRANSPORT_RADIANT, ROUTE_APP,
                                  k_slot=bytes.fromhex(f["k_slot"]),
                                  identity=f["k_slot"])
@@ -4222,18 +4231,22 @@ class Component:
         self._done(proc)
 
     def op_set_role(self, proc):
-        s = self.slot_of(proc.fields["slot"])
-        role = proc.fields["role"]
+        if not self._set_role(self.slot_of(proc.fields["slot"]),
+                              proc.fields["role"]):
+            return self._set(proc, REJECTED, R_CONTROLLERS_FULL)
+        self._done(proc)
+
+    def _set_role(self, s, role):
         # The room kept by role (12.20) holds here too: a new role may not
         # leave less free than the other roles keep (follow-up accepted
         # 2026-12-19). The slot is counted as its new role.
         if role != s.role and self._room_refuses(role, replacing=s):
-            return self._set(proc, REJECTED, R_CONTROLLERS_FULL)
+            return False
         if permission(s.role, CLS_MOTION) != YES:
             s.heard = False         # not yet as one that may move it
         s.role = role
         self.state_rev = (self.state_rev + 1) & 0xFF
-        self._done(proc)
+        return True
 
     def op_open_window(self, proc):
         self.open_window(proc.fields["window"], slot=proc.slot)

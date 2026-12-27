@@ -474,6 +474,22 @@ class TableTests(unittest.TestCase):
         self.assertEqual(app.last["cp"]["result"], A.CP_FAILED)    # 28
         self.assertEqual(c.room_for(A.ROLE_RIDER), 2)
 
+    def test_the_same_key_is_one_slot(self):
+        c = make("suspension")
+        app = ble(c, level=4)
+        add = {"opcode": A.OP_ADD_CONTROLLER, "role": A.ROLE_RIDER,
+               "transport": A.TRANSPORT_RADIANT, "k_slot": KEY2.hex()}
+        app.send(add)
+        slot = app.last["cp"]["slot"]
+        c.slots[slot].identity = 0x44332211         # its record 7
+        app.send(dict(add, role=A.ROLE_HEAD_UNIT))
+        self.assertEqual(app.last["cp"]["slot"], slot)
+        self.assertEqual(c.slots[slot].role, A.ROLE_HEAD_UNIT)
+        self.assertEqual(c.slots[slot].identity, 0x44332211)
+        self.assertEqual(len(c.used_slots()), 2)
+        app.send(dict(add, k_slot=KEY3.hex()))
+        self.assertEqual(len(c.used_slots()), 3)
+
     def test_possession_grants_the_window_role(self):
         c = make("suspension")
         ble(c, "C0FFEE000001")
