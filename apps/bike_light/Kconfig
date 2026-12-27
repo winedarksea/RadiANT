@@ -3,11 +3,18 @@
 menu "RadiANT bike light"
 
 config BIKE_LIGHT_DEVICE_NUMBER
-	int "ANT+ device number of the light's 0x23 channel"
-	range 1 65535
-	default 23001
+	int "ANT+ device number of the light's 0x23 channel (0: from the chip's ID)"
+	range 0 65535
+	default 0
 	help
-	  Give each board of a network gate its own (e.g. 23001, 23002, 23003).
+	  0 makes the number from the chip's own ID (src/light_devnum.h): one
+	  build for every light, and a light keeps its number for good. Two
+	  lights can still share a number, some two of 100 with a chance of
+	  10 %; a bike computer takes them for one light. Any other value is
+	  the number of every light with this build.
+
+	  A bike computer knows a light by this number: change it, also from
+	  or to 0, and the light has to be paired again.
 
 config BIKE_LIGHT_TRANS_TYPE
 	hex "Transmission type of the 0x23 channel"

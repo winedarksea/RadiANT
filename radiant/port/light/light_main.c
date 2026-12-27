@@ -31,6 +31,7 @@
 
 #include <radiant/radiant_ant.h>
 #include <radiant/radiant_light_master.h>
+#include <radiant/radiant_port.h>
 #include <radiant/radiant_profile_light.h>
 #include <radiant/radiant_radio_hal.h>
 #include <radiant/radiant_sched.h>
@@ -45,6 +46,7 @@
 #define CONFIG_BIKE_LIGHT_PWM 1
 #include "light_button.h"
 #include "light_clock.h"
+#include "light_devnum.h"
 #include "light_duty.h"
 #include "light_glue.h"
 #include "light_last.h"
@@ -80,6 +82,15 @@ _Static_assert(BIKE_LIGHT_MODE_ADVERTISED(LIGHT_INITIAL_MODE),
 	       "LIGHT_INITIAL_MODE must be a mode the light advertises: 0-7, 62 or 63");
 
 static const uint8_t ant_plus_key[8] = {0xB9, 0xA5, 0x21, 0xFB, 0xBD, 0x72, 0xC3, 0x45};
+
+_Static_assert(LIGHT_DEVICE_NUMBER >= 0 && LIGHT_DEVICE_NUMBER <= 65535,
+	       "LIGHT_DEVICE_NUMBER: 1-65535, or 0 for one from the chip's id");
+#if LIGHT_DEVICE_NUMBER != 0
+#define DEVICE_NUMBER LIGHT_DEVICE_NUMBER
+#else
+static uint16_t chip_number; /* set once, first in main() */
+#define DEVICE_NUMBER chip_number
+#endif
 
 static struct radiant_light_master lm;
 static struct light_clock clk;
@@ -821,7 +832,7 @@ static void console_line(const char *l)
 	case 's':
 		lb_printf("#%u tt 0x%02x: %s, index %u, mode %u, %u secondaries, "
 				    "count %u, shared %s\r\n",
-				    LIGHT_DEVICE_NUMBER, LIGHT_TRANS_TYPE, role_name(lm.role), lm.index,
+				    DEVICE_NUMBER, LIGHT_TRANS_TYPE, role_name(lm.role), lm.index,
 				    lm.mode, lm.n_secondaries, (unsigned int)(uint16_t)(lm.tick - lm.phase_origin),
 				    open_kind == SH_MASTER ? "master" : open_kind == SH_SLAVE ? "slave" : "none");
 		lb_printf("duty %u/1000, wakes up in %u, button %u, start %u\r\n",
@@ -935,9 +946,12 @@ int main(void)
 	uint8_t body[8];
 
 	lb_init();
+#if LIGHT_DEVICE_NUMBER == 0
+	chip_number = light_devnum(body, radiant_port_device_id(body, sizeof(body)));
+#endif
 	light_button_init(&button, 0u);
 	lb_printf("\r\nRadiANT light on " LB_NAME ": #%u tt 0x%02x type %u\r\n",
-			    LIGHT_DEVICE_NUMBER, LIGHT_TRANS_TYPE, LIGHT_TYPE);
+			    DEVICE_NUMBER, LIGHT_TRANS_TYPE, LIGHT_TYPE);
 
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.light_type = LIGHT_TYPE;
@@ -951,8 +965,8 @@ int main(void)
 	cfg.id.model_number = 1u;
 	cfg.id.sw_revision_main = 1u;
 	cfg.id.sw_revision_supplemental = 0xFFu;
-	cfg.id.serial_number = LIGHT_DEVICE_NUMBER;
-	cfg.device_number = LIGHT_DEVICE_NUMBER;
+	cfg.id.serial_number = DEVICE_NUMBER;
+	cfg.device_number = DEVICE_NUMBER;
 	cfg.trans_type = LIGHT_TRANS_TYPE;
 	cfg.group_sync = false;
 	cfg.sync_brake = LIGHT_SYNC_BRAKE;
@@ -970,7 +984,7 @@ int main(void)
 		    RADIANT_WIRE_RESPONSE_NO_ERROR ||
 	    radiant_ant_channel_assign(LIGHT_CH, RADIANT_WIRE_CHANNEL_TYPE_MASTER, ANT_NETWORK, 0u) !=
 		    RADIANT_WIRE_RESPONSE_NO_ERROR ||
-	    radiant_ant_channel_id_set(LIGHT_CH, LIGHT_DEVICE_NUMBER, RADIANT_PROFILE_LIGHT_DEVICE_TYPE,
+	    radiant_ant_channel_id_set(LIGHT_CH, DEVICE_NUMBER, RADIANT_PROFILE_LIGHT_DEVICE_TYPE,
 				       LIGHT_TRANS_TYPE) != RADIANT_WIRE_RESPONSE_NO_ERROR ||
 	    radiant_ant_channel_period_set(LIGHT_CH, RADIANT_PROFILE_LIGHT_PERIOD) !=
 		    RADIANT_WIRE_RESPONSE_NO_ERROR ||

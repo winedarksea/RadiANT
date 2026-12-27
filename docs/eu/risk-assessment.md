@@ -81,7 +81,7 @@ device number.
 | A nearby attacker joins or imitates the light network and turns the light off or changes its mode | Very low. Needs radio tooling held within a few metres of a moving bicycle for the duration | Low and recoverable. The rider restores the light with one button press. Nothing persists | Accept. The network stays open so any ANT+ head unit can control the light |
 | An attacker replays recorded commands | Very low, same conditions | Same as above | Accept |
 | A listener reads light state and battery level | Possible within range | Negligible. The light is visibly on or off | Accept. The data is public by nature |
-| A listener recognises the device number on a later ride | Low. Short range, and the number identifies a light, not a person | Low | Accept and disclose. The number is random per unit and is not a hardware serial |
+| A listener recognises the device number on a later ride | Low. Short range, and the number identifies a light, not a person | Low | Accept and disclose. The number is 16 bits made from the chip's ID. It stays the same for the light's life and is not its serial number |
 | Radio jamming stops network control | Low | Low. The light keeps its last mode and its button works | Accept. No protocol measure prevents jamming |
 | Someone with the light in hand replaces its firmware | Low. Needs physical possession | Medium for that unit only | State the control: debug port locked, bootloader entry needs a physical action |
 | Over-the-air firmware replacement | Not applicable if there is no wireless update. Otherwise assess | High if unauthenticated | No wireless update, or signed images verified on the device |

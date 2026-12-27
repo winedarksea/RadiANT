@@ -73,8 +73,9 @@ uint32_t radiant_port_uptime_ms(void);
  * radiant_port_uptime_ms(), so a port with a finer clock should override it. */
 void radiant_port_busy_wait_us(uint32_t us);
 
-/* A unique id for this chip, for radiant_ant_serial_number_get(). Returns the
- * bytes written, or a negative number if there is none. Weak default: none. */
+/* A unique id for this chip, for radiant_ant_serial_number_get() and for a
+ * light's device number. Returns the bytes written, or a negative number if
+ * there is none. Weak default: none. */
 int radiant_port_device_id(uint8_t *buf, size_t len);
 
 /* Log levels, as Zephyr numbers them. */

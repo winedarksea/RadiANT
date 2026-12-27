@@ -82,7 +82,7 @@ with `-DLIGHT_DEFINES="LIGHT_DEVICE_NUMBER=1234;LIGHT_TYPE=0"` at configure time
 
 | Setting | Default | What it is |
 |---|---|---|
-| `LIGHT_DEVICE_NUMBER` | 23171 | The light's ANT device number. Give each light its own |
+| `LIGHT_DEVICE_NUMBER` | 23171 | The light's ANT device number. Give each light its own: it cannot come from the chip, as on other boards, because the places the SDK names for a chip ID and MAC address (flash 0x800 and 0x900) were blank on the module we read |
 | `LIGHT_TRANS_TYPE` | 5 | Transmission type |
 | `LIGHT_TYPE` | 2 (taillight) | ANT+ light type: 0 headlight, 2 taillight, and so on |
 | `LIGHT_MANUFACTURER_ID` | 255 | Your ANT+ manufacturer ID, if you have one |

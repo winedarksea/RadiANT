@@ -20,6 +20,7 @@ add_executable(ch572_light
 	${RADIANT_ROOT}/port/light/light_main.c
 	light_chip.c
 	${RADIANT_ROOT}/port/ch572/ch572_flash.c
+	${RADIANT_ROOT}/port/ch572/ch572_id.c
 	${RADIANT_ROOT}/port/ch572/ch572_store.c)
 target_include_directories(ch572_light PRIVATE
 	${CMAKE_CURRENT_LIST_DIR}

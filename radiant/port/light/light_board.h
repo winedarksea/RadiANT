@@ -5,7 +5,8 @@
  *
  * light_chip_config.h, before the settings (light_config.h): defaults for
  *   LIGHT_LED_GPIO, LIGHT_BUTTON_GPIO (-1: no button) and
- *   LIGHT_BUTTON_ACTIVE_LOW, in the chip's own pin numbers.
+ *   LIGHT_BUTTON_ACTIVE_LOW, in the chip's own pin numbers. And
+ *   LIGHT_DEVICE_NUMBER 0 if the chip has a radiant_port_device_id().
  *
  * light_chip.h, after them:
  *   LB_NAME          the chip's name, for the console's first line

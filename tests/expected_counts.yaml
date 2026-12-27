@@ -992,7 +992,8 @@ min_scenarios: 133
 # 2026-12-26 (cassandra, wip/lr-ble-answer): +4 (remote.ble).
 # 2026-12-26 (cassandra, wip/lr-pair-again): radiant.ble_ecomp +3, one lever, one slot.
 # 2026-12-26 (wip/lr-twice-test): fast taps with losses, remote.link +1 in both.
-min_testcases: 36823
+# 2026-12-26 (wip/sp-light): bike_light.clock +3, a device number from the chip's ID.
+min_testcases: 36826
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1780,7 +1781,8 @@ min_cases.dongle_thread.light_ctrl: 9
 # 2026-12-24 (cassandra mod1cfull, wip/mod-1c): 36, +9 (button.c: button, last mode, battery) +2 (duty.c:
 # steady modes dimmed once).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +2, a USB cable is no start; a press while going off.
-min_cases.bike_light.clock: 52
+# 2026-12-26 (cassandra, wip/sp-light): +3, devnum.c, the device number from the chip's ID.
+min_cases.bike_light.clock: 55
 # power_meter.idle (2026-12-05, battery mode stream C): what is motion in TIME
 # and CRANK mode, sleep 0 never sleeps, exactly N s of continuous idle, motion
 # restarting the count, the provenance hold, the uptime wrap, the hour ceiling,
