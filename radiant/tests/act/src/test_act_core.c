@@ -17,6 +17,7 @@
 #include <radiant/radiant_profile_actuator.h>
 
 #include "test_kind.h"
+#include "../../act_rx_sweep.h"
 
 #define PERIOD_MS 250    /* kind 0: 8192 counts, 4 Hz */
 
@@ -1089,6 +1090,136 @@ ZTEST(act_core, test_failed_answer_already_asked_not_resent)
 	zassert_equal(tagged, 1, "tagged %d", tagged);
 	zassert_equal(fx.kind.handled, 1);
 	wait_result(n, RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+}
+
+/* Arbitrary frames and arbitrary commands (act_rx_sweep.h), with and without
+ * the broadcast's authentication. */
+ZTEST(act_core, test_arbitrary_input)
+{
+	start(false);
+	act_rx_sweep(&fx.core, &fx.now, 6000u, NULL);
+	start(true);
+	act_rx_sweep(&fx.core, &fx.now, 6000u, NULL);
+}
+
+/* What a controller and a pairer hear, from any sender: no page without a good
+ * tag gives a command a result, and no page 60 joins a pairing. */
+ZTEST(act_core, test_controller_hears_anything)
+{
+	static const uint8_t pages_heard[] = {
+		RADIANT_ACT_PAGE_STATUS, RADIANT_ACT_PAGE_STATUS, RADIANT_ACT_PAGE_DISCOVERY,
+		RADIANT_ACT_PAGE_PAIRING, 49u,
+	};
+	static uint8_t data[16];
+	static struct radiant_act_pairer p;
+	uint8_t scalar[32];
+	uint32_t seed = 0xC71u;
+	uint32_t n = 0u;
+
+	start(false);
+	slot_paired();
+	memset(scalar, 0x42, sizeof(scalar));
+	for (unsigned int i = 0u; i < 20000u; i++) {
+		size_t len = (sweep_rnd(&seed) & 1u) != 0u ? 16u : 8u;
+		uint8_t *d = &data[sizeof(data) - len];
+		uint8_t out[24];
+		uint8_t reply[8];
+		uint8_t state = 0u;
+		uint8_t reason = 0u;
+
+		if (i % 64u == 0u) {
+			(void)radiant_act_ctl_command(&fx.ctl, fx.now, RC, sizeof(RC), 0, out, &n);
+		}
+		if (i % 1024u == 0u) {
+			zassert_ok(radiant_act_pairer_init(&p, fx.now, RADIANT_ACT_WINDOW_REMOTE,
+							   0, scalar, NULL, NULL));
+			(void)radiant_act_pairer_candidate(&p, fx.now, 0x1234u);
+		}
+		sweep_bytes(&seed, data, sizeof(data));
+		sweep_body(&seed, pages_heard, ARRAY_SIZE(pages_heard), d);
+		if (d[0] == RADIANT_ACT_PAGE_STATUS && (i & 3u) != 0u) {
+			radiant_act_put_le(&d[2], n, 2u); /* our procedure */
+			d[1] = (uint8_t)((d[1] & 0x0Fu) | (fx.ctl.slot << 4));
+		}
+		zassert_equal(radiant_act_ctl_hear(&fx.ctl, fx.now, d, len, NULL), 0);
+		/* a forged page 48 may end it, with *restart* and nothing else */
+		zassert_true(!radiant_act_ctl_result(&fx.ctl, n, &state, &reason) ||
+				     (state == RADIANT_ACT_FAILED &&
+				      reason == RADIANT_ACT_R_RESTART),
+			     "a forged result %u/%u", state, reason);
+		(void)radiant_act_ctl_ask(&fx.ctl, fx.now, &n);
+		(void)radiant_act_ctl_ask_burst(&fx.ctl, fx.now, n, out);
+		if (i % 256u == 255u) {
+			zassert_ok(radiant_act_ctl_set_session(&fx.ctl, fx.core.session_id));
+		}
+
+		(void)radiant_act_pairer_hear(&p, fx.now, 0x1234u, d);
+		(void)radiant_act_pairer_next_reply(&p, reply);
+		zassert_not_equal(radiant_act_pairer_tick(&p, fx.now), RADIANT_ACT_PAIRER_JOINED);
+		zassert_false(p.root.have, "a root from nobody");
+		fx.now += 7;
+	}
+}
+
+/* The decoders alone, each at every length it may be handed. */
+ZTEST(act_core, test_decoders_take_anything)
+{
+	static uint8_t buf[RADIANT_ACT_BURST_BYTES];
+	static uint8_t pg[8];
+	struct radiant_act_burst_asm a;
+	uint32_t seed = 0xDECu;
+	unsigned int whole = 0u;
+
+	radiant_act_burst_asm_reset(&a);
+	for (unsigned int i = 0u; i < 60000u; i++) {
+		size_t len = sweep_rnd(&seed) % (sizeof(buf) + 1u);
+		uint8_t *b = &buf[sizeof(buf) - len];
+		struct radiant_act_cmd_head h;
+		struct radiant_act_fields f;
+		struct radiant_act_p33 p33;
+		struct radiant_act_p34 p34;
+		struct radiant_act_p35 p35;
+		struct radiant_act_p48 p48;
+		struct radiant_act_p49 p49;
+		struct radiant_act_p50_form p50;
+		struct radiant_act_p70 p70;
+		struct radiant_act_record rec;
+		struct radiant_act_pair_decoded pd;
+		uint32_t r;
+		uint8_t seq;
+		size_t got;
+
+		sweep_bytes(&seed, buf, sizeof(buf));
+		(void)radiant_act_cmd_decode(b, len, &h);
+		len = len > 20u ? 20u : len;
+		b = &buf[sizeof(buf) - len];
+		if (radiant_act_body_decode(b, len, (i & 1u) != 0u, NULL, NULL, NULL, &f) == 0) {
+			zassert_true(f.count <= RADIANT_ACT_FIELDS_MAX && f.value_len <= 5u,
+				     "opcode 0x%02x count %u value %u", f.opcode, f.count,
+				     f.value_len);
+		}
+		sweep_bytes(&seed, pg, sizeof(pg));
+		(void)radiant_act_p33_decode(pg, &p33);
+		(void)radiant_act_p34_decode(pg, &p34);
+		(void)radiant_act_p35_decode(pg, &p35);
+		(void)radiant_act_p48_decode(pg, &p48);
+		pg[1] &= (i & 2u) != 0u ? 3u : 0xFFu;
+		(void)radiant_act_p49_decode(pg, &p49);
+		(void)radiant_act_p50_form_decode(pg, &p50);
+		(void)radiant_act_p70_decode(pg, &p70);
+		(void)radiant_act_record_decode(pg, &rec);
+		pg[0] = (uint8_t)(RADIANT_ACT_PAGE_PAIRING + (i & 1u));
+		radiant_act_pair_decode(pg, &pd);
+		zassert_true(pd.frame <= RADIANT_ACT_PF_ROOT);
+		/* mostly in order, else any sequence and any end */
+		r = sweep_rnd(&seed);
+		seq = (r & 0x30u) != 0u ? (uint8_t)(i % 3u) : (uint8_t)(r & 3u);
+		got = radiant_act_burst_asm_feed(
+			&a, seq, (r & 0xC0u) != 0u ? seq == 2u : (r & 0x100u) != 0u, pg);
+		zassert_true(got <= RADIANT_ACT_BURST_BYTES && a.n <= RADIANT_ACT_BURST_BYTES);
+		whole += got == RADIANT_ACT_BURST_BYTES;
+	}
+	zassert_true(whole > 100u, "%u whole bursts", whole);
 }
 
 ZTEST_SUITE(act_core, NULL, NULL, NULL, NULL, NULL);

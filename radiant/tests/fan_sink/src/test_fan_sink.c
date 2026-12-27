@@ -27,6 +27,7 @@
 #include <radiant/radiant_fan_sink.h>
 #include <radiant/radiant_profile_actuator.h>
 #include <radiant/radiant_rules.h>
+#include "../../rx_sweep.h"
 
 #define PERIOD_MS 250   /* the fan: 8192 counts, 4 Hz */
 #define CORE_STEP 50
@@ -1484,4 +1485,32 @@ ZTEST(fan_sink, test_expired_request_control_goes_again)
 	run_ms(5000);
 	zassert_true(status().controlling, "Request Control held back");
 	zassert_equal(fx.fan.requested, 100, "requested %u", fx.fan.requested);
+}
+
+/* Any page from anybody on the fan's channel, between the fan's own: no page
+ * makes a burst out of turn, and once they stop the fan follows the rider. */
+ZTEST(fan_sink, test_arbitrary_pages)
+{
+	static const uint8_t pages[] = {
+		RADIANT_ACT_PAGE_STATE, RADIANT_ACT_PAGE_STATUS, RADIANT_ACT_PAGE_DISCOVERY,
+		RADIANT_ACT_PAGE_DISCOVERY_2,
+	};
+	static uint8_t data[16];
+	uint32_t seed = 0xFA2u;
+
+	rider(0, RADIANT_FAN_LEVEL_ZONE2);
+	for (unsigned int i = 0u; i < 6000u; i++) {
+		size_t len = (sweep_rnd(&seed) & 1u) != 0u ? 16u : 8u;
+		uint8_t *d = &data[sizeof(data) - len];
+
+		sweep_bytes(&seed, data, sizeof(data));
+		sweep_body(&seed, pages, ARRAY_SIZE(pages), d);
+		(void)radiant_fan_sink_heard(fx.now, d, len, NULL);
+		fx.nlog = 0;
+		period();
+		zassert_true(fx.nlog <= 1, "%d bursts in a period", fx.nlog);
+	}
+	fx.nlog = 0;
+	run_ms(60 * 1000);
+	zassert_equal(fx.fan.requested, 66, "%u", fx.fan.requested);
 }

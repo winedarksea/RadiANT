@@ -30,6 +30,7 @@
 #include <string.h>
 
 #include <radiant/radiant_sec_compat.h>
+#include "rx_sweep.h"
 
 #define TX_CH 0u
 #define RX_CH 1u
@@ -2246,4 +2247,44 @@ ZTEST(sec_compat_stream, test_a_verified_page_is_the_claim)
 	zassert_equal(1u, st.tier1_verified);
 	zassert_equal(1u, st.tier2_unverified, "%u", st.tier2_unverified);
 	zassert_equal(0u, st.foreign, "%u", st.foreign);
+}
+
+/* Arbitrary attestation pages of either tier, of any length, and arbitrary
+ * claims, commands and announcements, in between the sensor's own: none is
+ * verified, and the sensor's still are. */
+ZTEST(sec_compat_stream, test_arbitrary_pages_are_never_verified)
+{
+	static uint8_t frame[RADIANT_SEC_COMPAT_MSG_BYTES];
+	struct radiant_sec_compat_stats st;
+	uint32_t seed = 0xC0Au;
+
+	setup_pair(RADIANT_SEC_COMPAT_SW_TIER_I | RADIANT_SEC_COMPAT_SW_TIER_II,
+		   RADIANT_SEC_COMPAT_SW_TIER_I | RADIANT_SEC_COMPAT_SW_TIER_II, 7u, 7u);
+	for (uint32_t i = 0u; i < 20000u; i++) {
+		uint8_t len = (sweep_rnd(&seed) & 7u) != 0u
+				      ? (uint8_t)sizeof(frame)
+				      : (uint8_t)(sweep_rnd(&seed) % sizeof(frame));
+		uint8_t *b = &frame[sizeof(frame) - len];
+		uint64_t t = t_of(i) + sweep_rnd(&seed) % 100000u;
+
+		(void)slot_run(i, true, -1, NULL, NULL);
+		if ((i & 0x200u) == 0u) {
+			continue;
+		}
+		sweep_bytes(&seed, frame, sizeof(frame));
+		vlog_n = 0u;
+		(void)radiant_sec_compat_rx(RX_CH, (uint8_t)(sweep_rnd(&seed) % 4u), b, len, t);
+		for (uint32_t k = 0u; k < vlog_n && k < VLOG_MAX; k++) {
+			zassert_not_equal(vlog[k].verdict, RADIANT_SEC_VERDICT_VERIFIED);
+		}
+		zassert_not_equal(radiant_sec_compat_rx_claim(RX_CH, frame), RADIANT_SEC_OK);
+		zassert_not_equal(radiant_sec_compat_cmd_verify(RX_CH, t, frame, 3u, &frame[3]),
+				  RADIANT_SEC_OK);
+		zassert_not_equal(radiant_sec_compat_announce_verify(RX_CH, t, frame, 2u,
+								     &frame[2]),
+				  RADIANT_SEC_OK);
+	}
+	radiant_sec_compat_get_stats(RX_CH, &st);
+	zassert_true(st.tier1_verified > 5u && st.tier1_unverified > 5u, "%u and %u",
+		     st.tier1_verified, st.tier1_unverified);
 }

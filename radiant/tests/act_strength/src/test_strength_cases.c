@@ -13,6 +13,7 @@
 #include <radiant/radiant_act_strength.h>
 
 #include "strength_fixture.h"
+#include "../../act_rx_sweep.h"
 
 #define VELOCITY (STRENGTH_BASE | RADIANT_STRENGTH_FB_VELOCITY)
 
@@ -1086,6 +1087,70 @@ ZTEST(strength_cases, test_t11_quiet_without_collisions)
 	zassert_equal(rig.core.tagged_q.n, 0);
 	zassert_equal(lb_clashes(), 0);
 	zassert_equal(rig.st.lb_held, 0);
+}
+
+static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
+{
+	uint32_t v[16];
+	uint8_t x[RADIANT_STRENGTH_DATA_LEN];
+	uint8_t y[RADIANT_STRENGTH_DATA_LEN];
+	struct radiant_strength_note note;
+
+	/* page 0 is Strength Data, longer than a page */
+	for (uint8_t p = len < sizeof(x) ? 1u : 0u; p < 32u; p++) {
+		if (radiant_act_strength_page_decode(p, p == 0u ? data : page, v) < 0) {
+			continue;
+		}
+		zassert_true(radiant_act_strength_page_encode(p, v, x) >= 0);
+		zassert_true(radiant_act_strength_page_decode(p, x, v) >= 0);
+		zassert_true(radiant_act_strength_page_encode(p, v, y) >= 0);
+		zassert_mem_equal(x, y, p == 0u ? sizeof(x) : 8u, "page %u", p);
+	}
+	for (unsigned int attempt = 0u; attempt < 2u; attempt++) {
+		int n = radiant_act_strength_note_decode(attempt != 0u, data, len, &note);
+
+		zassert_true(n <= (int)len, "%d of %zu bytes", n, len);
+		act_rx_same += n > 0;
+	}
+}
+
+ZTEST(strength_cases, test_arbitrary_pages_to_the_decoders)
+{
+	act_rx_decode(decode_all);
+}
+
+/* A record request of any bytes on a bonded link, most of them for the kind's
+ * own streams, and the queue read as the glue does. */
+static void sweep_racp(void)
+{
+	static uint32_t seed = 0x5E7u;
+	static uint8_t v[8];
+	uint8_t len = (uint8_t)(sweep_rnd(&seed) % (sizeof(v) + 1u));
+	uint8_t *b = &v[sizeof(v) - len];
+	struct radiant_ble_ecomp_msg m;
+
+	sweep_bytes(&seed, v, sizeof(v));
+	if (len >= 3u && (sweep_rnd(&seed) & 3u) != 0u) {
+		b[0] = (uint8_t)(sweep_rnd(&seed) % 6u);
+		b[1] = (uint8_t)(sweep_rnd(&seed) % 7u);
+		b[2] = (uint8_t)(0x10u + sweep_rnd(&seed) % 4u);
+	}
+	(void)rig_write(&rig, 0u, RADIANT_BLE_ECOMP_CHR_RACP, b, len);
+	for (unsigned int n = sweep_rnd(&seed) % 12u; n != 0u && rig_pop(&rig, &m); n--) {
+		zassert_true(m.len <= RADIANT_BLE_ECOMP_VALUE_MAX);
+	}
+	if ((sweep_rnd(&seed) & 7u) == 0u) {
+		(void)rig_attempt(&rig, (uint16_t)sweep_rnd(&seed), (seed & 1u) != 0u);
+	}
+}
+
+/* Arbitrary frames, commands (act_rx_sweep.h) and record requests, while the
+ * rider lifts. */
+ZTEST(strength_cases, test_arbitrary_input)
+{
+	rig_init(&rig, STRENGTH_BASE, NULL);
+	(void)rig_bond(&rig, 0u);
+	act_rx_sweep(&rig.core, &rig.now, 6000u, sweep_racp);
 }
 
 ZTEST_SUITE(strength_cases, NULL, NULL, NULL, NULL, NULL);

@@ -31,6 +31,7 @@
 #include "fake_nvm.h"
 #include "fake_prov_crypto.h"
 #include "prov_test_util.h"
+#include "rx_sweep.h"
 
 extern uint32_t fake_ant_lock_takes;
 extern bool fake_ant_radio_open;
@@ -2851,6 +2852,57 @@ ZTEST(provenance, test_get_cert_selector_0_and_1_serve_suite_1_others_are_malfor
 				       RADIANT_SEC_PROV_NS_MALFORMED));
 		zassert_equal(n, 1u);
 	}
+}
+
+/* Arbitrary request frames of every op, in and out of order, while pages go
+ * out: only provenance pages are sent, and a certificate request is still
+ * answered whole afterwards. */
+ZTEST(provenance, test_arbitrary_requests)
+{
+	static uint8_t f[8];
+	uint32_t seed = 0xF6u;
+	uint32_t taken = 0u;
+	uint32_t n;
+
+	for (uint32_t i = 0u; i < 8000u; i++) {
+		uint32_t r = sweep_rnd(&seed);
+
+		sweep_bytes(&seed, f, sizeof(f));
+		if ((r & 7u) != 0u) {
+			f[0] = 0xF6u;
+			f[2] = (uint8_t)((((r >> 3) % 7u) << 4) | ((r >> 8) & 3u));
+		}
+		if ((r & 0x3000u) != 0u) { /* the frames of one request in order */
+			uint8_t count = (f[2] >> 4) == RADIANT_SEC_PROV_OP_OPEN_SESSION ? 16u : 4u;
+
+			f[1] = (uint8_t)(((i % count) << 4) | (count - 1u));
+		}
+		taken += pt_send(f);
+		n = pt_drain(pages, r % 4u);
+		for (uint32_t k = 0u; k < n; k++) {
+			zassert_true(pages[k][0] == 0xF5u || pages[k][0] == 0xF6u);
+		}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+		{
+			static uint8_t body[84];
+			size_t len = sweep_rnd(&seed) % (sizeof(body) + 1u);
+
+			sweep_bytes(&seed, body, sizeof(body));
+			(void)radiant_node_provenance_ble_request((uint8_t)(r >> 16) & 15u,
+								  (uint8_t)(r >> 20) & 15u,
+								  &body[sizeof(body) - len], len);
+		}
+#endif
+		k_sleep(K_MSEC((r >> 24) % 200u));
+	}
+	zassert_true(taken > 6000u, "%u taken", taken);
+
+	k_sleep(K_SECONDS(600)); /* holds, partial requests and rate limits end */
+	(void)drain_all();
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 1u, NULL);
+	(void)pt_send(f);
+	n = drain_all();
+	zassert_equal(n, 21u, "%u pages", n);
 }
 
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE && !CONFIG_RADIANT_SEC_PROVENANCE_PSA */

@@ -38,6 +38,7 @@
 #include <radiant/radiant_profile_hr.h>
 #include <radiant/radiant_profile_power.h>
 #include <radiant/radiant_profile_sched.h>
+#include "rx_sweep.h"
 
 #define TX_CH 0u
 #define RX_CH 1u
@@ -1035,4 +1036,26 @@ ZTEST(radiant_profile_compat, test_power_manufacturer_page_0xf1_is_not_tier1)
 		      radiant_profile_compat_rx(RX_CH, mfr, false, T_ORIGIN));
 	radiant_sec_compat_get_stats(RX_CH, &st);
 	zassert_equal(0u, st.foreign + st.tier1_unverified + st.tier1_verified);
+}
+
+/* Any page into the compat receive, with and without the page-change toggle:
+ * none is verified. */
+ZTEST(radiant_profile_compat, test_arbitrary_pages)
+{
+	static const uint8_t pages[] = { RADIANT_PROFILE_COMPAT_PAGE_BEACON,
+					 RADIANT_PROFILE_COMPAT_PAGE_ATTEST_I,
+					 RADIANT_PROFILE_COMPAT_PAGE_ATTEST_II };
+	static uint8_t body[8];
+	struct radiant_sec_compat_stats st;
+	uint32_t seed = 0xC0FFu;
+
+	keys_up(TX_SWITCHES, RX_BOTH, RADIANT_PROFILE_HR_PERIOD);
+	for (uint32_t i = 0u; i < 20000u; i++) {
+		sweep_body(&seed, pages, ARRAY_SIZE(pages), body);
+		(void)radiant_profile_compat_rx(RX_CH, body, (i & 1u) != 0u,
+						T_ORIGIN + (uint64_t)i * 250000u);
+	}
+	radiant_sec_compat_get_stats(RX_CH, &st);
+	zassert_equal(st.tier1_verified + st.tier2_verified, 0u);
+	zassert_true(st.foreign + st.tier1_unverified + st.tier2_unverified > 1000u);
 }

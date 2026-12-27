@@ -13,6 +13,7 @@
 #include <radiant/radiant_act_brake.h>
 #include <radiant/radiant_act_core.h>
 #include <radiant/radiant_profile_actuator.h>
+#include "../../act_rx_sweep.h"
 
 #define PERIOD_MS 125    /* the brake's 4096 counts, 8 Hz */
 
@@ -853,6 +854,38 @@ ZTEST(act_brake, test_page1_meets_the_refresh_interval_while_applied)
 	}
 	message(p);
 	zassert_equal(p[0], RADIANT_ACT_PAGE_STATE, "page 1 right after the window");
+}
+
+static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
+{
+	struct radiant_act_brake_summary sum;
+	uint8_t quantity;
+	uint16_t scale;
+
+	ACT_RX_PAGE(page, radiant_act_brake_p1, radiant_act_brake_p1_decode,
+		    radiant_act_brake_p1_encode);
+	ACT_RX_PAGE(page, radiant_act_brake_p2, radiant_act_brake_p2_decode,
+		    radiant_act_brake_p2_encode);
+	ACT_RX_PAGE(page, radiant_act_brake_sources, radiant_act_brake_decl16_decode,
+		    radiant_act_brake_decl16_encode);
+	(void)radiant_act_brake_summary_decode(page, &sum);
+	(void)radiant_act_brake_decl17_decode(page, &quantity, &scale);
+	ACT_RX_DATA(data, len, radiant_act_brake_data, radiant_act_brake_data_decode,
+		    radiant_act_brake_data_encode);
+}
+
+ZTEST(act_brake, test_arbitrary_pages_to_the_decoders)
+{
+	act_rx_decode(decode_all);
+}
+
+/* Arbitrary frames and arbitrary commands (act_rx_sweep.h). */
+ZTEST(act_brake, test_arbitrary_input)
+{
+	start(1);
+	act_rx_sweep(&fx.core, &fx.now, 6000u, NULL);
+	start(3);
+	act_rx_sweep(&fx.core, &fx.now, 6000u, NULL);
 }
 
 ZTEST_SUITE(act_brake, NULL, NULL, NULL, NULL, NULL);

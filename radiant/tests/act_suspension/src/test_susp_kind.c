@@ -17,6 +17,7 @@
 #include <zephyr/ztest.h>
 
 #include <radiant/radiant_act_suspension.h>
+#include "../../act_rx_sweep.h"
 
 #define ST(x) RADIANT_ACT_##x
 #define R(x)  RADIANT_ACT_R_##x
@@ -1106,6 +1107,36 @@ ZTEST(act_susp_kind, test_input_actions)
 						  1));
 	zassert_false(radiant_act_susp_ops.action(&fx.core, p, RADIANT_ACT_A_STOP,
 						  0), "stop is the core's");
+}
+
+static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
+{
+	uint8_t v[4];
+	bool hold;
+	uint16_t travel;
+
+	ACT_RX_PAGE(page, radiant_act_susp_page1, radiant_act_susp_page1_decode,
+		    radiant_act_susp_page1_encode);
+	ACT_RX_PAGE(page, radiant_act_susp_page2, radiant_act_susp_page2_decode,
+		    radiant_act_susp_page2_encode);
+	(void)radiant_act_susp_decl16_decode(page, &v[0], &v[1], &v[2], &hold, &v[3], &travel);
+	(void)radiant_act_susp_decl18_decode(page, &v[0], &v[1], &v[2], &v[3]);
+	ACT_RX_DATA(data, len, radiant_act_susp_data, radiant_act_susp_data_decode,
+		    radiant_act_susp_data_encode);
+}
+
+ZTEST(act_susp_kind, test_arbitrary_pages_to_the_decoders)
+{
+	act_rx_decode(decode_all);
+}
+
+/* Arbitrary frames and arbitrary commands (act_rx_sweep.h). */
+ZTEST(act_susp_kind, test_arbitrary_input)
+{
+	start(radiant_act_susp_config_fork, NULL);
+	act_rx_sweep(&fx.core, &now, 6000u, NULL);
+	start(radiant_act_susp_config_shock, NULL);
+	act_rx_sweep(&fx.core, &now, 6000u, NULL);
 }
 
 ZTEST_SUITE(act_susp_kind, NULL, NULL, NULL, no_override, NULL);

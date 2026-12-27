@@ -40,6 +40,7 @@
 #include <radiant/radiant_profile_hr.h>
 #include <radiant/radiant_profile_private.h>
 #include <radiant/radiant_profile_sched.h>
+#include "rx_sweep.h"
 
 #if defined(CONFIG_RADIANT_SEC_COMPAT)
 
@@ -1756,6 +1757,46 @@ ZTEST(radiant_profile_private, test_the_beacon_carries_the_locator_and_the_pendi
 	zassert_true(saw_four);
 	zassert_true(saw_pending);
 	zassert_true(saw_locator);
+}
+
+/* Arbitrary announcements at a receiver and arbitrary commands at the node:
+ * nobody is moved, and the node still takes a keyholder's command. */
+ZTEST(radiant_profile_private, test_arbitrary_frames_move_nobody)
+{
+	static uint8_t frame[8];
+	uint32_t seed = 0x9F1u;
+	uint8_t cmd[8];
+
+	node_up(RADIANT_PROFILE_PRIVATE_COMMAND, RADIANT_PROFILE_PRIVATE_BROADCAST,
+		RADIANT_PROFILE_PRIVATE_K_DEFAULT);
+	for (uint32_t i = 0u; i < 20000u; i++) {
+		uint8_t len = (i & 7u) != 0u ? 8u : (uint8_t)(sweep_rnd(&seed) % 9u);
+		uint8_t *b = &frame[sizeof(frame) - len];
+		uint32_t r = sweep_rnd(&seed);
+
+		sweep_bytes(&seed, frame, sizeof(frame));
+		if (len == 8u && (r & 3u) != 0u) {
+			b[0] = RADIANT_PROFILE_COMPAT_PAGE_BEACON;
+			b[1] = (uint8_t)((((r & 4u) != 0u ? RADIANT_PROFILE_PRIVATE_SET_INDEX_A
+							  : RADIANT_PROFILE_PRIVATE_SET_INDEX_B)
+					  << 4) |
+					 (RADIANT_PROFILE_PRIVATE_SET_FRAMES - 1u));
+		}
+		zassert_true(radiant_profile_private_rx_message(&g_f[0].rx, b, len, at(i)) <= 0);
+		if (len == 8u && (r & 8u) != 0u) {
+			b[1] = RADIANT_PROFILE_PRIVATE_CMD_FRAME_BYTE;
+			b[2] = (uint8_t)((r >> 4) & 3u);
+		}
+		zassert_not_equal(0, radiant_profile_private_on_command(&g_pp, at(i), b, len));
+	}
+	zassert_equal(0u, g_f[0].rx.verified);
+	zassert_true(g_f[0].rx.rejected > 1000u, "%u refused", g_f[0].rx.rejected);
+	zassert_equal(0u, g_pp.commands_ok);
+	zassert_true(g_pp.refused_unauth > 1000u, "%u refused", g_pp.refused_unauth);
+	zassert_equal(0u, g_enter_calls);
+
+	build_command(RX_A, RADIANT_PROFILE_PRIVATE_OP_GO_PRIVATE, at(20000u), cmd);
+	zassert_equal(1, radiant_profile_private_on_command(&g_pp, at(20000u), cmd, sizeof(cmd)));
 }
 
 #endif /* CONFIG_RADIANT_SEC_COMPAT */

@@ -47,6 +47,7 @@
 #include <radiant/radiant_profile_sched.h>
 #include <radiant/radiant_profile_schedule.h>
 #include <radiant/radiant_profile_telemetry.h>
+#include "rx_sweep.h"
 
 /* ---------------------------------------------------------------------------
  * Fixture
@@ -1745,4 +1746,58 @@ ZTEST(command, test_a_received_command_buys_the_windows_a_retry_needs)
 	zassert_true(radiant_profile_cmd_on_command(&n, body, sizeof(body), 3000u, ack,
 					    sizeof(ack)) > 0);
 	zassert_equal(RADIANT_PROFILE_CMD_RETRY_WINDOWS, n.expect_left);
+}
+
+/* Arbitrary pages at both tag widths, and keyholders' commands of arbitrary
+ * content. With the 64-bit tag nothing forged runs; a command runs once. */
+ZTEST(command, test_arbitrary_commands)
+{
+	static const uint8_t widths[] = { RADIANT_PROFILE_TLM_CMD_TAG_STD,
+					  RADIANT_PROFILE_TLM_CMD_TAG_LR };
+	static uint8_t frame[RADIANT_PROFILE_TLM_CMD_LEN_LR + 4u];
+	uint32_t seed = 0xC3Du;
+
+	for (size_t w = 0u; w < ARRAY_SIZE(widths); w++) {
+		struct radiant_profile_cmd_node n;
+		uint8_t ack[RADIANT_PROFILE_TLM_CMD_LEN_LR];
+		radiant_time_t now = 1000u;
+		uint32_t sent = 0u;
+
+		node_init(&n, widths[w], EPOCH_A);
+		g_exec_calls = 0u;
+		for (uint32_t i = 0u; i < 6000u; i++) {
+			uint8_t len = (i & 3u) != 0u
+					      ? (uint8_t)(RADIANT_PROFILE_TLM_CMD_COVERED + widths[w])
+					      : (uint8_t)(sweep_rnd(&seed) % (sizeof(frame) + 1u));
+			uint8_t *b = &frame[sizeof(frame) - len];
+			uint32_t calls = g_exec_calls;
+			int rc;
+
+			now += 60000000u; /* past any backoff */
+			sweep_bytes(&seed, frame, sizeof(frame));
+			if (len != 0u && (i & 1u) != 0u) {
+				b[0] = RADIANT_PROFILE_TLM_PAGE_COMMAND;
+			}
+			rc = radiant_profile_cmd_on_command(&n, b, len, now, ack, sizeof(ack));
+			zassert_true(rc <= (int)sizeof(ack), "%d", rc);
+			if (widths[w] == RADIANT_PROFILE_TLM_CMD_TAG_LR) {
+				zassert_equal(calls, g_exec_calls, "a forged command ran");
+			}
+			if (i % 4u != 0u || n.last_ext >= RADIANT_PROFILE_CMD_EXT_LAST) {
+				continue;
+			}
+			len = (uint8_t)build_command_ext(&n, (uint16_t)(n.last_ext + 1u),
+							 (uint8_t)sweep_rnd(&seed),
+							 (uint8_t)sweep_rnd(&seed),
+							 (uint16_t)sweep_rnd(&seed), frame,
+							 sizeof(frame));
+			calls = g_exec_calls;
+			now += 60000000u;
+			(void)radiant_profile_cmd_on_command(&n, frame, len, now, ack, sizeof(ack));
+			(void)radiant_profile_cmd_on_command(&n, frame, len, now, ack, sizeof(ack));
+			zassert_true(g_exec_calls <= calls + 1u, "ran twice");
+			sent += g_exec_calls - calls;
+		}
+		zassert_true(sent > 100u, "%u commands ran", sent);
+	}
 }

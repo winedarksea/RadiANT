@@ -29,6 +29,7 @@
 #include <radiant/radiant_radio_hal.h>
 
 #include "fake_radio.h"
+#include "rx_sweep.h"
 
 #define TX_CH        0u
 #define RX_CH        1u
@@ -3350,4 +3351,72 @@ ZTEST(radiant_sec, test_a_range_change_with_w_kept_cannot_deliver_a_window_twice
 	zassert_equal(1u, deliveries_of(8u), "packet 8 delivered %u times",
 		      deliveries_of(8u));
 	zassert_equal(replay_before + 8u, rx_stats().dropped_replay);
+}
+
+/* Arbitrary frames in the genuine stream's slots, every second run of 64: any
+ * length and page, broadcast or not. Under the drop policy only a verified
+ * window is delivered, so what comes out is what the sensor put in; without
+ * it nothing a stranger sent is called verified. */
+ZTEST(radiant_sec, test_arbitrary_frames_are_never_verified)
+{
+	static const uint8_t modes[] = {
+		RADIANT_SEC_SW_CONF,
+		RADIANT_SEC_SW_AUTH,
+		RADIANT_SEC_SW_AUTH | RADIANT_SEC_SW_CONF,
+		RADIANT_SEC_SW_AUTH | RADIANT_SEC_SW_DROP_UNVER,
+		RADIANT_SEC_SW_AUTH | RADIANT_SEC_SW_CONF | RADIANT_SEC_SW_DROP_UNVER,
+	};
+	static uint8_t frame[24];
+	uint32_t seed = 0x5ECu;
+
+	for (size_t m = 0u; m < ARRAY_SIZE(modes); m++) {
+		uint32_t delivered = 0u;
+		uint32_t junk = 0u;
+
+		sec_before(NULL);
+		key_both();
+		configure_both(modes[m], (uint8_t)(2u << (m % 3u)));
+		epoch_both(1000u);
+		for (uint32_t i = 0u; i < 3000u; i++) {
+			uint8_t air[8];
+
+			tx_hop(i, air);
+			log_n_pkt = 0u;
+			for (uint32_t k = (i & 64u) != 0u ? sweep_rnd(&seed) % 4u : 0u; k != 0u;
+			     k--) {
+				uint8_t len = (uint8_t)(sweep_rnd(&seed) % (sizeof(frame) + 1u));
+				uint8_t *b = &frame[sizeof(frame) - len];
+
+				sweep_bytes(&seed, frame, sizeof(frame));
+				if (len != 0u && (k & 1u) != 0u) {
+					b[0] = TEST_PAGE;
+				}
+				if (len > 1u && (k & 2u) != 0u) {
+					b[1] = air[1]; /* the counter due now */
+				}
+				(void)radiant_sec_rx_ingest(RX_CH, b, len,
+							    (sweep_rnd(&seed) & 7u) != 0u,
+							    slot_t(i) + sweep_rnd(&seed) % 200000u);
+				junk++;
+			}
+			(void)radiant_sec_rx_ingest(RX_CH, air, 8u, true, slot_t(i));
+			radiant_sec_pump();
+			for (uint32_t k = 0u; k < log_n_pkt && k < LOG_MAX; k++) {
+				static const uint8_t sent[4] = { 0x11u, 0x22u, 0x33u, 0x44u };
+
+				zassert_true(log_pkt[k].len <= 8u);
+				if (log_pkt[k].verdict != RADIANT_SEC_VERDICT_VERIFIED) {
+					zassert_equal(modes[m] & RADIANT_SEC_SW_DROP_UNVER, 0u);
+					continue;
+				}
+				delivered++;
+				zassert_equal(log_pkt[k].pay[0], TEST_PAGE);
+				zassert_mem_equal(&log_pkt[k].pay[3], sent, sizeof(sent),
+						  "a stranger's frame verified");
+			}
+		}
+		zassert_true(junk > 1000u);
+		zassert_equal(delivered > 1000u, (modes[m] & RADIANT_SEC_SW_DROP_UNVER) != 0u,
+			      "mode 0x%02x delivered %u", modes[m], delivered);
+	}
 }
