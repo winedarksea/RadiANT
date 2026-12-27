@@ -221,9 +221,10 @@ Checks and decisions left over from work that has otherwise landed.
 The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
 [the runbook](docs/evidence/bench/2026-12-19-ecomp-runbook.md).
 
-- [ ] **Side work bench sitting: the owner's part.** The unattended part held
-  ([result](docs/evidence/bench/2026-12-27-side-work.md)). Left: 11 minutes with the heart rate strap and the
-  watch, and the TI LaunchPad ([runbook](docs/evidence/bench/2026-12-27-side-work-runbook.md) section 4).
+- [ ] **Strap #11625 with the watch: the last step of the side work sitting.** 6 minutes with that strap worn
+  and a watch or head unit that asks it for data
+  ([runbook](docs/evidence/bench/2026-12-27-side-work-runbook.md) section 4). On 2026-12-27 another strap was
+  on the air; only #11625 has shown the fault. The TI LaunchPad's step held.
 - [ ] **Rear gear changer beside heavy Bluetooth** (simulation, 2026-12-27; no board yet). Refused presses while a
   lever joins are fixed (222 of 880 before, 16 now). Left: an answer that was sent and not acknowledged has one
   slot in 30 for its second try; a forward burst refused at the call leaves `flight` set until the next one
@@ -233,14 +234,12 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
 - [ ] **Bluetooth lever: the first press after its link has ended is sometimes lost** (bench, 2026-12-27).
   Of 12 presses, 9 shifted after 0.51 to 0.65 s, one after 1.00 s, and 2 not at all. An input older than 1 s is
   dropped, and for one of the two the lever counted that. Find why the link sometimes needs over 1 s.
-- [ ] **`STOP` from an app while riding: owner decision.** Actuator section 9 says `STOP` and `CANCEL` are always
-  obeyed; the role table of section 8 refuses every motion command of a configuration app unless the
-  component is known to stand still. The code follows the table. So an app that starts a long move (a tire
-  filling) can no longer stop it once the 60 s of *stationary* are over (seen on a board, 2026-12-27).
-- [ ] **Two levers pressed together: owner decision.** Both runs are done
-  ([record](docs/evidence/bench/2026-12-26-two-levers.md)). Adopt the retry of actuator 14.4.1,
-  now that every lost press is shown? And do levers keep answering tagged answers meant for
-  other levers (`CONFIG_REMOTE_QUIET_LEVER` off)? The runs do not show a gain from turning it on.
+- [ ] **"At fallback" that stays on after a lost link** (found in review, 2026-12-27; older than the `STOP`
+  change of that day). A suspension or a dropper in its fallback, stopped part way by an app's `HOLD`, goes on
+  reporting *at fallback* (seen on the model for `HOLD`; `LOCK` and an app's move while stationary by reading).
+  `STOP` and `CANCEL` are right. `radiant_act_left_fallback` is not called on those paths.
+- [ ] **A lost link while teach is open** can still start the fallback move, against actuator 16.6 step 1
+  (by reading, 2026-12-27). Decide which rule gives way.
 - [ ] **Finish the bench sitting, blocks B0-B9.** The service has run on air since
   2026-12-20, but only B0 and B8 have records, and neither block is complete:
   - **B0, partly:** the idle 120 Hz MPSL master passed its 90 % limit (93.9 % of
@@ -1117,9 +1116,8 @@ so the RadiANT command link matters as much.
   ([record](docs/evidence/bench/2026-12-18-fast-beacon-offset.md)). Decided 2026-12-25 to
   adopt; `apps/equipment` and `apps/remote` turn it on since 2026-12-26. The bench with the real gear
   changers and lever is done: no shift lost with it against 37 without, but **FAIL** on the delay limit
-  ([runbook](docs/evidence/bench/2026-12-26-timing-offset-runbook.md), section 9). Owner decisions: keep
-  it on all the same, and whether to repeat the run with version 4 of `tools/offset_bench.py`, which
-  takes the times from the boards' own clocks.
+  ([runbook](docs/evidence/bench/2026-12-26-timing-offset-runbook.md), section 9). The owner
+  keeps it on without a second run (2026-12-27). Open: the level of the rule (actuator 13.1.1).
 - [ ] **A master without the timing offset runs its grid 251 ppm short** at 273 counts, about 2 us a
   slot, on a stick's receive clock
   ([record](docs/evidence/bench/2026-12-18-fast-beacon-offset.md)). 36 ppm of that is arithmetic: the

@@ -1358,6 +1358,100 @@ ZTEST(dropper_kind, test_d55671e7_08_return_carries_the_settled_height)
 	zassert_equal(position(), 100);
 }
 
+static const uint8_t STOPS[] = { RADIANT_ACT_OP_STOP, RADIANT_ACT_OP_CANCEL };
+
+/* 9: a STOP that ends the fallback part way, on a powered post and on a passive one,
+ * ends *at fallback* with it; T runs again when a controller is heard. */
+ZTEST(dropper_kind, test_stop_ends_the_fallback_and_its_report)
+{
+	for (size_t i = 0; i < 2u * ARRAY_SIZE(STOPS); i++) {
+		bool motor = i < ARRAY_SIZE(STOPS);
+		struct radiant_act_dropper_page1 p;
+		uint8_t slot, app;
+		int at;
+
+		start(motor ? powered : passive, after_t);
+		slot = rider();
+		app = pair(RADIANT_ACT_WINDOW_APP, 2);
+		radiant_act_set_sensor(&fx.core, fx.now, 1);
+		if (motor) {
+			(void)move_to(slot, 0);
+		} else {
+			fx.post.position = 40.0;
+			(void)keep_alive(slot, 0);
+		}
+		for (int k = 0; k < 1000 && !fx.core.at_fallback; k++) {
+			advance(5);
+		}
+		advance(100);
+		zassert_true(fx.core.at_fallback);
+		expect(simple(app, STOPS[i % ARRAY_SIZE(STOPS)]), ST(COMPLETED),
+		       ST(BASIS_MEASURED));
+		zassert_is_null(radiant_act_motion(&fx.core));
+		page1(&p, NULL);
+		zassert_false(p.at_fallback);
+		zassert_equal(p.release, RADIANT_ACT_DROPPER_HOLDING);
+		at = p.position;
+		zassert_true(at < 100);
+		advance(20000);
+		zassert_equal(position(), at, "nobody heard");
+		zassert_false(fx.core.at_fallback);
+		(void)keep_alive(slot, 0);
+		advance(2100);
+		zassert_true(fx.core.at_fallback);
+	}
+}
+
+/* No STOP ends *at fallback* under a critical battery, so none ends the fallback. */
+ZTEST(dropper_kind, test_stop_at_critical_lets_the_fallback_finish)
+{
+	uint8_t app;
+
+	start(powered, after_t);
+	(void)move_to(rider(), 0);
+	app = pair(RADIANT_ACT_WINDOW_APP, 2);
+	advance(2100);
+	zassert_true(fx.core.at_fallback);
+	zassert_true(position() < 100);
+	radiant_act_set_battery(&fx.core, 3);
+	expect(simple(app, RADIANT_ACT_OP_STOP), ST(COMPLETED), ST(BASIS_MEASURED));
+	advance(1000);
+	zassert_equal(position(), 100);
+	zassert_true(fx.core.at_fallback);
+}
+
+/* 16.6: a STOP in teach starts no move, whatever the maker chose, and ends the one
+ * that an earlier STOP started. */
+ZTEST(dropper_kind, test_stop_in_teach_starts_no_move)
+{
+	static const int8_t policies[] = { RADIANT_ACT_STOP_RETURN,
+					   RADIANT_ACT_STOP_FINISH_RETURN, -1 };
+
+	for (size_t i = 0; i < ARRAY_SIZE(policies); i++) {
+		uint8_t slot;
+		int at;
+
+		start(powered, NULL);
+		slot = rider();
+		(void)move_to(slot, 0);
+		advance(100);
+		if (policies[i] < 0) {
+			stop_override = RADIANT_ACT_STOP_RETURN;
+			(void)simple(slot, RADIANT_ACT_OP_STOP);
+			zassert_not_null(radiant_act_motion(&fx.core));
+		}
+		stop_override = policies[i];
+		radiant_act_local_teach(&fx.core, fx.now, 0);
+		expect(simple(slot, RADIANT_ACT_OP_STOP), ST(COMPLETED),
+		       ST(BASIS_MEASURED));
+		zassert_is_null(radiant_act_motion(&fx.core));
+		at = position();
+		zassert_true(at > 0 && at < 100);
+		advance(3000);
+		zassert_equal(position(), at);
+	}
+}
+
 static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 {
 	uint8_t type;

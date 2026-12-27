@@ -1161,6 +1161,56 @@ ZTEST(tire_cases, test_d55671e7_07_heat_recovered_before_the_limit)
 	zassert_equal(count_events(RADIANT_ACT_TIRE_EV_PUNCTURE), 0);
 }
 
+/* 5.6: HOLD is CANCEL, and always obeyed: while riding, outside service mode, in teach
+ * and through an override; not an observer's. */
+ZTEST(tire_cases, test_hold_of_every_role_while_riding)
+{
+	static const uint8_t request[] = { RADIANT_ACT_OP_REQUEST_CONTROL, 0xFF, 90, 0 };
+	static const uint8_t fill[] = { RADIANT_ACT_OP_TIRE_SET_PRESSURE, 0x88, 0x13 };
+	static const uint8_t addr[6] = { 0xC0, 0xFF, 0xEE, 0, 0, 9 };
+	static const uint8_t roles[] = {
+		RADIANT_ACT_ROLE_CONFIG_APP, RADIANT_ACT_ROLE_SERVICE,
+		RADIANT_ACT_ROLE_HEAD_UNIT, RADIANT_ACT_ROLE_OBSERVER,
+	};
+
+	for (size_t i = 0; i < 2u * ARRAY_SIZE(roles); i++) {
+		uint8_t role = roles[i % ARRAY_SIZE(roles)];
+		struct radiant_act_proc *p, *h;
+		uint8_t cp;
+		int rider;
+
+		tf_init(5, NULL);
+		measure(4000);
+		tf_control();
+		zassert_ok(radiant_act_open_window(&tf.core, tf.now,
+						   RADIANT_ACT_WINDOW_REMOTE,
+						   RADIANT_ACT_LOCAL));
+		rider = radiant_act_ble_pair(&tf.core, tf.now, addr);
+		zassert_true(rider > 0, "%d", rider);
+		(void)radiant_act_ble_command(&tf.core, tf.now, (uint8_t)rider, request,
+					      sizeof(request), &cp);
+		tf.core.slots[0].role = role;
+		radiant_act_set_sensor(&tf.core, tf.now, 1);
+		tf.core.mode = RADIANT_ACT_MODE_AUTOMATIC;
+		p = radiant_act_ble_command(&tf.core, tf.now, (uint8_t)rider, fill,
+					    sizeof(fill), &cp);
+		zassert_not_null(p);
+		EXPECT(p, S(EXECUTING), R(NONE));
+		zassert_true(tf.core.override);
+		if (i >= ARRAY_SIZE(roles)) {
+			radiant_act_local_teach(&tf.core, tf.now, 0);
+		}
+		h = tf_cmd1(RADIANT_ACT_OP_HOLD);
+		if (role == RADIANT_ACT_ROLE_OBSERVER) {
+			EXPECT(h, S(REJECTED), R(NOT_PERMITTED));
+			EXPECT(p, S(EXECUTING), R(NONE));
+			continue;
+		}
+		EXPECT(h, S(COMPLETED), 0);
+		EXPECT(p, S(CANCELLED), R(NONE));
+	}
+}
+
 static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 {
 	ACT_RX_PAGE(page, radiant_act_tire_p1, radiant_act_tire_p1_decode,

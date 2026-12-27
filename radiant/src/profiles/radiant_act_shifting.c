@@ -855,7 +855,12 @@ static void op_stop(struct radiant_act_core *c, struct radiant_act_proc *p)
 		/* the move ends at the next gear: that is the target a later
 		 * step adds to (3.9) */
 		if (dest != s->gear) {
-			s->target = (int16_t)(s->gear + (dest > s->gear ? 1 : -1));
+			int16_t end = (int16_t)(s->gear + (dest > s->gear ? 1 : -1));
+
+			if (s->target != end) {
+				c->stop_ended = true;
+			}
+			s->target = end;
 		}
 	}
 	radiant_act_done(c, p, ST(BASIS_MEASURED));

@@ -146,6 +146,9 @@ Everything else has ended before, and the boards are ready.
    stay in the activity: it is what asks the strap for pages.
 4. Then `run @a ti` takes 4 minutes and needs nobody.
 
+With no USB port left for the Feather, `--no-feather` before the step's name puts the nRF54L15 in its place for
+`strap` and the Pro Micro for `ti`. The limits stay (added 2026-12-27, before either step had run).
+
 Only if wanted, by hand: the Feather, with a `next.conf` image, into the Linux machine, for tools that
 open a dongle twice. Windows never had that fault, so the 10 openings here only show no harm.
 

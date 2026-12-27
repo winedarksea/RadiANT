@@ -87,7 +87,7 @@ Every claim here has its source in section 14.
 
 | What the research found | What this draft does |
 |---|---|
-| In every system looked at, the **lever sends button events and the derailleur decides**. Shimano's levers send *pressed* and *released* packets; the SRAM patent has the lever send shift signals and the gear changer decide whether to act; Zwift's controllers send button events and the game decides the gear | A lever sends **inputs** (a function, pressed or released). The gear changer maps them to shifts (section 3.3). A lever holds no gear table, no map and no state worth losing |
+| In every system looked at, the **lever sends button events and the derailleur decides**. Shimano's levers send *pressed* and *released* packets; Zwift's controllers send button events and the game decides the gear | A lever sends **inputs** (a function, pressed or released). The gear changer maps them to shifts (section 3.3). A lever holds no gear table, no map and no state worth losing |
 | The **derailleur owns the gears**: count, per-gear positions, limits, trim. Wheeltop and Archer set them per gear in an app; nobody puts them in the lever | The gear changer owns the gear table. Nothing a lever sends depends on cog spacing or speed count (section 3.1) |
 | One component is the **hub**: SRAM's "primary" (usually the rear derailleur), Shimano's rear derailleur, FSA's front derailleur | An optional primary (section 3.6). Direct pairing of a lever with each gear changer also works, so the hub is not a single point of failure by design |
 | SRAM's top pairing complaint: adding, removing or missing one part means **re-pairing the whole system**. It has no documented "forget" | Pairing is per slot. A lever joins or leaves alone, and removal is an explicit command (section 4) |
@@ -100,7 +100,7 @@ Every claim here has its source in section 14.
 | Crash protection: Shimano's motor disconnects after an impact and needs a button reset. Campagnolo's rear derailleur knocks off | The position basis becomes *unknown*, a fault is raised, and a `RECOVER` command, or a local control where one is fitted, restores it (section 6) |
 | Wheeltop owners saw the gear display reversed on a head unit | Gear numbering has one definition (section 3.2) |
 | Head units get gears over ANT+ Shifting from SRAM and Campagnolo. Shimano uses a private network instead, which each head unit maker supports as a special case | The stock `0x22` leader may run beside the new kind (section 9) |
-| Front derailleurs trim by the rear gear. SRAM's patent has the rear report its position to the front | A grouped gear changer listens to the other's state page (section 3.7). No command carries it |
+| Front derailleurs trim by the rear gear | A grouped gear changer listens to the other's state page (section 3.7). No command carries it |
 | Sequential, compensating and synchronised modes exist in every big system, each with its own rules and app | The algorithm stays the maker's, or a head unit's. The profile carries the shifts, the reason for each, and the guards (section 3.8) |
 
 ---
@@ -259,8 +259,7 @@ not ask for, or lose one the rider did.
    ...) not accepted either is lost, and so is, in one of four alignments,
    the first tap whose *pressed* was lost after a lever restarted within
    the session (coordinator's correction 2026-12-26, actuator section 14.4).
-   The lever shows such a tap as unconfirmed (proposed, actuator section
-   14.4.1).
+   The lever shows such a tap as unconfirmed (actuator section 14.4.1).
    **A press that was seen but never ran is one tap as well**
    (coordinator's correction 2026-12-26): a control with a long press or
    double press entry waits, and if its keep-alives are lost for 3
@@ -464,9 +463,9 @@ second:
    gear changer it drives. A classic layout, right lever for the rear and
    left lever for the front, needs no primary at all. It also means a dead
    primary does not take the front derailleur with it.
-3. **One frame heard by several gear changers** (not in this draft). The
-   SRAM patent works this way: each gear changer hears the lever and
-   decides for itself. Here it would need a lever-owned key and counter
+3. **One frame heard by several gear changers** (not in this draft). Each
+   gear changer would hear the lever and decide for itself. That would
+   need a lever-owned key and counter
    shared by a group, which is a change to the command protocol. It is
    worth a look only if the transport experiment shows the forwarding hop
    to be a problem.
@@ -1308,7 +1307,7 @@ rate is the press latency (section 8):
   own acknowledgement goes out as usual.
 - **Awake slots may go out 0 to 1 ms late**, by a pattern from the device number
   meant to keep two gear changers from colliding slot after slot
-  (proposed until the bench passes: [actuator section
+  ([actuator section
   13.1.1](radiant-actuator.md#1311-the-timing-offset-of-the-awake-grid)). The slot
   that standby keeps is never late.
 - **Observers use 8190 counts**: displays, and a group member that only
@@ -1929,11 +1928,8 @@ Phase 0B of the actuator plan chooses for the dropper.
   Shifting has **no latency gate of its own** (owner ruling 2026-12-14):
   the only gate is the dropper's in Phase 0B. A maker declares its class
   with the chord off. No source gives a measured radio latency for a
-  shipping groupset. The
-  SRAM patent's scheme (the gear changer listens 5 ms in every 50 ms and
-  the lever repeats for 100 ms) bounds its own link at about 50 ms. The
-  mechanical shift that follows takes 100 ms or more. Class A is not
-  needed.
+  shipping groupset. The mechanical shift that follows takes 100 ms or
+  more, so class A is not needed.
 - **Link choice and target** (owner ruling 2026-12-14, after the Phase 0B
   bench, `docs/evidence/bench/2026-12-14-act-0b-transport.md`). Shifting
   leans towards links that measured a **P95 of 50 ms or less**, and **aims
@@ -1964,15 +1960,14 @@ Phase 0B of the actuator plan chooses for the dropper.
   Four, because a beacon can be missed and the acknowledgement can be lost.
   It reads the interval from the declaration when it pairs. For a gear
   changer that declares none it uses 1 s.
-- **Two levers pressed together** (proposed, 2026-12-26). The first try goes at
+- **Two levers pressed together** (owner ruling 2026-12-27). The first try goes at
   once. One that was not acknowledged goes again after a number of beacons
   that depends on the lever's slot, and one that was acknowledged never does. A
   press that was given up, refused or not confirmed is shown to the rider. The
   whole rule, with vectors, is in
   [actuator section 14.4.1](radiant-actuator.md#1441-what-a-lever-does-until-a-press-has-ended).
 - **Many systems side by side.** A start line has a hundred drivetrains in
-  radio range. The SRAM patent has the lever listen first and add jitter to
-  its repeats. Phase 0B runs its remote test once with several pairs on
+  radio range. Phase 0B runs its remote test once with several pairs on
   the bench at once, and records the result. It is not a gate.
 - **A primary's forwarding hop** adds to a front shift, which is the slow
   shift anyway. It is measured once and recorded, not tuned.
@@ -2059,8 +2054,7 @@ Phase 0B of the actuator plan chooses for the dropper.
     A second run with 72 random alignments lost the same 1 %
     ([record](evidence/bench/2026-12-16-two-pairs.md)). Every drivetrain
     still uses RF 57 by owner ruling, and the timing offset is to keep two
-    of them apart ([actuator section 13.1.1](radiant-actuator.md), proposed
-    until its bench passes).
+    of them apart ([actuator section 13.1.1](radiant-actuator.md)).
   - The lever's radio time per awake press is about 5 ms of receive and
     one frame of transmit.
   - No missed press, extra step or wrong direction in any arm on its own
@@ -2169,7 +2163,7 @@ its control description when it pairs; and keep a press alive for at least
 four of the gear changer's standby beacons (section 8), and no longer than
 its maximum age. On page 35 it also waits between its tries, and shows the
 rider a press that did not arrive or may not have, as actuator section 14.4.1
-says (proposed).
+says.
 
 The manual of a gear changer says: after a battery change, press until it shifts.
 
@@ -2320,17 +2314,10 @@ gate, and one mandatory link (rulings 13, 14 and 12).
 in a search summary, because the page refused the fetch (most of Shimano's
 and SRAM's own support pages did). **Not found** is listed, so nobody
 searches again. Nothing here comes from any product's firmware. The radio
-facts are from a patent and a published academic paper.
+facts are from a published academic paper.
 
 Who decides, and who owns the gears:
 
-- Fact: the SRAM wireless patent has the lever's control unit send shift
-  signals (upshift from the right lever, downshift from the left, a front
-  shift when both are pressed, trim with a modifier), and the gear
-  changer's control unit decide whether to act. It ignores a shift at its
-  travel limit and uses count values to catch a missed press. The rear gear
-  changer may report its position to the front one for trim.
-  <https://patents.google.com/patent/US8909424>
 - Fact: the MakeShift paper observed that a Shimano lever sends at least
   three packets a press, two *pressed* and one *released*, each acknowledged
   by the rear derailleur. The rear derailleur is the hub and also speaks
@@ -2369,9 +2356,6 @@ Pairing:
   repeated for all components.
   <https://www.sram.com/en/learn/mountain/how-to-guides/axs-pairing-guide>,
   <https://www.sram.com/en/learn/axs-digital-troubleshooting>
-- Fact: the earlier SRAM patent pairs each lever with each gear changer
-  (four pairings for two of each), and a new pairing of the same device
-  type overwrites the old one. <https://patents.google.com/patent/US8909424>
 - Fact: Shimano 12-speed pairs by scanning a QR code on the lever in its
   app, with the app connected to the rear derailleur, or with no app.
   Paper as above. Third-party recipe for the button method, with up to four
@@ -2393,12 +2377,6 @@ Pairing:
 
 Radio, power and latency:
 
-- Fact: the SRAM patent describes gear changers that sleep until a
-  vibration sensor wakes them and sleep again after about 30 s without
-  motion; while awake they listen about 5 ms in every 50 ms; the lever
-  repeats short bursts for about 100 ms so one lands in a listening window;
-  and the lever listens first and lengthens and jitters its repeats on a
-  busy band. <https://patents.google.com/patent/US8909424>
 - Fact: SRAM says AXS parts sleep after about 30 s without movement and
   wake when the bike moves. Derailleur batteries last 20-60 ride hours and
   lever coin cells one to two years.

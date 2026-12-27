@@ -130,6 +130,15 @@ NEEDS = {
     "ti": ["ti_old", "ti_new", "feather_direct_new"],
 }
 NEEDS["strap"] = NEEDS["radio direct"]
+OTHERS = {}         # --no-feather: which board stands in for it with the owner
+
+
+def no_feather():
+    OTHERS["strap"], OTHERS["ti"] = "l15", "promicro"
+    NEEDS["strap"] = [f"{b}_{c}" for b in ("l15_uart", "promicro_direct") for c in ("old", "new")]
+    NEEDS["ti"] = ["ti_old", "ti_new", "promicro_direct_new"]
+
+
 STICKS = (*NEEDS["radio ble"], *NEEDS["radio direct"])
 WATCHDOG_S = 21                     # of the gear changers and levers: 20 s
 
@@ -318,7 +327,8 @@ def judge_ti(rows):
             continue
         # Against the Feather in the same seconds: the two codes ran one after the other.
         d = {c: [100 * (a - b) for a, b in zip(shares(t["ti"]["got"], senders),
-                                               shares(t["feather"]["got"], senders))] for c, t in by.items()}
+                                               shares(next(t[b] for b in t if b != "ti")["got"], senders))]
+             for c, t in by.items()}
         mean = statistics.fmean(d["new"]) - statistics.fmean(d["old"])
         wide = 2.8 * (sum(statistics.variance(v) / len(v) for v in d.values())) ** 0.5
         yield "track", "FAIL" if mean < -2 * TRACK_POINTS and mean + wide < 0 else "PASS", (
@@ -441,7 +451,7 @@ def judge_strap(rows):
     pairs = crossed(halves, lambda s, b: s[b])
     old, new = (sum(p[i] for p in pairs) for i in (0, 1))
     text = f"searches: old {old}, new {new}, over {len(pairs)} times {STRAP_S} s"
-    heard = [h[b] for _, h in halves_of(rows, "strap", "heard") for b in DUTS]
+    heard = [x for _, h in halves_of(rows, "strap", "heard") for x in h.values()]
     if len(pairs) < 2 or old < STRAP_LEAST or min(heard) < 0.3:
         yield "strap", "NOT MEASURED", text + f"; heard {[round(h, 2) for h in heard]}"
         return
@@ -936,26 +946,31 @@ def step_radio(rig, kind):
 
 def step_strap(rig):
     """The owner wears the strap and the watch."""
-    halves = [("new", "old"), ("old", "new")]       # `radio direct` ends with the first
-    if rig.running().get("feather") == "feather_direct_old":
+    first = OTHERS.get("strap", "feather")
+    boards, halves = (first, "promicro"), [("new", "old"), ("old", "new")]  # `radio direct` ends with the first
+    if (rig.running().get(first) or "").endswith("_old"):
         halves.reverse()
     for codes in halves:
-        images = dict(zip(DUTS, codes))
+        images = dict(zip(boards, codes))
         if rig.has("searches", images=images):
             continue
-        lay(rig, {b: f"{b}_direct_{code}" for b, code in images.items()})
-        for b in DUTS:
+        if first == "feather":
+            lay(rig, {b: f"{b}_direct_{code}" for b, code in images.items()})
+        else:
+            rig.ensure(first, f"{first}_uart_{images[first]}")
+            rig.ensure("promicro", f"promicro_direct_{images['promicro']}")
+        for b in boards:
             rig.port(b).reset()
             rig.port(b).slave(0, STRAP, 8070, 57, 0x78, 0)
         rig.say(f"  the strap: {STRAP_S} s, keep the watch in its activity")
-        heard, searches = dict.fromkeys(DUTS, 0), dict.fromkeys(DUTS, 0)
+        heard, searches = dict.fromkeys(boards, 0), dict.fromkeys(boards, 0)
         end = rig.now() + STRAP_S
         while rig.now() < end:
-            for b in DUTS:
+            for b in boards:
                 for _, what, _, code in rig.port(b).take(0.05):
                     heard[b] += what == "data"
                     searches[b] += what == "event" and code == GO_TO_SEARCH
-        for b in DUTS:
+        for b in boards:
             rig.port(b).reset()
         rig.put({"images": images, "searches": searches,
                  "heard": {b: round(n * 8070 / 32768 / STRAP_S, 3) for b, n in heard.items()}})
@@ -963,12 +978,13 @@ def step_strap(rig):
 
 def step_ti(rig):
     """The owner has plugged in the CC26x2 LaunchPad. The Feather is the control."""
-    runs = rig.running().get("feather")
-    rig.ensure("feather", runs if runs in NEEDS["radio direct"] else "feather_direct_new")
+    beside = OTHERS.get("ti", "feather")
+    runs = rig.running().get(beside)
+    rig.ensure(beside, runs if runs in NEEDS["radio direct"] else f"{beside}_direct_new")
     for code in ("old", "new"):
         if not rig.has("track", code=code):
             rig.flash("ti", f"ti_{code}")
-            rig.put({"code": code, "track": track(rig, ("ti", "feather"))})
+            rig.put({"code": code, "track": track(rig, ("ti", beside))})
 
 
 STEPS = {
@@ -2241,10 +2257,14 @@ def main(argv=None):
     r.add_argument("--lock", required=True, help="the bench lock, which has to be there")
     r.add_argument("--holder", required=True, help="a text in the lock that says it is yours")
     r.add_argument("--near-hex", help="the ANT stick image for the nRF5340's network core")
+    r.add_argument("--no-feather", action="store_true",
+                   help="`strap` with the nRF54L15 in its place, `ti` with the Pro Micro")
     r.add_argument("steps", nargs="*", help=", ".join(STEPS))
     j = sub.add_parser("judge")
     j.add_argument("rows")
     a = p.parse_args(argv)
+    if getattr(a, "no_feather", False):
+        no_feather()
     if a.do == "judge":
         return show(judge([json.loads(x) for x in Path(a.rows).read_text().splitlines()]))
     if a.do == "dry":

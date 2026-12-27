@@ -1217,7 +1217,8 @@ Rules:
   fallback to the safe position finishes; a `STOP` never reverses it while
   its cause (a low battery, inputs lost, communication loss) stands. A
   `STOP`'s return elsewhere is an ordinary move under a fault or a low
-  battery: it ends there, unless it is going to the safe position. Under a
+  battery: it ends there, unless it is going to the safe position. In
+  teach a `STOP` starts no return (actuator section 16.6). Under a
   critical battery the fallback in progress finishes unless the
   manufacturer's policy is *keep* (which stops it where it is), and the
   element stays *at fallback* (owner ruling 43).
@@ -1528,7 +1529,8 @@ and answers with the first row that applies:
 
 So a deflate-only device asked for a target a few hPa above its current
 pressure, but inside the tolerance, completes and does not refuse. `HOLD`
-and `CANCEL` pass only check 1: they are always obeyed.
+and `CANCEL` pass only check 1: they are always obeyed, as `STOP` is, while
+riding too (actuator section 8).
 
 **Validity and execution are separate limits.** The command's maximum age
 (actuator section 6) governs how long it may wait to **start**: a pending
@@ -2462,7 +2464,7 @@ section 9), not in a fan declaration.
 |---|---|---|---|
 | `SET_SPEED(%)` | Motion | M | Go to the speed, rounded as section 12.3 says. 0 stops the fan. Safe to repeat |
 | `STOP` | Motion | M | Speed 0. Only authentication and role are checked, so it is always obeyed |
-| `CANCEL` | Motion | M | Ends the current procedure. The speed reached becomes the requested speed |
+| `CANCEL` | Motion | M | Ends the current procedure. The speed reached becomes the requested speed. A fan on its way to 0 goes on, so no `CANCEL` undoes a `STOP` |
 | `STEP(up \| down)` | Motion | O, bit 18 | One step on a stepped fan, or the configured step on a continuous one (a parameter, 10 % by default). The base is the requested speed, so quick presses add up. No wrap: up from 0 goes to the lowest running speed, down from the lowest running speed stops the fan, and the ends saturate (Matter's Step command without its wrap) |
 | `SET_MODE(MANUAL \| AUTO \| manufacturer n)` | Mode | O | Section 12.3 |
 | `SET_OSCILLATION(on \| off)` | Mode | O, bit 16 | Section 12.3 |

@@ -440,7 +440,8 @@ struct radiant_act_kind_ops {
 	bool (*can_repeat)(struct radiant_act_core *c);
 	/* A forwarded command of the group primary that ranks as the rider. */
 	bool (*forwardable)(struct radiant_act_core *c, uint8_t opcode);
-	/* An opcode a rider override does not block (tire Hold and Cancel). */
+	/* An opcode obeyed as STOP and CANCEL are: in every activity state
+	 * and mode, in teach and through a rider override (tire Hold). */
 	bool (*override_exempt)(struct radiant_act_core *c, uint8_t opcode);
 	void (*stop_motion)(struct radiant_act_core *c);
 	/* The lock (reason R_LOCKED), a fault that puts the component in
@@ -702,6 +703,9 @@ struct radiant_act_core {
 	bool override_auto_before;
 	bool has_target_rank;
 	uint8_t target_rank;
+	/* the STOP or CANCEL in hand ended a procedure or changed where the
+	 * component is bound for; if not, it set no target_rank */
+	bool stop_ended;
 	/* the last command of a rider-rank or motion-capable controller: the
 	 * communication-loss timer (9) */
 	radiant_act_ms_t last_rider_heard;
