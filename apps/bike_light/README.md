@@ -49,7 +49,7 @@ The fixture's console prints it at start and in `light status`.
   built with the setting keeps its number as long as you keep setting it.
 - Nothing is stored. The number is not the random one, drawn at the first start,
   that [the registry's rule](../../docs/profile-registry.md#device-numbers-the-provisioning-rule)
-  asks for: a new owner cannot get another one.
+  asks for, but lights are its exception: a new owner cannot get another one.
 
 **RAM.** `CONFIG_RADIANT_MAX_CHANNELS` is 3 here: the light's own channel, the
 shared one and the group sync scan. The stack's default of 32 is for a dongle and

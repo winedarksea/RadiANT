@@ -949,7 +949,8 @@ this is the default. On a dongle the host sets the device number
 (range 1 to 65535); it is not stored, so it changes only when `K_dev` does.
 
 It applies to **ANT+ compatible device types too**, which is the population with
-a real anonymity set. Note the 16-bit birthday bound: collisions become likely
+a real anonymity set. Bike lights are the one exception
+([the registry](profile-registry.md#device-numbers-the-provisioning-rule)). Note the 16-bit birthday bound: collisions become likely
 around 300 devices in range, which is a constraint ANT+ already lives with.
 
 **How a hostless node gets `K_dev`** (`docs/decisions.md#adr-0020`). On the
