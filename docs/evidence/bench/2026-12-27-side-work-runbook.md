@@ -113,6 +113,9 @@ Changed during the sitting, no limit among them:
   (`RADIANT_GATE_MPSL_EXTEND`, `_TX_GROW`, `_ADAPTIVE_LEAD`, `_ADAPTIVE_LEAD_RX`), old and new alike.
   Without them the dongles heard 24 % at 120 Hz, a stick heard 143 of 600 of their beacons, and all 576
   bursts failed, with both codes. The whole step is run again with these images.
+- `trim` runs after `ble`. Its front image leaves the Feather a gear count of 2, and the rear image that
+  followed refused every shift (gear 4 of 2): three runs of `ble` were `FAIL` with 0 of 18 presses. The
+  script now stops at such a count. The count was set to 12 again as a configuration app does, over the air.
 - `masters`: more than 90 % failed with both codes is now no result. It used to be a `PASS`.
 
 Exit code: 0 all held, 1 one broken, 2 something not measured. Of 300 dry sittings

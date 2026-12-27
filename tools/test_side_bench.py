@@ -103,6 +103,13 @@ class Dry(unittest.TestCase):
             self.assertNotIn("FAIL", [v[1] for v in got])
             self.assertEqual([r for r in rig.rows if "stopped" in r], [])
 
+    def test_a_gear_count_of_another_image_stops_the_step(self):
+        # Every shift is refused then, and each press would count as lost.
+        lever = B.Lever(B.FakeRig())
+        with unittest.mock.patch.object(B, "read_gear", return_value={"gear": 4, "count": 2, "moving": False}):
+            with self.assertRaisesRegex(B.Stop, "gear 4 of 2"):
+                lever.gear()
+
     def test_a_press_whose_answer_is_lost_is_not_read(self):
         # It may have shifted or not: neither a time nor a lost press.
         for line in ("rm press", "eq gear"):

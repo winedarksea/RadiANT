@@ -641,6 +641,9 @@ class Lever:
         for _ in range(5):
             g = read_gear(self.rig.ask("feather", "eq gear"))
             if g is not None and not g["moving"]:
+                if g["gear"] >= g["count"]:
+                    raise Stop(f"gear {g['gear']} of {g['count']}: a front image left its gear count on the "
+                               "Feather. Pair ant_component_control.py as an app and set_parameter:16,12")
                 return g
             self.rig.sleep(0.2)
         return None
@@ -969,8 +972,9 @@ def step_ti(rig):
 
 
 STEPS = {
-    "uart": step_uart, "trim": step_trim, "matter": step_matter, "light": step_light,
+    "uart": step_uart, "matter": step_matter, "light": step_light,
     "idle": step_idle, "ends": step_ends, "press": step_press, "ble": step_ble,
+    "trim": step_trim,      # its front image leaves the Feather a gear count of 2
     "radio ble": lambda rig: step_radio(rig, "ble"),
     "radio direct": lambda rig: step_radio(rig, "direct"),
     "strap": step_strap, "ti": step_ti,
