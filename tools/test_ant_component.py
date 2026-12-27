@@ -1906,6 +1906,35 @@ class GearChangerTests(unittest.TestCase):
         n = self.ctl.send({"opcode": A.OP_GC_SET_GEAR, "gear": 11})
         self.assertEqual(self.ctl.result(n), (A.REJECTED, A.R_OUT_OF_RANGE))
 
+    def set_count(self, count):
+        """3.2: a count below the current gear is accepted."""
+        self.c.confirm_stationary()
+        self.assertEqual(run(self.c, ble(self.c), {
+            "opcode": A.OP_SET_PARAMETER, "parameter": 16, "value": count,
+            "value_length": 1})[0], A.COMPLETED)
+
+    def test_steps_from_above_the_gear_count(self):
+        self.set_count(2)
+        self.assertEqual(self.ctl.result(self.shift(1)),
+                         (A.REJECTED, A.R_OUT_OF_RANGE))
+        self.assertEqual(self.c.gear, 4)
+        for seq, gear in ((2, 3), (3, 2), (4, 1)):
+            n = self.shift(-1, seq)
+            self.c.advance(300)
+            self.assertEqual(self.ctl.result(n)[0], A.COMPLETED)
+            self.assertEqual(self.c.gear, gear)
+        self.assertEqual(self.ctl.result(self.shift(1, 5)),
+                         (A.REJECTED, A.R_OUT_OF_RANGE))
+
+    def test_toggle_from_above_the_gear_count(self):
+        self.set_count(2)
+        for seq, gear in ((1, 0), (2, 1)):
+            n = self.ctl.send({"opcode": A.OP_GC_TOGGLE,
+                               "request_sequence": seq})
+            self.c.advance(500)
+            self.assertEqual(self.ctl.result(n)[0], A.COMPLETED)
+            self.assertEqual(self.c.gear, gear)
+
     def test_reverse_tap_cancels_waiting(self):
         self.shift(1)
         w = self.shift(1, 2)

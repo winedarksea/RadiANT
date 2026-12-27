@@ -253,6 +253,16 @@ class ShiftingParity(unittest.TestCase):
             self.assertIn(op, ops)
         self.assertLess(SH.BLE_FROM, max(SH.SEEDS))
 
+    def test_the_run_outside_the_range(self):
+        """Seed 17: a gear above the count, at rest and moving, and every
+        toggle's target a gear of the two."""
+        run = SH.run_of(SH.OUTSIDE, SH.STEPS)
+        above = [e for op, _t, _a, _d, e, _b in run.ops
+                 if op == SH.OP_DATA and e[5] <= e[3] < 0xFE]
+        self.assertGreater(len(above), 50)
+        self.assertEqual({e[6] >> 2 & 1 for e in above}, {0, 1})
+        self.assertIn(0, {e[4] for e in above})
+
 
 if __name__ == "__main__":
     unittest.main()

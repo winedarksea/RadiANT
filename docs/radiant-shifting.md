@@ -155,6 +155,12 @@ easiest gear, on head units, in training software and on hub gears
 the top of the range for *unknown* and *not available* (owner ruling
 2026-12-14).
 
+**The gear count may be set below the current gear.** The gear changer stays
+where it is and reports that gear. A step towards the range then runs as asked,
+even if it ends still above the range; a step further away is refused as at the
+limit. `TOGGLE` goes to gear 0, because a gear above the range counts as the
+harder of the two.
+
 A gear changer may publish its **gear table**: tooth counts for a
 derailleur, ratios for a hub. A head unit can then show a ratio or a
 development and not only "gear 7".
@@ -1582,7 +1588,7 @@ an `X_AUTH` secured range (future-components section 2.4).
 | 0 | | Page number | 1 | |
 | 1 | 0-3 | SEQ | 0-15, wrapping | |
 | 1 | 4-7 | Mode | 0 manual, 1 automatic, 2 transport, 3 service, 4 degraded, 5 setup, 6-13 reserved, 14 manufacturer | 15 unknown |
-| 2 | | Current gear, from 0 at the easiest (section 3.2) | uint8, 0 to gear count - 1 | `0xFF` unknown, `0xFE` not available (between gears, or the position was lost) |
+| 2 | | Current gear, from 0 at the easiest (section 3.2) | uint8, 0 to gear count - 1; more only after the count was set below the current gear | `0xFF` unknown, `0xFE` not available (between gears, or the position was lost) |
 | 3 | | Requested gear: the target of section 3.9 | uint8. Meaningful only when byte 5 bit 5 is set; `0xFF` otherwise | |
 | 4 | | Gear count | uint8, 1-252 | `0xFF` unknown: not configured (section 3.1) |
 | 5 | 0-1 | Basis of the current gear | 0 measured, 1 estimated, 2 assumed | 3 unknown |
@@ -1730,6 +1736,7 @@ future-components section 5.6):
 | Situation | Behaviour |
 |---|---|
 | `SET_GEAR` or `SHIFT` to a gear outside the range | *Rejected: out of range*. Never clamped |
+| The current gear is above the range, because the gear count was set lower | A step towards the range runs, also when it ends still above it. A step away is refused as at the limit. `TOGGLE` goes to gear 0 (section 3.2) |
 | An input with no gear left that way | *Blocked: at limit*, counted on page 2 |
 | More gears than one command may change | *Rejected: out of range* |
 | Gear count not set | *Blocked: not configured* |

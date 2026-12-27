@@ -9135,6 +9135,12 @@ class GearChanger(_Moving):
 
     # --- steps add to the target (3.9) ---
 
+    def _past_limit(self, dest, n):
+        """No gear for a step of n that ends at dest. A gear above the count
+        (3.2: the count was set lower) may still be stepped towards the
+        range."""
+        return dest < 0 or (n >= 0 and dest >= self.count)
+
     def kop_10(self, proc):
         self.do_step(proc, proc.fields["n"], command=True)
 
@@ -9150,7 +9156,7 @@ class GearChanger(_Moving):
             return self._done(proc, BASIS_ALREADY)
         base = self.target if self.target is not None else self.gear
         new = base + n
-        if not 0 <= new < self.count:
+        if self._past_limit(new, n):
             if command:
                 return self._set(proc, REJECTED, R_OUT_OF_RANGE)
             self.refused[sign] = (self.refused[sign] + 1) & 0xFF  # wrapping (5.2)
@@ -9224,7 +9230,8 @@ class GearChanger(_Moving):
         if self.count != 2:
             return self._set(proc, REJECTED, R_NOT_SUPPORTED)
         base = self.target if self.target is not None else self.gear
-        proc.fields = dict(proc.fields, gear=1 - base)
+        # From a gear above the count, 0 (3.2): 1 - base is no gear there.
+        proc.fields = dict(proc.fields, gear=0 if base > 0 else 1)
         self.kop_11(proc)
 
     def kop_13(self, proc):
@@ -9317,7 +9324,7 @@ class GearChanger(_Moving):
                 self.log_event(EV_GC_PROTECTION, [nxt.slot & 0xFF, dest])
                 self._set(nxt, BLOCKED, R_PROTECTION)
                 continue
-            if not 0 <= dest < self.count:
+            if self._past_limit(dest, nxt.data["n"]):
                 self._set(nxt, BLOCKED, R_AT_LIMIT)
                 continue
             bad = self._gc_gate(nxt)            # 3.9: checked again

@@ -596,6 +596,13 @@ static bool moving(struct radiant_act_core *c)
 	return m != NULL && !radiant_act_proc_terminal(m);
 }
 
+/* No gear for a step of n that ends at dest. A gear above the count (3.2: the
+ * count was set lower) may still be stepped towards the range. */
+static bool past_limit(struct radiant_act_core *c, int32_t dest, int32_t n)
+{
+	return dest < 0 || (n >= 0 && dest >= count_of(c));
+}
+
 static bool protected_gear(struct radiant_act_shifting *s, int32_t gear)
 {
 	return s->protection != NULL && s->protection(s->protection_user,
@@ -673,7 +680,7 @@ static void do_step(struct radiant_act_core *c, struct radiant_act_proc *p,
 	}
 	base = s->target >= 0 ? s->target : s->gear;
 	dest = base + n;
-	if (dest < 0 || dest >= count_of(c)) {
+	if (past_limit(c, dest, n)) {
 		/* OWNER-PENDING: forwarded-front-limit */
 		/* A command at the limit (a primary's forwarded front press
 		 * among them) is *rejected: out of range* and not counted on
@@ -782,7 +789,8 @@ static void do_toggle(struct radiant_act_core *c, struct radiant_act_proc *p)
 		return;
 	}
 	base = s->target >= 0 ? s->target : s->gear;
-	set_gear(c, p, 1 - base);
+	/* From a gear above the count, 0 (3.2): 1 - base is no gear there. */
+	set_gear(c, p, base > 0 ? 0 : 1);
 }
 
 /* The impact release's fault, the one RECOVER clears. */
@@ -1531,7 +1539,6 @@ static void pick_next(struct radiant_act_core *c)
 
 	while ((nxt = wq_popleft(c)) != NULL) {
 		int32_t dest = (int32_t)s->gear + nxt->data[1];
-		int n = count_of(c);
 
 		if (nxt->age0_ms + (c->now - nxt->arrived) > nxt->max_age_ms) {
 			radiant_act_set(c, nxt, ST(EXPIRED), R(NONE), -1, -1);
@@ -1547,7 +1554,7 @@ static void pick_next(struct radiant_act_core *c)
 			radiant_act_set(c, nxt, ST(BLOCKED), R(PROTECTION), -1, -1);
 			continue;
 		}
-		if (dest < 0 || dest >= n) {
+		if (past_limit(c, dest, nxt->data[1])) {
 			radiant_act_set(c, nxt, ST(BLOCKED), R(AT_LIMIT), -1, -1);
 			continue;
 		}

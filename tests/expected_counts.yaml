@@ -1020,7 +1020,8 @@ min_scenarios: 137
 # 2026-12-27 (wip/sp-late, review): the answers behind a refused one, the three radiant.act +1; and
 # a burst the radio does not take, equipment.slots.bluetooth +2.
 # Then equipment.slots.bluetooth +1: a burst not taken at a slot.
-min_testcases: 37631
+# 2026-12-27 (wip/sp-gears): a gear above the gear count, radiant.act_shifting +3.
+min_testcases: 37634
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2115,7 +2116,8 @@ min_cases.radiant.act_suspension: 31
 # 2026-12-26 (cassandra, wip/lr-late-long): +3, a late release past the long press time runs nothing.
 # 2026-12-26 (cassandra, wip/lr-late-long): +3, a hold that began in standby (2), a late stop.
 # 2026-12-26 (wip/sp-trim): +2, a stored trim is the trim, and when it is stored.
-min_cases.radiant.act_shifting: 73
+# 2026-12-27 (cassandra sgear1, wip/sp-gears): +3, a gear above the gear count.
+min_cases.radiant.act_shifting: 76
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,

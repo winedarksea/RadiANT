@@ -43,7 +43,8 @@ routed shifts. A run adds to the core's traffic:
 
 Seeds 1-10 run RadiANT only (ec_core_parity.Run), 11-16 RadiANT and BLE
 (BleRun: every value queued for BLE, Gear Changer Data notifications
-among them, compared after every step). The transcripts are written as
+among them, compared after every step). Seed 17 (OutsideRun) sets the gear
+count below the current gear, which the others never reach. The transcripts are written as
 radiant/tests/act_shifting/src/shifting_parity_corpus.h; test_shifting_
 parity.c replays them on native_sim.
 """
@@ -77,8 +78,9 @@ A = P.A
 S28 = P.S28
 R = _load("ec_reference")
 
-SEEDS = tuple(range(1, 17))
+SEEDS = tuple(range(1, 18))
 BLE_FROM = 11
+OUTSIDE = 17                  # OutsideRun's seed
 STEPS = 300
 
 # The kind's operations, after ec_core_parity's 0-20.
@@ -122,7 +124,14 @@ VARIANTS = (
 )
 
 
+# OutsideRun's: a rear with its count set, and no member
+OUTSIDE_VARIANT = dict(kw=dict(gc_type=A.GC_REAR, gear_count=12, gear=4),
+                       member=None)
+
+
 def variant_of(seed):
+    if seed == OUTSIDE:
+        return OUTSIDE_VARIANT
     return VARIANTS[seed % len(VARIANTS)]
 
 
@@ -471,6 +480,54 @@ class ShiftRun(ShiftMenu, P.Run):
         return self
 
 
+class OutsideRun(ShiftRun):
+    """The gear count set below the current gear (3.2), again and again, at
+    rest and during a shift: steps both ways, toggles and absolute shifts
+    until the gear changer is back in the range."""
+
+    def run(self):
+        r = self.rnd
+        self.setup()
+        rider, app = self.ctl[0], self.ctl[-1]            # app: service
+        for _ in range(self.steps // 10):
+            self.c.confirm_stationary()
+            self.emit(P.OP_CONFIRM)
+            self.rx(self.burst(app, {"opcode": A.OP_SET_PARAMETER,
+                                     "parameter": 16, "value": 12,
+                                     "value_length": 1}))
+            self.rx(self.burst(rider, {"opcode": A.OP_GC_SET_GEAR,
+                                       "gear": r.randrange(2, 12)}))
+            self.advance(r.choice((60, 300, 1000, 1000)))
+            self.rx(self.burst(app, {"opcode": A.OP_SET_PARAMETER,
+                                     "parameter": 16,
+                                     "value": r.choice((1, 2, 2, 2, 5)),
+                                     "value_length": 1}))
+            for _ in range(r.randrange(3, 9)):
+                roll = r.random()
+                if roll < 0.55:
+                    f = {"opcode": A.OP_GC_SHIFT,
+                         "request_sequence": r.randrange(256),
+                         "n": r.choice((-3, -2, -1, -1, -1, 1, 2))}
+                elif roll < 0.7:
+                    f = {"opcode": A.OP_GC_TOGGLE,
+                         "request_sequence": r.randrange(256)}
+                elif roll < 0.8:
+                    f = {"opcode": A.OP_GC_SET_GEAR, "gear": r.randrange(6)}
+                else:
+                    press = rider["gp"] = rider.get("gp", 0) % 255 + 1
+                    f = {"opcode": A.OP_INPUT,
+                         "request_sequence": r.randrange(256),
+                         "control_id": 0, "function": r.choice((0x10, 0x11)),
+                         "action": 1, "press_id": press, "press_age_10ms": 0}
+                self.rx(self.burst(rider, f))
+                self.advance(r.choice((5, 20, 60, 250)))
+                self.emit(OP_DATA, 0, b"", self.c.data_value())
+            self.emit(OP_LEADER, 0, b"", A.leader_pack(self.c.leader()))
+            self.message()
+        self.advance(2500)
+        return self
+
+
 class ShiftBleRun(ShiftMenu, P.BleRun):
     def __init__(self, seed, steps):
         self.seed = seed
@@ -553,6 +610,8 @@ P.BLE_CHR.update({A.DATA_CHARS[A.KIND_GEAR_CHANGER]: 4})
 
 
 def run_of(seed, steps):
+    if seed == OUTSIDE:
+        return OutsideRun(seed, steps).run()
     if seed < BLE_FROM:
         return ShiftRun(seed, steps).run()
     return ShiftBleRun(seed, steps).run()
@@ -654,9 +713,10 @@ def header(seeds=SEEDS, steps=STEPS):
         if not run.rec.draws:
             lines.append("\t{ 0, 0 },")
         lines.append("};")
-        table.append("\t{ %d, %d, %d, %d, gs%d, gd%d, %s }, /* variant %d */"
+        table.append("\t{ %d, %d, %d, %d, gs%d, gd%d, %s }, /* variant %s */"
                      % (seed, run.flags, len(run.ops), len(run.rec.draws),
-                        seed, seed, cfg, seed % len(VARIANTS)))
+                        seed, seed, cfg, "outside" if seed == OUTSIDE
+                        else seed % len(VARIANTS)))
     lines.append("")
     lines.append("static const struct gp_run gp_runs[] = {")
     lines.extend(table)
