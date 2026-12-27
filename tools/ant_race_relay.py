@@ -70,6 +70,14 @@ SCALE_PROFILE_RETRY_MS = 1_000
 # a longer or unterminated one is discarded to its newline, as the
 # scorer's reader does (phase B audit LOW).
 MAX_LINE_BYTES = 4096
+# Server lines waiting for the main loop: past this the reader stops reading
+# and the transport holds the server back.
+LINES_MAX = 256
+# Per radio pump at most this many server lines are handled, and none while
+# this many frames still wait for the radio. An honest server has a few
+# requests out at a time, the longest of 16 frames.
+LINES_PER_PUMP = 16
+PENDING_MAX = 64
 LINK_ATTEMPTS = 3          # a transfer is written at most this many times
 TERMINAL_TIMEOUT_S = 2.0   # eight 4 Hz periods with no terminal event
 
@@ -91,6 +99,10 @@ class Link:
         self.on_broadcast = lambda ch, page: None
 
     def send_acked(self, ch: pv.Channel, frame: bytes, done) -> None:
+        raise NotImplementedError
+
+    def pending(self) -> int:
+        """Frames handed to `send_acked` whose result is not in yet."""
         raise NotImplementedError
 
 
@@ -313,6 +325,9 @@ class UsbLink(Link):
         self.queues[num].append([bytes(frame), done, 0, 0.0])
         self._kick(num)
 
+    def pending(self) -> int:
+        return len(self.inflight) + sum(map(len, self.queues.values()))
+
     def _kick(self, num: int) -> None:
         if num in self.inflight or not self.queues[num]:
             return
@@ -450,6 +465,26 @@ def _reader(sock, put) -> None:
             buf, skipping = b"", True
 
 
+def run(relay: Relay, server, end=None) -> None:
+    """Serve the radio and the server's lines until the server closes its
+    connection `server` or the monotonic time `end`."""
+    lines = queue.Queue(maxsize=LINES_MAX)
+    threading.Thread(target=_reader, args=(server, lines.put),
+                     daemon=True).start()
+    while end is None or time.monotonic() < end:
+        relay.link.pump(0.01)
+        for _ in range(LINES_PER_PUMP):
+            if relay.link.pending() >= PENDING_MAX:
+                break
+            try:
+                line = lines.get_nowait()
+            except queue.Empty:
+                break
+            if line is None:
+                return
+            relay.handle_server_line(line)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--token-file", required=True,
@@ -497,21 +532,9 @@ def main(argv=None) -> int:
     relay = Relay(token, link, out(server), out(scorer) if scorer else None)
     relay.hello_server()
     relay.hello_scorer()
-    lines = queue.Queue()
-    threading.Thread(target=_reader, args=(server, lines.put),
-                     daemon=True).start()
     end = time.monotonic() + args.seconds if args.seconds else None
     try:
-        while end is None or time.monotonic() < end:
-            link.pump(0.01)
-            while True:
-                try:
-                    line = lines.get_nowait()
-                except queue.Empty:
-                    break
-                if line is None:
-                    return 0
-                relay.handle_server_line(line)
+        run(relay, server, end)
     finally:
         link.close()
         print(relay.stats, file=sys.stderr)

@@ -181,7 +181,7 @@ void MatterAppThreadFn(void *, void *, void *)
 		return;
 	}
 
-	LOG_INF("Matter server started; ANT+ bridge is live");
+	LOG_INF("Matter server started");
 	LedRegister();
 
 	/*

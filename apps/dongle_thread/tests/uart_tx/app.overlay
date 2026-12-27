@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/ {
+	aliases {
+		ant-uart = &ant_uart;
+	};
+
+	ant_uart: ant-uart-emul {
+		compatible = "zephyr,uart-emul";
+		status = "okay";
+		current-speed = <115200>;
+		tx-fifo-size = <16>;
+		rx-fifo-size = <16>;
+	};
+};

@@ -214,7 +214,7 @@ ZTEST(radiant_power_adapter, test_power_encode_decode_round_trip)
 
 /* ?????? The adapter: bicycle power ????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????? */
 
-ZTEST(radiant_power_adapter, test_first_call_posts_watts_only)
+ZTEST(radiant_power_adapter, test_first_call_posts_watts_and_cadence_only)
 {
 	uint8_t body[8];
 	uint32_t n;
@@ -223,8 +223,9 @@ ZTEST(radiant_power_adapter, test_first_call_posts_watts_only)
 	n = radiant_power_adapter_decode(&adapter, PWR_SOURCE, body, 0u);
 	radiant_bridge_drain();
 
-	zassert_equal(n, 1u);
+	zassert_equal(n, 2u);
 	zassert_not_null(cap_field(RADIANT_POWER_FIELD_INST_POWER), NULL);
+	zassert_not_null(cap_field(RADIANT_POWER_FIELD_CADENCE), NULL);
 	zassert_is_null(cap_field(RADIANT_POWER_FIELD_EVENT_COUNT), NULL);
 	zassert_is_null(cap_field(RADIANT_POWER_FIELD_ENERGY), NULL);
 }
@@ -246,6 +247,48 @@ ZTEST(radiant_power_adapter, test_instantaneous_watts_are_exp_zero)
 	zassert_equal(s->flags, 0u);
 }
 
+/* Crank rpm on 0x29, exp 0: 0 rpm is a reading, 0xFF is not posted. */
+ZTEST(radiant_power_adapter, test_cadence_is_posted_while_valid)
+{
+	uint8_t body[8];
+	const struct radiant_sample *s;
+
+	power_body(body, 5u, 200u);
+	radiant_power_adapter_decode(&adapter, PWR_SOURCE, body, 7u);
+	radiant_bridge_drain();
+	s = cap_field(RADIANT_POWER_FIELD_CADENCE);
+	zassert_not_null(s, NULL);
+	zassert_equal(s->field_type, RADIANT_FIELD_CADENCE, NULL);
+	zassert_equal(s->exp, 0);
+	zassert_equal(s->raw, 90, NULL);
+	zassert_equal(s->flags, 0u);
+	zassert_equal(s->t_us, 7u);
+
+	pwr_cap_n = 0u;
+	body[3] = 0u;
+	zassert_equal(radiant_power_adapter_decode(&adapter, PWR_SOURCE, body, 8u), 4u);
+	radiant_bridge_drain();
+	s = cap_field(RADIANT_POWER_FIELD_CADENCE);
+	zassert_not_null(s, NULL);
+	zassert_equal(s->raw, 0, NULL);
+
+	pwr_cap_n = 0u;
+	body[3] = 0xFFu;
+	zassert_equal(radiant_power_adapter_decode(&adapter, PWR_SOURCE, body, 9u), 3u);
+	radiant_bridge_drain();
+	zassert_is_null(cap_field(RADIANT_POWER_FIELD_CADENCE), NULL);
+
+	/* FE-C page 0x19 carries the same byte, as one page of a rotation. */
+	pwr_cap_n = 0u;
+	fec_trainer_body(body, 7u, 200u);
+	radiant_power_adapter_decode_fec(&adapter, PWR_SOURCE, body, 10u);
+	radiant_bridge_drain();
+	s = cap_field(RADIANT_POWER_FIELD_CADENCE);
+	zassert_not_null(s, NULL);
+	zassert_equal(s->raw, 85, NULL);
+	zassert_equal(s->flags, RADIANT_SAMPLE_ROTATED);
+}
+
 ZTEST(radiant_power_adapter, test_energy_is_the_time_integral)
 {
 	uint8_t body[8];
@@ -261,7 +304,7 @@ ZTEST(radiant_power_adapter, test_energy_is_the_time_integral)
 	n = radiant_power_adapter_decode(&adapter, PWR_SOURCE, body,
 					 1u * US_PER_S);
 	radiant_bridge_drain();
-	zassert_equal(n, 3u);
+	zassert_equal(n, 4u);
 
 	s = cap_field(RADIANT_POWER_FIELD_ENERGY);
 	zassert_not_null(s, NULL);
@@ -414,7 +457,7 @@ ZTEST(radiant_power_adapter, test_adapter_ignores_pages_it_does_not_decode)
 	power_body(body, 5u, 200u);
 	n = radiant_power_adapter_decode(&adapter, PWR_SOURCE, body,
 					 1u * US_PER_S);
-	zassert_equal(n, 1u, NULL);
+	zassert_equal(n, 2u, NULL);
 }
 
 ZTEST(radiant_power_adapter, test_null_arguments_post_nothing)
@@ -557,13 +600,13 @@ ZTEST(radiant_power_adapter, test_fec_trainer_page_integrates_the_same_way)
 	fec_trainer_body(body, 7u, 200u);
 	n = radiant_power_adapter_decode_fec(&adapter, PWR_SOURCE, body, 0u);
 	radiant_bridge_drain();
-	zassert_equal(n, 1u);
+	zassert_equal(n, 2u);
 
 	fec_trainer_body(body, 8u, 200u);
 	n = radiant_power_adapter_decode_fec(&adapter, PWR_SOURCE, body,
 					     1u * US_PER_S);
 	radiant_bridge_drain();
-	zassert_equal(n, 3u, NULL);
+	zassert_equal(n, 4u, NULL);
 
 	s = cap_field(RADIANT_POWER_FIELD_ENERGY);
 	zassert_not_null(s, NULL);
@@ -626,7 +669,7 @@ ZTEST(radiant_power_adapter, test_only_the_interleaved_pages_are_marked_rotated)
 	zassert_equal(s->flags, RADIANT_SAMPLE_ACCUMULATING);
 }
 
-ZTEST(radiant_power_adapter, test_fec_invalid_power_posts_nothing_but_keeps_time)
+ZTEST(radiant_power_adapter, test_fec_invalid_power_posts_no_power_but_keeps_time)
 {
 	uint8_t body[8];
 	const struct radiant_sample *s;
@@ -636,14 +679,16 @@ ZTEST(radiant_power_adapter, test_fec_invalid_power_posts_nothing_but_keeps_time
 	radiant_power_adapter_decode_fec(&adapter, PWR_SOURCE, body, 0u);
 	radiant_bridge_drain();
 
-	/* Table 8-25's 0xFFF: both power fields invalid. Nothing publishable. */
+	/* Table 8-25's 0xFFF: both power fields invalid. The cadence has its own
+	 * invalid value and is the one thing left to publish. */
 	pwr_cap_n = 0u;
 	fec_trainer_body(body, 1u, RADIANT_PROFILE_FEC_INVALID_INST_POWER);
 	n = radiant_power_adapter_decode_fec(&adapter, PWR_SOURCE, body,
 					     10u * US_PER_S);
 	radiant_bridge_drain();
-	zassert_equal(n, 0u, NULL);
-	zassert_equal(pwr_cap_n, 0u, NULL);
+	zassert_equal(n, 1u, NULL);
+	zassert_equal(pwr_cap_n, 1u, NULL);
+	zassert_not_null(cap_field(RADIANT_POWER_FIELD_CADENCE), NULL);
 
 	/*
 	 * Now a valid 200 W message one second later. The integral must cover

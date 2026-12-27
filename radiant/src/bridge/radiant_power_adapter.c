@@ -34,6 +34,19 @@ static void post(uint32_t source, uint8_t field_id, uint8_t field_type,
 	radiant_bridge_post(&s);
 }
 
+/* Crank rpm as sent: whole rpm, 0 is a real reading, 0xFF (not `valid`) posts
+ * nothing. Returns samples posted. */
+static uint32_t post_cadence(uint32_t source, bool valid, uint8_t rpm,
+			     uint64_t t_us, uint8_t page_flags)
+{
+	if (!valid) {
+		return 0u;
+	}
+	post(source, RADIANT_POWER_FIELD_CADENCE, RADIANT_FIELD_CADENCE,
+	     page_flags, 0, (int64_t)rpm, t_us);
+	return 1u;
+}
+
 /*
  * The half both device types share: instantaneous watts, the event-count
  * accumulator and the energy integral. `inst_w` and `event_count` have already
@@ -106,6 +119,7 @@ uint32_t radiant_power_adapter_decode(struct radiant_power_adapter *a,
 				      uint64_t t_us)
 {
 	struct radiant_profile_power_std p;
+	uint32_t n;
 
 	if (a == NULL || body8 == NULL) {
 		return 0u;
@@ -121,9 +135,10 @@ uint32_t radiant_power_adapter_decode(struct radiant_power_adapter *a,
 	/* Page 0x10 has no validity flag on either power field - Table 8-1
 	 * gives them no invalid value, unlike FE-C's 0xFFF. */
 	/* Page 0x10 IS the bicycle-power profile's every-message page, so these
-	 * three series repeat at the channel period and an expiry computed from
-	 * that period is right for them. No RADIANT_SAMPLE_ROTATED. */
-	return post_power(a, source, p.inst_power_w, p.event_count, t_us, 0u);
+	 * series repeat at the channel period and an expiry computed from that
+	 * period is right for them. No RADIANT_SAMPLE_ROTATED. */
+	n = post_cadence(source, p.cadence_valid, p.cadence_rpm, t_us, 0u);
+	return n + post_power(a, source, p.inst_power_w, p.event_count, t_us, 0u);
 }
 
 /*
@@ -199,6 +214,7 @@ uint32_t radiant_power_adapter_decode_fec(struct radiant_power_adapter *a,
 {
 	struct radiant_profile_fec_general g;
 	struct radiant_profile_fec_trainer tr;
+	uint32_t n;
 
 	if (a == NULL || body8 == NULL) {
 		return 0u;
@@ -209,6 +225,10 @@ uint32_t radiant_power_adapter_decode_fec(struct radiant_power_adapter *a,
 	}
 
 	if (radiant_profile_fec_decode_trainer(body8, &tr) == 0) {
+		/* Its own invalid value, so it is posted whatever the power
+		 * fields say below. */
+		n = post_cadence(source, tr.cadence_valid, tr.cadence_rpm, t_us,
+				 RADIANT_SAMPLE_ROTATED);
 		if (!tr.power_valid) {
 			/*
 			 * Table 8-25's 0xFFF condemns the accumulator in bytes
@@ -227,7 +247,7 @@ uint32_t radiant_power_adapter_decode_fec(struct radiant_power_adapter *a,
 			 * The event count is real regardless (section 8.6.7.1:
 			 * no invalid values), so it keeps accumulating; it is
 			 * simply not published until the next message, since
-			 * the three series are posted together.
+			 * the three power series are posted together.
 			 */
 			if (a->have_prev) {
 				a->acc_events += (uint64_t)(uint8_t)
@@ -237,12 +257,12 @@ uint32_t radiant_power_adapter_decode_fec(struct radiant_power_adapter *a,
 			}
 			a->prev_event_count = tr.event_count;
 			a->prev_t_us = t_us;
-			return 0u;
+			return n;
 		}
 		/* FE-C page 25, one page of an interleaved rotation - unlike
 		 * page 0x10 above, which is why the flag is a parameter. */
-		return post_power(a, source, tr.inst_power_w, tr.event_count,
-				  t_us, RADIANT_SAMPLE_ROTATED);
+		return n + post_power(a, source, tr.inst_power_w, tr.event_count,
+				      t_us, RADIANT_SAMPLE_ROTATED);
 	}
 
 	return 0u;

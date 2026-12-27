@@ -65,12 +65,14 @@ CHIP_ERROR BridgeManager::Init(LoadStoredBridgedDevicesCallback loadStoredBridge
 	 * dynamic id is still last fixed + 1 = 3 either way, so persisted
 	 * endpoint ids do not move. */
 
+	/* RadiANT: before the store, not after it: bindings live in CHIP's own
+	 * storage and work whether or not the bridge store is refused. */
+	Nrf::Matter::BindingHandler::Init();
+
 	if (!Nrf::BridgeStorageManager::Instance().Init()) {
 		LOG_INF("BridgeStorageManager initialization failed.");
 		return CHIP_ERROR_INTERNAL;
 	}
-
-	Nrf::Matter::BindingHandler::Init();
 
 	/* RadiANT: seed the counter from the persisted high-water mark, so an id
 	 * whose device is gone (unbound, or its record did not restore) is never
