@@ -9,9 +9,10 @@
     gets a worktree of its own (C:\wt_sb_old and _new), so no other tree is touched. Up to
     three images are built at once.
 
-    Each image says what it is: "new.1a2b3c4d" in its shell prompt, or as the maker's name of
-    its USB stick. tools\side_bench.py refuses a board that says something else. An image
-    whose .config is not what its row says is refused here.
+    Each image says what it is, by its own name and its commit: "lever_a0.1a2b3c4d" in its shell
+    prompt, or as the maker's name of its USB stick. tools\side_bench.py refuses a board that
+    says something else. An image whose .config is not what its row says is refused here, and
+    IMAGES lists only images of the two commits of this call.
 
     ASCII only: Windows PowerShell 5.1 reads .ps1 as ANSI without a BOM.
 
@@ -22,7 +23,8 @@
 .PARAMETER Only
     A regular expression on the image names. Images that are there already stay.
 .PARAMETER DryRun
-    Print one line per image and check the files each needs, and build nothing.
+    Print one line per image and check the files each needs. Builds and writes nothing. The last
+    two fields: the image's own Kconfig lines, and all that its .config must have.
 
 .EXAMPLE
     .\scripts\build_side_bench.ps1 -DryRun
@@ -52,9 +54,9 @@ $promicro = 'promicro_nrf52840/nrf52840/uf2'
 $l15 = 'nrf54l15dk/nrf54l15/cpuapp'
 $sense = '-Dremote_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf54l15dk_nrf54l15_cpuapp.overlay'
 $ours = '-DRADIANT_BACKEND=nrf'
-$prox = 'CONFIG_EQUIPMENT_SHIFTING_PAIR_PROX_BIN=0'      # the boards lie beside each other
 $four = 'shift_lever_four_button.conf'
 $quiet = 'lowpower.conf;power_diag_quiet.conf'
+$count = 'CONFIG_ANT_DONGLE_DIAG=y'        # page 3 of 0xF7
 
 # n: the image. src: which commit. img: the sysbuild image whose conf files these are, or
 # nothing: they go to the one there is. set: lines of its own. args: to CMake. want: must be in .config.
@@ -63,29 +65,33 @@ foreach ($src in 'old', 'new') {
     foreach ($b in @{ n = 'feather'; board = $feather; uf2 = ';uf2_reboot.conf' }, @{ n = 'promicro'; board = $promicro; uf2 = '' }) {
         $way = 'CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y'     # the board's way back
         $rows += @{ n = "$($b.n)_direct_$src"; src = $src; app = 'dongle'; board = $b.board; ext = 'uf2'; usb = $true
-            conf = "diag_counters.conf$($b.uf2)"; args = @('-DANT_RADIO=core', $ours); want = @($way, '# CONFIG_BT is not set') }
+            conf = "diag_counters.conf$($b.uf2)"; args = @('-DANT_RADIO=core', $ours); want = @($way, $count, '# CONFIG_BT is not set') }
         $rows += @{ n = "$($b.n)_ble_$src"; src = $src; app = 'dongle'; board = $b.board; ext = 'uf2'; usb = $true
             conf = "diag_counters.conf$($b.uf2);$ble/bench_ble.conf"
             args = @('-DANT_RADIO=core', $ours, "-DEXTRA_ZEPHYR_MODULES=$ble")
-            want = @($way, 'CONFIG_ANT_DONGLE_BLE_LOAD=y', 'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y') }
+            want = @($way, $count, 'CONFIG_ANT_DONGLE_BLE_LOAD=y', 'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y') }
     }
     $rows += @{ n = "l15_uart_$src"; src = $src; app = 'dongle'; board = $l15; ext = 'hex'; conf = 'diag_counters.conf'
-        args = @('-DANT_RADIO=core', $ours); want = @('CONFIG_ANT_DONGLE_TRANSPORT_UART=y') }
+        args = @('-DANT_RADIO=core', $ours); want = @($count, 'CONFIG_ANT_DONGLE_TRANSPORT_UART=y') }
     $rows += @{ n = "ti_$src"; src = $src; app = 'dongle_ti'; board = 'cc26x2r1_launchxl'; ext = 'hex'; conf = 'ti_health.conf;ti_diag.conf'
         args = @('-DANT_RADIO=core', '-DRADIANT_BACKEND=cc26xx', "-DEXTRA_ZEPHYR_MODULES=$($ncs -replace '\\', '/')/modules/hal/ti")
-        want = @('CONFIG_RADIANT_DIAG_COUNTERS=y') }
+        want = @($count, 'CONFIG_RADIANT_DIAG_COUNTERS=y') }
 }
 $rows += @{ n = 'light_l15'; src = 'new'; app = 'bike_light'; img = 'bike_light'; board = $l15; ext = 'hex'; prompt = $true; args = @($ours) }
 $rows += @{ n = 'light_feather'; src = 'new'; app = 'bike_light'; img = 'bike_light'; board = $feather; ext = 'uf2'; prompt = $true; args = @($ours); want = @('CONFIG_BIKE_LIGHT_UF2_REBOOT=y') }
-$rows += @{ n = 'front_feather'; src = 'new'; app = 'equipment'; img = 'equipment'; board = $feather; ext = 'uf2'; prompt = $true
-    conf = 'dual.conf;shifting_front.conf;shifting_ble.conf'; set = @($prox); args = @($ours)
+# The Pro Micro has no button, so each of its images first runs, and is left again, on the Feather:
+# side_bench.py takes "front_ant_feather" as the proof for "front_ant_promicro".
+$rows += @{ n = 'front_dual_feather'; src = 'new'; app = 'equipment'; img = 'equipment'; board = $feather; ext = 'uf2'; prompt = $true
+    conf = 'dual.conf;shifting_front.conf;shifting_ble.conf'; args = @($ours)
     want = @('CONFIG_EQUIPMENT_UF2_REBOOT=y', 'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y') }
-$rows += @{ n = 'front_promicro'; src = 'new'; app = 'equipment'; img = 'equipment'; board = $promicro; ext = 'uf2'; prompt = $true
-    conf = 'ant.conf;shifting_front.conf'; set = @($prox); args = @($ours); want = @('CONFIG_EQUIPMENT_UF2_REBOOT=y') }
+foreach ($b in @{ n = 'feather'; board = $feather }, @{ n = 'promicro'; board = $promicro }) {
+    $rows += @{ n = "front_ant_$($b.n)"; src = 'new'; app = 'equipment'; img = 'equipment'; board = $b.board; ext = 'uf2'; prompt = $true
+        conf = 'ant.conf;shifting_front.conf'; args = @($ours); want = @('CONFIG_EQUIPMENT_UF2_REBOOT=y', '# CONFIG_BT is not set') }
+}
 $rows += @{ n = 'rear_feather'; src = 'new'; app = 'equipment'; img = 'equipment'; board = $feather; ext = 'uf2'; prompt = $true
-    conf = 'ant.conf;shifting_rear.conf'; set = @($prox); args = @($ours); want = @('CONFIG_EQUIPMENT_UF2_REBOOT=y') }
+    conf = 'ant.conf;shifting_rear.conf'; args = @($ours); want = @('CONFIG_EQUIPMENT_UF2_REBOOT=y') }
 $rows += @{ n = 'rear_ble_feather'; src = 'new'; app = 'equipment'; img = 'equipment'; board = $feather; ext = 'uf2'; prompt = $true
-    conf = 'dual.conf;shifting_rear.conf;shifting_ble.conf;ble_remote.conf'; set = @($prox); args = @($ours); want = @('CONFIG_EQUIPMENT_UF2_REBOOT=y') }
+    conf = 'dual.conf;shifting_rear.conf;shifting_ble.conf;ble_remote.conf'; args = @($ours); want = @('CONFIG_EQUIPMENT_UF2_REBOOT=y') }
 foreach ($l in @{ n = 'lever_a'; c = $four; s = @() }, @{ n = 'lever_a0'; c = $four; s = @('CONFIG_REMOTE_LINGER_MS=0') },
     @{ n = 'lever_b'; c = "$four;$quiet;console_on.conf"; s = @(); w = @('CONFIG_REMOTE_BATTERY=y') },
     @{ n = 'lever_b0'; c = "$four;$quiet;console_on.conf"; s = @('CONFIG_REMOTE_LINGER_MS=0'); w = @('CONFIG_REMOTE_BATTERY=y') },
@@ -132,15 +138,15 @@ foreach ($src in @($rows | Where-Object { $names -contains $_.n } | ForEach-Obje
     }
 }
 
-New-Item -ItemType Directory -Force $Out | Out-Null
+if (-not $DryRun) { New-Item -ItemType Directory -Force $Out | Out-Null }
 $todo = @()
 foreach ($r in $rows) {
     if ($names -notcontains $r.n) { continue }
-    $label = "$($r.src).$($commits[$r.src].Substring(0, 8))"
+    $label = "$($r.n).$($commits[$r.src].Substring(0, 8))"
     $app = "apps/$($r.app)"
     # The last conf file wins: this one names the image.
     $lines = @($r.set | Where-Object { $_ })
-    if ($r.prompt) { $lines += "CONFIG_SHELL_PROMPT_UART=`"${label}:~`$ `"" }
+    if ($r.prompt) { $lines += "CONFIG_SHELL_PROMPT_UART=`"${label}:~`$ `"", 'CONFIG_SHELL_PROMPT_BUFF_SIZE=40' }     # 20 is too short
     if ($r.usb) { $lines += "CONFIG_ANT_DONGLE_USB_MANUFACTURER=`"$label`"" }
     $conf = @($r.conf -split ';' | Where-Object { $_ })
     foreach ($f in $conf + @($r.args | Where-Object { $_ -match '_FILE=' } | ForEach-Object { ($_ -split '=', 2)[1] })) {
@@ -149,15 +155,17 @@ foreach ($r in $rows) {
     }
     $own = (Join-Path $Out "$($r.n).conf")
     if ($lines) {
-        [IO.File]::WriteAllText($own, ($lines -join "`n") + "`n")
+        if (-not $DryRun) { [IO.File]::WriteAllText($own, ($lines -join "`n") + "`n") }
         $conf += $own -replace '\\', '/'
     }
     $pre = if ($r.img) { "$($r.img)_" } else { '' }
     $dir = "$($trees[$r.src])\build\$($r.n)"
     $west = @('-z', "$ncs\zephyr", 'build', '-s', "$($trees[$r.src])\apps\$($r.app)", '-d', $dir, '-b', $r.board, '-p', 'always', '--sysbuild', '--') + $r.args
     if ($conf) { $west += "-D${pre}EXTRA_CONF_FILE=$($conf -join ';')" }
-    if ($DryRun) { "$($r.n)|$label|$($r.board)|$app|$(($west -join ' ') -replace '^.*? -- ', '')"; continue }
-    $todo += @{ r = $r; dir = $dir; west = $west; label = $label; lines = $lines; log = (Join-Path $Out "$($r.n).log"); file = (Join-Path $Out "$($r.n).$($r.ext)") }
+    $backend = if ($r.args -contains '-DRADIANT_BACKEND=null') { 'NULL' } elseif ($r.app -eq 'dongle_ti') { 'CC26XX' } else { 'NRF' }
+    $want = @($lines) + @($r.want | Where-Object { $_ }) + "CONFIG_RADIANT_BACKEND_$backend=y"
+    if ($DryRun) { "$($r.n)|$label|$($r.board)|$app|$(($west -join ' ') -replace '^.*? -- ', '')|$($lines -join ' ; ')|$($want -join ' ; ')"; continue }
+    $todo += @{ r = $r; dir = $dir; west = $west; label = $label; want = $want; log = (Join-Path $Out "$($r.n).log"); file = (Join-Path $Out "$($r.n).$($r.ext)") }
 }
 if ($DryRun) { return }
 
@@ -171,8 +179,7 @@ function Complete-Image($t) {
     $z = Join-Path $t.dir "$($r.app)\zephyr"
     if ($t.p.ExitCode -ne 0) { return "west rc $($t.p.ExitCode)" }
     $config = Get-Content -LiteralPath (Join-Path $z '.config')
-    $want = @($t.lines) + @($r.want | Where-Object { $_ }) + "CONFIG_RADIANT_BACKEND_$(if ($r.args -contains '-DRADIANT_BACKEND=null') { 'NULL' } elseif ($r.app -eq 'dongle_ti') { 'CC26XX' } else { 'NRF' })=y"
-    $miss = @($want | Where-Object { $config -notcontains $_ })
+    $miss = @($t.want | Where-Object { $config -notcontains $_ })
     if ($miss) { return ".config lacks: $($miss -join ', ')" }
     $merged = Join-Path $t.dir 'merged.hex'
     $from = if ($r.ext -eq 'hex' -and (Test-Path -LiteralPath $merged)) { $merged } else { Join-Path $z "zephyr.$($r.ext)" }
@@ -211,10 +218,14 @@ while ($left.Count -or $running) {
 foreach ($src in $trees.Keys) {
     if (git -C $trees[$src] status --porcelain) { $failed += "$($trees[$src]) changed during the build" }
 }
+# With -Only the folder can still hold images of an earlier commit: a sitting never mixes them.
 $have = @(foreach ($r in $rows) {
     $f = Join-Path $Out "$($r.n).$($r.ext)"
+    $want = "$($r.n).$($commits[$r.src].Substring(0, 8))"
     if ((Test-Path -LiteralPath $f) -and (Test-Path -LiteralPath "$f.label")) {
-        "$((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower())  $($r.n).$($r.ext)  $([IO.File]::ReadAllText("$f.label"))"
+        $is = [IO.File]::ReadAllText("$f.label")
+        if ($is -eq $want) { "$((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower())  $($r.n).$($r.ext)  $is" }
+        else { Write-Warning "left out: $($r.n).$($r.ext) is $is, not $want. Build it again." }
     }
 })
 [IO.File]::WriteAllText((Join-Path $Out 'IMAGES'), ($have -join "`n") + "`n")
