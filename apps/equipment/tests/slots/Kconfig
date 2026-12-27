@@ -1,2 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 rsource "../../Kconfig"
+
+config SLOTS_STUB_BURST
+	bool "The stub kind has bursts of its own, as the rear gear changer has"
+	depends on EQUIPMENT_KIND_STUB
+	select EQUIPMENT_KIND_BURST

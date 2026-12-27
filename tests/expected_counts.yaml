@@ -995,9 +995,9 @@ min_scenarios: 134
 # 2026-12-26 (wip/lr-twice-test): fast taps with losses, remote.link +1 in both.
 # 2026-12-27 (wip/sp-late): an answer the radio had no slot for, the three radiant.act +2 and
 # equipment.slots.bluetooth (2, new).
-# 2026-12-27 (wip/sp-late, review): the answers behind a refused one, the three radiant.act +1,
-# equipment.slots.bluetooth +1.
-min_testcases: 36835
+# 2026-12-27 (wip/sp-late, review): the answers behind a refused one, the three radiant.act +1; and
+# a burst the radio does not take, equipment.slots.bluetooth +2.
+min_testcases: 36836
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2619,8 +2619,8 @@ min_cases.equipment.slots.grid: 1
 min_cases.equipment.slots.other_kind: 1
 min_cases.equipment.slots.no_offset: 1
 # equipment.slots.bluetooth (2026-12-27, wip/sp-late): as .grid, and the answer to a command when
-# Bluetooth has its slot, and the answers behind that one.
-min_cases.equipment.slots.bluetooth: 3
+# Bluetooth has its slot, the answers behind that one, and a burst the radio does not take.
+min_cases.equipment.slots.bluetooth: 4
 # equipment.slots.rear and .no_offset (2026-12-26, wip/lr-standby): main.c with the gear changer's rear and
 # its 0x22 leader: the first beacon after a press, and the slot each standby keeps.
 min_cases.equipment.slots.rear: 2

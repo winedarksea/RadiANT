@@ -16,6 +16,10 @@ set(radiant ../../../../radiant)
 target_sources(app PRIVATE ${radiant}/tests/fake_radio.c
   ${eq}/main.c ${eq}/eq_glue.c ${eq}/eq_evq.c)
 target_sources_ifdef(CONFIG_EQUIPMENT_KIND_STUB app PRIVATE src/main.c ${eq}/kind_stub.c)
+if(CONFIG_SLOTS_STUB_BURST)
+  target_link_options(app PUBLIC -Wl,--wrap=radiant_ant_burst_tx
+    -Wl,--wrap=radiant_ant_broadcast_message_tx)
+endif()
 if(CONFIG_EQUIPMENT_KIND_SHIFTING)
   target_sources(app PRIVATE src/rear.c ${eq}/kind_shifting.c ${eq}/eq_fwd.c
     ${eq}/eq_gpair.c ${eq}/eq_store.c ${eq}/eq_reset.c)

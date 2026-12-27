@@ -26,6 +26,7 @@ tests:
   equipment.slots.bluetooth:
     extra_configs:
       - CONFIG_EQUIPMENT_STUB_GRID=y
+      - CONFIG_SLOTS_STUB_BURST=y
       - CONFIG_RADIANT_ACT_CONTROLLER=y
       - CONFIG_RADIANT_SCHED_BOOKING=y
       - CONFIG_RADIANT_SCHED_TX_SHORT_LEAD=y

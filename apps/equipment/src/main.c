@@ -587,6 +587,9 @@ static void eq_thread_fn(void *a, void *b, void *c)
 			kb_inflight = true;
 			kb_next = 0u;
 			kb_feed();
+			/* Refused, as the channel is receiving: a page loaded before
+			 * is still the next one, and eq_glue_late() watches it. */
+			kb = kb_inflight;
 		}
 #endif
 		if (have) {

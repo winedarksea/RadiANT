@@ -4,7 +4,8 @@
  * kind on the standby grid moves each slot by its timing offset
  * (radiant_fast_offset.h), a kind that is not on it none, and a build without the
  * option none. In standby no slot moves. And when the answer to a command goes out,
- * when Bluetooth has the slot it was meant for.
+ * when Bluetooth has the slot it was meant for, and the next beacon, when the radio
+ * does not take a burst of the kind's.
  *
  * Provenance: this project's own specification. No ANT+ document was read for it.
  */
@@ -12,7 +13,9 @@
 #include <zephyr/ztest.h>
 
 #include <radiant/radiant_act_controller.h>
+#include <radiant/radiant_ant.h>
 #include <radiant/radiant_fast_offset.h>
+#include <radiant/radiant_wire.h>
 
 #include "eq_app.h"
 #include "fake_radio.h"
@@ -288,5 +291,90 @@ ZTEST(eq_slots, test_the_slots_after_a_refused_one)
 		zassert_equal(a->body[4], (uint8_t)n[i], "answer %u: the one to %u", i, a->body[4]);
 	}
 	fake_radio_book_other(0u, 0u);
+}
+
+/* The kind's burst: asked for once more 2 ms after a slot, as the rear does for a
+ * command to the front (eq_kind_burst_wait()). */
+static bool kb_wanted, kb_due;
+static uint32_t kb_refused;
+static radiant_time_t page_at;          /* the first page written after that */
+
+bool eq_kind_burst_take(int64_t now, uint8_t out[24])
+{
+	bool take = kb_due;
+
+	ARG_UNUSED(now);
+	kb_due = false;
+	memset(out, 0, 24);
+	return take;
+}
+
+int32_t eq_kind_burst_wait(int64_t now)
+{
+	ARG_UNUSED(now);
+	if (!kb_wanted) {
+		return -1;
+	}
+	kb_wanted = false;
+	kb_due = true;
+	return 2;
+}
+
+void eq_kind_burst_done(int64_t now, bool ok)
+{
+	ARG_UNUSED(now);
+	ARG_UNUSED(ok);
+}
+
+radiant_ant_err_t __real_radiant_ant_burst_tx(uint8_t channel, uint16_t size, uint8_t *data,
+					      uint8_t segment);
+radiant_ant_err_t __wrap_radiant_ant_burst_tx(uint8_t channel, uint16_t size, uint8_t *data,
+					      uint8_t segment);
+/* No kind's burst is taken, as while the channel acknowledges a frame it hears. */
+radiant_ant_err_t __wrap_radiant_ant_burst_tx(uint8_t channel, uint16_t size, uint8_t *data,
+					      uint8_t segment)
+{
+	if (data[0] == 0u && segment == RADIANT_ANT_BURST_SEGMENT_START) {
+		kb_refused++;
+		return (radiant_ant_err_t)RADIANT_WIRE_TRANSFER_IN_PROGRESS;
+	}
+	return __real_radiant_ant_burst_tx(channel, size, data, segment);
+}
+
+radiant_ant_err_t __real_radiant_ant_broadcast_message_tx(uint8_t channel, uint8_t size,
+							 const uint8_t *data);
+radiant_ant_err_t __wrap_radiant_ant_broadcast_message_tx(uint8_t channel, uint8_t size,
+							 const uint8_t *data);
+radiant_ant_err_t __wrap_radiant_ant_broadcast_message_tx(uint8_t channel, uint8_t size,
+							 const uint8_t *data)
+{
+	if (kb_refused != 0u && page_at == 0u) {
+		page_at = radiant_radio_now();
+	}
+	return __real_radiant_ant_broadcast_message_tx(channel, size, data);
+}
+
+/* The page loaded before stays the next one, and is still written again when Bluetooth
+ * has its slot (eq_glue_late()): the radio stack may wait 50 ms with it, and a front
+ * gives a silent rear up after 67 ms. */
+ZTEST(eq_slots, test_the_slots_after_a_burst_not_taken)
+{
+	radiant_time_t t0;
+	radiant_time_t t1;
+
+	bring_up();
+	awake_for(60000u);
+	run_us(3000000u);
+	next_arm = fake_radio_arm_count();
+	t0 = next_tx(1000000u);
+	run_us(3000u);
+	kb_wanted = true;
+	bluetooth_at(t0 + 2u * 8331u, 1u);
+	t0 = next_tx(1000000u);
+	t1 = next_tx(1000000u);
+	fake_radio_book_other(0u, 0u);
+	zassert_equal(kb_refused, 1u, "%u", kb_refused);
+	zassert_true(t1 - t0 > 2u * 8331u + 1000u, "the slots were not refused");
+	zassert_true(page_at != 0u && page_at < t1, "the page was left alone");
 }
 #endif /* CONFIG_RADIANT_SCHED_BOOKING */
