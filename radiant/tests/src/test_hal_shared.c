@@ -20,6 +20,86 @@
 
 ZTEST_SUITE(radiant_hal_shared, NULL, NULL, NULL, NULL, NULL);
 
+/* ---- Refused requests ---- */
+
+static const struct radiant_pkt_format fixed8 = {
+	.addr_len = 5u, .len_mode = RADIANT_LEN_FIXED, .body_len = 8u,
+};
+static const struct radiant_pkt_format no_body = {
+	.addr_len = 5u, .len_mode = RADIANT_LEN_FIXED, .body_len = 0u,
+};
+/* Length from the body: body_len 0 in the format is right. */
+static const struct radiant_pkt_format from_body = {
+	.addr_len = 5u, .len_mode = RADIANT_LEN_FROM_BODY, .max_body_len = 40u,
+};
+static const struct radiant_rx_filter filters[9];
+static const uint8_t body[8];
+
+#define RX(...) { .req = { .fmt = &fixed8, .filters = filters, .n_filters = 1u, \
+			   .t_open = 1000u, .t_close = 2000u, __VA_ARGS__ } }
+
+ZTEST(radiant_hal_shared, test_a_receive_request_gets_the_hals_code)
+{
+	/* Each differs from a good request in one member. */
+	static const struct { struct radiant_rx_req req; } bad[] = {
+		RX(.fmt = NULL), RX(.fmt = &no_body), RX(.filters = NULL),
+		RX(.n_filters = 0u), RX(.t_close = 999u),
+		RX(.t_close = RADIANT_TIME_NEVER),
+		RX(.t_open = RADIANT_TIME_NEVER, .t_close = RADIANT_TIME_NEVER),
+		RX(.rf_index = RADIANT_RF_INDEX_MAX + 1u),
+		/* Also past a ceiling: malformed comes first. */
+		RX(.n_filters = 9u, .t_close = 999u),
+	}, beyond[] = {
+		RX(.n_filters = 9u), RX(.t_close = 21001u),
+	}, good[] = {
+		RX(.fmt = &fixed8), RX(.fmt = &from_body), RX(.n_filters = 8u),
+		RX(.t_close = 1000u), RX(.t_close = 21000u),
+		RX(.rf_index = RADIANT_RF_INDEX_MAX),
+	};
+
+	zassert_equal(RADIANT_RADIO_EINVAL, radiant_hal_check_rx(NULL, 8u, 20000u));
+	for (size_t i = 0; i < ARRAY_SIZE(bad); i++) {
+		zassert_equal(RADIANT_RADIO_EINVAL,
+			      radiant_hal_check_rx(&bad[i].req, 8u, 20000u), "bad %zu", i);
+	}
+	for (size_t i = 0; i < ARRAY_SIZE(beyond); i++) {
+		zassert_equal(RADIANT_RADIO_ENOTSUP,
+			      radiant_hal_check_rx(&beyond[i].req, 8u, 20000u),
+			      "beyond %zu", i);
+	}
+	for (size_t i = 0; i < ARRAY_SIZE(good); i++) {
+		zassert_equal(RADIANT_RADIO_OK_RC,
+			      radiant_hal_check_rx(&good[i].req, 8u, 20000u), "good %zu", i);
+	}
+	/* 0 is no ceiling. */
+	zassert_equal(RADIANT_RADIO_OK_RC, radiant_hal_check_rx(&beyond[1].req, 8u, 0u));
+}
+
+#define TX(...) { .req = { .fmt = &fixed8, .addr_len = 5u, .body = body, \
+			   .body_len = 8u, .t_sync_at = 1000u, __VA_ARGS__ } }
+
+ZTEST(radiant_hal_shared, test_a_transmit_request_gets_the_hals_code)
+{
+	static const struct { struct radiant_tx_req req; } bad[] = {
+		TX(.fmt = NULL), TX(.fmt = &no_body, .body_len = 0u), TX(.body = NULL),
+		TX(.addr_len = 4u), TX(.addr_len = 0u), TX(.body_len = 7u),
+		TX(.body_len = 9u), TX(.t_sync_at = RADIANT_TIME_NEVER),
+		TX(.rf_index = RADIANT_RF_INDEX_MAX + 1u),
+	}, good[] = {
+		TX(.rf_index = RADIANT_RF_INDEX_MAX), TX(.fmt = &from_body, .body_len = 3u),
+	};
+
+	zassert_equal(RADIANT_RADIO_EINVAL, radiant_hal_check_tx(NULL));
+	for (size_t i = 0; i < ARRAY_SIZE(bad); i++) {
+		zassert_equal(RADIANT_RADIO_EINVAL, radiant_hal_check_tx(&bad[i].req),
+			      "bad %zu", i);
+	}
+	for (size_t i = 0; i < ARRAY_SIZE(good); i++) {
+		zassert_equal(RADIANT_RADIO_OK_RC, radiant_hal_check_tx(&good[i].req),
+			      "good %zu", i);
+	}
+}
+
 /* ---- Operation ids ---- */
 
 static uint32_t old_nrf_id(uint32_t *next)

@@ -825,18 +825,6 @@ static struct radiant_radio_caps radiant_nrf_caps = {
 #endif
 };
 
-/*
- * True if [from, to] is longer than the gate's ceiling (caps.max_window_us,
- * 0 = unbounded). Read from the gate, not the caps struct, which is refreshed
- * only when the caps are read.
- */
-static bool window_over_cap(radiant_time_t from, radiant_time_t to)
-{
-	const uint32_t max = gate_max_window_us();
-
-	return max != 0u && to > from && (to - from) > (radiant_time_t)max;
-}
-
 const struct radiant_radio_caps *radiant_radio_caps_get(void)
 {
 	/*
@@ -1523,9 +1511,6 @@ static int format_prepare(const struct radiant_pkt_format *fmt,
 {
 	bool lr;
 
-	if (fmt == NULL) {
-		return RADIANT_RADIO_EINVAL;
-	}
 	if (fmt->phy != RADIANT_PHY_1M_GFSK && fmt->phy != RADIANT_PHY_LR_CODED) {
 		return RADIANT_RADIO_ENOTSUP;
 	}
@@ -1559,9 +1544,6 @@ static int format_prepare(const struct radiant_pkt_format *fmt,
 	if (lr && fmt->addr_len != 4u) {
 		return RADIANT_RADIO_ENOTSUP;
 	}
-	if (rf_index > RADIANT_RF_INDEX_MAX) {
-		return RADIANT_RADIO_EINVAL;
-	}
 
 	/*
 	 * Static length on 1 M (Spike B): byte 3 of an ANT frame is a control byte,
@@ -1589,9 +1571,8 @@ static int format_prepare(const struct radiant_pkt_format *fmt,
 		if (fmt->len_mode != RADIANT_LEN_FIXED) {
 			return RADIANT_RADIO_ENOTSUP;
 		}
-		if (fmt->body_len == 0u ||
-		    fmt->body_len > RADIANT_RADIO_BODY_MAX) {
-			return RADIANT_RADIO_EINVAL;
+		if (fmt->body_len > RADIANT_RADIO_BODY_MAX) {
+			return RADIANT_RADIO_ENOTSUP;
 		}
 	}
 
@@ -1797,9 +1778,6 @@ static int format_prepare_memo(const struct radiant_pkt_format *fmt,
 {
 	int rc;
 
-	if (fmt == NULL) {
-		return RADIANT_RADIO_EINVAL;
-	}
 	for (uint8_t i = 0u; i < FMT_MEMO_N; i++) {
 		if (fmt_memo[i].valid && fmt_memo[i].rf_index == rf_index &&
 		    fmt_memo[i].sw_addr_len == sw_addr_len &&
@@ -1965,7 +1943,8 @@ static uint8_t radiant_filter_slot[8];
  * takes its own logical address, and radiant_addr_split_match() picks the real one.
  *
  * Pure, like format_prepare(): it refuses or computes the register images and
- * the slot map, and filters_write() installs them.
+ * the slot map, and filters_write() installs them. n is 1..8:
+ * radiant_hal_check_rx() ran first.
  */
 static int filters_prepare(const struct radiant_rx_filter *filters, uint8_t n,
 			   uint8_t addr_len, uint8_t hw_len,
@@ -1977,14 +1956,6 @@ static int filters_prepare(const struct radiant_rx_filter *filters, uint8_t n,
 	bool     have_base1 = false;
 	uint8_t  n_base1 = 0;
 	int8_t   lone = -1;
-
-	if (filters == NULL || n == 0u) {
-		return RADIANT_RADIO_EINVAL;
-	}
-	/* Well formed, beyond this matcher (HAL: which code for which refusal). */
-	if (n > radiant_nrf_caps.max_filters) {
-		return RADIANT_RADIO_ENOTSUP;
-	}
 
 	memset(prefixes, 0, sizeof(prefixes));
 
@@ -3336,8 +3307,7 @@ int radiant_radio_disable(void)
 /*
  * radiant_tx_req carries its own address and never inherits one. TXADDRESS selects
  * a logical address whose BASE/PREFIX must already be programmed, so a transmit after
- * a receive on another channel would send the previous device number. Both the mock
- * and radiant_sched_request_tx() refuse an addr_len that disagrees with the format.
+ * a receive on another channel would send the previous device number.
  */
 static int program_tx(const struct radiant_tx_req *req,
 		      const struct nrf_fmt_regs *fmt_regs);
@@ -3354,22 +3324,12 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 	}
 	*op = 0u;
 
-	if (req == NULL || req->fmt == NULL || req->body == NULL) {
-		return RADIANT_RADIO_EINVAL;
+	rc = radiant_hal_check_tx(req);
+	if (rc != RADIANT_RADIO_OK_RC) {
+		return rc;
 	}
 	if (!radiant_op.inited || !radiant_op.enabled) {
 		return RADIANT_RADIO_ESTATE;
-	}
-	/* No address, no transmit: never an inherited one. */
-	if (req->addr_len != req->fmt->addr_len ||
-	    req->addr_len < 2u || req->addr_len > RADIANT_RADIO_ADDR_MAX) {
-		return RADIANT_RADIO_EINVAL;
-	}
-	if (req->body_len == 0u || req->body_len > RADIANT_RADIO_BODY_MAX) {
-		return RADIANT_RADIO_EINVAL;
-	}
-	if (req->t_sync_at == RADIANT_TIME_NEVER) {
-		return RADIANT_RADIO_EINVAL;
 	}
 
 	/* One operation in flight, resolved the same way arm_rx does. */
@@ -3411,9 +3371,9 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 	}
 #endif
 	/*
-	 * Static length: the format's own length is the only one allowed. Length-from-body:
-	 * STATLEN is 0, so the RADIO sends body[0] bytes with nothing checking them against
-	 * body_len, which could send bytes past the buffer. Refused here, not trusted to the caller.
+	 * Length-from-body: STATLEN is 0, so the RADIO sends body[0] bytes with nothing
+	 * checking them against body_len, which could send bytes past the buffer. Refused
+	 * here, not trusted to the caller. (A static length is radiant_hal_check_tx()'s.)
 	 */
 	if (req->fmt->len_mode == RADIANT_LEN_FROM_BODY) {
 		if (req->body_len > req->fmt->max_body_len ||
@@ -3427,9 +3387,6 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 			rc = RADIANT_RADIO_EINVAL;
 			goto fail;
 		}
-	} else if (req->body_len != req->fmt->body_len) {
-		rc = RADIANT_RADIO_EINVAL;
-		goto fail;
 	}
 
 	/*
@@ -3907,23 +3864,19 @@ static int rx_arm(const struct radiant_rx_req *req, uint32_t *op)
 	}
 	*op = 0u;
 
-	if (req == NULL || req->fmt == NULL) {
-		return RADIANT_RADIO_EINVAL;
+	/*
+	 * The ceiling is read from the gate, not the caps struct, which is refreshed
+	 * only when the caps are read. Under MPSL the gate itself would refuse a long
+	 * window (EDENIED) only past the real timeslot maximum, which the ceiling
+	 * sits below by the grant overhead.
+	 */
+	rc = radiant_hal_check_rx(req, radiant_nrf_caps.max_filters,
+				  gate_max_window_us());
+	if (rc != RADIANT_RADIO_OK_RC) {
+		return rc;
 	}
 	if (!radiant_op.inited || !radiant_op.enabled) {
 		return RADIANT_RADIO_ESTATE;
-	}
-	if (req->t_close < req->t_open) {
-		return RADIANT_RADIO_EINVAL;
-	}
-	/*
-	 * Longer than the advertised ceiling: a request this backend cannot take,
-	 * refused before the gate is asked (HAL caps.max_window_us). Under MPSL
-	 * the gate would otherwise answer EDENIED only past the real timeslot
-	 * maximum, which the cap sits below by the grant overhead.
-	 */
-	if (window_over_cap(req->t_open, req->t_close)) {
-		return RADIANT_RADIO_ENOTSUP;
 	}
 
 	/* One operation in flight. The lock resolves a thread arming while the freeing callback runs: EBUSY, never corruption. */
@@ -4205,11 +4158,11 @@ int radiant_radio_ed(const struct radiant_ed_req *req, uint32_t *op)
 	}
 	/* The sweep spans (hi - lo + 1) * dwell: the same ceiling as a window,
 	 * refused before the gate is asked. */
-	if (window_over_cap(req->t_start,
-			    req->t_start +
-				    (radiant_time_t)((uint32_t)req->rf_index_hi -
-						     req->rf_index_lo + 1u) *
-					    (radiant_time_t)req->dwell_us)) {
+	const uint32_t max_window_us = gate_max_window_us();
+
+	if (max_window_us != 0u &&
+	    (radiant_time_t)((uint32_t)req->rf_index_hi - req->rf_index_lo + 1u) *
+			    (radiant_time_t)req->dwell_us > max_window_us) {
 		return RADIANT_RADIO_ENOTSUP;
 	}
 	/* No consumer, no operation: a sweep whose events have nowhere to go would still occupy the radio. */

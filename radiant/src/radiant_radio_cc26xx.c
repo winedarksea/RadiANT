@@ -1222,21 +1222,11 @@ static RF_CmdHandle post_op(RF_Op *op, uint32_t start_rat, uint32_t end_rat,
 #endif
 
 /*
- * A malformed format (EINVAL, HAL "which code for which refusal"): none at
- * all, or a fixed-length one with no body. Anything fmt_supported() refuses
- * past that is well formed and beyond this backend (ENOTSUP).
+ * A malformed format was refused before (EINVAL, radiant_hal_check_rx() and
+ * _tx()). What this refuses is well formed and beyond this backend (ENOTSUP).
  */
-static bool fmt_malformed(const struct radiant_pkt_format *fmt)
-{
-	return fmt == NULL ||
-	       (fmt->len_mode == RADIANT_LEN_FIXED && fmt->body_len == 0u);
-}
-
 static bool fmt_supported(const struct radiant_pkt_format *fmt)
 {
-	if (fmt == NULL) {
-		return false;
-	}
 	if (fmt->phy != RADIANT_PHY_1M_GFSK) {
 		return false;
 	}
@@ -2215,9 +2205,6 @@ static int arm_common(const struct radiant_pkt_format *fmt, radiant_time_t at,
 	if (!fmt_supported(fmt)) {
 		return RADIANT_RADIO_ENOTSUP;
 	}
-	if (at == RADIANT_TIME_NEVER) {
-		return RADIANT_RADIO_EINVAL;
-	}
 	CC_DIAG({
 		radiant_time_t now = now_us();
 		uint32_t lead = (at > now) ? (uint32_t)MIN(at - now, UINT32_MAX - 1u)
@@ -2262,29 +2249,10 @@ static int rx_arm(const struct radiant_rx_req *req, uint32_t *op)
 		return RADIANT_RADIO_EINVAL;
 	}
 	*op = 0u;
-	if (req == NULL || req->filters == NULL || req->n_filters == 0u) {
-		return RADIANT_RADIO_EINVAL;
-	}
-	if (fmt_malformed(req->fmt)) {
-		return RADIANT_RADIO_EINVAL;
-	}
-	if (req->t_close < req->t_open) {
-		return RADIANT_RADIO_EINVAL;
-	}
-	if (req->rf_index > RADIANT_RF_INDEX_MAX) {
-		return RADIANT_RADIO_EINVAL;
-	}
-	if (req->n_filters > caps.max_filters) {
-		return RADIANT_RADIO_ENOTSUP;
-	}
-	/*
-	 * Longer than a non-zero caps.max_window_us (the coex build's 20000):
-	 * ENOTSUP before anything reaches the RF driver's scheduler (HAL). The
-	 * plain build advertises 0, unbounded.
-	 */
-	if (caps.max_window_us != 0u &&
-	    req->t_close - req->t_open > (radiant_time_t)caps.max_window_us) {
-		return RADIANT_RADIO_ENOTSUP;
+	/* caps.max_window_us: 20000 in the coex build, 0 (unbounded) in the plain one. */
+	rc = radiant_hal_check_rx(req, caps.max_filters, caps.max_window_us);
+	if (rc != RADIANT_RADIO_OK_RC) {
+		return rc;
 	}
 
 	/*
@@ -2299,7 +2267,7 @@ static int rx_arm(const struct radiant_rx_req *req, uint32_t *op)
 			ARM_FLOOR_US + (retune ? FS_SETTLE_US : 0u));
 	if (rc != RADIANT_RADIO_OK_RC) {
 		LOG_DBG("rx refused rc=%d n=%u alen=%u open=%llu now=%llu",
-			rc, req->n_filters, req->fmt ? req->fmt->addr_len : 0,
+			rc, req->n_filters, req->fmt->addr_len,
 			(unsigned long long)req->t_open,
 			(unsigned long long)now_us());
 		return rc;
@@ -2506,7 +2474,6 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 	uint8_t hw_len;
 	uint8_t sw_len;
 	size_t n = 0;
-	uint8_t addr_len;
 	RF_Op *head;
 	bool retune;
 	int rc;
@@ -2517,11 +2484,9 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 		return RADIANT_RADIO_EINVAL;
 	}
 	*op = 0u;
-	if (req == NULL || req->body == NULL || fmt_malformed(req->fmt)) {
-		return RADIANT_RADIO_EINVAL;
-	}
-	if (req->rf_index > RADIANT_RF_INDEX_MAX) {
-		return RADIANT_RADIO_EINVAL;
+	rc = radiant_hal_check_tx(req);
+	if (rc != RADIANT_RADIO_OK_RC) {
+		return rc;
 	}
 
 	/*
@@ -2531,19 +2496,14 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 	 * start the RF core still reaches late into ERROR_PAST_START, never a
 	 * late frame reported exact.
 	 */
-	addr_len = (req->fmt != NULL) ? req->fmt->addr_len : 0u;
 	retune = req->rf_index != tuned_rf_resolve();
 	rc = arm_common(req->fmt, req->t_sync_at,
-			TX_ARM_FLOOR_US(addr_len, retune,
+			TX_ARM_FLOOR_US(req->addr_len, retune,
 					CONFIG_RADIANT_CC26XX_TX_TIME_CAL_US));
 	if (rc != RADIANT_RADIO_OK_RC) {
 		return rc;
 	}
 
-	if (req->addr_len != req->fmt->addr_len ||
-	    req->body_len != req->fmt->body_len) {
-		return RADIANT_RADIO_EINVAL;
-	}
 	/* tx_buf holds the software address bytes, the body and the CRC. */
 	if ((uint32_t)(req->fmt->addr_len -
 		       MIN(req->fmt->addr_len, caps.addr_len_hw_max)) +
@@ -2600,7 +2560,7 @@ int radiant_radio_tx(const struct radiant_tx_req *req, uint32_t *op)
 	 * Start time = t_sync minus preamble, address and ramp-up airtime, plus
 	 * the calibration. This is what makes the master's period exact.
 	 */
-	tx_cmd.startTime = us_to_rat(tx_start_us(req->t_sync_at, addr_len,
+	tx_cmd.startTime = us_to_rat(tx_start_us(req->t_sync_at, req->addr_len,
 						 CONFIG_RADIANT_CC26XX_TX_TIME_CAL_US));
 
 	head = retune ? chain_fs((RF_Op *)&tx_cmd, tx_cmd.startTime, req->rf_index)

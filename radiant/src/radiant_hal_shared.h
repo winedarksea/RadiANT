@@ -17,6 +17,7 @@
 #define RADIANT_HAL_SHARED_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <radiant/radiant_diag.h>
@@ -38,6 +39,57 @@ static inline uint32_t radiant_hal_op_id_next(uint32_t *next)
 		*next = 1u;
 	}
 	return id;
+}
+
+/*
+ * The refusals that depend on the request alone, with the codes of
+ * radiant_radio_hal.h ("Which code for which refusal"). A backend calls these
+ * first, before its state, the arbiter or a register, and checks for itself what
+ * only it knows: formats, addresses and arm floors. The two bare-metal ports
+ * (radiant/port) have smaller checks of their own, to keep their size.
+ */
+
+/* No format at all, or a fixed-length one with no body. */
+static inline bool radiant_hal_fmt_malformed(const struct radiant_pkt_format *fmt)
+{
+	return fmt == NULL ||
+	       (fmt->len_mode == RADIANT_LEN_FIXED && fmt->body_len == 0u);
+}
+
+/* max_filters and max_window_us (0: unbounded) are the backend's capabilities. */
+static inline int radiant_hal_check_rx(const struct radiant_rx_req *req,
+				       uint8_t max_filters, uint32_t max_window_us)
+{
+	if (req == NULL || req->filters == NULL || req->n_filters == 0u ||
+	    radiant_hal_fmt_malformed(req->fmt) || req->t_close < req->t_open ||
+	    req->t_close == RADIANT_TIME_NEVER ||   /* covers t_open too */
+	    req->rf_index > RADIANT_RF_INDEX_MAX) {
+		return RADIANT_RADIO_EINVAL;
+	}
+	if (req->n_filters > max_filters ||
+	    (max_window_us != 0u &&
+	     req->t_close - req->t_open > (radiant_time_t)max_window_us)) {
+		return RADIANT_RADIO_ENOTSUP;
+	}
+	return RADIANT_RADIO_OK_RC;
+}
+
+/*
+ * A transmit carries its own address, never an inherited one, so its length
+ * must be the format's. So must a fixed-length body's.
+ */
+static inline int radiant_hal_check_tx(const struct radiant_tx_req *req)
+{
+	if (req == NULL || req->body == NULL ||
+	    radiant_hal_fmt_malformed(req->fmt) ||
+	    req->rf_index > RADIANT_RF_INDEX_MAX ||
+	    req->addr_len != req->fmt->addr_len ||
+	    (req->fmt->len_mode == RADIANT_LEN_FIXED &&
+	     req->body_len != req->fmt->body_len) ||
+	    req->t_sync_at == RADIANT_TIME_NEVER) {
+		return RADIANT_RADIO_EINVAL;
+	}
+	return RADIANT_RADIO_OK_RC;
 }
 
 /* A receive window at least this long gives way to the arbiter's other users. */

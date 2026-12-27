@@ -339,6 +339,40 @@ ZTEST(radiant_backend_arm_cache, test_disable_and_enable_forget_the_registers)
 	zassert_true(filters_rewritten(), "an arm after a disable trusted the addresses");
 }
 
+/* The HAL's codes for a request no backend can take ("Which code for which
+ * refusal"): the whole table is radiant/tests/src/test_hal_shared.c's. */
+ZTEST(radiant_backend_arm_cache, test_malformed_requests_get_the_hals_code)
+{
+	struct radiant_rx_req req;
+	struct radiant_tx_req tx;
+
+	track_req(&req, filt_b, 1u);
+	req.t_open = RADIANT_TIME_NEVER;
+	req.t_close = RADIANT_TIME_NEVER;
+	zassert_equal(RADIANT_RADIO_EINVAL, backend_rx(&req), "NEVER was armed");
+
+	track_req(&req, filt_b, 1u);
+	fmt_copy.body_len = RADIANT_RADIO_BODY_MAX + 1u;
+	req.fmt = &fmt_copy;
+	zassert_equal(RADIANT_RADIO_ENOTSUP, backend_rx(&req),
+		      "a body too long is well formed, only not possible here");
+
+	memset(&tx, 0, sizeof(tx));
+	tx.fmt = radiant_frame_format(RADIANT_FRAME_CFG_TRACKING);
+	tx.rf_index = RF_ANT;
+	tx.addr_len = tx.fmt->addr_len;
+	tx.body = tx_body;
+	tx.body_len = tx.fmt->body_len;
+	tx.t_sync_at = radiant_radio_now() + 10000u;
+	tx.addr_len--;
+	zassert_equal(RADIANT_RADIO_EINVAL, backend_tx(&tx), "an address too short");
+	tx.addr_len++;
+	tx.body_len--;
+	zassert_equal(RADIANT_RADIO_EINVAL, backend_tx(&tx), "a body too short");
+	tx.body_len++;
+	zassert_equal(RADIANT_RADIO_OK_RC, backend_tx(&tx));
+}
+
 /* A request refused by validation is refused before any register is written. */
 ZTEST(radiant_backend_arm_cache, test_a_refused_request_writes_nothing)
 {
