@@ -90,7 +90,8 @@ extern "C" {
  *   t_close < t_open; rf_index > RADIANT_RF_INDEX_MAX;
  *   t_open, t_close or t_sync_at RADIANT_TIME_NEVER;
  *   an addr_len that is not the format's; a transmit
- *   body_len that is not the fixed format's
+ *   body_len that is not the fixed format's (the
+ *   simple and phy62xx backends: ENOTSUP)
  *   n_filters > caps.max_filters                        ENOTSUP
  *   a format, CRC or PHY this backend cannot express    ENOTSUP
  *     (a CRC of width_bits 0 is legal, see struct

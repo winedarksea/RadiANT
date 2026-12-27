@@ -873,7 +873,7 @@ constants of two backends cannot be compared: nRF's is a delay in its transmit
 chain and is taken off the start time, cc26xx's is how early its frame was and is
 added. Both put the last address bit at the antenna at the requested `t_sync`.
 
-**Rules both backends share** are in `radiant/src/radiant_hal_shared.h`: the
+**Rules the nRF, cc26xx and null backends share** are in `radiant/src/radiant_hal_shared.h`: the
 refusal of malformed requests, the next operation id, which windows give way to
 the arbiter, the nearest transmit power and two groups of diagnostic counters.
 Register access and timing stay in each backend.

@@ -277,6 +277,11 @@ reads.
 
 ### Fixed
 
+- A heart-rate strap that shifts its beacons when a watch asks it for a page no
+  longer drops out for seconds: after two missed messages in a row the receiver
+  listens 0.4 ms longer on each side once. Simulated from a recording, not yet on air.
+- nRF52840: Nordic's workaround for lost packets on the long-range radio mode
+  (erratum 191). Not yet on air.
 - **A second master channel no longer starves the first.** Two masters of one
   period keep the phase they open with. Opened a few milliseconds behind heart
   rate, running dynamics made a strap with Bluetooth deaf: 0 of 200 requests
