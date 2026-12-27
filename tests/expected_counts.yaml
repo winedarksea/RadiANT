@@ -992,7 +992,8 @@ min_scenarios: 133
 # 2026-12-26 (cassandra, wip/lr-ble-answer): +4 (remote.ble).
 # 2026-12-26 (cassandra, wip/lr-pair-again): radiant.ble_ecomp +3, one lever, one slot.
 # 2026-12-26 (wip/lr-twice-test): fast taps with losses, remote.link +1 in both.
-min_testcases: 36823
+# 2026-12-26 (cassandra, wip/sp-ftms): radiant.ftms +8, radiant.ble_decode +17.
+min_testcases: 36848
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1857,7 +1858,8 @@ min_cases.radiant.ble: 74
 # 2026-11-28: 27 (mp4e), passive Start and the applied-value status.
 # 2026-12-09: 34 (bluefin bl5b, wip/ble-5): +7 Treadmill Data / Indoor Bike Data
 # encoder vectors (radiant_ble_ftms_data.c, moved out of the two apps).
-min_cases.radiant.ftms: 34
+# 2026-12-26 (cassandra, wip/sp-ftms): +8, the cross trainer, climber and rower records and their split.
+min_cases.radiant.ftms: 42
 
 # radiant.act (2026-12-19, bluefin ec3b, EC plan 3b): radiant/tests/act - every
 # tests/vectors/ecomp/common.json vector and the section 28 subset (2), the core
@@ -2290,7 +2292,9 @@ min_cases.radiant.sensor_settings_glue: 2
 # 2026-12-09 (bluefin bl6c): 50, +1 legacy sint16-resistance case after the GSS type fixes.
 # 2026-12-09 (bl5d, wip/ble-5): 52 - Resistance Level read as sint16 (the legacy case
 # became the smart-trainer record case), +2 encoder/decoder round trips.
-min_cases.radiant.ble_decode: 55
+# 2026-12-26 (cassandra, wip/sp-ftms): +17, the cross trainer, climber and rower decoders (13) and
+# their round trips (4).
+min_cases.radiant.ble_decode: 72
 
 # radiant.cps (2026-12-09, wip/ble-2): CPS measurement encoder, CPS control point
 # decisions/responses and the radiant_sensor_power publisher.
