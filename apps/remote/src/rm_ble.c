@@ -995,10 +995,12 @@ void rm_ble_tick(struct rm_ble *b, int64_t now)
 		b->pair_until = now;    /* once in that time */
 		b->io.disconnect(b->io.user);
 	}
-	/* inputs past their age are worth nothing; a late answer to one given
-	 * up while written is drained (the writes in flight, above). A press
-	 * written and given up keeps its release (expire_head) */
-	expire_old(b, now);
+	/* inputs past their age are worth nothing. One written inside it may have
+	 * run: it waits for its answer as any other does, RM_RETRY_MS (below). A
+	 * press refused at the ATT layer and given up keeps its release (expire_head) */
+	if (!b->out) {
+		expire_old(b, now);
+	}
 	if (b->state == RM_BLE_READY) {
 		for (uint8_t i = 0; i < b->ncontrols; i++) {
 			if (b->down[i] && now - b->held_t[i] >= (int64_t)b->keepalive_ms) {

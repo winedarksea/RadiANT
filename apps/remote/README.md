@@ -219,7 +219,9 @@ alias `0x0007`, one byte: the rider role) for 30 s; the component, in its
 remote window, connects and bonds. The buttons and the light are as above. A
 press blinks as failed when it was refused, got no answer or was never sent.
 The lever subscribes to the component's Status for the reason of a refusal: a press
-with no gear left gives no light. Before that subscription, right after a
+with no gear left gives no light. Nor does one that was taken and whose movement ends
+*blocked* or *failed* later: as on RadiANT, the first answer to a press stands
+(docs/radiant-actuator.md 14.4.1). Before that subscription, right after a
 reconnection, a refusal gives none either. Over an
 old pairing (owner ruling 119): the old bond and record stay until the new
 component has answered Request Control, and then the new record is stored and the old

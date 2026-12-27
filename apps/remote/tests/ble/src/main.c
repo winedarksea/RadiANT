@@ -591,6 +591,38 @@ ZTEST(rm_ble, test_a_dropped_press_is_shown)
 	zassert_true(rm_ble_take_failed(&b));
 }
 
+/* The link comes back late in the press's second, and the answer after it: the press ran,
+ * and nothing is shown. With no answer it is shown, once, and never written again. */
+ZTEST(rm_ble, test_an_answer_past_the_age_still_counts)
+{
+	pair();
+	for (int answered = 1; answered >= 0; answered--) {
+		run(IDLE_MS + 100);
+		zassert_false(air.connected);
+		zassert_ok(rm_ble_input(&b, now, 0, true));
+		zassert_ok(rm_ble_input(&b, now, 0, false));
+		run(RM_INPUT_MAX_AGE_MS - 100);
+		zassert_ok(connect());
+		for (int i = 0; i < 9 && b.state != RM_BLE_READY; i++) {
+			step();
+		}
+		zassert_equal(b.state, RM_BLE_READY);
+		air.hold = true;
+		run(200);
+		zassert_equal(stub_state()->position, 2 - answered, "written in time");
+		zassert_false(rm_ble_take_failed(&b), "not known yet");
+		air.hold = false;
+		if (answered != 0) {
+			deliver_held(air.nheld);
+		}
+		air.nheld = 0;
+		run(500);
+		zassert_equal(rm_ble_take_failed(&b), answered == 0);
+		zassert_equal(stub_state()->position, 2 - answered);
+		zassert_equal(air.pressed_of[0], 2 - answered, "written once");
+	}
+}
+
 /* The next press advertises (no call), the component reconnects to its
  * bond, Request Control alone, and the press lands. */
 ZTEST(rm_ble, test_next_press_reconnects)

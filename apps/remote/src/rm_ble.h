@@ -75,7 +75,9 @@
  *     (actuator 14.4.1): it was refused, its answer did not come, or it was
  *     never written. *Blocked: at limit* is none. The response says only
  *     Operation Failed for both; the Status record behind it has the reason
- *     (15.3), so with no such record nothing is shown.
+ *     (15.3), so with no such record nothing is shown. A press that was taken
+ *     stays confirmed when its movement ends *blocked* or *failed* later, as on
+ *     RadiANT; the one exception is an *expired* answer to its *released*.
  *   - Listening: the link has peripheral latency, so the lever sleeps through most
  *     connection events, and the answer to a write waits at the component until the
  *     lever listens again. io.listen(true) has it listen at every event from the
