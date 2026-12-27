@@ -212,7 +212,7 @@ static void sleep_work_fn(struct k_work *work)
 {
 	ARG_UNUSED(work);
 #if defined(CONFIG_SCALE_BLE)
-	scale_ble_tick();
+	scale_ble_tick(awake);
 #endif
 	uint32_t now = k_uptime_get_32();
 	bool cap_expired = (uint32_t)(now - wake_started_ms) >= WAKE_CAP_MS;

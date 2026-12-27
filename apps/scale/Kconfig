@@ -109,7 +109,8 @@ config SCALE_BLE_ADV_INTERVAL_MS
 	default 1000
 	help
 	  Air taken from the ANT+ master through the MPSL gate; a scale is
-	  stepped on, not raced, so 1 s costs a phone only a short wait.
+	  stepped on, not raced, so 1 s costs a phone only a short wait. An
+	  idle scale does not advertise at all (src/scale_adv.h).
 
 config SCALE_BLE_MIN_CONN_INTERVAL_UNITS
 	int "shortest connection interval to accept, 1.25 ms units"

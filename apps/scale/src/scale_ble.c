@@ -11,6 +11,7 @@
  *     from apps/scale/Kconfig, which shape BLE's demand around the ANT+ slot;
  *   - the Device Information Service from radiant_product
  *     (radiant_ble_dis_apply()), replacing the hard-coded DIS strings;
+ *   - when to advertise at all (scale_adv.h): an idle scale does not;
  *   - with CONFIG_RADIANT_BLE_PAIRING_WINDOW (ble.conf), new bonds only inside
  *     a pairing window (at boot, or `scale pair`).
  *
@@ -36,6 +37,7 @@
 #include <radiant/radiant_ble_pairing.h>
 #endif
 
+#include "scale_adv.h"
 #include "scale_ble.h"
 
 LOG_MODULE_REGISTER(scale_ble, CONFIG_LOG_DEFAULT_LEVEL);
@@ -55,6 +57,8 @@ BUILD_ASSERT(RADIANT_BLE_ADV_BYTES_FLAGS + RADIANT_BLE_ADV_BYTES_UUID16(1u) +
 
 static const uint16_t adv_uuids[] = { BT_UUID_WSS_VAL };
 static struct bt_le_adv_param adv_param;
+static struct scale_adv adv;
+static bool started; /* the advertiser is set up */
 
 int scale_ble_start(uint16_t devnum, uint32_t serial)
 {
@@ -95,6 +99,8 @@ int scale_ble_start(uint16_t devnum, uint32_t serial)
 		LOG_ERR("radiant_ble_adv_payload_init: %d", err);
 		return err;
 	}
+	adv.on = true;
+	started = true;
 	err = radiant_ble_adv_ensure();
 	if (err != 0) {
 		LOG_WRN("BLE advertising not started yet (%d); retrying in the background", err);
@@ -105,8 +111,32 @@ int scale_ble_start(uint16_t devnum, uint32_t serial)
 	return 0;
 }
 
-void scale_ble_tick(void)
+static bool pairing_open(void)
 {
+#if defined(CONFIG_RADIANT_BLE_PAIRING_WINDOW)
+	return radiant_ble_pairing_window_is_open();
+#else
+	return false;
+#endif
+}
+
+void scale_ble_tick(bool awake)
+{
+	bool want;
+
+	if (!started) {
+		return;
+	}
+	want = scale_adv_wanted(&adv, awake, pairing_open(), k_uptime_get_32(),
+				CONFIG_RADIANT_BLE_WSS_HOLD_S);
+	if (want && !adv.on) {
+		adv.on = true;
+		(void)radiant_ble_adv_ensure(); /* retries by itself */
+	} else if (!want && adv.on) {
+		/* A connected collector keeps its link. A stop that failed is
+		 * tried again on the next tick. */
+		adv.on = radiant_ble_adv_suspend() != 0;
+	}
 	radiant_ble_adv_watchdog();
 }
 
@@ -117,12 +147,15 @@ void scale_ble_indicate(uint16_t weight_kg_100)
 		.weight = radiant_ble_wss_weight_si(weight_kg_100),
 	};
 
-	(void)radiant_ble_wss_measurement(&m);
+	if (radiant_ble_wss_measurement(&m) == 0) {
+		scale_adv_reading(&adv, k_uptime_get_32());
+	}
 }
 
 void scale_ble_clear_reading(void)
 {
 	radiant_ble_wss_clear();
+	scale_adv_clear(&adv);
 }
 
 int scale_ble_pairing_window(uint32_t seconds)

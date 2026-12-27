@@ -1805,7 +1805,7 @@ min_cases.power_meter.idle: 13
 # SI/imperial conversions, every optional field, Measurement Unsuccessful, the
 # Feature resolution codes, and the encoder-only Body Composition record.
 # 2026-12-09 (bl5d, review 1): 13, the measurement-fits-Feature check.
-min_cases.scale.wss: 13
+min_cases.scale.wss: 17
 # radiant.unit.rules_outputs_off (2026-11-26): radiant.unit with
 # RADIANT_BRIDGE_RULES_OUT_ZONE3=n and _AT_REST=n. radiant.unit minus the 7
 # rules cases that skip for a compiled-out output, plus the scenario-only case.
