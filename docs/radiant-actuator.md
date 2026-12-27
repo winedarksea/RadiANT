@@ -2469,7 +2469,9 @@ a dropper describes itself once.
 - **Keep-alives.** A held control sends *held* at the component's declared
   keep-alive interval (the kind's declaration 17). A gesture with no *held*
   or *released* for 3 intervals ends, as a momentary release does (section
-  9).
+  9). A controller MAY take a control held for 60 s or longer as stuck (owner
+  ruling 2026-12-26): it stops its *held* messages, sends no *released*, and
+  ignores that control until it is let go.
 
 ### 16.3 The input map entry (common parameter 9)
 
