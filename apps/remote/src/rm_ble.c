@@ -335,6 +335,16 @@ static void expire_head(struct rm_ble *b)
 	}
 }
 
+/* Every input at the head past its age. */
+static void expire_old(struct rm_ble *b, int64_t now)
+{
+	struct rm_ble_item *it;
+
+	while ((it = head(b)) != NULL && it->input && now - it->t0 >= RM_INPUT_MAX_AGE_MS) {
+		expire_head(b);
+	}
+}
+
 /* The head INPUT was written and never answered: it may have run with its
  * answer lost, so it is never written again (owner ruling 23); the rider
  * taps again. A *pressed*: no *held* follows it (shifting 3.4 rule 3, a
@@ -383,9 +393,8 @@ static void send_head(struct rm_ble *b, int64_t now)
 {
 	struct rm_ble_item *it;
 
-	while ((it = head(b)) != NULL && it->input && now - it->t0 >= RM_INPUT_MAX_AGE_MS) {
-		expire_head(b);
-	}
+	expire_old(b, now);
+	it = head(b);
 	if (it == NULL || b->resetting || flight_full(b)) {
 		return;
 	}
@@ -893,6 +902,7 @@ void rm_ble_disconnected(struct rm_ble *b, int64_t now)
 		b->n.lost++;
 	}
 	link_ended(b);
+	expire_old(b, now);     /* one that waited behind the join: no call for it */
 	b->state = RM_BLE_IDLE;
 	if (joining && b->pairing && now < b->pair_until) {
 		/* the pairing did not get through: the call goes on */
@@ -988,9 +998,7 @@ void rm_ble_tick(struct rm_ble *b, int64_t now)
 	/* inputs past their age are worth nothing; a late answer to one given
 	 * up while written is drained (the writes in flight, above). A press
 	 * written and given up keeps its release (expire_head) */
-	while ((it = head(b)) != NULL && it->input && now - it->t0 >= RM_INPUT_MAX_AGE_MS) {
-		expire_head(b);
-	}
+	expire_old(b, now);
 	if (b->state == RM_BLE_READY) {
 		for (uint8_t i = 0; i < b->ncontrols; i++) {
 			if (b->down[i] && now - b->held_t[i] >= (int64_t)b->keepalive_ms) {
@@ -1015,9 +1023,10 @@ void rm_ble_tick(struct rm_ble *b, int64_t now)
 			}
 		}
 	}
-	/* connected, and never encrypted (the call has its own end, above) */
-	if (b->state == RM_BLE_CONNECTED && !b->pairing && !b->resetting &&
-	    now - b->link_t >= RM_BLE_SECURE_MS) {
+	/* connected and never encrypted, or never joined (the call has its own end, above) */
+	if (!b->pairing && !b->resetting &&
+	    ((b->state == RM_BLE_CONNECTED && now - b->link_t >= RM_BLE_SECURE_MS) ||
+	     (b->state == RM_BLE_JOINING && now - b->link_t >= RM_BLE_JOIN_MS))) {
 		reset_link(b, now);
 	}
 	/* a reset asked for and the link not yet down: ask again */

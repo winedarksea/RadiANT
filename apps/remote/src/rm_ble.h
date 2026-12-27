@@ -111,6 +111,9 @@ extern "C" {
  * could else hold the lever's only link. An input is given up at 1 s, so a later link
  * is of no use to it. */
 #define RM_BLE_SECURE_MS     3000
+/* And one not joined by then: a component may refuse a join write every time, and the
+ * lever writes it again and listens at every event meanwhile. */
+#define RM_BLE_JOIN_MS       10000
 #define RM_BLE_QUEUE         8u
 #define RM_BLE_BODY          8u
 #define RM_BLE_CALL_ALIAS    0x0007u
@@ -212,8 +215,8 @@ struct rm_ble_counts {
 	uint32_t lost;         /* links ended by the other side or the air */
 	uint32_t drained;      /* late responses to writes no longer the head's */
 	uint32_t resets;       /* links reset: RM_BLE_MISSES_RESET misses in a
-				* row, the writes in flight full, or not secure in
-				* RM_BLE_SECURE_MS */
+				* row, the writes in flight full, not secure in
+				* RM_BLE_SECURE_MS or not joined in RM_BLE_JOIN_MS */
 	uint32_t missed;       /* writes with no response in RM_RETRY_MS */
 	uint32_t unknown;      /* INPUTs written, unanswered and dropped, never
 				* written again (fate unknown, ruling 23) */

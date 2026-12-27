@@ -68,6 +68,7 @@ static struct {
 	uint8_t last_press;      /* the press id of the last *pressed* written */
 	int pressed_of[4];       /* *pressed* writes per control id */
 	bool no_status;          /* the lever gets no Status record */
+	bool refuse_join;        /* every join write is refused at the ATT layer */
 	bool listening;          /* the lever listens at every event */
 	int listens;             /* io.listen() calls */
 	int sleep_ms;            /* else it hears an answer only this often */
@@ -170,6 +171,12 @@ static void step(void)
 	radiant_act_advance(&g.core, now);
 	if (air.want_disconnect && air.connected) {
 		cut();
+	}
+	if (air.pending && air.connected && air.refuse_join &&
+	    air.w[0] != RADIANT_ACT_OP_INPUT) {
+		air.pending = false;
+		air.writes++;
+		rm_ble_written(&b, now, false);
 	}
 	if (air.pending && air.connected) {
 		uint8_t att = radiant_ble_ecomp_write(&e, now, LINK, RADIANT_BLE_ECOMP_CHR_CP,
@@ -400,6 +407,35 @@ ZTEST(rm_ble, test_a_stranger_cannot_hold_the_link)
 	}
 	zassert_equal(b.state, RM_BLE_IDLE);
 	zassert_false(air.connected || air.advertising);
+}
+
+/* The component of the bond refuses every join write: the link has an end, and the lever
+ * does not advertise again by itself. The next press joins. */
+ZTEST(rm_ble, test_a_refused_join_has_an_end)
+{
+	pair();
+	run(IDLE_MS + 100);
+	zassert_false(air.connected);
+	air.refuse_join = true;
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	zassert_ok(rm_ble_input(&b, now, 0, false));
+	zassert_ok(connect());
+	run(RM_BLE_JOIN_MS - 100);
+	zassert_equal(b.state, RM_BLE_JOINING);
+	zassert_true(air.connected && air.listening);
+	run(200);
+	zassert_false(air.connected, "ended");
+	zassert_equal(b.state, RM_BLE_IDLE);
+	zassert_false(air.advertising || air.listening);
+	zassert_true(b.r.joined, "the pairing stays");
+	air.refuse_join = false;
+	zassert_ok(rm_ble_input(&b, now, 0, true));
+	zassert_ok(connect());
+	run(100);
+	zassert_ok(rm_ble_input(&b, now, 0, false));
+	run(200);
+	zassert_equal(b.state, RM_BLE_READY);
+	zassert_equal(stub_state()->position, 1);
 }
 
 /* In the call the limit is the call's: a pairing may wait for its rider. */
