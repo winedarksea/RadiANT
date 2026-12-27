@@ -1,0 +1,22 @@
+eq status restarts since power-up: 0 crashes, 0 hangs reset cause 0x2 software kind tire (5) device type 0x65 #20431 radios: RadiANT on, BLE on, advertising; period 4096, every 1 session 71927643, mode 0, unlocked, slots 3/8, faults 0 window closed core: slots 2367 messages 2367 tagged 33 resent 5 left out 0; rx bursts 27 frames 28 broken 4 ran 27; dropped pages 0 radio: slot events 2366 loaded 2367 refused 0 queue full 0 every set 0; store failures 0 uart:~$
+
+### pair:app  rc 0 6.2 s
+  press the component's app pairing button now
+  pair:app #20431: joined, slot 3, key id 2A6BEA05
+   board: eq tire tire (device 6): 2500 hPa, validity 0, activity 0, target 2500, limits 1500-6000, wheel 50, uart:~$
+
+### --timeout 4 set_pressure:4500  rc 0 5.7 s
+  set_pressure:4500 #20431: executing
+   board: eq tire tire (device 6): 2568 hPa, validity 1, activity 1, target 4500 (set), limits 1500-6000, wheel 50, uart:~$
+filling: eq tire tire (device 6): 2588 hPa, validity 1, activity 1, target 4500 (set), limits 1500-6000, wheel 50, uart:~$
+filling, no longer stationary: eq tire tire (device 6): 3734 hPa, validity 1, activity 1, target 4500 (set), limits 1500-6000, wheel 50, uart:~$ | eq status restarts since power-up: 0 crashes, 0 hangs reset cause 0x2 software kind tire (5) device type 0x65 #20431 radios: RadiANT on, BLE on, advertising; period 4096, every 1 session 71927643, mode 0, unlocked, slots 4/8, faults 0 window closed core: slots 2929 messages 2929 tagged 37 resent 6 left out 0; rx bursts 30 frames 35 broken 5 ran 30; dropped pages 0 radio: slot events 2928 loaded 2929 refused 0 queue full 0 every set 0; store failures 0 uart:~$
+
+### set_pressure:3000  rc 1 4.4 s
+  set_pressure:3000 #20431: blocked: not stationary
+stderr: 
+   board: eq tire tire (device 6): 3823 hPa, validity 1, activity 1, target 4500 (set), limits 1500-6000, wheel 50, uart:~$
+
+### stop  rc 0 5.6 s
+  stop #20431: completed (measured)
+   board: eq tire tire (device 6): 3925 hPa, validity 0, activity 0, target 3925 (set), limits 1500-6000, wheel 50, uart:~$
+4 s later: eq tire tire (device 6): 3925 hPa, validity 0, activity 0, target 3925 (set), limits 1500-6000, wheel 50, uart:~$ -> eq tire tire (device 6): 3925 hPa, validity 0, activity 0, target 3925 (set), limits 1500-6000, wheel 50, uart:~$
