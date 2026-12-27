@@ -59,7 +59,11 @@ static void check_page2(const struct dropper_vec *v)
 	radiant_act_dropper_page2_encode(&p, out);
 	zassert_mem_equal(out, v->bytes, 8, "%s: encode", v->name);
 	zassert_ok(radiant_act_dropper_page2_decode(v->bytes, &d), "%s", v->name);
-	zassert_mem_equal(&d, &p, sizeof(d), "%s: decode", v->name);
+	zassert_equal(d.seq, p.seq, "%s", v->name);
+	zassert_equal(d.height, p.height, "%s", v->name);
+	zassert_equal(d.travel, p.travel, "%s", v->name);
+	zassert_equal(d.release_count, p.release_count, "%s", v->name);
+	zassert_equal(d.decision_reason, p.decision_reason, "%s", v->name);
 }
 
 static void check_record(const struct dropper_vec *v)
