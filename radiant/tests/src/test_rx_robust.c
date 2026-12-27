@@ -658,10 +658,9 @@ static int rd_rx(const uint8_t *b)
 
 	now += 250u;
 	(void)sweep_took("rd speed", 0u, radiant_profile_rd_apply_speed(&dev.rd, b, now) == 0);
-	if (radiant_profile_rd_decode_leader_request(b, &leader) == 0) {
-		(void)sweep_took("rd leader", 0u,
+	(void)sweep_took("rd leader", 0u,
+			 radiant_profile_rd_decode_leader_request(b, &leader) == 0 &&
 				 radiant_profile_rd_claim_leader(&dev.rd, leader, now) == 0);
-	}
 	(void)radiant_profile_rd_tick(&dev.rd, now);
 	return radiant_profile_rd_handle_request(&dev.rd, b);
 }
