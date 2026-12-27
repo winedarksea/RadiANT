@@ -8,6 +8,7 @@ import contextlib
 import copy
 import io
 import json
+import os
 import random
 import re
 import sys
@@ -66,6 +67,8 @@ class Reading(unittest.TestCase):
                      "member #%u slot %u: %s,", "BLE %s%s; period %u%s, every %u%s", ", advertising", "device type 0x%02x #%u"):
             self.assertIn(text, eq)
         self.assertIn('"began %lld now %lld ms"', eq)
+        self.assertIn('"no shift since the start, now %lld ms"', eq)
+        self.assertIsNone(B.BEGAN.search("no shift since the start, now 1234 ms"))
         lever = src("apps/remote/src/rm_shell.c")
         self.assertIn("inputs: presses %u ", lever)
         self.assertIn('"control %u pressed for %u ms, now %lld ms"', lever)
@@ -126,13 +129,17 @@ class Reading(unittest.TestCase):
 class Clocks(unittest.TestCase):
     """The time of a shift comes from the boards' own clocks, however slow their consoles are."""
 
+    LATE = {"lever": 0.006, "rear": 0.0015}     # the lever's line crawls over a slow port
+
     def rig(self, slow):
         """Two boards that started long before this PC's clock, `slow` s for each answer."""
         rng, t = random.Random(4), [100.0]
         rig = B.Rig.__new__(B.Rig)
-        rig.clock, rig.shell, rig.log = {}, {}, io.BytesIO()
+        rig.clock, rig.shell, rig.log, rig.now = {}, {}, io.BytesIO(), lambda: t[0]
         rig.shift = 0.0         # when the last one began, on our clock
-        ahead = {"lever": 5000.0, "rear": 77.0}
+        rig.ahead = ahead = {"lever": 5000.0, "rear": 77.0}
+        rig.hangs = 0.0         # s more for the next answer
+        rig.t = t
 
         class Shell:
             at = 0.0
@@ -142,25 +149,83 @@ class Clocks(unittest.TestCase):
         def ask(board, line, limit=1.0, read=None):
             t[0] += 0.003
             now = round(1000 * (t[0] + ahead[board]))
-            rig.shell[board].at = t[0] + 0.002 + rng.uniform(0, 0.004)
+            rig.shell[board].at = t[0] + self.LATE[board] + rng.uniform(0, 0.004) + rig.hangs
             said = (f"control 0 pressed for 80 ms, now {now} ms" if board == "lever" else
                     f"began {round(1000 * (rig.shift + ahead[board]))} now {now} ms")
             if board == "lever":
                 rig.shift = t[0] + rig.takes
-            t[0] += slow
+            t[0] += slow + rig.hangs
+            rig.hangs = 0.0
             return said
         rig.ask = ask
         return rig
 
-    def test_the_consoles_speed_is_not_in_it(self):
+    def one(self, rig, takes):
+        """The time of one shift that begins `takes` s after its press."""
+        rig.takes = takes
+        said = rig.press(0)
+        return B.ms_between(rig.pressed_at(said), rig.began("rear"))
+
+    def test_a_time_is_the_true_one_and_the_same_few_ms(self):
+        less = 1000 * (self.LATE["rear"] - self.LATE["lever"])
         for slow in (0.01, 0.1):        # the second is what one whole answer took on 2026-12-26
             rig, got = self.rig(slow), []
-            for i in range(40):
-                rig.takes = 0.010 + 0.001 * (i % 20)
-                said = rig.press(0)
-                got.append(1000 * (rig.began("rear") - rig.pressed_at(said)) - 1000 * rig.takes)
-            self.assertLess(max(map(abs, got[8:])), 3)
-            self.assertLess(abs(sum(got[8:])) / 32, 1)
+            for i in range(40):         # what a press waits for a beacon: 1 to 9 ms
+                ms, why = self.one(rig, 0.001 * (1 + i % 9))
+                self.assertIsNone(why)
+                got.append((ms, ms - (1 + i % 9) - less))
+            self.assertLess(min(ms for ms, _ in got), 0)        # and not refused for it
+            self.assertLess(max(abs(off) for _, off in got[8:]), 3)
+            self.assertLess(abs(sum(off for _, off in got[8:])) / 32, 1)
+
+    def test_the_shift_of_another_press_is_no_time(self):
+        self.assertEqual(B.ms_between(5.0, 4.99), (-10.0, None))
+        for press, shift in ((5.0, 5.0 - B.GAP_S[0] + 1.0), (None, 5.0), (5.0, None)):
+            self.assertEqual(B.ms_between(press, shift), (None, "a time could not be read"))
+
+    def test_a_board_that_began_again_behind_an_open_port(self):
+        for board in ("lever", "rear"):
+            rig = self.rig(0.01)
+            for _ in range(10):
+                self.one(rig, 0.005)
+            rig.ahead[board] = 0.2 - rig.t[0]       # its clock starts at 0
+            for _ in range(10):
+                rig.t[0] += 1.6
+                ms, why = self.one(rig, 0.005)
+                self.assertIsNone(why)
+                self.assertLess(abs(ms), 10)
+
+    def test_a_slow_answer_is_no_restart(self):
+        for board in ("lever", "rear"):
+            rig = self.rig(0.01)
+            for _ in range(10):
+                self.one(rig, 0.005)
+            rig.hangs = 0.9
+            rig.told(board, *{"lever": ("rm press 0 80", B.PRESSED),
+                              "rear": ("eq gear time", B.BEGAN)}[board])
+            self.assertEqual(len(rig.clock[board]), B.CLOCKS)
+            self.assertLess(abs(self.one(rig, 0.005)[0]), 10)
+
+    def test_the_times_of_a_whole_block(self):
+        """On the invented boards a press waits up to 9 ms, and the lever's answers take longer."""
+        rs = B.fake_rows(blocks=[0, 1])
+        for code in B.CODES:
+            ms = [p["ms"] for r in segments(rs, code) if not r["near"] for p in r["presses"]
+                  if p["who"] == "rear"]
+            self.assertLess(min(ms), 0)
+            self.assertGreater(min(ms), -8)
+            self.assertLess(max(ms), 12)
+            self.assertEqual({p["invalid"] for r in segments(rs, code) for p in r["presses"]}, {None})
+
+    def test_a_lever_that_restarts_spoils_no_later_time(self):
+        rs = B.fake_rows(blocks=[0, 1], on={"restart": 0.02, "board": "lever"})
+        segs = segments(rs, "on")
+        self.assertTrue(any(r["restart"] for r in segs[:-1]))
+        sound = [p for r in segs if not r["invalid"] and not r["near"] for p in r["presses"]]
+        self.assertTrue(sound)
+        for p in sound:
+            self.assertIsNone(p["invalid"])
+            self.assertLess(p["ms"], 300)
 
     def test_no_answer_is_no_time(self):
         rig = self.rig(0.01)
@@ -478,6 +543,14 @@ class Port(unittest.TestCase):
         self.assertEqual((row["restart"], row["code"]), (["rear"], "off"))
         self.assertEqual(B.judge([row])[0], 2)
         self.assertEqual(B.judge([{**row, "code": "on"}])[0], 1)
+
+    def test_the_neighbours_port_goes_away_in_its_own_check(self):
+        with unittest.mock.patch.object(B, "Stick", lambda *_: None):
+            rig = B.NearRig(unittest.mock.Mock(out=os.devnull, stick="006"))
+        rig.shell["near"] = unittest.mock.Mock(ask=unittest.mock.Mock(side_effect=OSError("away")))
+        self.assertEqual(rig.ask("near", "act rate"), "")
+        self.assertEqual(rig.shell, {})
+        rig.log.close()
 
     def test_never_there_is_no_restart(self):
         self.assertEqual(self.stop(self.AWAY, False)["restart"], [])

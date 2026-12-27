@@ -54,6 +54,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -83,6 +84,11 @@ READ_S = 0.35                           # of it, to read the boards before the n
 #                                         three answers take 0.2 at most beside Bluetooth,
 #                                         and the times 0.1
 CLOCKS = 8                              # answers from which a board's clock is known
+EARLY_MS = 20.0                         # A shift may come out so long before its press. A time has the
+#                                         shortest answer of the gear changer in it, less the lever's,
+#                                         whose line alone takes 4 ms at 115200 baud: a few ms, either
+#                                         way. The shift of the press before is over 1.5 s away
+MOVED_S = 0.5                           # a clock that is so far back is that of a board that began again
 RESTART_S = 0.02                        # the neighbour starts within this time: two beacons
 SETTLE_S = 3.0                          # from the end of a scan to the first press
 AIR_S = 12.0                            # the proof of the pattern, before each block
@@ -222,6 +228,14 @@ def control(who, way, g):
     elif g["gear"] >= g["count"] - 3:
         way = -1
     return 0 if way > 0 else 1
+
+
+def ms_between(press, shift):
+    """(ms from the press to the shift, None), or (None, why there is no time). Below 0 is no
+    fault: each board's own time to answer is in it, with either code alike (EARLY_MS)."""
+    if press is None or shift is None or 1000 * (shift - press) < -EARLY_MS:
+        return None, "a time could not be read"
+    return round(1000 * (shift - press), 1), None
 
 
 def executed(before, after):
@@ -496,11 +510,8 @@ class Runner:
                     row["other"] = executed(state[other], new[other])
                     if row["ran"]:
                         # The boards' own times, not the PC's look at a gear.
-                        shift, press = rig.began(who), rig.pressed_at(said)
-                        if shift is None or press is None or shift < press:
-                            row["invalid"] = "a time could not be read"
-                        else:
-                            row["ms"] = round(1000 * (shift - press), 1)
+                        shift = rig.began(who)
+                        row["ms"], row["invalid"] = ms_between(rig.pressed_at(said), shift)
                     if row["slip"] > SLIP_MS:
                         row["invalid"] = "it was not sent at its time"
             state = new
@@ -1143,7 +1154,47 @@ class Neighbour:
         return None
 
 
-class Rig(Neighbour):
+class Times:
+    """When the lever took a press and when a shift began, from the boards' own clocks, over
+    self.ask. self.shell[board].at: when the line it was asked for was there. self.clock: board ->
+    how far its clock is behind ours, by its last answers.
+
+    The answer that came soonest after it was written tells the clock best. What it still took
+    stays in every time of that board: a time is the true one, and the gear changer's shortest
+    answer more, and the lever's less. A few ms, the same with both codes, and it can be below 0."""
+
+    def told(self, board, line, answer):
+        """The numbers of its answer; the last is its clock."""
+        asked = self.now()
+        m = answer.search(self.ask(board, line, 1.0, answer.search))
+        if m is None or not self.shell.get(board):
+            return None
+        said = [int(x) / 1000 for x in m.groups()]
+        behind = self.clock.setdefault(board, collections.deque(maxlen=CLOCKS))
+        # It wrote this after it was asked, so no slow answer looks like this: the board began
+        # again, and a debug probe keeps the port open over that.
+        if behind and asked - said[-1] > min(behind) + MOVED_S:
+            behind.clear()
+        behind.append(self.shell[board].at - said[-1])
+        return said
+
+    def press(self, c):
+        said = self.told("lever", f"rm press {c} 80", PRESSED)
+        return said and said[0]
+
+    def pressed_at(self, said):
+        behind = self.clock.get("lever")
+        return None if said is None or not behind else said + min(behind)
+
+    def began(self, who):
+        said = None
+        for _ in range(CLOCKS // 2):
+            said = self.told(who, "eq gear time", BEGAN) or said
+        behind = self.clock.get(who)
+        return None if said is None or not behind else said[0] + min(behind)
+
+
+class Rig(Neighbour, Times):
     now = staticmethod(time.perf_counter)
     boards = BOARDS
 
@@ -1151,7 +1202,7 @@ class Rig(Neighbour):
         self.args = args
         self.shell, self.stick = {}, None
         self.ran = {}       # board -> the code it last said it runs: it was there
-        self.clock = {}     # board -> how far its clock is behind ours, by its last answers
+        self.clock = {}
         self.log = open(args.out + ".console.log", "ab")
         self.images = Path(args.images).resolve()
         sums = {}
@@ -1343,34 +1394,6 @@ class Rig(Neighbour):
             return m and int(m[1])
         return self.reading("lever", "rm status", read)
 
-    # The answer that came soonest after it was written tells the clock best. What it still
-    # took, a few ms of USB, is in every time alike, with either code.
-
-    def told(self, board, line, answer):
-        """The numbers of its answer; the last is its clock."""
-        m = answer.search(self.ask(board, line, 1.0, answer.search))
-        if m is None or not self.shell.get(board):
-            return None
-        said = [int(x) / 1000 for x in m.groups()]
-        self.clock.setdefault(board, collections.deque(maxlen=CLOCKS)).append(
-            self.shell[board].at - said[-1])
-        return said
-
-    def press(self, c):
-        said = self.told("lever", f"rm press {c} 80", PRESSED)
-        return said and said[0]
-
-    def pressed_at(self, said):
-        behind = self.clock.get("lever")
-        return None if said is None or not behind else said + min(behind)
-
-    def began(self, who):
-        said = None
-        for _ in range(CLOCKS // 2):
-            said = self.told(who, "eq gear time", BEGAN) or said
-        behind = self.clock.get(who)
-        return None if said is None or not behind else said[0] + min(behind)
-
     def displays(self):
         return self.stick.take()
 
@@ -1400,6 +1423,10 @@ class Rig(Neighbour):
 # ── Invented boards, for the dry run and the tests ───────────────────────────
 
 PLAIN_PPM = 120.0       # how much faster a grid runs without the offset, on the nRF5340
+# How long a board's line takes to the PC at best, in seconds: 45 letters at 115200 baud and a debug
+# probe, or the board's own USB. Guesses, but that the first is the longer one.
+ANSWER_S = {"lever": 0.006, "rear": 0.002, "front": 0.002}
+FIRST_MS = {"rear": 1.0, "front": 96.0}     # from the beacon with the press to the shift
 
 
 class FakeSpike:
@@ -1434,7 +1461,7 @@ class FakeSpike:
         return ""
 
 
-class FakeRig(Neighbour):
+class FakeRig(Neighbour, Times):
     """Boards that behave as told, on a clock of their own. Two masters with a grid each: with
     the offset it is exact and each beacon late by its pattern, without it 120 ppm fast and
     even. A beacon of the rear with one of the neighbour on it is lost, a press waits for the
@@ -1442,7 +1469,8 @@ class FakeRig(Neighbour):
     chances for a press; `slow` ms more for each; `weak`: the neighbour covers nothing;
     `dud`: our offset does nothing; `flat`: ours changes the rate and no beacon is moved;
     `blind`: and the stick is told that all is well; `silent`: no advertising; `restart`: the
-    chance of a restart of `board` at a press; `mute`: the lever does not press. `ppm`: the
+    chance of a restart of `board` at a press; `mute`: the lever does not press. The times come
+    over consoles as slow as ANSWER_S says, from clocks that began with each board. `ppm`: the
     two crystals, `plain`: what the rear's grid gains without the offset. It tests this script
     and says nothing about a gear changer."""
 
@@ -1463,7 +1491,8 @@ class FakeRig(Neighbour):
         self.due, self.pressed, self.flashes = [], 0, 0
         self.beacons, self.slot = 0, 0
         self.shown = {w: [0.0, 0] for w in PRESSES}
-        self.shift = {}
+        self.shift, self.clock = {}, {}
+        self.shell = {b: types.SimpleNamespace(at=0.0) for b in ANSWER_S}
         self.start = {"rear": self.t, "near": self.t}
         self.grid = {w: (stamps.SLOT_US / 1e6, stamps.FLAT) for w in self.start}
 
@@ -1523,6 +1552,7 @@ class FakeRig(Neighbour):
                 self.pass_time(25.0)
                 self.flashes += 1
                 self.born[b] = self.t
+                self.clock.pop(b, None)
                 flashed.append(b)
         self.code, self.radio = code, radio
         if flashed:
@@ -1557,7 +1587,13 @@ class FakeRig(Neighbour):
         return self.pressed
 
     def ask(self, board, line, limit=1.0, read=None):
-        assert board == "near"
+        if board in ANSWER_S:
+            self.pass_time(0.001)
+            said = self.pushed(line) if board == "lever" else self.last_shift(board)
+            self.pass_time(ANSWER_S[board] + self.rng.uniform(0, 0.002))
+            self.shell[board].at = self.t
+            self.pass_time(0.002)
+            return said
         self.pass_time(0.02)
         said = self.spike.says(line)
         if line == "act master on":
@@ -1612,34 +1648,36 @@ class FakeRig(Neighbour):
         self.grid = true
         return out
 
-    def pressed_at(self, said):
-        return said
+    def clock_of(self, board, t):
+        return round(1000 * (t - self.born[board]))
 
-    def began(self, who):
-        self.pass_time(0.05)
-        return None if self.does[self.code].get("timeless") else self.shift.get(who)
+    def last_shift(self, who):
+        if self.does[self.code].get("timeless") or who not in self.shift:
+            return "no shift yet"
+        return (f"began {self.clock_of(who, self.shift[who])} now {self.clock_of(who, self.t)} ms")
 
-    def press(self, c):
-        d, at = self.does[self.code], self.t
-        self.pass_time(0.012)
+    def pushed(self, line):
+        """`rm press`: a press waits for the rear's next beacon, 0 to 9 ms."""
+        c, d, at = int(line.split()[2]), self.does[self.code], self.t
+        said = f"control {c} pressed for 80 ms, now {self.clock_of('lever', at)} ms"
         if d.get("mute"):
-            return at
+            return said
         self.pressed += 1
         if self.rng.random() < d.get("restart", 0):
             self.born[d.get("board", "rear")] = self.t
         who = "rear" if c < 2 else "front"
-        k = self.slot + 1
+        k = self.slot
         while self.covered(k) and self.sends("rear", k) < at + 1:
             k += 1
         waits = self.sends("rear", k) - at
         if waits > 1 or self.rng.random() < d.get("lose", 0):
-            return at
-        ms = (36 if who == "rear" else 131) + 1000 * waits + d.get("slow", 0)
+            return said
+        ms = FIRST_MS[who] + 1000 * waits + d.get("slow", 0)
         if self.rng.random() < d.get("late", 0):
             ms += 500
         for i in range(2 if self.rng.random() < d.get("twice", 0) else 1):
             self.due.append((at + ms / 1000 + 0.2 * i, who, 1 if c % 2 == 0 else -1))
-        return at
+        return said
 
 
 def stopped(exc, n, runner):
@@ -1681,8 +1719,8 @@ BENCH = -111.6          # us a second: how the two boards slid with the new code
 def invented_rows(rng, off, on, seed=1):
     """The rows of a whole run, made without boards. The numbers are guesses from the runs of
     2026-12-16 to 12-23: a press waits for a beacon and for one more with each lost frame (5 %);
-    one in 50 is held up by up to 0.2 s; a forwarded one takes about 145 ms; every flash moves
-    the times by 0.5 ms rms.
+    one in 50 is held up by up to 0.2 s; a forwarded one takes about 125 ms; every flash moves
+    the times by 0.5 ms rms. The two boards' own time to answer (ANSWER_S) takes 4 ms from each.
 
     Beside the neighbour the two grids slide past each other by `rate` microseconds a second:
     by BENCH with either code, as the two boards of 2026-12-26 did. While they lie on one another, every
@@ -1733,14 +1771,15 @@ def invented_rows(rng, off, on, seed=1):
                     p["ran"] = 0
                     continue
                 p["ran"] += rng.random() < w["twice"]
-                ms = 40 + shift + w["slow"] + rng.uniform(0, 8.33) + held
+                ms = FIRST_MS["rear"] + shift + w["slow"] + rng.uniform(0, 8.33) + held
                 while rng.random() < w["loss"]:
                     ms += 8.33
                 ms += rng.uniform(20, 200) if rng.random() < 0.02 else 0
                 ms += 20 if w["tail"] and rng.random() < w["tail"] else 0
                 ms += rng.uniform(100, 600) if rng.random() < w["late"] else 0
                 ms += 95 + rng.expovariate(1 / 25) if who == "front" else 0
-                p["ms"] = round(ms + rng.uniform(-1, 1), 1)     # the two clocks
+                ms += rng.uniform(-1, 1) + 1000 * (ANSWER_S[who] - ANSWER_S["lever"])  # the clocks
+                p["ms"], p["invalid"] = ms_between(0.0, ms / 1000)
             frames = round(seg["length"] * DISPLAY_S)
             # One beacon in 30, always the same: with a pattern it is covered all that time or
             # not at all. The front's lies elsewhere in the slot.
@@ -1935,7 +1974,7 @@ class NearRig(Rig):
     boards = ("near",)
 
     def __init__(self, args):
-        self.args, self.shell, self.ran = args, {}, {}
+        self.args, self.shell, self.ran, self.clock = args, {}, {}, {}
         self.log = open(args.out, "ab")
         self.devices = {"near": NEAR_DEVICE}
         self.stick = Stick(args.stick, self.devices)
