@@ -42,8 +42,7 @@ Checks and decisions left over from work that has otherwise landed.
   log backend and the SEGGER RTT symbols, including RTT's own RAM section
   `.rtt_buff_data`. So the cause is either `CONFIG_LOG=y` with no backend
   (deferred mode) or the RAM layout shifting by that section. A
-  `CONFIG_LOG=n` build of the same row tells the two apart. It needs the board,
-  which is on the soak until 2026-12-13.
+  `CONFIG_LOG=n` build of the same row tells the two apart. It needs the board.
 
 - [ ] **XIAO plan phase 2b: up to 6 self channels build; not on air yet**
   (2026-12-12, owner: defaults stay at 3 or below, allow at least 6).
@@ -165,6 +164,16 @@ Checks and decisions left over from work that has otherwise landed.
   back passed on the L15 (`archive/benchmarks/2026-12-05-matter-ep-freeze/`).
   Still unrun: a fifth press in one window being refused, and proximity search
   failing closed with no RSSI (the TI always reports it).
+- [ ] **FTMS records on air.** The cross trainer, climber and rower records are
+  library code covered by host tests only; no app sends them, and no phone or
+  head unit has read them.
+- [ ] **OpenOCD path of `scripts/flash_ti.ps1` on a board.** It has only run
+  against stubs (`tools/test_flash_windows.py`): OpenOCD cannot scan the
+  LaunchXL's chain.
+- [ ] **XIAO Matter update: power cut, and the 20 s hold.** Skipped by owner
+  decision ([record](archive/benchmarks/2026-12-12-xiao-matter/README.md#5-ota-130--131-pass-interrupted-ota-skipped-owner-12-13)):
+  a power cut during the download and during the swap, and the 20 s
+  factory-reset hold on the board itself.
 - [ ] **udev rule on a device.** `host/linux/70-radiant-ant.rules` (67b9569d)
   passes `udevadm verify` but was never tried with a dongle plugged in.
 - [ ] **Nordic report on MPSL assert 69:108.** A draft is in
@@ -263,7 +272,8 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
 - [ ] **Scenario traces through the C core on both radios** (EC plan Phase
   6). The traces in `tests/vectors/ecomp/traces/` run on both bindings in the
   Python model (`tools/ec_trace_runner.py`). Some C suites replay their kind's
-  traces, written out by hand (aero, gear changer, suspension, dropper, fan).
+  traces, written out by hand (aero, brake, dropper, fan, gear changer, suspension,
+  tire).
   Missing: (1) a recorder in `ec_trace_runner.Runner` that writes each trace's
   inputs and expectations as a transcript header (as `tools/ec_core_parity.py`
   does for its corpora), (2) a C replayer per suite that drives
@@ -271,8 +281,8 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
   the GATT path and compares outcomes and bytes, with the kind plants of
   `tools/ec_reference.py` as transcript ops (`ec_kind_parity`'s OP_KIND_*
   style), (3) a wider cross-check than the runner's outcomes plus page 1 (heard
-  pages, Data and notify values, group outcomes), (4) BLE corpora for brake and
-  strength, and (5) a CI `--check` step.
+  pages, Data and notify values, group outcomes), (4) a BLE corpus for the brake,
+  and (5) a CI `--check` step.
 
 # MPSL
 
@@ -873,7 +883,9 @@ standby (`CONFIG_PM`) is deferred (owner, 2026-11-19).
   build rows) are build-verified only. Recipes and pass criteria are in
   `docs/battery-builds.md` section 8: preset power, on-air loss against the
   accepted TI residual, power meter idle sleep, HR off-body standby. DKs only;
-  never a battery image on the Pro Micro.
+  never a battery image on the Pro Micro. The HR gate simulates contact loss
+  with a button; the standby current, and false wakes with a real contact
+  detector, are not measured.
 - [ ] **Decide slow BLE advertising for the battery HR node.** Unconnected,
   `hrm_ble` advertises at 1 s (`CONFIG_HRM_BLE_ADV_INTERVAL_MS`) until standby.
   P1 measures what that adds to the ANT+-only node. If it is a large share,
