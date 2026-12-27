@@ -5,6 +5,7 @@
 # Radiant: ANT+ Spec Compatible RF Protocol Library
 
 - **An ANT+ stick for Zwift and other apps:** put a file from the [latest release](https://github.com/winedarksea/RadiANT/releases/latest) on a small USB board. Start at [Getting started](#getting-started).
+- **ANT+ sensors in Home Assistant, Matter or MQTT:** see [the bridge](apps/dongle_thread/README.md). For the nRF54L15 DK you build it yourself. A ready Matter image for the Seeed XIAO nRF54LM20A comes with the first release after v1.3.0.
 - **ANT+ in your own firmware or sensor:** see [Use RadiANT in your firmware](radiant/README.md#use-radiant-in-your-firmware).
 
 The goal of this project is to implement an open source radio library that is compatible with the subset of the ANT+ spec that is commonly used (ie by Zwift-compatible smart trainer setups). It also aims to provide a small superset of new items such as improved encryption support.
