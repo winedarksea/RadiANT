@@ -393,7 +393,13 @@ ZTEST(radiant_bridge, test_hr_adapter_at_a_fraction_of_the_straps_rate)
 				if (heard == 0u) {
 					first_beat = beats;
 				} else {
-					zassert_equal(cap_n, 3u);
+					/* The adapter's three; the rules may add an
+					 * occupancy record after them. */
+					zassert_true(cap_n >= 3u);
+					zassert_equal(cap_buf[1].field_id,
+						      RADIANT_HR_FIELD_BEAT_COUNT);
+					zassert_equal(cap_buf[2].field_id,
+						      RADIANT_HR_FIELD_BEAT_TIME_MS);
 					zassert_equal(cap_buf[1].raw,
 						      (int64_t)(beats - first_beat));
 					zassert_within(cap_buf[2].raw,
