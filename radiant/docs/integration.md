@@ -290,8 +290,9 @@ void radiant_on_message(const struct radiant_msg *msg)
 `radiant_hr_adapter_decode()` (`radiant/include/radiant/radiant_hr_adapter.h`)
 reads the four bytes every ANT+ HR page carries unchanged - event time, beat
 count, computed heart rate - and posts up to three records onto the sample
-bus via `radiant_bridge_post()`. It does not care which HR page arrived,
-because those four bytes are the same on all of them.
+bus via `radiant_bridge_post()`. The caller need not look at the page: those
+four bytes are the same on every heart-rate page, and the adapter skips the
+common pages, which carry other data there.
 
 ### 4. Register a sink
 

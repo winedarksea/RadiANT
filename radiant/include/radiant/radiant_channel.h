@@ -246,7 +246,8 @@ typedef uint8_t radiant_channel_err_t;
  *
  * +/-50 ppm at each end (any ANT datasheet) is +/-100 ppm relative; over one
  * ~249.7 ms period that's +/-25 us that period alone could add, with no
- * accumulated drift from a prior miss.
+ * accumulated drift from a prior miss. A longer period is charged more
+ * (radiant_channel_guard_us()).
  *
  * A budget, not headroom - a spec-limit master sits exactly here. Used as the
  * guard's per-miss term below: an extrapolated period's real error is
@@ -764,7 +765,8 @@ radiant_time_t radiant_channel_next_slot(uint8_t channel);
 /*
  * How far either side of that instant this channel's receive window should
  * reach, in microseconds. Never zero; never above RADIANT_CHANNEL_GUARD_MAX_US
- * unless the master has announced a clock needing more (see below).
+ * unless the master has announced a clock needing more, or the period is longer
+ * than 8192 counts and slots were lost (see below).
  *
  * Not a constant: the spec-worst-case-over-8-misses figure is 400 us, but the
  * bench measures a 9 us residual. The channel keeps an EWMA of
@@ -792,6 +794,11 @@ radiant_time_t radiant_channel_next_slot(uint8_t channel);
  *
  * AN ANNOUNCEMENT NEVER NARROWS ANYTHING - only the measured residual
  * estimator does, since a claim is not a measurement.
+ *
+ * DRIFT_WORST is for one period of up to 8192 counts and grows with a longer
+ * one: 50 us at 16140, 99 us at 32280 (a receiver at a half or a quarter of a
+ * heart-rate strap's rate), 200 us at 65535. The ceiling then grows with the
+ * slots lost in a row, so every slot up to RX_FAIL_TO_SEARCH stays covered.
  *
  * No period (rate) estimator: acting on the slot clock instead of the window
  * risks walking off the master silently over minutes, and struct chan's
@@ -821,8 +828,8 @@ void radiant_channel_guard_floor_set(uint16_t us);
  * from device type 0x60's schedule block or a sync-handoff page; cleared by
  * assign/unassign so a reassigned channel doesn't inherit the old clock.
  *
- * 0 means "nothing announced", not "perfect": a silent node gets exactly the
- * guard this core computed before this field existed. Values above
+ * 0 means "nothing announced", not "perfect": a silent node gets the guard
+ * for ANT's +/-50 ppm. Values above
  * RADIANT_CHANNEL_CLOCK_PPM_MAX are clamped. An announcement may only widen
  * the window - see radiant_channel_guard_us().
  */

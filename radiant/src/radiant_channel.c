@@ -453,32 +453,45 @@ _Static_assert(GUARD_CEIL_PERIODS >= 2u * RADIANT_CHANNEL_RX_FAIL_TO_SEARCH,
 	       "extrapolate before it gives up");
 
 /* One period's worst-case disagreement between this master's clock and ours,
- * in microseconds. RADIANT_CHANNEL_DRIFT_WORST_US when nothing was announced
- * (the default for every channel in a build that never calls the setter). An
- * announcement can only widen the result: the constant is a floor, because a
- * claimed 20 ppm is a claim and the 25 us is a budget. */
+ * in microseconds. RADIANT_CHANNEL_DRIFT_WORST_US at every period up to 8192
+ * counts; longer periods (a receiver at a half or a quarter of a heart-rate
+ * strap's rate, a 0.5 Hz sensor) drift in proportion. An announcement can only
+ * widen the result: ANT's own +/-50 ppm is a floor, because a claimed 20 ppm is
+ * a claim and the 50 is a budget. */
 static uint32_t drift_worst_us(const struct chan *c)
 {
-	uint64_t us;
-	uint32_t ppm;
+	uint32_t us;
+	uint32_t ppm = c->clk_ppm;
 
-	if (c->clk_ppm == 0u) {
-		return RADIANT_CHANNEL_DRIFT_WORST_US;
+	if (ppm < RADIANT_CHANNEL_CLOCK_PPM_ANT) {
+		ppm = RADIANT_CHANNEL_CLOCK_PPM_ANT;
 	}
 
 	/* Relative accuracy: theirs plus ours. The receiver's own end of the
-	 * budget does not improve because the master admitted to a bad clock. */
-	ppm = (uint32_t)c->clk_ppm + RADIANT_CHANNEL_CLOCK_PPM_ANT;
-	us = ((uint64_t)period_us(c) * (uint64_t)ppm) / 1000000u;
+	 * budget does not improve because the master admitted to a bad clock.
+	 * Rounded up: this is a bound. 32 bits hold it: at most 2 s at 1050 ppm. */
+	ppm += RADIANT_CHANNEL_CLOCK_PPM_ANT;
+	us = ((uint32_t)period_us(c) * ppm + 999999u) / 1000000u;
 
-	if (us <= (uint64_t)RADIANT_CHANNEL_DRIFT_WORST_US) {
-		return RADIANT_CHANNEL_DRIFT_WORST_US;
-	}
-	return (uint32_t)us;
+	return (us > RADIANT_CHANNEL_DRIFT_WORST_US) ? us : RADIANT_CHANNEL_DRIFT_WORST_US;
+}
+
+static uint32_t skip_get(const struct chan *c)
+{
+	return ((uint32_t)c->flags & CHF_SKIP_MASK) >> CHF_SKIP_SHIFT;
+}
+
+/* Periods the slot clock was extrapolated since the last frame heard. */
+static uint32_t unsynced_periods(const struct chan *c)
+{
+	return (uint32_t)c->miss_count + (uint32_t)c->denied_count + skip_get(c);
 }
 
 /* The widest this channel's guard may get: RADIANT_CHANNEL_GUARD_MAX_US, or
- * the same arithmetic at an announced clock's worse period. Also bounded by a
+ * the same arithmetic at a worse drift per period. With an announced clock that
+ * is all GUARD_CEIL_PERIODS at once. With a long period alone it is twice the
+ * drift since the last frame heard, up to the same limit: a channel that loses
+ * nothing keeps the ordinary window. Also bounded by a
  * quarter period, since a window reaching into the neighbouring slot would
  * stop being a window - not binding today, but guards against a future
  * ladder entry or period floor change quietly turning a receive window into
@@ -486,13 +499,20 @@ static uint32_t drift_worst_us(const struct chan *c)
 static uint32_t guard_ceiling_us(const struct chan *c)
 {
 	uint32_t drift = drift_worst_us(c);
+	uint32_t periods = GUARD_CEIL_PERIODS;
 	uint64_t ceiling;
 
 	if (drift <= RADIANT_CHANNEL_DRIFT_WORST_US) {
 		return RADIANT_CHANNEL_GUARD_MAX_US;
 	}
 
-	ceiling = (uint64_t)drift * GUARD_CEIL_PERIODS;
+	if (c->clk_ppm == 0u) {
+		periods = 2u * (unsynced_periods(c) + 1u);
+		if (periods > GUARD_CEIL_PERIODS) {
+			periods = GUARD_CEIL_PERIODS;
+		}
+	}
+	ceiling = (uint64_t)drift * periods;
 	if (ceiling > (period_us(c) / 4u)) {
 		ceiling = period_us(c) / 4u;
 	}
@@ -506,11 +526,6 @@ static void guard_reset(struct chan *c)
 {
 	c->resid_q4_us = 0u;
 	c->lock_slots = 0u;
-}
-
-static uint32_t skip_get(const struct chan *c)
-{
-	return ((uint32_t)c->flags & CHF_SKIP_MASK) >> CHF_SKIP_SHIFT;
 }
 
 static void skip_set(struct chan *c, uint32_t n)
@@ -1856,8 +1871,8 @@ static uint32_t guard_core_us(uint8_t channel)
 
 	/* The floor covers the period being RECEIVED, so an announced clock
 	 * raises it (at 500 ppm / 2 s heartbeat, one period alone is 1.1 ms).
-	 * With nothing announced, drift is the 25 us constant, already below
-	 * the floor, so this line changes nothing - the compatibility claim. */
+	 * With nothing announced it changes nothing up to a 1 s period, where
+	 * drift reaches the 100 us floor. */
 	floor_us = guard_floor;
 	if (floor_us < drift) {
 		floor_us = drift;
@@ -1876,8 +1891,7 @@ static uint32_t guard_core_us(uint8_t channel)
 	 * over during an inbound burst were extrapolated with no fresh sync
 	 * too - the master was there, but nothing measured where. Unlike the
 	 * other two it is never evidence for SEARCHING; the clamp bounds it. */
-	guard += ((uint32_t)c->miss_count + (uint32_t)c->denied_count +
-		  skip_get(c)) * drift;
+	guard += unsynced_periods(c) * drift;
 
 	if (guard > guard_ceiling_us(c)) {
 		guard = guard_ceiling_us(c);

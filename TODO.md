@@ -838,14 +838,9 @@ standby (`CONFIG_PM`) is deferred (owner, 2026-11-19).
   subscriptions and Discovery switch latency, and MQTT reconnect and publish
   behavior.
   [ANT search follow-up](docs/radiant-bridge.md#72-the-insight-that-makes-single-chip-survivable)
-- [ ] **Scale: limit fast BLE advertising to weigh-ins** (battery review,
-  2026-12-05). `apps/scale/src/main.c` closes ANT after the inactivity hold.
-  In the optional BLE build, `scale_ble.c` starts fast advertising at boot and
-  restarts it after disconnect. Use the existing wake window for fast
-  advertising, then stop or fall back to slow advertising if idle discovery is
-  needed. Measure between-use current with the scale disconnected and with a
-  collector that stays connected. Verify that a bonded collector connecting
-  after a reading stabilizes still receives it within the reading's expiry.
+- [ ] **Scale: measure the Bluetooth build at rest.** An idle scale no longer
+  advertises. Measure its current between uses, alone and with a phone that stays
+  connected. Check that a paired phone that connects late still gets the reading.
 - [ ] **nRF: finish the HFXO/timer release.** `RADIANT_NRF_LOW_POWER` covers
   nRF54L15 (GRTC), nRF52840 (RTC1) and MPSL. Left:
   - the nRF5340 net core builds but is unmeasured;
@@ -873,11 +868,10 @@ standby (`CONFIG_PM`) is deferred (owner, 2026-11-19).
   per tracked message. Check the lead, and the widening after missed messages,
   for anything wider than timing accuracy needs. Re-run tracked loss when
   changing either.
-- [ ] **Receivers tracking at a fraction of the master's rate.** The HRM profile
-  allows 16140 or 32280 against an 8070 master. Add a test that RadiANT tracks
-  reliably at 2x and 4x the period, since window drift grows with the gap. Then
-  document it alongside bounded search, with the acquisition-latency tradeoff,
-  which `radiant/samples/hr_transmitter/README.md` gives one sentence today.
+- [ ] **Check tracking at a fraction of the master's rate on air.** Periods 16140
+  and 32280 against an 8070 strap, and a temperature sensor at 0.5 Hz beside
+  Thread and Bluetooth: the receive window of a long period is wider since
+  2026-12-26. Measure the current it saves.
 - [ ] **Run the battery-preset bench gates P1-P4.** The presets for
   `apps/power_meter` and `apps/hrm_ble` (`lowpower.conf`, sense overlays,
   build rows) are build-verified only. Recipes and pass criteria are in
