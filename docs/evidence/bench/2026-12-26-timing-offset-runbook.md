@@ -162,13 +162,17 @@ The table was computed again on 2026-12-26 with the *D* of this bench. The first
 for *D* itself.
 
 So a PASS excludes 3 % more lost shifts, 1 % doubled, one beacon more delay and 3 points more missed
-frames, about nine times in ten or better. The report says beside `RESULT: PASS`:
+frames, about nine times in ten or better. The report of the counted run would have said beside
+`RESULT: PASS`:
 
 > It does not exclude a small harm: of simulated new codes that lose 1 % more shifts a run fails 29 %,
 > of those 4 ms later 64 %, of those whose displays miss 1 point more frames 52 %.
 > Nor does it show that our offset would do alone: the neighbour had one too.
 
 It may not be quoted for more.
+
+*(Changed after the counted run, on 2026-12-26 and 27, and before any new one: the script takes its times in another
+way, so the numbers are now 32, 73 and 56 %. Section 9 has them, with the wording of today. **No limit changed.**)*
 
 **A faultless new code fails 5 % of the runs, and 7 to 12 % if the offset costs its designed delay,**
 0 to 1 ms, on every press. What the delay adds is `p95`. Two gentler rules were tried on 500 to 600
@@ -177,8 +181,8 @@ simulated runs each, on the first form of this run. One that also asks for a mea
 17 % false alarms (1 ms later) down to 11 %, and the 93 % to 82 %. So the limit stays, and a `p95` FAIL
 with nothing else wrong is weak evidence.
 
-`& $py tools\offset_bench.py simulate --rounds 1000` makes the table again;
-`--bare` takes the limits word for word.
+`& $py tools\offset_bench.py simulate --rounds 1000` made this table with the script of the counted run (version 3).
+With the script of today it makes the numbers of section 9. `--bare` takes the limits word for word.
 
 ## 2. What these boards can show, and what not
 
@@ -605,7 +609,8 @@ No board restarted with the new code. No press was invalid.
 The script took the time when it had a **whole answer** to `eq gear` that showed the shift. An answer is 366
 bytes long and takes the rear about 90 ms on the direct image and 100 to 105 beside Bluetooth. So a time is
 not that of the shift. It is the end of the first answer after it, or of the second. The console log of the run
-shows which:
+shows which (`answers.txt` in the archive; the log itself, 5 MB, is not there). The 90 ms are the difference between
+the two columns, 86 and 90 direct:
 
 | Rear, no neighbour | Seen in the first answer | Seen in the second |
 |---|---|---|
@@ -622,14 +627,14 @@ shows which:
   102.4 to 103.1 in three blocks with the new. (In the fourth the idle answers were odd, 57.6 ms on average, and
   those to its presses as usual.)
 - With the new code a few more shifts were seen only in the second answer, 93 against 83. Chance alone gives that
-  much about one time in four.
+  much about one time in five.
 - **So run 2 cannot say how much later a shift begins, in either direction.** One that began 25 ms after its press
   and one that began after 100 got the same time. It does show that none of the 768 began later than the
   second answer.
 
 **Forwarded shifts** are timed better, since the front's answers take only 35 to 41 ms. Without a neighbour they took
 95.2 ms on average with the old code and 94.2 with the new, direct. Beside Bluetooth it was 117.9 and 122.2: 4.3 ms more,
-95 % interval -1.1 to 9.6, with each of the four new blocks above each of the four old. P95 was the same, 146.7 and 146.8.
+95 % interval -1.4 to 9.7, with each of the four new blocks above each of the four old. P95 was the same, 146.7 and 146.8.
 So a few milliseconds more on a forwarded shift beside Bluetooth are likely, but not shown.
 
 **Why the answers take longer was not found.** It is not the arithmetic of the offset: in the simulation of this
@@ -653,7 +658,8 @@ gives the times at which shifts begin.
 - On average the new code begins **0.9 ms later, 95 % interval -0.9 to 2.4**. That is not to be told from nothing.
 - All 110 looks later than 40 ms after the press found the shift begun, 53 with the old code and 57 with the new.
 - P95 of the start comes out at 24.4 ms and 28.7, but the interval of the difference is -6.8 to 9.6 ms. **So this
-  does not settle the limit of 3 ms.**
+  does not settle the limit of 3 ms.** (`start_times_p95.py` in the archive. It reckons the mean in another way than
+  the table and finds 16.4 and 17.1 ms, +0.7, interval -0.2 to 1.9.)
 - The direct image was not measured this way. What there is for it is from another rig: on 2026-12-18, with the
   lever's own clock and about 1530 presses each, P95 was 12.7 ms with and without the offset
   ([record](2026-12-18-fast-beacon-offset.md), arms 5 and 6).
@@ -667,7 +673,8 @@ the beacon before the press as well as the one after it.) A press or a beacon lo
 8.3 ms, with either code.
 
 A smaller largest offset would save part of that 0.07 ms and lose much of the help. Two gear changers whose grids
-lie exactly on one another, 150 pairs of random numbers, computed:
+lie exactly on one another, 150 pairs of random numbers, computed (`offset_cost.py` in the archive, also for the
+waits above):
 
 | Largest offset | Beacons covered | In a row before a clear one, P95 / P99 / worst of a cycle | Added to a press on average |
 |---|---|---|---|
@@ -679,21 +686,22 @@ lie exactly on one another, 150 pairs of random numbers, computed:
 
 **In the simulation** (`radiant/tests/pair_eq`: the code of a rear, a front and a lever on an invented radio that loses
 5 % of the frames; "beside Bluetooth" takes 3.5 ms of every 23.1). About 1360 presses a line, from the press to the
-start of the shift:
+start of the shift. Built and run again on 2026-12-27 with the same result, from `pair_sim/` in the archive:
 
 | | Mean | P95 | P99 | Difference in P95, 95 % interval |
 |---|---|---|---|---|
 | Direct, old code | 7.7 ms | 15.4 ms | 21.7 ms | |
-| Direct, new code | 7.6 | 16.0 | 19.6 | -0.9 to 1.8 ms |
+| Direct, new code | 7.6 | 16.0 | 19.6 | -0.9 to 2.0 ms |
 | Beside Bluetooth, old code | 12.5 | 27.0 | 42.3 | |
-| Beside Bluetooth, new code | 12.9 | 28.1 | 43.7 | -2.5 to 6.3 ms |
+| Beside Bluetooth, new code | 12.9 | 28.1 | 43.7 | -2.5 to 5.7 ms |
 
-**It also showed a slow join beside Bluetooth, with either code.** A lever that has to describe itself to the gear changer
+**It also showed a slow join beside Bluetooth, with either code, and the new code did worse.** A lever that has to describe itself to the gear changer
 again sends bursts, and sometimes the simulated rear goes on with its beacons for 0.2 to 2.6 s before it answers one.
-Until the join is through, the lever refuses presses. In 40 runs each, with the first press 2 s after the lever wakes, 82 of 880 presses
-were refused with the old code and 240 with the new; on the direct radio none. In the lines above, 12 presses of
-one run are missing for this reason (new code). The cause was not found, nor whether real boards do it. Run 2 could
-not have seen it, since its boards had joined before the first press.
+Until the join is through, the lever refuses presses. In 40 runs each, with the first press 2 s after the lever wakes,
+**82 of 880 presses were refused with the old code and 240 with the new,** in 25 runs and in 37; on the direct radio none. In the last line of the
+table above, 12 presses of one run are left out for this reason, so that line is better than what a rider would have
+had. The cause is not known and is being looked for, and so is whether real boards do it. Run 2 could
+not have seen it, since its boards had joined before the first press. No limit of section 1 covers a join.
 
 ### How a repeat would measure
 
@@ -703,18 +711,28 @@ version 3, and refuses one with both. New is where a time comes from:
 - The lever's `rm press` says at what time of its own clock it took the press. The gear changer's new `eq gear time`
   says when its last shift began, and what its clock shows now.
 - The script sets both clocks against the PC's by the answer that came soonest of the last eight. What is left is
-  the shortest time a line takes over USB, a few milliseconds, alike in every time.
-- A shift whose time cannot be read is invalid, not left out in silence.
+  the shortest time each board's line takes to the PC. It is not the same for the two: the lever's 45 letters take 4 ms at
+  115200 baud, before its debug probe adds its own, and the gear changer has USB of its own.
+- **So a time is the true one, and a few milliseconds more or less.** A shift that begins 1 to 9 ms after its press can
+  come out below 0. Only the difference between the two codes means something, and every limit compares them.
+- That difference is only as good as the shortest answer is the same with both codes. In the eight blocks of the start
+  times, beside Bluetooth, it was: the soonest of eight first lines took 6.9 ms on average with the old code and with
+  the new (6.6 to 7.2 in single blocks).
+- A shift whose time cannot be read is invalid, not left out in silence. So is one 20 ms or more before its press: that
+  is far more than two answers can differ, and the press before was over 1.5 s earlier. *(Until 2026-12-27 every
+  time below 0 was refused. That would have spoiled the run: with the invented boards about one press in five.)*
+- A board that restarts behind a port that stays open, as the lever's does, starts with a new clock. Its segment is
+  invalid as before.
 - Presses are 1.55 to 1.75 s apart, 0.1 more, for the new questions. The run takes about 4 minutes longer.
 
-Simulated again with times of this kind, 1000 runs a line:
+Simulated again on 2026-12-27 with times of this kind, 1000 runs a line (all 28 lines: `simulate_v4.txt` in the archive):
 
 | Simulated new code | PASS | FAIL | `p95` fails |
 |---|---|---|---|
 | Ends the collisions, costs nothing | 93.0 % | 6.9 % | 3.4 % |
 | The same, and 0.5 ms later | 88.8 % | 11.1 % | 8.0 % |
 | The same, and 1 ms later | 79.2 % | 20.7 % | 17.8 % |
-| 4 ms later | 27.3 % | 72.6 % | 71.3 % |
+| 4 ms later | 27.2 % | 72.7 % | 71.4 % |
 | 6 ms later | 7.7 % | 92.2 % | 91.9 % |
 | One press in ten 20 ms later | 0.5 % | 99.5 % | 99.4 % |
 | Loses 1 % more presses | 68.3 % | 31.6 % | 2.2 % |
@@ -722,6 +740,9 @@ Simulated again with times of this kind, 1000 runs a line:
 
 So a real delay of 4 ms is found a little more often than by the table of section 1, and an offset that costs what
 it is designed to cost still fails about one run in 14.
+
+The wait for a beacon and the two boards' answers are in these times as they are expected. That they lie some 40 ms lower
+than in the simulation of section 1 changes nothing, since no limit looks at the level.
 
 Beside a PASS the report now says:
 
@@ -731,7 +752,16 @@ Beside a PASS the report now says:
 
 Such a run needs **all 11 images built again** (step 0): those of `22e51d60` do not know the new commands. Then
 `prove`, a trial and `run` as in section 5. The new commands and the script's new part have run on
-invented boards only, not on real ones.
+invented boards only, not on real ones. So look at the times of the trial before the run:
+
+```powershell
+$trial = "build\offset_bench\trial_$day.jsonl"
+& $py -c "import json,sys,collections as c; t=c.defaultdict(list); [t[r['radio'],r['code'],p['who']].append(p['ms']) for r in map(json.loads,open(sys.argv[1])) if r['row']=='segment' and not r['near'] for p in r['presses'] if p['ms'] is not None]; [print(*k,len(v),'least',min(v),'P50',sorted(v)[len(v)//2],'most',max(v)) for k,v in t.items()]" $trial
+& $py tools\offset_bench.py judge $trial      # NOT MEASURED, as a trial is; look at its lines `invalid:`
+```
+
+The rear's P50 should lie between about -5 and 20 ms. If its least is under -15, or `a time could not be read` comes more
+than once or twice, do not start the run: the consoles are slower than this page assumes.
 
 To find why the answers take longer: the rear's two MPSL images with `CONFIG_NRF_CPU_LOAD=y`, and a third with the
 offset built in and never switched on, and the load of each beside its answers. Not built, not tried.
