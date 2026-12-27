@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The dongle on the new USB stack keeps exactly one receive buffer queued, and
+# goes on hearing the host, whatever order USB events arrive in.
+tests:
+  dongle_thread.usb_next:
+    tags:
+      - radiant
+      - usb
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
