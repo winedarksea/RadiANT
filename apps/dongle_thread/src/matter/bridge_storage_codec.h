@@ -1145,8 +1145,8 @@ constexpr uint8_t kEndpointHighWaterMarkerValue = 1;
  * BridgeManager::Init() return CHIP_ERROR_INTERNAL, and ant_bridge.cpp's
  * PostServerInit() logs it and does not arm the flush timer: no bridged
  * endpoint is restored or created. It returns no error, so the server's start
- * goes on as usual: fabrics, commissioning, bindings, the root and aggregator
- * endpoints, endpoint 2 while the discovery switch is on (it is on in both
+ * goes on as usual: fabrics, commissioning, the binding table (nothing is sent
+ * through it without a bridged endpoint), the root and aggregator endpoints, endpoint 2 while the discovery switch is on (it is on in both
  * Matter builds) and the application task queue all work. The ANT side does
  * not depend on any of this and keeps running. The way out is removing the
  * last Matter fabric (that clears br/, and so does every boot with no fabric:

@@ -2027,7 +2027,8 @@ CHIP_ERROR PostServerInit()
 		 * endpoint is created. Not returned: NCS would stop the rest of the
 		 * server's start for a node that commissions and serves its fixed
 		 * endpoints. */
-		LOG_ERR("matter: bridged endpoints off, the rest of the node runs: %" CHIP_ERROR_FORMAT, err.Format());
+		LOG_ERR("matter: no sensors shown, bridge store refused: %" CHIP_ERROR_FORMAT
+			". Remove the bridge from its controllers or hold sw0 for 20 s", err.Format());
 		return CHIP_NO_ERROR;
 	}
 

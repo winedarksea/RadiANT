@@ -131,8 +131,9 @@ that key exists, every boot, with or without fabrics, retries the clear and
 refuses bridged endpoints until a clear is verified. Only then is
 `br_refuse` deleted. So a bridge that failed its clear and was then
 recommissioned does not hand the old records to the new fabric. Refused
-means commissioning, bindings, the root, the aggregator and endpoint 2 keep
-working, but no bridged endpoint is restored or created. If the `br_refuse`
+means commissioning, the root, the aggregator and endpoint 2 keep working, but
+no bridged endpoint is restored or created, so no sensor appears and nothing
+bound to one is driven. If the `br_refuse`
 write fails too, the bridge logs it; nothing more can hold the refusal. There is
 no `br_reset` marker any more. A boot with no fabric deletes a leftover
 `br_reset` from older firmware, best effort, and that key decides nothing.
