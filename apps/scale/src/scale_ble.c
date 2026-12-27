@@ -59,6 +59,7 @@ static const uint16_t adv_uuids[] = { BT_UUID_WSS_VAL };
 static struct bt_le_adv_param adv_param;
 static struct scale_adv adv;
 static bool started; /* the advertiser is set up */
+static bool stop_due; /* the last stop failed: try it again */
 
 int scale_ble_start(uint16_t devnum, uint32_t serial)
 {
@@ -131,11 +132,13 @@ void scale_ble_tick(bool awake)
 				CONFIG_RADIANT_BLE_WSS_HOLD_S);
 	if (want && !adv.on) {
 		adv.on = true;
+		stop_due = false;
 		(void)radiant_ble_adv_ensure(); /* retries by itself */
-	} else if (!want && adv.on) {
-		/* A connected collector keeps its link. A stop that failed is
-		 * tried again on the next tick. */
-		adv.on = radiant_ble_adv_suspend() != 0;
+	} else if (!want && (adv.on || stop_due)) {
+		/* A connected collector keeps its link. `on` is false after a
+		 * failed stop too: the helper restarts nothing until it is asked. */
+		adv.on = false;
+		stop_due = radiant_ble_adv_suspend() != 0;
 	}
 	radiant_ble_adv_watchdog();
 }
