@@ -173,13 +173,15 @@ def seen(before, now):
 def make_row(kind, code, pressed, before, after, was, now, times, gap_ms=None,
              sessions=(0, 0)):
     """`pressed`: the levers pressed. `was`, `now`: their counts around it. `sessions`: the
-    gear changer's before and after, a new one after each restart."""
+    gear changer's before and after, a new one after each restart; None is one not read."""
     row = {"row": kind, "code": code, "pressed": "".join(pressed), "gap_ms": gap_ms}
     steps = ran(before, after) if before and after else None
     why = None
     if steps is None:
         why = "the gear could not be read"
-    if None in sessions or sessions[0] != sessions[1]:
+    if None in sessions:
+        why = "the gear changer: no answer to `eq status`"      # the next row tells a restart
+    elif sessions[0] != sessions[1]:
         why = "the gear changer" + RESTARTED
     for k in pressed:
         if was.get(k) is None or now.get(k) is None:
@@ -505,6 +507,15 @@ class Shell:
         return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", got.decode("utf-8", "replace"))
 
 
+def asked(read, times=3):
+    """The first answer of up to `times` tries: a log line can cut one off."""
+    for _ in range(times):
+        got = read()
+        if got is not None:
+            return got
+    return None
+
+
 class Bench:
     """Three shells and the clock of this PC."""
 
@@ -519,20 +530,24 @@ class Bench:
         return read_gear(self.gear_shell.ask("eq gear"))
 
     def session(self):
-        m = SESSION.search(self.gear_shell.ask("eq status"))
-        return m and m[1]
+        def read():
+            m = SESSION.search(self.gear_shell.ask("eq status"))
+            return m and m[1]
+        return asked(read)
 
     def counts(self, k):
-        return read_lever(self.lever[k].ask("rm status"))
+        return asked(lambda: read_lever(self.lever[k].ask("rm status")))
 
     def press(self, k):
         self.lever[k].write(f"rm press {'ab'.index(k)} 80")
 
 
-def press_row(bench, kind, code, order, gap_ms):
-    """Press the levers of `order`, `gap_ms` apart, and follow the gear changer."""
+def press_row(bench, kind, code, order, gap_ms, session=None):
+    """Press the levers of `order`, `gap_ms` apart, and follow the gear changer. `session`: its
+    last one known, so that a restart shows even when the row it came in could not read it.
+    The row, the gear at its end, and the session to give to the next."""
     was = {k: bench.counts(k) for k in order}
-    session = bench.session()
+    session = session or bench.session()
     before = bench.gear()
     at, times = {}, {}
     for n, k in enumerate(order):
@@ -552,8 +567,9 @@ def press_row(bench, kind, code, order, gap_ms):
             bench.sleep(max(0.0, end - bench.now()))
     after = bench.gear()
     now = {k: bench.counts(k) for k in order}
+    end = bench.session()
     return make_row(kind, code, order, before, after, was, now, times, gap_ms,
-                    (session, bench.session())), after
+                    (session, end)), after, end or session
 
 
 def centre(bench):
@@ -577,7 +593,7 @@ def run_block(bench, code, pairs, lone, rng, put, block=0):
         raise SystemExit("the gear changer: no answer to `eq gear`, or under 8 gears")
     todo = ["pair"] * pairs + ["a", "b"] * lone
     rng.shuffle(todo)
-    after = None
+    after = session = None
     for what in todo:
         g = bench.gear()
         if g is not None and after is not None and g["shifts"] != after["shifts"]:
@@ -586,9 +602,10 @@ def run_block(bench, code, pairs, lone, rng, put, block=0):
         bench.sleep(rng.uniform(0.0, 0.1))      # any phase of the beacon
         if what == "pair":
             order = rng.sample(LEVERS, 2)
-            row, after = press_row(bench, "pair", code, order, round(rng.uniform(0, 10), 2))
+            row, after, session = press_row(bench, "pair", code, order,
+                                            round(rng.uniform(0, 10), 2), session)
         else:
-            row, after = press_row(bench, "lone", code, [what], None)
+            row, after, session = press_row(bench, "lone", code, [what], None, session)
         put({"block": block, **row})
 
 

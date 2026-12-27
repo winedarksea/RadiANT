@@ -253,6 +253,11 @@ Checks and decisions left over from work that has otherwise landed.
 The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
 [the runbook](docs/evidence/bench/2026-12-19-ecomp-runbook.md).
 
+- [ ] **Two levers pressed together, on the bench.** The retry of actuator 14.4.1 stays
+  proposed until `tools/two_lever_bench.py` has run: 12 blocks, about an hour. The **old**
+  levers are built from `a2a42991`, the new ones and the gear changer from the branch under
+  test, all with `shift_lever_four_button.conf`. A second run with
+  `CONFIG_REMOTE_QUIET_LEVER=y` shows whether levers should ignore answers to other levers.
 - [ ] **Finish the bench sitting, blocks B0-B9.** The service has run on air since
   2026-12-20, but only B0 and B8 have records, and neither block is complete:
   - **B0, partly:** the idle 120 Hz MPSL master passed its 90 % limit (93.9 % of
@@ -279,7 +284,7 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
     31 to 0 without it, with and without the timing offset. Two things not examined: a
     front without Bluetooth listened 0.5 s longer in all as it first joined, and the
     `0x22` beacon now moves once at the start of a run in which nothing sleeps.
-    Beside Bluetooth the kept slot could be refused for up to 20 s; it now moves after
+    Beside Bluetooth the kept slot could be refused for over 30 s; it now moves after
     five refusals in a row. Open: connection intervals of 12.5 ms and less.
     Seen in simulation only, before and after. On the bench: 200 presses from standby
     with and without `shifting_leader.conf`, and a display on each `0x22` beacon.

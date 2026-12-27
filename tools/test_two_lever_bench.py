@@ -140,11 +140,35 @@ class Rows(unittest.TestCase):
     def test_a_restart(self):
         """The counter starts again, and by chance the numbers fit two shifts."""
         self.assertIsNone(self.one(gear(8, 1), {})["invalid"])
-        for s in ((1, 2), (1, None)):
-            self.assertIn("restarted", self.one(gear(8, 1), {}, sessions=s)["invalid"])
+        self.assertIn("restarted", self.one(gear(8, 1), {}, sessions=(1, 2))["invalid"])
+        for s in ((1, None), (None, 1)):
+            why = self.one(gear(8, 1), {}, sessions=s)["invalid"]
+            self.assertIn("no answer", why)
+            self.assertNotIn("restarted", why)
         r = B.make_row("lone", "new", ["a"], gear(6, 0), gear(7, 1),
                        {"a": counts(presses=9)}, {"a": counts(presses=1)}, {})
         self.assertEqual(r["invalid"], "lever a" + B.RESTARTED)
+
+    def rows_with_sessions(self, answers):
+        bench, rows, left = B.FakeBench("new", random.Random(1)), [], list(answers)
+        bench.session = lambda: left.pop(0) if left else answers[-1]
+        B.run_block(bench, "new", 2, 1, random.Random(1), rows.append)
+        return [r["invalid"] for r in rows]
+
+    def test_a_session_that_was_not_read(self):
+        """One answer cut off spoils its row and is no restart; a restart behind it still shows."""
+        why = self.rows_with_sessions([1, None, 1])
+        self.assertIn("no answer", why[0])
+        self.assertEqual(why[1:], [None] * 3)
+        why = self.rows_with_sessions([1, None, 2])
+        self.assertIn("no answer", why[0])
+        self.assertIn("restarted", why[1])
+        self.assertEqual(why[2:], [None] * 2)
+
+    def test_an_answer_is_asked_for_again(self):
+        left = [None, None, 7, 8]
+        self.assertEqual(B.asked(lambda: left.pop(0)), 7)
+        self.assertIsNone(B.asked(lambda: None))
 
     def test_a_lone_press_and_the_wrong_lever(self):
         r = B.make_row("lone", "new", ["a"], gear(6, 0), gear(5, 1), {"a": counts()},

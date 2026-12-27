@@ -62,7 +62,7 @@ else waits for a product that needs it.
 | 1 | Send ANT frames with BLE's 1 Mbit/s modulation | Two results from one test: perhaps a US product on a pre-certified BLE module without a radio approval of its own, if the module's grant covers these frames ([not proven](radiant-light-maker-guide.md)), and a way onto [very cheap BLE chips](#the-same-change-opens-very-cheap-ble-chips) | **Done**, the nRF default since 2026-12-24. The bandwidth needs a lab |
 | 2 | A starter light with recommended module settings | A small maker has a product to copy | **Built and benched** (`light.conf;module.conf`, and on the PB-03F and CH572). The [maker guide](radiant-light-maker-guide.md) is written |
 | 3 | Timing offset on fast beacons | Ends long collisions between two drivetrains. On the test rig (2026-12-18, `CONFIG_RADIANT_FAST_SLOT_OFFSET`): 0 of 1529 presses lost against 26 of 1530, P99 22 ms against 180 ms. One pre-set limit failed, on a single observer event | **Decided 2026-12-25 to adopt.** `apps/equipment` and `apps/remote` turn it on for the standby grid since 2026-12-26; bench pending with the real gear changers and lever |
-| 4 | Retry and confirmation for two remotes pressing together | Reliable chords, and no press lost without a sign | **Decided 2026-12-25; being built** |
+| 4 | Retry and confirmation for two remotes pressing together | Reliable chords, and no press lost without a sign | **Decided 2026-12-25, built** in `apps/remote`; bench pending (`tools/two_lever_bench.py`) |
 | 5 | Home beacon on RF 57, one computed fast frequency per component | Moves 29 of 30 awake slots off RF 57. No channel choice for the rider | Waits for a need. Medium effort |
 | 6 | Phone setup by NFC tap | Set up a RadiANT-only part from a phone, with no BLE in it and so no Bluetooth fee | Waits for a need. Medium effort |
 | 7 | One comparison with BLE periodic advertising | Shows where the broadcast design is better and where it is not | Waits for a need. Medium effort |
@@ -837,7 +837,7 @@ independent test vectors under [ADR 0002](decisions.md#adr-0002) and amend
 
 The [chord](radiant-shifting.md#35-the-input-map) of two one-button levers makes this an
 ordinary case, and it has not been tested on air. Reading the specification
-and the lever's code ([`rm_link.c`](../apps/remote/src/rm_link.c)) shows two faults:
+and the lever's code of 2026-12-25 ([`rm_link.c`](../apps/remote/src/rm_link.c)) showed two faults:
 
 - **They collide in step.** Each lever answers the first beacon it hears, at
   the same 2190 µs. If neither gets through, both answer the next one too.
@@ -848,7 +848,7 @@ and the lever's code ([`rm_link.c`](../apps/remote/src/rm_link.c)) shows two fau
   the component's session, and an answer to an earlier input ends the wait too. So
   the second press can be lost without a sign to the rider.
 
-**Decided 2026-12-25; being built.** Neither change adds a pairing step:
+**Decided 2026-12-25, built 2026-12-26; bench pending.** Neither change adds a pairing step:
 
 1. **Retry by controller slot.** Send the first try at once. After a failure,
    the remote in slot *n* leaves out *n* beacons before it tries again. A
