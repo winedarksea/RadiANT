@@ -6,7 +6,7 @@
 # the Control Point decision table, procedure execution against fake machine
 # hooks, the Fitness Machine Status builder, Training Status and the
 # advertising Service Data) and the data record encoders
-# (radiant_ble_ftms_data.c: Treadmill Data, Indoor Bike Data).
+# (radiant_ble_ftms_data.c: one per machine type).
 #
 # Both source files are compiled unmodified, exactly as radiant/CMakeLists.txt
 # compiles them into an image. The GATT glue (radiant_ble_ftms.c) needs a

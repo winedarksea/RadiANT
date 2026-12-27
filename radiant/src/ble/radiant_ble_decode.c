@@ -277,14 +277,14 @@ static void get_energy(struct cursor *c, struct radiant_ble_dec_ftms_energy *e)
 }
 
 /*
- * THE OTHER LAYOUT. Two FTMS fields have two widths on the air: Indoor Bike
- * Resistance Level (sint16 resolution 1 per FTMS 1.0 and deployed devices;
- * uint8 x10 per GSS 2025) and Treadmill Instantaneous / Average Pace (uint16
- * s per 500 m per GSS; uint8 0.1 km/min per FTMS 1.0). Each decoder reads the
- * chosen width first. Only when that runs short does it read the narrow width,
- * and it keeps the result only if the packet then ends exactly on its last
- * field: one byte short per narrow field is the narrow layout, not a
- * truncated packet. Any other length stays -EMSGSIZE.
+ * THE OTHER LAYOUT. Two FTMS fields have two widths on the air: Resistance
+ * Level in the bike, rower and cross trainer records (sint16 per FTMS 1.0 and
+ * deployed devices; uint8 x10 per GSS 2025) and Treadmill Instantaneous /
+ * Average Pace (uint16 s per 500 m per GSS; uint8 0.1 km/min per FTMS 1.0).
+ * Each decoder reads the chosen width first. Only when that runs short does it
+ * read the narrow width, and it keeps the result only if the packet then ends
+ * exactly on its last field: one byte short per narrow field is the narrow
+ * layout, not a truncated packet. Any other length stays -EMSGSIZE.
  */
 static int decode_ftms_bike(const uint8_t *buf, size_t len, struct radiant_ble_dec_ftms_bike *out,
 			    bool narrow)
@@ -477,6 +477,327 @@ int radiant_ble_decode_ftms_treadmill(const uint8_t *buf, size_t len,
 	    ((buf[0] | ((uint16_t)buf[1] << 8)) &
 	     (RADIANT_BLE_DEC_TMD_PACE | RADIANT_BLE_DEC_TMD_AVG_PACE)) != 0u) {
 		rc = decode_ftms_treadmill(buf, len, out, true);
+		if (rc >= 0 && (size_t)rc != len) {
+			memset(out, 0, sizeof(*out));
+			rc = -EMSGSIZE;
+		}
+	}
+	return rc;
+}
+
+static int decode_ftms_cross_trainer(const uint8_t *buf, size_t len,
+				     struct radiant_ble_dec_ftms_cross_trainer *out, bool narrow)
+{
+	struct cursor c = { .buf = buf, .len = len };
+	uint32_t f;
+
+	memset(out, 0, sizeof(*out));
+	f = get_u24(&c); /* 3 bytes of flags in this record */
+	out->flags = f;
+	out->more_data = (f & RADIANT_BLE_DEC_CTD_MORE_DATA) != 0u;
+	out->backward = (f & RADIANT_BLE_DEC_CTD_BACKWARD) != 0u;
+	/* Fields in flag-bit order. */
+	if (!out->more_data && !c.short_read) {
+		out->has_speed = true;
+		out->speed_centi_kph = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CTD_AVG_SPEED) != 0u) {
+		out->has_avg_speed = true;
+		out->avg_speed_centi_kph = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CTD_DISTANCE) != 0u) {
+		out->has_distance = true;
+		out->distance_m = get_u24(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CTD_STEP_RATE) != 0u) {
+		out->has_step_rate = true;
+		out->step_rate_spm = get_u16(&c);
+		out->avg_step_rate_spm = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CTD_STRIDES) != 0u) {
+		out->has_strides = true;
+		out->stride_tenths = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CTD_ELEVATION) != 0u) {
+		out->has_elevation = true;
+		out->pos_elevation_m = get_u16(&c);
+		out->neg_elevation_m = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CTD_INCLINATION) != 0u) {
+		out->has_inclination = true;
+		out->inclination_tenth_pct = get_s16(&c);
+		out->ramp_angle_tenth_deg = get_s16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CTD_RESISTANCE) != 0u) {
+		out->has_resistance = true;
+		if (narrow) {
+			out->resistance_narrow = true;
+			/* x10 per the GSS, and x10 for tenths. */
+			out->resistance_tenths = (int16_t)(get_u8(&c) * 100);
+		} else {
+			out->resistance_tenths = get_s16(&c);
+		}
+	}
+	if ((f & RADIANT_BLE_DEC_CTD_POWER) != 0u) {
+		out->has_power = true;
+		out->power_w = get_s16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CTD_AVG_POWER) != 0u) {
+		out->has_avg_power = true;
+		out->avg_power_w = get_s16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CTD_ENERGY) != 0u) {
+		out->has_energy = true;
+		get_energy(&c, &out->energy);
+	}
+	if ((f & RADIANT_BLE_DEC_CTD_HEART_RATE) != 0u) {
+		out->has_heart_rate = true;
+		out->heart_rate_bpm = get_u8(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CTD_MET) != 0u) {
+		out->has_met = true;
+		out->met_tenths = get_u8(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CTD_ELAPSED) != 0u) {
+		out->has_elapsed = true;
+		out->elapsed_s = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CTD_REMAINING) != 0u) {
+		out->has_remaining = true;
+		out->remaining_s = get_u16(&c);
+	}
+	return finish(&c, out, sizeof(*out));
+}
+
+int radiant_ble_decode_ftms_cross_trainer(const uint8_t *buf, size_t len,
+					  struct radiant_ble_dec_ftms_cross_trainer *out)
+{
+	int rc;
+
+	if (out == NULL) {
+		return -EINVAL;
+	}
+	memset(out, 0, sizeof(*out));
+	if (buf == NULL) {
+		return -EINVAL;
+	}
+	rc = decode_ftms_cross_trainer(buf, len, out, false);
+	if (rc == -EMSGSIZE && len >= 3u && (buf[0] & RADIANT_BLE_DEC_CTD_RESISTANCE) != 0u) {
+		rc = decode_ftms_cross_trainer(buf, len, out, true);
+		if (rc >= 0 && (size_t)rc != len) {
+			memset(out, 0, sizeof(*out));
+			rc = -EMSGSIZE;
+		}
+	}
+	return rc;
+}
+
+int radiant_ble_decode_ftms_step_climber(const uint8_t *buf, size_t len,
+					 struct radiant_ble_dec_ftms_step_climber *out)
+{
+	struct cursor c = { .buf = buf, .len = len };
+	uint16_t f;
+
+	if (out == NULL) {
+		return -EINVAL;
+	}
+	memset(out, 0, sizeof(*out));
+	if (buf == NULL) {
+		return -EINVAL;
+	}
+
+	f = get_u16(&c);
+	out->flags = f;
+	out->more_data = (f & RADIANT_BLE_DEC_STEP_MORE_DATA) != 0u;
+	/* Fields in flag-bit order. */
+	if (!out->more_data && !c.short_read) {
+		out->has_floors = true;
+		out->floors = get_u16(&c);
+		out->step_count = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_STEP_STEP_RATE) != 0u) {
+		out->has_step_rate = true;
+		out->step_rate_spm = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_STEP_AVG_RATE) != 0u) {
+		out->has_avg_step_rate = true;
+		out->avg_step_rate_spm = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_STEP_ELEVATION) != 0u) {
+		out->has_elevation = true;
+		out->pos_elevation_m = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_STEP_ENERGY) != 0u) {
+		out->has_energy = true;
+		get_energy(&c, &out->energy);
+	}
+	if ((f & RADIANT_BLE_DEC_STEP_HEART_RATE) != 0u) {
+		out->has_heart_rate = true;
+		out->heart_rate_bpm = get_u8(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_STEP_MET) != 0u) {
+		out->has_met = true;
+		out->met_tenths = get_u8(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_STEP_ELAPSED) != 0u) {
+		out->has_elapsed = true;
+		out->elapsed_s = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_STEP_REMAINING) != 0u) {
+		out->has_remaining = true;
+		out->remaining_s = get_u16(&c);
+	}
+	return finish(&c, out, sizeof(*out));
+}
+
+int radiant_ble_decode_ftms_stair_climber(const uint8_t *buf, size_t len,
+					  struct radiant_ble_dec_ftms_stair_climber *out)
+{
+	struct cursor c = { .buf = buf, .len = len };
+	uint16_t f;
+
+	if (out == NULL) {
+		return -EINVAL;
+	}
+	memset(out, 0, sizeof(*out));
+	if (buf == NULL) {
+		return -EINVAL;
+	}
+
+	f = get_u16(&c);
+	out->flags = f;
+	out->more_data = (f & RADIANT_BLE_DEC_STAIR_MORE_DATA) != 0u;
+	/* Fields in flag-bit order. */
+	if (!out->more_data && !c.short_read) {
+		out->has_floors = true;
+		out->floors = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_STAIR_STEP_RATE) != 0u) {
+		out->has_step_rate = true;
+		out->step_rate_spm = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_STAIR_AVG_RATE) != 0u) {
+		out->has_avg_step_rate = true;
+		out->avg_step_rate_spm = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_STAIR_ELEVATION) != 0u) {
+		out->has_elevation = true;
+		out->pos_elevation_m = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_STAIR_STRIDES) != 0u) {
+		out->has_strides = true;
+		out->stride_count = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_STAIR_ENERGY) != 0u) {
+		out->has_energy = true;
+		get_energy(&c, &out->energy);
+	}
+	if ((f & RADIANT_BLE_DEC_STAIR_HEART_RATE) != 0u) {
+		out->has_heart_rate = true;
+		out->heart_rate_bpm = get_u8(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_STAIR_MET) != 0u) {
+		out->has_met = true;
+		out->met_tenths = get_u8(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_STAIR_ELAPSED) != 0u) {
+		out->has_elapsed = true;
+		out->elapsed_s = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_STAIR_REMAINING) != 0u) {
+		out->has_remaining = true;
+		out->remaining_s = get_u16(&c);
+	}
+	return finish(&c, out, sizeof(*out));
+}
+
+static int decode_ftms_rower(const uint8_t *buf, size_t len, struct radiant_ble_dec_ftms_rower *out,
+			     bool narrow)
+{
+	struct cursor c = { .buf = buf, .len = len };
+	uint16_t f;
+
+	memset(out, 0, sizeof(*out));
+	f = get_u16(&c);
+	out->flags = f;
+	out->more_data = (f & RADIANT_BLE_DEC_RWD_MORE_DATA) != 0u;
+	/* Fields in flag-bit order. */
+	if (!out->more_data && !c.short_read) {
+		out->has_stroke = true;
+		out->stroke_rate_half_spm = get_u8(&c);
+		out->stroke_count = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_RWD_AVG_RATE) != 0u) {
+		out->has_avg_stroke_rate = true;
+		out->avg_stroke_rate_half_spm = get_u8(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_RWD_DISTANCE) != 0u) {
+		out->has_distance = true;
+		out->distance_m = get_u24(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_RWD_PACE) != 0u) {
+		out->has_pace = true;
+		out->pace_s_per_500m = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_RWD_AVG_PACE) != 0u) {
+		out->has_avg_pace = true;
+		out->avg_pace_s_per_500m = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_RWD_POWER) != 0u) {
+		out->has_power = true;
+		out->power_w = get_s16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_RWD_AVG_POWER) != 0u) {
+		out->has_avg_power = true;
+		out->avg_power_w = get_s16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_RWD_RESISTANCE) != 0u) {
+		out->has_resistance = true;
+		if (narrow) {
+			out->resistance_narrow = true;
+			out->resistance = (int16_t)(get_u8(&c) * 10);
+		} else {
+			out->resistance = get_s16(&c);
+		}
+	}
+	if ((f & RADIANT_BLE_DEC_RWD_ENERGY) != 0u) {
+		out->has_energy = true;
+		get_energy(&c, &out->energy);
+	}
+	if ((f & RADIANT_BLE_DEC_RWD_HEART_RATE) != 0u) {
+		out->has_heart_rate = true;
+		out->heart_rate_bpm = get_u8(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_RWD_MET) != 0u) {
+		out->has_met = true;
+		out->met_tenths = get_u8(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_RWD_ELAPSED) != 0u) {
+		out->has_elapsed = true;
+		out->elapsed_s = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_RWD_REMAINING) != 0u) {
+		out->has_remaining = true;
+		out->remaining_s = get_u16(&c);
+	}
+	return finish(&c, out, sizeof(*out));
+}
+
+int radiant_ble_decode_ftms_rower(const uint8_t *buf, size_t len,
+				  struct radiant_ble_dec_ftms_rower *out)
+{
+	int rc;
+
+	if (out == NULL) {
+		return -EINVAL;
+	}
+	memset(out, 0, sizeof(*out));
+	if (buf == NULL) {
+		return -EINVAL;
+	}
+	rc = decode_ftms_rower(buf, len, out, false);
+	if (rc == -EMSGSIZE && len >= 2u && (buf[0] & RADIANT_BLE_DEC_RWD_RESISTANCE) != 0u) {
+		rc = decode_ftms_rower(buf, len, out, true);
 		if (rc >= 0 && (size_t)rc != len) {
 			memset(out, 0, sizeof(*out));
 			rc = -EMSGSIZE;

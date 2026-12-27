@@ -49,6 +49,10 @@ reads.
 - The PB-03F light (`radiant/port/phy62xx/light`) has the same button, off, last
   mode and watchdog. Its button was tested only from the console.
 
+- Bluetooth FTMS data records for cross trainers, step climbers, stair climbers
+  and rowers: encoder, splitting and decoder (`radiant_ble_ftms_data.h`,
+  `radiant_ble_decode.h`). Library only, not tried on air: no app sends them.
+
 - Two radio core options for MPSL builds, off by default and simulated only:
   `CONFIG_RADIANT_SCHED_HELD_RETRY_ALWAYS` (a refused slot is tried again
   every 1 ms with a second channel too) and

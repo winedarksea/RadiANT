@@ -2,7 +2,7 @@
 #
 # radiant/tests/ble_decode - the receiver-side decoders for the SIG fitness
 # measurement characteristics (HRS 0x2A37, CPS 0x2A63, CSC 0x2A5B, RSC 0x2A53,
-# FTMS 0x2AD2 / 0x2ACD) on native_sim with no Bluetooth stack.
+# FTMS 0x2ACD to 0x2AD2) on native_sim with no Bluetooth stack.
 #
 # Two kinds of case per characteristic:
 #   - hand-built spec vectors, including the flag combinations our own
@@ -26,6 +26,7 @@ target_sources(app PRIVATE
   src/test_decode_cps.c
   src/test_decode_csc_rsc.c
   src/test_decode_ftms.c
+  src/test_decode_ftms_machines.c
   src/test_decode_robust.c
   src/test_roundtrip_ftms.c
   ../../src/ble/radiant_ble_decode.c

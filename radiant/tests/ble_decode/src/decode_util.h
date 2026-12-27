@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
  * Shared helpers for the decoder suites: one signature for every decoder (so
- * a sweep can walk all six), and the truncation sweep.
+ * a sweep can walk all ten), and the truncation sweep.
  */
 #ifndef DECODE_UTIL_H_
 #define DECODE_UTIL_H_
@@ -41,6 +41,22 @@ static inline int dec_tmd(const uint8_t *b, size_t n, void *o)
 {
 	return radiant_ble_decode_ftms_treadmill(b, n, o);
 }
+static inline int dec_ctd(const uint8_t *b, size_t n, void *o)
+{
+	return radiant_ble_decode_ftms_cross_trainer(b, n, o);
+}
+static inline int dec_step(const uint8_t *b, size_t n, void *o)
+{
+	return radiant_ble_decode_ftms_step_climber(b, n, o);
+}
+static inline int dec_stair(const uint8_t *b, size_t n, void *o)
+{
+	return radiant_ble_decode_ftms_stair_climber(b, n, o);
+}
+static inline int dec_rwd(const uint8_t *b, size_t n, void *o)
+{
+	return radiant_ble_decode_ftms_rower(b, n, o);
+}
 
 /* Big enough for any decoded struct. */
 union any_dec {
@@ -50,6 +66,10 @@ union any_dec {
 	struct radiant_ble_dec_rsc rsc;
 	struct radiant_ble_dec_ftms_bike bike;
 	struct radiant_ble_dec_ftms_treadmill tmd;
+	struct radiant_ble_dec_ftms_cross_trainer ctd;
+	struct radiant_ble_dec_ftms_step_climber step;
+	struct radiant_ble_dec_ftms_stair_climber stair;
+	struct radiant_ble_dec_ftms_rower rwd;
 };
 
 static inline bool all_zero(const void *p, size_t n)

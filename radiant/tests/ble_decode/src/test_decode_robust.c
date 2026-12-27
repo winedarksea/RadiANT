@@ -30,6 +30,10 @@ static const struct {
 	{ dec_rsc, sizeof(struct radiant_ble_dec_rsc), "rsc" },
 	{ dec_bike, sizeof(struct radiant_ble_dec_ftms_bike), "bike" },
 	{ dec_tmd, sizeof(struct radiant_ble_dec_ftms_treadmill), "treadmill" },
+	{ dec_ctd, sizeof(struct radiant_ble_dec_ftms_cross_trainer), "cross trainer" },
+	{ dec_step, sizeof(struct radiant_ble_dec_ftms_step_climber), "step climber" },
+	{ dec_stair, sizeof(struct radiant_ble_dec_ftms_stair_climber), "stair climber" },
+	{ dec_rwd, sizeof(struct radiant_ble_dec_ftms_rower), "rower" },
 };
 
 static uint32_t lcg(uint32_t *s)
@@ -119,4 +123,16 @@ ZTEST(radiant_ble_decode_robust, test_null_buffer_clears_output)
 	memset(&out, 0xA5, sizeof(out));
 	zassert_equal(radiant_ble_decode_ftms_treadmill(NULL, 4, &out.tmd), -EINVAL);
 	zassert_true(all_zero(&out.tmd, sizeof(out.tmd)));
+	memset(&out, 0xA5, sizeof(out));
+	zassert_equal(radiant_ble_decode_ftms_cross_trainer(NULL, 4, &out.ctd), -EINVAL);
+	zassert_true(all_zero(&out.ctd, sizeof(out.ctd)));
+	memset(&out, 0xA5, sizeof(out));
+	zassert_equal(radiant_ble_decode_ftms_step_climber(NULL, 4, &out.step), -EINVAL);
+	zassert_true(all_zero(&out.step, sizeof(out.step)));
+	memset(&out, 0xA5, sizeof(out));
+	zassert_equal(radiant_ble_decode_ftms_stair_climber(NULL, 4, &out.stair), -EINVAL);
+	zassert_true(all_zero(&out.stair, sizeof(out.stair)));
+	memset(&out, 0xA5, sizeof(out));
+	zassert_equal(radiant_ble_decode_ftms_rower(NULL, 4, &out.rwd), -EINVAL);
+	zassert_true(all_zero(&out.rwd, sizeof(out.rwd)));
 }
