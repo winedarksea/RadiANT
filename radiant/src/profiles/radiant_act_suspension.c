@@ -386,13 +386,12 @@ static void own_change(struct radiant_act_core *c, uint8_t target,
  * the rider chose. The setting changes only when a change completes (a
  * product applies it to the valve then), so a change stopped leaves the
  * damper at the setting it began from: RETURN, which KEEP is the same as
- * here. A STOP's own change finishes. */
+ * here. A STOP's own change finishes, but not in teach (16.6). */
 static uint8_t stop_default(struct radiant_act_core *c,
 			    const struct radiant_act_proc *p)
 {
-	(void)c;
-	return p->data[D_RETURN] != 0 ? RADIANT_ACT_STOP_FINISH
-				      : RADIANT_ACT_STOP_RETURN;
+	return p->data[D_RETURN] != 0 && !c->teach ? RADIANT_ACT_STOP_FINISH
+						   : RADIANT_ACT_STOP_RETURN;
 }
 
 /* KEEP and RETURN are one here (the reported setting is the one the change
@@ -407,7 +406,8 @@ static bool stop_as(struct radiant_act_core *c, struct radiant_act_proc *p,
 	if (policy == RADIANT_ACT_STOP_FINISH) {
 		return true;
 	}
-	if (policy != RADIANT_ACT_STOP_FINISH_RETURN || !s->has_target) {
+	if (policy != RADIANT_ACT_STOP_FINISH_RETURN || !s->has_target ||
+	    c->teach) {                     /* 16.6: no move starts in teach */
 		return false;
 	}
 	target = s->target;

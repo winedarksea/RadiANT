@@ -234,10 +234,6 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
 - [ ] **Bluetooth lever: the first press after its link has ended is sometimes lost** (bench, 2026-12-27).
   Of 12 presses, 9 shifted after 0.51 to 0.65 s, one after 1.00 s, and 2 not at all. An input older than 1 s is
   dropped, and for one of the two the lever counted that. Find why the link sometimes needs over 1 s.
-- [ ] **`STOP` from an app while riding: owner decision.** Actuator section 9 says `STOP` and `CANCEL` are always
-  obeyed; the role table of section 8 refuses every motion command of a configuration app unless the
-  component is known to stand still. The code follows the table. So an app that starts a long move (a tire
-  filling) can no longer stop it once the 60 s of *stationary* are over (seen on a board, 2026-12-27).
 - [ ] **Finish the bench sitting, blocks B0-B9.** The service has run on air since
   2026-12-20, but only B0 and B8 have records, and neither block is complete:
   - **B0, partly:** the idle 120 Hz MPSL master passed its 90 % limit (93.9 % of

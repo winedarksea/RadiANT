@@ -3686,6 +3686,8 @@ class Component:
         if proc.terminal:
             return
         proc.state = state
+        if state == CANCELLED:
+            self.stop_ended = True
         if reason is not None:
             proc.reason = reason
         if state == COMPLETED:
@@ -3800,6 +3802,9 @@ class Component:
         if opcode == OP_REMOVE_CONTROLLER and \
                 proc.fields.get("slot") == slot_index:
             verdict = YES                       # its own slot (28.1.6)
+        ends = self._ends(opcode)
+        if ends and verdict != NO:
+            verdict = YES   # 8, 9: obeyed in every activity state and mode
         if verdict == NO:
             return self._refuse(proc, REJECTED, R_NOT_PERMITTED)
         if verdict == PUBLIC and self._private_query(proc):
@@ -3819,20 +3824,21 @@ class Component:
                     self.slot_of(holder[0]).session_active:
                 return self._refuse(proc, REJECTED, R_CONFIG_HELD)
             self.config_holder = (slot_index, self.now)
-        if self.teach is not None and proc.cls in (CLS_MOTION, CLS_INPUT) and \
+        if self.teach is not None and not ends and \
+                proc.cls in (CLS_MOTION, CLS_INPUT) and \
                 not (proc.cls == CLS_INPUT and self._teach_capture(proc)):
             if proc.terminal:
                 return proc
             return self._refuse(proc, BLOCKED, R_MODE)
         if proc.terminal:
             return proc
-        if proc.cls in (CLS_MOTION, CLS_MODE) and opcode not in (
-                OP_STOP, OP_KEEP_ALIVE) and proc.rank < RANK_RIDER and \
+        if proc.cls in (CLS_MOTION, CLS_MODE) and not ends and \
+                opcode != OP_KEEP_ALIVE and proc.rank < RANK_RIDER and \
                 self._override_active():
-            if not (self.kind == KIND_TIRE and opcode in (OP_HOLD, OP_CANCEL)):
-                return self._refuse(proc, BLOCKED, R_OVERRIDDEN)
-        if opcode in (OP_STOP, OP_CANCEL):
+            return self._refuse(proc, BLOCKED, R_OVERRIDDEN)
+        if ends:
             self._void_undecided()
+        self.stop_ended = False
         handler = self._handler(opcode)
         handler(proc)
         if proc.cls in (CLS_MOTION, CLS_MODE, CLS_INPUT) and not proc.terminal \
@@ -3843,6 +3849,15 @@ class Component:
         if not proc.reported:
             self._report(proc)
         return proc
+
+    def _ends(self, opcode):
+        """STOP, CANCEL, and a tire's HOLD, which is its CANCEL (FC 5.6)."""
+        return opcode in (OP_STOP, OP_CANCEL) or \
+            self.kind == KIND_TIRE and opcode == OP_HOLD
+
+    # The STOP or CANCEL in hand ended a procedure or changed where the
+    # component is bound for (_override_note).
+    stop_ended = False
 
     def _refuse(self, proc, state, reason):
         proc.state = state
@@ -4050,7 +4065,9 @@ class Component:
         overrides something (automatic mode, or a lower rank's target)."""
         if proc.rank != RANK_RIDER or proc.cls not in (CLS_MOTION, CLS_MODE,
                                                        CLS_INPUT):
-            if proc.cls in (CLS_MOTION, CLS_MODE):
+            # a STOP that ended nothing set no target
+            if proc.cls in (CLS_MOTION, CLS_MODE) and \
+                    (self.stop_ended or not self._ends(proc.opcode)):
                 self.target_rank = proc.rank
             return
         if proc.opcode == OP_APPLY_PRESET and self._override_active():
@@ -6157,11 +6174,17 @@ class _Moving(Component):
         m = self.motion
         if m is not None and not m.terminal:
             policy = self.stop_default(m)
+            if m.slot == COMPONENT and self.at_fallback and \
+                    self.battery_critical():
+                policy = STOP_FINISH    # 9: nothing ends *at fallback* now
             if self.stop_policy is not None:
                 policy = self.stop_policy(self, m, policy)
             if not self.stop_as(m, policy):
                 self.stop_motion()
                 self._set(self.motion, CANCELLED, R_NONE)
+            # a fallback ended part way: not *at fallback* (9)
+            if m.terminal and m.slot == COMPONENT and self.left_fallback():
+                self.state_page_changed()
         self._done(proc)
 
     def op_cancel(self, proc):
@@ -6511,8 +6534,8 @@ class Dropper(_Moving):
         height is a rideable height, and a post that moved again after a
         STOP would surprise the rider (owner ruling 24, 2026-12-19: KEEP;
         a maker may override it, as with every kind). A STOP's own move
-        finishes."""
-        if proc.data.get("return"):
+        finishes, but not in teach (16.6)."""
+        if proc.data.get("return") and self.teach is None:
             return STOP_FINISH
         return STOP_KEEP
 
@@ -6525,6 +6548,8 @@ class Dropper(_Moving):
         start, target = proc.data.get("from"), self.target
         self.stop_motion()
         self._set(proc, CANCELLED, R_NONE)
+        if self.teach is not None:
+            return True                 # 16.6: no move starts in teach
         if policy == STOP_RETURN and start is not None:
             self._own_move(start, origin=start)
         elif policy == STOP_FINISH_RETURN and target is not None:
@@ -6826,15 +6851,17 @@ class Suspension(_Moving):
         The setting changes only when a change completes (a product
         applies it to the valve then), so a change stopped leaves the damper
         at the setting it began from: RETURN, which KEEP is the same as
-        here. A STOP's own change finishes."""
-        return STOP_FINISH if proc.data.get("return") else STOP_RETURN
+        here. A STOP's own change finishes, but not in teach (16.6)."""
+        return STOP_FINISH if proc.data.get("return") and \
+            self.teach is None else STOP_RETURN
 
     def stop_as(self, proc, policy):
         """KEEP and RETURN are one here (the reported setting is the one the
         change began from until it completes): the core's stop."""
         if policy == STOP_FINISH:
             return True
-        if policy != STOP_FINISH_RETURN or self.target is None:
+        if policy != STOP_FINISH_RETURN or self.target is None or \
+                self.teach is not None:     # 16.6: no move starts in teach
             return False
         target, start, t0 = self.target, self.setting, proc.data["t0"]
         self.stop_motion()
@@ -7530,9 +7557,10 @@ class Aero(_Moving):
         the fallback to the safe position finishes (a STOP never reverses
         it while its cause, a low battery say, still stands: review
         d55671e7 01), and any other move goes back to where it began at
-        once."""
-        if proc is self.lock_proc or proc.data.get("return") or \
-                proc.data.get("fallback"):
+        once. In teach it stops where it is instead, and so does a return
+        (stop_as, 16.6)."""
+        if proc is self.lock_proc or proc.data.get("fallback") or \
+                proc.data.get("return") and self.teach is None:
             return STOP_FINISH
         return STOP_RETURN
 
@@ -7561,6 +7589,8 @@ class Aero(_Moving):
             self.state_page_changed()
         self.stop_motion()
         self._set(proc, CANCELLED, R_NONE)
+        if self.teach is not None:
+            return True                 # 16.6: no move starts in teach
         if policy == STOP_RETURN and start is not None:
             self._own_move(start, origin=start)
         elif policy == STOP_FINISH_RETURN and target is not None:
@@ -8700,6 +8730,7 @@ class Fan(_Moving):
     def op_stop(self, proc):
         """Speed 0, always obeyed."""
         self._supersede_motion(proc)
+        self.stop_ended = self.requested != 0
         self.requested = 0
         if self.speed == 0:
             return self._done(proc, BASIS_ALREADY)
@@ -8708,12 +8739,14 @@ class Fan(_Moving):
 
     def op_cancel(self, proc):
         """The speed reached becomes the requested speed: the accepted
-        value at or below it, completed with the fan's own basis.
+        value at or below it, completed with the fan's own basis. A fan on
+        its way to 0 goes on: no CANCEL undoes a STOP.
         OWNER-PENDING: CANCEL basis and step (fan CANCEL item)."""
         m = self.motion
-        if m is not None and not m.terminal:
-            self._set(m, CANCELLED, R_NONE)
-        self.requested = self.accepted_below(self.speed)
+        if self.requested:
+            if m is not None and not m.terminal:
+                self._set(m, CANCELLED, R_NONE)
+            self.requested = self.accepted_below(self.speed)
         self._done(proc, self._basis())
 
     def accepted_below(self, speed):
@@ -9279,7 +9312,10 @@ class GearChanger(_Moving):
             # step adds to (3.9)
             dest = self.motion.data["dest"]
             if dest != self.gear:
-                self.target = self.gear + (1 if dest > self.gear else -1)
+                end = self.gear + (1 if dest > self.gear else -1)
+                if self.target != end:
+                    self.stop_ended = True
+                self.target = end
         self._done(proc)
 
     def op_cancel(self, proc):

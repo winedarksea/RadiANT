@@ -1021,7 +1021,10 @@ min_scenarios: 137
 # a burst the radio does not take, equipment.slots.bluetooth +2.
 # Then equipment.slots.bluetooth +1: a burst not taken at a slot.
 # 2026-12-27 (wip/sp-gears): a gear above the gear count, radiant.act_shifting +3.
-min_testcases: 37634
+# 2026-12-27 (wip/sp-stop): STOP and CANCEL are always obeyed, the three radiant.act +5.
+# Then its review: what those stops leave behind, the three radiant.act, radiant.fan, act_aero, act_tire and
+# act_shifting +1 each, act_suspension and dropper +3 each.
+min_testcases: 37662
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1941,7 +1944,9 @@ min_cases.radiant.ftms: 42
 # 2026-12-24 (wip/ec-12a, review): +2, a late answer of a removal ends with the next one; held windows refuse an app.
 # 2026-12-26 (cassandra, wip/lr-late-release): +1, how a page 35 frame's 2 press-id bits are read.
 # 2026-12-27 (wip/sp-late): +2, an answer that never went on the air; +1, one that was not tried.
-min_cases.radiant.act: 85
+# 2026-12-27 (wip/sp-stop): +5, STOP and CANCEL while riding, outside service mode, through an override and
+# in teach; an observer's refused. +1, one that ended nothing sets no target.
+min_cases.radiant.act: 91
 # radiant.act.production_queues (2026-12-19, EC plan 3r): the same suites but
 # test_act_parity.c, at the header's own queue sizes (review gap R-D 11).
 # 2026-12-19 (bluefin p4fix2, wip/ec-4r): Phase 4 review fixes, +2 (the same two test_act_fixes.c cases).
@@ -1961,7 +1966,8 @@ min_cases.radiant.act: 85
 # 2026-12-24 (wip/ec-12a, review): +2, as radiant.act.
 # 2026-12-26 (cassandra, wip/lr-late-release): +1, as radiant.act.
 # 2026-12-27 (wip/sp-late): +3, as radiant.act.
-min_cases.radiant.act.production_queues: 84
+# 2026-12-27 (wip/sp-stop): +6, as radiant.act.
+min_cases.radiant.act.production_queues: 90
 # radiant.ble_ecomp (2026-12-19, bluefin ec3c, EC plan 3c): radiant/tests/ble_ecomp -
 # every GATT vector of tests/vectors/ecomp byte-exact, UUIDs, Feature, the
 # advertising service data and Status records (5), the BLE flows: security
@@ -1992,7 +1998,8 @@ min_cases.radiant.ble_ecomp: 50
 # 2026-12-22 (bluefin e9k, wip/ec-9k): +3, owner ruling 91 (no stop after T before a controller is heard; heard then lost; paired but absent after power-up).
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +1, nothing moves after a reset until a controller is heard.
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +1, a fan still stops after its last remote is removed.
-min_cases.radiant.fan: 41
+# 2026-12-27 (wip/sp-stop): +1, no CANCEL undoes a STOP.
+min_cases.radiant.fan: 42
 # radiant.act_brake (2026-12-19, bluefin brake, EC plan 4 wave A): radiant/tests/act_brake -
 # the brake kind on the core: the section 3 cases and its traces written out (15),
 # every brake.json vector and trace byte string (2), and the model's brake parity
@@ -2012,7 +2019,8 @@ min_cases.radiant.act_brake: 26
 # 2026-12-19 (bluefin a7a, wip/ec-7a): +4, review d55671e7 02 and 07 (the leak effort on a real sensor and through a pause to cool).
 # 2026-12-19 (bluefin c7c, wip/ec-7c): +1, owner ruling 43 (the low-battery HOLD runs when a level is reached).
 # 2026-12-19 (bluefin l7l, wip/ec-7l): +1, owner ruling 44 (the rider overrides the low HOLD; CRITICAL refuses).
-min_cases.radiant.act_tire: 48
+# 2026-12-27 (wip/sp-stop): +1, HOLD from every role while riding and in teach.
+min_cases.radiant.act_tire: 49
 # radiant.act_strength (2026-12-19, bluefin strength, EC plan 4 wave A):
 # radiant/tests/act_strength - every tests/vectors/ecomp/strength.json vector
 # byte-exact and the BLE records packed as the vectors at ATT_MTU 23 and 247
@@ -2049,7 +2057,8 @@ min_cases.radiant.act_strength.history: 20
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +1, nothing moves after a reset until a controller is heard.
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +3, nothing moves with no controller to lose.
 # 2026-12-26 (cassandra, wip/lr-late-release, review): +1, a lock and a press that ended undecided.
-min_cases.radiant.act_aero: 71
+# 2026-12-27 (wip/sp-stop): +1, a STOP in teach starts no return.
+min_cases.radiant.act_aero: 72
 # radiant.fan_sink (2026-12-19, bluefin fansink, EC plan 5b): radiant/tests/fan_sink -
 # the bridge's RadiANT fan sink end to end (bus, rules, sink, controller, the real
 # fan kind on the core, a simulated channel): command bytes, levels, rate limit,
@@ -2087,7 +2096,8 @@ min_cases.radiant.act_motion: 4
 # 2026-12-19 (bluefin l7l, wip/ec-7l): +1, owner ruling 44 (LOW takes a powered move, CRITICAL refuses it, extended passes).
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +3, nothing moves after a reset until a controller is heard.
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +5, nothing moves with no controller to lose.
-min_cases.radiant.dropper: 50
+# 2026-12-27 (wip/sp-stop): +3, a STOP during the fallback, at a critical battery, and in teach.
+min_cases.radiant.dropper: 53
 # radiant.act_suspension (2026-12-19, bluefin susp, EC plan 4 wave B): radiant/tests/act_suspension -
 # the suspension kind on the core: the section 25 cases and its traces written out (17),
 # every suspension.json vector and trace byte string with the Data bounds (2), and the
@@ -2098,7 +2108,8 @@ min_cases.radiant.dropper: 50
 # 2026-12-22 (wip/ec-8t): +1, owner ruling 83 (the automation ends *at fallback*).
 # 2026-12-23 (wip/ec-11k, owner ruling 115): +1, nothing moves after a reset until a controller is heard.
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +3, nothing moves with no controller to lose.
-min_cases.radiant.act_suspension: 31
+# 2026-12-27 (wip/sp-stop): +3, a STOP during the fallback, at a critical battery, and in teach.
+min_cases.radiant.act_suspension: 34
 # radiant.act_shifting (2026-12-19, bluefin gear, EC plan 4 wave B): radiant/tests/act_shifting -
 # the gear changer on the core: the docs/radiant-shifting.md cases written out (26),
 # every shifting.json vector and the trace byte strings, the reason in kind bodies and
@@ -2117,7 +2128,8 @@ min_cases.radiant.act_suspension: 31
 # 2026-12-26 (cassandra, wip/lr-late-long): +3, a hold that began in standby (2), a late stop.
 # 2026-12-26 (wip/sp-trim): +2, a stored trim is the trim, and when it is stored.
 # 2026-12-27 (cassandra sgear1, wip/sp-gears): +3, a gear above the gear count.
-min_cases.radiant.act_shifting: 76
+# 2026-12-27 (wip/sp-stop): +1, a STOP that changed nothing sets no target.
+min_cases.radiant.act_shifting: 77
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,
@@ -2859,4 +2871,5 @@ min_cases.radiant.port_ble.button: 111
 # with CONFIG_RADIANT_ACT_SEC_LOCK, and its own case.
 min_cases.radiant.ch572_bond: 9
 # 2026-12-27 (wip/sp-late): +3, as radiant.act.
-min_cases.radiant.act.sec_lock: 85
+# 2026-12-27 (wip/sp-stop): +6, as radiant.act.
+min_cases.radiant.act.sec_lock: 91

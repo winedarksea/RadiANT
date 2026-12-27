@@ -200,6 +200,7 @@ static void stop(struct radiant_act_core *c, struct radiant_act_proc *p)
 	struct radiant_act_fan *f = fan_of(c);
 
 	radiant_act_supersede_motion(c, p);
+	c->stop_ended = f->requested != 0u;
 	f->requested = 0;
 	if (f->speed == 0.0) {
 		radiant_act_done(c, p, ST(BASIS_ALREADY));
@@ -226,7 +227,8 @@ uint8_t radiant_act_fan_accepted_below(const struct radiant_act_fan *f,
 }
 
 /* Fan.op_cancel: the speed reached becomes the requested speed, the
- * accepted value at or below it, completed with the fan's own basis.
+ * accepted value at or below it, completed with the fan's own basis. A fan
+ * on its way to 0 goes on: no CANCEL undoes a STOP.
  * OWNER-PENDING: CANCEL basis and step (the fan CANCEL item; the
  * coordinator's recommendation, 2026-12-19). */
 static void cancel(struct radiant_act_core *c, struct radiant_act_proc *p)
@@ -234,10 +236,12 @@ static void cancel(struct radiant_act_core *c, struct radiant_act_proc *p)
 	struct radiant_act_fan *f = fan_of(c);
 	struct radiant_act_proc *m = radiant_act_motion(c);
 
-	if (m != NULL && !radiant_act_proc_terminal(m)) {
-		radiant_act_set(c, m, ST(CANCELLED), R(NONE), -1, -1);
+	if (f->requested != 0u) {
+		if (m != NULL && !radiant_act_proc_terminal(m)) {
+			radiant_act_set(c, m, ST(CANCELLED), R(NONE), -1, -1);
+		}
+		f->requested = radiant_act_fan_accepted_below(f, f->speed);
 	}
-	f->requested = radiant_act_fan_accepted_below(f, f->speed);
 	radiant_act_done(c, p, completion_basis(f));
 }
 

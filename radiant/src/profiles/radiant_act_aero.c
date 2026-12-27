@@ -953,12 +953,13 @@ static void own_move(struct radiant_act_core *c, uint8_t target, int32_t then,
  * unlock. The lock motion finishes, a STOP's own return finishes, the
  * fallback to the safe position finishes (a STOP never reverses it while
  * its cause, a low battery say, still stands: review d55671e7 01), any
- * other move goes back to where it began at once. */
+ * other move goes back to where it began at once. In teach it stops where it
+ * is instead, and so does a return (stop_as, 16.6). */
 static uint8_t stop_default(struct radiant_act_core *c,
 			    const struct radiant_act_proc *p)
 {
-	if (is_lock_motion(c, p) || p->data[D_RETURN] != 0 ||
-	    p->data[D_FALLBACK] != 0) {
+	if (is_lock_motion(c, p) || p->data[D_FALLBACK] != 0 ||
+	    (p->data[D_RETURN] != 0 && !c->teach)) {
 		return RADIANT_ACT_STOP_FINISH;
 	}
 	return RADIANT_ACT_STOP_RETURN;
@@ -1001,6 +1002,9 @@ static bool stop_as(struct radiant_act_core *c, struct radiant_act_proc *p,
 	}
 	a->has_target = false;                  /* stop_motion */
 	radiant_act_set(c, p, ST(CANCELLED), R(NONE), -1, -1);
+	if (c->teach) {
+		return true;                    /* 16.6: no move starts in teach */
+	}
 	if (policy == RADIANT_ACT_STOP_RETURN && start >= 0) {
 		own_move(c, (uint8_t)start, -1, start);
 	} else if (policy == RADIANT_ACT_STOP_FINISH_RETURN && target >= 0) {
