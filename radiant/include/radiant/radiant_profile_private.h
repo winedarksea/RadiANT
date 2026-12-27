@@ -572,6 +572,10 @@ struct radiant_profile_private_rx {
 	uint32_t rejected;    /* ignored: the tag did not verify, or a replay */
 };
 
+/* Once, when the receiver starts. It also forgets the moves already followed, so
+ * calling it again on a retune would let a replay through. To change the period
+ * on a retune, write rx->period_us and leave the rest: only the silence rule
+ * (radiant_profile_private_rx_lost()) reads it. */
 int radiant_profile_private_rx_init(struct radiant_profile_private_rx *rx, uint8_t ch,
 			    uint64_t period_us);
 
