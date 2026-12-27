@@ -605,7 +605,8 @@ position is never reversed by a `STOP` while its cause stands: it finishes
 (aero; review d55671e7). A suspension's and a dropper's follow their rows
 below: a `STOP` ends it part way, and with it *at fallback*. Under a
 critical battery a `STOP` also leaves *at fallback* set (owner ruling 43),
-so there a suspension's and a powered dropper's fallback finishes too.
+so there a suspension's and a powered dropper's fallback finishes too
+(owner ruling 2026-12-27).
 **In teach a `STOP` starts no motion** (section 16.6): *return* and *finish
 then return* act as *keep*, and a return under way stops where it is. The
 lock motion and an aero element's fallback finish.
