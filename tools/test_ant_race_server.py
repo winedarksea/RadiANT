@@ -398,6 +398,50 @@ class TestRelay(unittest.TestCase):
         self.assertEqual(self.link.q, collections_deque())
 
 
+class TestRelayLoop(unittest.TestCase):
+    def test_a_slow_radio_holds_the_server_back(self):
+        """A server that sends far faster than the radio: the relay reads
+        no further ahead than its limits, keeps the radio served, and
+        sends every frame in order."""
+        ch, total = pv.Channel(7, 0x0B, 5), 3000
+        frames = [bytes([0xF6]) + i.to_bytes(7, "big") for i in range(total)]
+        data = "".join(pv.format_record(pv.Send(i, ch, f))
+                       for i, f in enumerate(frames)).encode()
+        taken = [0]
+
+        def recv(n):
+            chunk = data[taken[0]:taken[0] + n]
+            taken[0] += len(chunk)
+            return chunk
+        got, ahead, waiting, steps = [], [], [], []
+
+        class SlowLink(sim.SimLink):
+            def pending(self):
+                return len(self.q)
+
+            def pump(self, _timeout):
+                handled = r.stats.server_records
+                steps.append(handled)
+                ahead.append(data.count(b"\n", 0, taken[0]) - handled)
+                waiting.append(self.pending())
+                self.on_broadcast(ch, bytes([0xF5]) + bytes(7))
+                self.attempt(got.append, lambda _t: False, 0.0)
+
+        out = []
+        r = relay.Relay(bytes(16), SlowLink(ch), out.append)
+        relay.run(r, SimpleNamespace(recv=recv))
+        self.assertEqual(r.stats.sends, total)
+        self.assertLessEqual(max(waiting), relay.PENDING_MAX)
+        # The reader also holds one socket read of lines.
+        self.assertLessEqual(max(ahead), relay.LINES_MAX +
+                             data.count(b"\n", 0, 4096) + 2)
+        self.assertLessEqual(max(b - a for a, b in zip(steps, steps[1:])),
+                             relay.LINES_PER_PUMP)
+        self.assertEqual(r.stats.rx, len(steps))       # one page per pump
+        self.assertGreaterEqual(len(got), total - relay.PENDING_MAX)
+        self.assertEqual(got, frames[:len(got)])
+
+
 def collections_deque():
     import collections
     return collections.deque()

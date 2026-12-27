@@ -166,6 +166,10 @@ POWER_PAGE = {
 }
 
 MAX_LINE_BYTES = 4096
+# Lines waiting for the scorer: past this the reader stops reading and the
+# relay's connection holds the pages back. About 17 minutes at 4 Hz, so a
+# slow consumer does not delay an arrival stamp.
+LINES_MAX = 4096
 U32_MAX = 0xFFFFFFFF
 INF = float("inf")
 _HEX16 = re.compile(r"[0-9A-Fa-f]{16}")
@@ -773,7 +777,7 @@ def main(argv=None) -> int:
     if args.finish_ms is not None:
         scorer.finish_line(args.finish_ms)
     scorer.start()
-    lines: queue.Queue = queue.Queue()
+    lines: queue.Queue = queue.Queue(maxsize=LINES_MAX)
     threading.Thread(target=read_lines,
                      args=(sys.stdin.buffer, lines.put, scorer.server_now),
                      daemon=True).start()
