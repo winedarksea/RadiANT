@@ -1228,9 +1228,15 @@ the owner's too. The block starts at 100 ms and doubles with each failure. With
 a 16-bit tag it grows to 819.2 s, so a stranger who sends one forged frame as
 each block ends can keep the owner out for as long as they stay. That is the
 trade: a shorter block would let the tag be guessed. With a 64-bit tag guessing
-is hopeless anyway, so the block stops at 800 ms and the owner gets through
-within a second of the last forged frame. Where a lock-out like that matters,
-use a long-range control channel.
+is hopeless anyway, so the block stops at 800 ms and is over within a second of
+the last forged frame. That is shorter, not a cure: one forged frame every 0.8 s
+still keeps the node deaf. Where a long lock-out matters, use a long-range
+control channel.
+
+On a node that listens in response windows, a forged frame also wastes the
+window it lands in. An accepted command leaves two windows open, so after two
+forged frames the node is closed, block or no block, until it calls
+`radiant_profile_cmd_expect()` again.
 
 A node that needs a full-strength inline tag would need payloads longer than 8
 bytes, and **on the 1 M PHY there is no mechanism for those**: byte 3 of an ANT

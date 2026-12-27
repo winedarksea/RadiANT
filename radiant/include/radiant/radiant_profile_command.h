@@ -173,7 +173,11 @@ int radiant_profile_cmd_channel_check(const struct radiant_profile_schedule *s,
  * frame as each block ends keeps the owner out, up to 819.2 s per frame; that
  * is the trade for not being guessable. A 64-bit tag cannot be guessed, so
  * there the ladder stops at 100 ms << 3 = 800 ms: it limits the work a forger
- * can cause, and the owner is heard within a second of the last forged frame.
+ * can cause, and the block ends within a second of the last forged frame. One
+ * forged frame every 800 ms still keeps the node deaf. And with response windows
+ * a forged frame also wastes the window it lands in: after the
+ * RADIANT_PROFILE_CMD_RETRY_WINDOWS an accepted command leaves open, the node is
+ * closed to the owner until radiant_profile_cmd_expect() buys more.
  */
 #define RADIANT_PROFILE_CMD_BACKOFF_BASE_US      100000u
 #define RADIANT_PROFILE_CMD_BACKOFF_SHIFT_MAX    13u
