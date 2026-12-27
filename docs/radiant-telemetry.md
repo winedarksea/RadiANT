@@ -1223,6 +1223,21 @@ Rate-limiting *accepted* commands does nothing: an attacker brute-forcing a
 every acceptance, so 99.998% of the traffic being throttled is the traffic the
 accepted-command limiter never sees. Throttle the failures.
 
+The backoff has a price: while it runs the node drops every command unchecked,
+the owner's too. The block starts at 100 ms and doubles with each failure. With
+a 16-bit tag it grows to 819.2 s, so a stranger who sends one forged frame as
+each block ends can keep the owner out for as long as they stay. That is the
+trade: a shorter block would let the tag be guessed. With a 64-bit tag guessing
+is hopeless anyway, so the block stops at 800 ms and is over within a second of
+the last forged frame. That is shorter, not a cure: one forged frame every 0.8 s
+still keeps the node deaf. Where a long lock-out matters, use a long-range
+control channel.
+
+On a node that listens in response windows, a forged frame also wastes the
+window it lands in. An accepted command leaves two windows open, so after two
+forged frames the node is closed, block or no block, until it calls
+`radiant_profile_cmd_expect()` again.
+
 A node that needs a full-strength inline tag would need payloads longer than 8
 bytes, and **on the 1 M PHY there is no mechanism for those**: byte 3 of an ANT
 frame is a control byte, not a length — see
@@ -1292,11 +1307,14 @@ interval, phase and dwell; this section is what opens it.
   set (section 6).
 - **The node listens only when it expects a command.** An always-open window at
   the announced cadence is the receive duty this design exists to avoid, so
-  arming is explicit and consumable (`radiant_profile_cmd_expect()`). A
-  received command keeps at least two further windows open
+  arming is explicit and consumable (`radiant_profile_cmd_expect()`). An
+  accepted command keeps at least two further windows open
   (`RADIANT_PROFILE_CMD_RETRY_WINDOWS`), which is what makes a retry free in
   the sense the idempotency rule means: a receiver whose acknowledgement was
-  lost retries into a window that is still open.
+  lost retries into a window that is still open. A repeat (or a stale command
+  answered `0x02`) opens them again, but only twice per accepted command
+  (`RADIANT_PROFILE_CMD_RETRY_TOP_UPS`). Otherwise a stranger replaying one
+  recorded command could keep a coin-cell node listening and answering forever.
 - **The cost is node receive current and nothing else.** No extra transmission,
   no extra airtime, and no change to any other channel's window. 500 µs of
   listening every 2 s is 0.025 % duty.
