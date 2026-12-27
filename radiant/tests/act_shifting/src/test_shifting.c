@@ -41,6 +41,7 @@ struct fx {
 	uint8_t note[RADIANT_ACT_SHIFTING_DATA_MAX];
 	size_t note_len;
 	uint32_t protect_mask;
+	int params_saved;       /* times the parameters were to be stored */
 	uint8_t seq;
 	int slot;
 	struct fake_member member;
@@ -74,7 +75,18 @@ static bool protect(void *user, uint8_t g)
 	return g < 32u && ((f->protect_mask >> g) & 1u) != 0u;
 }
 
-static const struct radiant_act_io IO = { .user = &fx, .random = rnd };
+static int nvm(void *user, uint8_t record, uint8_t index)
+{
+	struct fx *f = user;
+
+	(void)index;
+	f->params_saved += record == RADIANT_ACT_NVM_PARAMS;
+	return 0;
+}
+
+static const struct radiant_act_io IO = {
+	.user = &fx, .random = rnd, .nvm_write = nvm,
+};
 
 static bool m_send(void *user, const uint8_t *body, size_t len,
 		   int64_t max_age_ms, uint32_t *handle)
@@ -577,6 +589,86 @@ ZTEST(act_shifting, test_trim_parameter_is_the_trim)
 	set_param(app, RADIANT_ACT_SHIFTING_P_TRIM, 1, RADIANT_ACT_REJECTED,
 		  RADIANT_ACT_R_NOT_SUPPORTED);
 	zassert_equal(page2().trim, -126, "0x82: no trim (5.2)");
+}
+
+/* 5.5: a restored parameter 18 is the trim, on page 2 too. One beyond the trim
+ * steps of this gear changer, or at one without trim, is 0 in all of them. */
+ZTEST(act_shifting, test_a_restored_trim_is_the_trim)
+{
+	static const struct {
+		uint8_t steps;
+		int8_t stored;
+		int8_t want;
+	} T[] = { { 3, 2, 2 }, { 3, -3, -3 }, { 3, 4, 0 }, { 3, -4, 0 }, { 0, 2, 0 } };
+
+	for (size_t i = 0; i < ARRAY_SIZE(T); i++) {
+		int64_t v = 99;
+
+		defaults();
+		fx.sc.trim_steps = T[i].steps;
+		zassert_ok(radiant_act_shifting_init(&fx.gc, &fx.sc));
+		radiant_act_config_defaults(&fx.cfg, RADIANT_ACT_KIND_GEAR_CHANGER);
+		radiant_act_shifting_configure(&fx.sc, &fx.cfg);
+		zassert_ok(radiant_act_core_init(&fx.core, &fx.cfg,
+						 &radiant_act_shifting_ops, &fx.gc,
+						 &IO, fx.now));
+		/* as eq_nvm_params_apply(): parameter 18 is the kind's third */
+		fx.core.params[10 + 2] = T[i].stored;
+		radiant_act_shifting_start(&fx.core);
+		zassert_true(radiant_act_param(&fx.core, RADIANT_ACT_SHIFTING_P_TRIM,
+					       &v));
+		zassert_equal(v, T[i].want, "%zu: parameter 18 is %d", i, (int)v);
+		zassert_equal(fx.gc.trim, T[i].want, "%zu: trim %d", i, fx.gc.trim);
+		zassert_equal(page2().trim, T[i].steps != 0u ? T[i].want : -126,
+			      "%zu: page 2 %d", i, page2().trim);
+	}
+}
+
+/* 5.5: the steps of one adjustment are stored once, 5 s after the last, in
+ * standby too. A parameter write is stored at once and leaves nothing waiting. */
+ZTEST(act_shifting, test_trim_is_stored_once_after_the_last_step)
+{
+	uint8_t b[4];
+	int app;
+
+	defaults();
+	fx.sc.trim_steps = 3;
+	begin();
+	fx.core.cfg.awake_ms = 1000;
+	radiant_act_confirm_stationary(&fx.core, fx.now);
+	app = pair(RADIANT_ACT_WINDOW_APP, ADDR);
+	fx.slot = app;
+	fx.params_saved = 0;
+	for (uint8_t i = 1; i <= 3u; i++) {
+		expect(cmd(b, radiant_act_shifting_trim_body(i, 1, 0xFF, b)),
+		       RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+		if (i < 3u) {
+			advance(4000);
+		}
+	}
+	advance(4990);
+	zassert_equal(fx.params_saved, 0, "stored while the rider may go on");
+	zassert_true(radiant_act_standby(&fx.core));
+	advance(20);
+	zassert_equal(fx.params_saved, 1, "%d", fx.params_saved);
+	advance(20000);
+	zassert_equal(fx.params_saved, 1, "%d", fx.params_saved);
+
+	/* refused: nothing to store */
+	expect(cmd(b, radiant_act_shifting_trim_body(4, 1, 0xFF, b)),
+	       RADIANT_ACT_REJECTED, RADIANT_ACT_R_OUT_OF_RANGE);
+	advance(10000);
+	zassert_equal(fx.params_saved, 1, "%d", fx.params_saved);
+
+	expect(cmd(b, radiant_act_shifting_trim_body(5, -1, 0xFF, b)),
+	       RADIANT_ACT_COMPLETED, RADIANT_ACT_BASIS_MEASURED);
+	advance(1000);
+	set_param(app, RADIANT_ACT_SHIFTING_P_TRIM, 1, RADIANT_ACT_COMPLETED,
+		  RADIANT_ACT_BASIS_MEASURED);
+	zassert_equal(fx.params_saved, 2, "%d", fx.params_saved);
+	advance(20000);
+	zassert_equal(fx.params_saved, 2, "%d", fx.params_saved);
+	zassert_equal(page2().trim, 1);
 }
 
 ZTEST(act_shifting, test_low_battery_parameter)

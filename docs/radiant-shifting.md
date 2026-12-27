@@ -1778,6 +1778,13 @@ parameters in v1, promoted once two makers have exposed them
 | 25 | Double press window: from the first press's *released* to the second *pressed* | uint8, 10 ms | 10-100 (0.1-1 s) | **30 (300 ms)** |
 | 26 | Low-battery threshold (section 6, rule 2): a warning below it; the critical threshold is half of it unless the maker set one | uint8, 1 % | 1-50 | The maker's |
 
+**The trim survives a restart** (owner ruling 2026-12-26). Parameter 18, page
+2 and the trim in use are always the same value; it is stored once no `TRIM`
+came for a few seconds (5 s in this project's code), so if it restarts
+before that, the trim stored earlier is back. A stored value beyond
+declaration 19 byte 2 counts as 0. What a front gear changer works out from
+the heard rear gear (section 3.7) is not part of it and is not stored.
+
 Every timing is measured at the gear changer, on the arrival of the
 messages. **The bold defaults are one common preset** (section 3.5), so two
 makers' gear changers feel alike out of the box. With the keep-alive

@@ -412,6 +412,10 @@ watchdog loaded with `eq uf2` is reset once, after at most 20 s.
   map and lock state (`src/eq_glue.h`). Parameters and input maps stored by
   firmware from before 2026-12-21, which did not record the kind, are not
   restored; a lock is.
+  A gear changer's trim (parameter 18) is stored 5 s after the last `TRIM`, in
+  one write with the other parameters. On the nRF52840 a store sometimes has to
+  erase a flash sector first (about once in 18 trims). That can stop the CPU, and
+  with it the beacon, for about 85 ms.
 - **Shell** (`CONFIG_EQUIPMENT_SHELL`): `eq status`, `eq pair [remote|app]`
   (opens the pairing window, as the component's own button would),
   `eq sessions` (the slots, which of them can be lost, and T), `eq faults [clear|raise <s> <p> <f>]`, `eq uf2`.
