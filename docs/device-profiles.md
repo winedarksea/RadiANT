@@ -203,6 +203,10 @@ checked against.
 | `0x19` | low power (profile default) | 65535 | ~0.5 Hz |
 | `0x19` | full rate | 8192 | 4 Hz |
 
+A heart-rate **receiver** may use the half or quarter rate against a strap that
+sends at the standard one. What that costs is in the
+[heart-rate transmitter sample](../radiant/samples/hr_transmitter/README.md#low-power).
+
 **`0x19` is the only type here where the two rates are not a display's choice**,
 and it is the one that forced `apps/dongle_thread/src/self_channels.c` to search
 a *table* of `{device type, period}` rows instead of one hard-wired pair. Both

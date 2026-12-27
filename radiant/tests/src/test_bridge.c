@@ -24,6 +24,7 @@
 #include <radiant/radiant_bridge.h>
 #include <radiant/radiant_hr_adapter.h>
 #include <radiant/radiant_matter.h>
+#include <radiant/radiant_profile_hr.h>
 #include <radiant/radiant_rules.h>
 
 /* Registered for the life of the test binary (STRUCT_SECTION_ITERABLE is a
@@ -347,6 +348,67 @@ ZTEST(radiant_bridge, test_hr_adapter_event_time_conversion_exact_across_wrap)
 	/* The LAST publish carries the exact running total. */
 	zassert_equal(cap_buf[2].field_id, RADIANT_HR_FIELD_BEAT_TIME_MS, NULL);
 	zassert_equal(cap_buf[2].raw, 68359);
+}
+
+/*
+ * A receiver at a half or a quarter of a strap's rate hears every 2nd or 4th
+ * message. The page toggle flips every 4, so at a quarter it differs on every
+ * frame heard and at a half on every second one. The adapter does not read it:
+ * the rate, the beat count and the beat times must come out as at full rate.
+ * And no page may hide from such a receiver, whichever messages it lands on.
+ */
+ZTEST(radiant_bridge, test_hr_adapter_at_a_fraction_of_the_straps_rate)
+{
+	for (uint32_t every = 1u; every <= 4u; every *= 2u) {
+		for (uint32_t phase = 0u; phase < every; phase++) {
+			struct radiant_hr_adapter a;
+			struct radiant_profile_hr hr;
+			struct radiant_profile_hr_cfg cfg = { 0 };
+			uint8_t pages[128] = { 0 };
+			uint32_t beats = 0u, first_beat = 0u, heard = 0u, flips = 0u;
+			uint8_t toggle = 0u;
+
+			radiant_hr_adapter_init(&a);
+			zassert_equal(0, radiant_profile_hr_init(&hr, &cfg));
+			radiant_profile_hr_set_computed(&hr, 150u);
+
+			for (uint32_t n = 0u; n < 4096u; n++) {
+				uint64_t t_us = (uint64_t)n * 246277u;
+				uint8_t b[8];
+
+				/* 150 bpm: a beat every 400 ms. */
+				while ((uint64_t)(beats + 1u) * 400000u <= t_us) {
+					beats++;
+					radiant_profile_hr_beat(&hr,
+						(uint16_t)(((uint64_t)beats * 4096u) / 10u));
+				}
+				(void)radiant_profile_hr_next(&hr, t_us, b);
+				if ((n % every) != phase) {
+					continue;
+				}
+				cap_n = 0u;
+				(void)radiant_hr_adapter_decode(&a, 1u, b, t_us);
+				radiant_bridge_drain();
+				zassert_equal(cap_buf[0].raw, 150);
+				if (heard == 0u) {
+					first_beat = beats;
+				} else {
+					zassert_equal(cap_n, 3u);
+					zassert_equal(cap_buf[1].raw,
+						      (int64_t)(beats - first_beat));
+					zassert_within(cap_buf[2].raw,
+						       (int64_t)(beats - first_beat) * 400, 2);
+					flips += ((b[0] & 0x80u) != toggle) ? 1u : 0u;
+				}
+				toggle = b[0] & 0x80u;
+				pages[b[0] & 0x7Fu] = 1u;
+				heard++;
+			}
+			zassert_within(flips, 4096u / 4u, 1u, "%ux: %u flips", every, flips);
+			zassert_true(pages[0x02] && pages[0x03] && pages[0x04] && pages[0x50] &&
+				     pages[0x51], "%ux phase %u misses a page", every, phase);
+		}
+	}
 }
 
 static void *bridge_setup(void)
