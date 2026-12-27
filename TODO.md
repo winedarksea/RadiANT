@@ -221,8 +221,9 @@ Checks and decisions left over from work that has otherwise landed.
 The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
 [the runbook](docs/evidence/bench/2026-12-19-ecomp-runbook.md).
 
-- [ ] **Side work bench sitting: ready, not run.** 42 minutes unattended, then 10 with the owner (heart rate
-  strap and watch, TI LaunchPad): [runbook](docs/evidence/bench/2026-12-27-side-work-runbook.md).
+- [ ] **Side work bench sitting: the owner's part.** The unattended part held
+  ([result](docs/evidence/bench/2026-12-27-side-work.md)). Left: 11 minutes with the heart rate strap and the
+  watch, and the TI LaunchPad ([runbook](docs/evidence/bench/2026-12-27-side-work-runbook.md) section 4).
 - [ ] **Rear gear changer beside heavy Bluetooth** (simulation, 2026-12-27; no board yet). Refused presses while a
   lever joins are fixed (222 of 880 before, 16 now). Left: an answer that was sent and not acknowledged has one
   slot in 30 for its second try; a forward burst refused at the call leaves `flight` set until the next one

@@ -1,6 +1,6 @@
 # The side work of 2026-12-26 on the boards: one sitting
 
-**Not run yet.** One script does it, step after step: `tools/side_bench.py`. Its dry run and
+**The unattended part ran on 2026-12-27: [result](2026-12-27-side-work.md).** One script does it, step after step: `tools/side_bench.py`. Its dry run and
 `tools/test_side_bench.py` check the steps and the limits on invented boards.
 
 42 minutes need nobody. After that comes one visit of the owner, about 11 minutes.
