@@ -85,12 +85,26 @@ searches only about once in two requests.
 
 Changed after these limits were set, and before any run: the wait before a count was 5 s for all, and
 is now 5 to 20 s. One stick searches for eight senders one after the other, and a search that takes
-longer is no loss of reception.
+longer is no loss of reception. Also changed then, no number of the table among them:
+
+- `track`, `ti`, `masters`: a sender or channel that was not heard before the count starts is left
+  out of both halves. Fewer than 4 of the slow senders: no result.
+- `ends`: no result when the radio was never seen to open, or closed between two looks around the
+  limit. A closing that was not seen used to be a `FAIL`.
+- `ble`: the 2.5 s of the table. A shift later than that used to be lost; this is the one change that
+  is looser. More than one press lost or unread: no result.
+- `trim`: "at once" is compared with the value held just before that trim, in up to 3 tries. A
+  value of 0 before the restart, or a missing counter of `windows`: no result.
+- `press`, `strap`: they too are run once more after a lone `FAIL` (below).
 
 Exit code: 0 all held, 1 one broken, 2 something not measured. Of 300 dry sittings
 with good boards 5 broke a limit by luck (`track` 2, `press` 2, `strap` 1), and 7 saw too few searches of
 the strap. So a `FAIL` of `track`, `press`, `strap` or `masters` that stands alone is run once more, by
 name, and both results are reported; `all.jsonl` keeps the first.
+
+`light`, `trim`, `opens` and `matter` say `FAIL` also when only a reply, a log line or the PC's
+tool was lost. So such a `FAIL` is looked up in `console.log` and `flash.log` first. If they show that
+nothing wrong was measured, the step is run once more, and both results are reported with the reason.
 
 ## 4. The owner: one visit, about 11 minutes
 
