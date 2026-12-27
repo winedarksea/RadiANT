@@ -18,6 +18,7 @@ at once, on the [same radio](#bluetooth-beside-radiant).
 | `ch572_board.{h,c}` | 100 MHz clock, 64-bit cycle count, watchdog, resets, fault record, stack gauge, GPIO, console, rescue rules |
 | `ch572_usb.{h,c}` | The USB serial port |
 | `ch572_flash.{h,c}` | Erase and write the code flash from a running program |
+| `ch572_id.c` | The chip's unique ID, for the light's device number |
 | `ch572_store.{h,c}` | One byte that outlives a reset, in the last flash sector |
 | `radiant_radio_ch572.c`, `radiant_radio_simple_chip.h` | The radio backend: the chip's side of the [shared engine](../baremetal/include/radiant/radiant_radio_simple.h) |
 | `ch572_port.c`, `ch572_mem.c` | RadiANT's port hooks; `memcpy` and `memset` in SRAM |
@@ -58,7 +59,10 @@ cmake --build build/bringup
 
 `loader/`, `hr/`, `trainer/`, `light/` and `rf_bench/` build the same way. A light's or a
 sensor's settings go in `-DLIGHT_DEFINES="LIGHT_DEVICE_NUMBER=23199"` or
-`-DHR_DEFINES=...`; give every unit its own device number. `loader_update/` also needs
+`-DHR_DEFINES=...`. Give every sensor its own device number. A light makes its own from
+the chip's unique ID ([how](../../../apps/bike_light/README.md#the-device-number)) unless
+one is set there. That is new and has not run on a chip yet; before, every light was #23171,
+so one that is updated has to be paired again. `loader_update/` also needs
 `-DCH572_LOADER_BIN=<...>/ch572_loader.bin`.
 
 ## Set-up, once for each board

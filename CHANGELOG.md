@@ -237,6 +237,11 @@ reads.
 - The dimmable bike light no longer dims its steady modes twice: 100, 80, 60,
   40 and 20 % are now those duties. `apps/bike_light` on the Feather and the
   Pro Micro has `light uf2` only with the shell.
+- **`apps/bike_light` and the CH572 light make their device number from the chip's
+  ID**, so a batch needs one build. A light built without a number of its own (it
+  was #23001, or #23171 on the CH572) gets another one and must be paired again;
+  `CONFIG_BIKE_LIGHT_DEVICE_NUMBER` or `LIGHT_DEVICE_NUMBER` still sets it.
+  The PB-03F light has no chip ID to use and keeps its setting.
 
 - The MQTT bridge's pairing window searches in the order of the bridge's
   role, a sensor hub: the sensor rows first, then (on the controller dongle)

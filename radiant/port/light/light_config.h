@@ -13,8 +13,10 @@
  * LIGHT_BUTTON_ACTIVE_LOW, and whatever else its board needs. */
 #include "light_chip_config.h"
 
-/* The light's ANT device number, 1..65535. Give every unit its own: two
- * lights with one number are one light to a head unit. */
+/* The light's ANT device number, 1..65535: every light its own, as two lights
+ * with one number are one light to a head unit. Or 0: made from the chip's id,
+ * so one build serves a batch (light_devnum.h). That is the default of a chip
+ * whose id can be read (light_chip_config.h). */
 #ifndef LIGHT_DEVICE_NUMBER
 #define LIGHT_DEVICE_NUMBER 23171
 #endif
