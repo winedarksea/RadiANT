@@ -229,6 +229,9 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
   (`eq_fwd_primary`); and with Bluetooth on 3.5 ms of every 23, about 70 % of the rear's own front
   presses had not reached the front after 1 s, with the old code as with the new. First measure on
   boards how much time a real phone or lever takes.
+- [ ] **Bluetooth lever: the first press after its link has ended is sometimes lost** (bench, 2026-12-27).
+  Of 12 presses, 9 shifted after 0.51 to 0.65 s, one after 1.00 s, and 2 not at all: the link was not back
+  before the press was 1 s old, and an older one is dropped. Find what takes the second try so long.
 - [ ] **A gear count at or below the current gear refuses every shift** (bench, 2026-12-27). A step of one
   gear still ends above the new count, so *out of range* both ways, until `SET_GEAR` or a higher count. An app
   that sets 1 for 11 does it, and so does a rear image flashed over a front one, which keeps its count of 2.

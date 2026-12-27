@@ -118,6 +118,14 @@ Changed during the sitting, no limit among them:
   script now stops at such a count. The count was set to 12 again as a configuration app does, over the air.
 - `masters`: more than 90 % failed with both codes is now no result. It used to be a `PASS`.
 
+**Added after two runs of `radio ble`, before the extra one:** both passed `masters`, but in both all three
+kinds of transfer failed a little more often with the new code (together bursts 19 to 26 %,
+acknowledged data to the master 39 to 44 %, from it 17 to 20 %). The failures come in clusters by channel,
+which the limit's chance does not know. So `masters` alone runs in 8 more halves, the codes in the order
+A B B A A B B A over the two boards. Each half and board gives one share of failures for each kind. The new code
+is worse if for any kind the mean of the 8 paired differences (new less old in one half) is over 5
+points and a t test says less than 1 % chance. The two earlier runs do not count in it.
+
 Exit code: 0 all held, 1 one broken, 2 something not measured. Of 300 dry sittings
 with good boards 5 broke a limit by luck (`track` 2, `press` 2, `strap` 1), and 7 saw too few searches of
 the strap. So a `FAIL` of `track`, `press`, `strap` or `masters` that stands alone is run once more, by
