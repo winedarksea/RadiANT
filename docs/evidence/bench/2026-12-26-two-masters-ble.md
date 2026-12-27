@@ -114,7 +114,9 @@ without. Two runs, 2000 requests:
   Bluetooth, 1.5 points (random) and 1.4 points (shipped) more than without.
   The limit allows no loss that is clear of zero. This was expected, and decided before the run not to count against
   the fix: the loss was there before it (1.3 %), and is about what
-  the Bluetooth side refuses ([above](#the-second-failed-limit)). It stays open.
+  the Bluetooth side refuses ([above](#the-second-failed-limit)). The owner accepted on
+  2026-12-26 the about 1.5 points higher loss of the running-dynamics channel beside
+  Bluetooth.
 - **The room was worse than in the first part.** Heart rate lost 7 to 13 % in every
   arm, also with RD closed, against about 1 % before. Three disturbances of 20 to 60 s, all in
   parts without Bluetooth, took much of it; the RD stick lost nothing then. The

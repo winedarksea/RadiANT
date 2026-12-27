@@ -1,8 +1,10 @@
 # Strength Training (`0x66`, provisional): rep counters, velocity sensors and resistance machines
 
 **Status (2026-12-18): v1 bytes frozen at Phase 1 of the Equipment
-Component Service plan, for the owner's desk review. Nothing here is built,
-and the device type is a provisional claim in the registry.** Every page,
+Component Service plan, for the owner's desk review. The device type is a
+provisional claim in the registry.** Built: the kind on both radios, with seven
+simulated reference devices in `apps/equipment` (`strength_*.conf`), none of
+which declares Strength Live Data. Not built: section 7. Every page,
 declaration, command and BLE record has its final v1 layout in this
 document (sections 4 and 6), and section 11 lists every choice the freeze
 made where the draft was open. Reference vectors are in

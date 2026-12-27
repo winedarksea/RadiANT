@@ -341,4 +341,5 @@ The brake loop and the simulated rider are tested in
 - An optional Cycling Power Service (plan item 5). It is not built.
 - Calibration (FE-C §6.5). It is not declared, and page 25's calibration bits
   stay clear.
-- Nothing here has been on air yet.
+- More time on the air. It ran on one day only, 2026-12-01: a short signed race
+  over FE-C and a comparison of losses ([record](evidence/provenance-bench-results-20261201.md#appssmart_trainer-serving-fe-c-carriage)).

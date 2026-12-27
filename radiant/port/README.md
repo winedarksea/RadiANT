@@ -48,12 +48,13 @@ no locks. Calling `radiant_ant_*` functions from inside `radiant_ant_on_message(
 is allowed, as in the Zephyr build.
 
 **Speed matters.** An acknowledged message must be answered 1.56 ms after it
-arrives, and the answer is armed from the main loop. The loop must get round,
-including one pass of `radiant_ant_poll()` after the frame, well inside that.
-On the PHY6222's Cortex-M0, one pass takes about 1.2 ms at 16 MHz, which failed
+arrives. The stack handles the frame and programs the answer inside the radio's
+interrupt, as on Zephyr, and must be done well inside that time.
+On the PHY6222's Cortex-M0 this takes about 1.2 ms at 16 MHz, which failed
 every acknowledgement, and about 0.6 ms at 48 MHz, which passed. The CH572 has
-100 MHz but runs from slow flash, and takes about 0.9 ms. Keep the
-application's own work in the loop short, and print through a buffer.
+100 MHz but runs from slow flash, and takes about 0.9 ms. Never keep interrupts off
+for long. Messages and time-outs wait for the main loop, so keep the application's
+own work in it short too, and print through a buffer.
 
 ## What a port supplies
 
@@ -97,15 +98,15 @@ radiant_baremetal_add(my_image PROFILES light
 	CONFIG_HEADER ${CMAKE_CURRENT_LIST_DIR}/radiant_config.h)
 ```
 
-Profiles so far: `light` and `hr`. Others follow the same pattern: list the profile's
+Profiles so far: `light`, `hr` and `fec`. Others follow the same pattern: list the profile's
 `src/profiles/` files in the CMake file.
 
 ## Size
 
-The PHY62xx light, with three channels, the light profile, a console and the
-backend: about 47 KB of code and 7 KB of data with link-time optimisation
-(`-Os -flto`), about 6 KB more without it. The API layer
-(`src/ant_api/radiant_ant.c`) is the largest part, at about 13 KB.
+The PHY62xx light, with two channels, the light profile, a console and the
+backend, takes 57,152 B, code and data together, with link-time optimisation
+(`-Os -flto`), and 54,520 B without the console
+([GCC 14.3, 2026-12-24](phy62xx/README.md)).
 
 ## What the shims cover, and what they do not
 
