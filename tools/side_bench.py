@@ -2023,6 +2023,8 @@ class FakeRig(Rig):
     def begin(self, step):
         super().begin(step)
         self.moments = 0
+        if self.ports or self.shells:
+            self.harm.append(f"a port is still open when {step} begins")
 
     def pass_time(self, s):
         self.moments += 1

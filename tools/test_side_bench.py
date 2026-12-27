@@ -99,6 +99,21 @@ class Dry(unittest.TestCase):
             self.assertEqual(failing(["reply"], ["trim", "idle", "press", "ble"], ("FAIL",), seed=seed), set())
             self.assertEqual(failing(["reply"], ["press"], seed=seed), set())
 
+    def test_a_press_whose_answer_is_lost_is_not_read(self):
+        # It may have shifted or not: neither a time nor a lost press.
+        for line in ("rm press", "eq gear"):
+            rig = B.FakeRig()
+            lever = B.Lever(rig)
+            lever.pair()
+            self.assertGreater(lever.press(), 0)
+            real = rig.answer
+
+            def lost(board, asked, line=line, real=real):
+                text = real(board, asked)
+                return "" if asked.startswith(line) else text
+            with unittest.mock.patch.object(rig, "answer", lost):
+                self.assertEqual(lever.press(), "?")
+
     def test_a_board_refuses_its_first_flash_or_does_not_hear_the_request(self):
         for bad in ("flash", "uf2"):
             self.assertEqual(failing([bad], B.STEPS), set(), bad)
