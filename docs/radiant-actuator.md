@@ -2036,8 +2036,10 @@ is one 8-byte frame in a beacon's reply slot.
 
 #### 14.4.1 What a lever does until a press has ended
 
-*(Proposed, 2026-12-26: `apps/remote` does this, and it stays a proposal until
-the bench with two real levers passes. Every figure here is simulated.)*
+*(Proposed, 2026-12-26: `apps/remote` does this. Every figure here is simulated.
+[The bench with two real levers](evidence/bench/2026-12-26-two-levers.md) broke no
+limit and every lost press was shown, but it did not show that fewer are lost.
+Whether to adopt the rule on that is the owner's decision.)*
 
 Two levers of one gear changer may answer the same beacon. Then it hears
 neither, or only the stronger one, and its acknowledgement does not say whose

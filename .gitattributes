@@ -31,6 +31,7 @@ archive/captures/radio/*.log -text
 # core.autocrlf=true those would commit as LF, and the recorded hashes would
 # then verify on no machine at all - including this one after a fresh clone.
 archive/captures/coex/*.log -text
+archive/benchmarks/**/*.jsonl -text
 archive/captures/coex/*.txt -text
 archive/host-api/*-decoded.txt -text
 
