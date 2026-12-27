@@ -64,6 +64,7 @@ from ant_probe import (  # noqa: E402
     FrameReader,
     close_device,
     open_device,
+    read_root_key,
     reset_stack,
 )
 from ant_scan import (  # noqa: E402
@@ -2739,7 +2740,10 @@ def main() -> int:
     parser.add_argument("--expect-bpm", type=float,
                         help="heart rate the transmitter was told to produce")
     parser.add_argument("--compat-key", metavar="HEX",
-                        help="16-byte root key as hex. WITHOUT IT EVERY CHANNEL "
+                        help="16-byte root key as hex, or - to type it unseen "
+                             "or pipe it in, as a private key should be: the "
+                             "command line is kept in the shell history and "
+                             "shown to other programs. WITHOUT IT EVERY CHANNEL "
                              "REPORTS 'clear', which means 'no key here' and "
                              "not 'unprotected'. With it, a channel that "
                              "delivers no attestation at all reports "
@@ -2901,6 +2905,8 @@ def main() -> int:
             f"one channel cannot be told apart, and the per-channel figures "
             f"would silently be a merge of both.")
 
+    root = None if args.compat_key is None else read_root_key(args.compat_key)
+
     json_to_stdout = args.json == "-"
     verbose = not args.quiet and not json_to_stdout
 
@@ -2920,9 +2926,9 @@ def main() -> int:
         ChannelAnalyzer binds from the sender's extended channel id. One that
         never resolves is UNVERIFIED, never clear.
         """
-        if not args.compat_key:
+        if root is None:
             return None
-        return CompatVerifier(bytes.fromhex(args.compat_key), args.epoch,
+        return CompatVerifier(root, args.epoch,
                               device_number or None,
                               window=args.attest_window,
                               interval_s=args.attest_interval)
@@ -2991,7 +2997,7 @@ def main() -> int:
             for t, payload in packets:
                 analyzer.feed(t, payload)
             ordered.append(analyzer)
-            if args.compat_key and not device_number:
+            if root is not None and not device_number:
                 # A capture carries no per-packet sender, so a stream
                 # recorded as #0 (a wildcard that never resolved) cannot be
                 # attributed to anyone: its verifier stays pending and
