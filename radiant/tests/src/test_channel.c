@@ -1475,10 +1475,13 @@ ZTEST(radiant_channel, test_guard_widens_by_one_drift_quantum_per_miss)
 
 	/* Each miss extrapolates the prediction one more period with no fresh
 	 * sync, so each is charged at the spec's worst case - a failing link
-	 * reopens the wide window on its own, one period at a time. */
+	 * reopens the wide window on its own, one period at a time. The window
+	 * after the second miss also looks for a master that moved: that one
+	 * window, 2 x 400 us longer, is all a lost sensor costs more. */
 	for (i = 1u; i < RADIANT_CHANNEL_RX_FAIL_TO_SEARCH; i++) {
 		zassert_false(radiant_channel_on_slot_missed(1u, radiant_radio_now()));
-		zassert_equal(narrow + (uint32_t)i * RADIANT_CHANNEL_DRIFT_WORST_US,
+		zassert_equal(narrow + (uint32_t)i * RADIANT_CHANNEL_DRIFT_WORST_US +
+				      (i == 2u ? RADIANT_CHANNEL_GUARD_MAX_US : 0u),
 			      radiant_channel_guard_us(1u),
 			      "%u miss", i);
 	}
@@ -1491,6 +1494,57 @@ ZTEST(radiant_channel, test_guard_widens_by_one_drift_quantum_per_miss)
 
 	zassert_equal(RADIANT_CH_OK, radiant_channel_close(1u, radiant_radio_now()));
 	radio_clean();
+}
+
+/* Heart-rate strap #11625 (archive/benchmarks/2026-12-26-strap-jumps/): it runs
+ * 32 us a slot fast, and each slot in which a watch sends it a request brings its
+ * next frame another 92 us forward, four slots in a row. `first_denied`: the first
+ * short slot is lost to another radio stack instead of the air. Returns how many
+ * slots were lost until the channel followed again; the slots after stay heard. */
+static uint32_t strap_jump(bool first_denied)
+{
+	radiant_time_t t;
+	radiant_time_t period;
+	uint32_t lost = 0u;
+	uint32_t k;
+
+	up();
+	t = radiant_radio_now();
+	acquire_slave(1u, t);
+	period = radiant_channel_next_slot(1u) - t;
+	t = clean_slots(1u, 64u, -32);
+
+	for (k = 0u; k < 44u; k++) {
+		radiant_time_t due = radiant_channel_next_slot(1u);
+		uint32_t guard = radiant_channel_guard_us(1u);
+
+		t += period - 32u - (k < 4u ? 92u : 0u);
+		if (k == 0u && first_denied) {
+			(void)radiant_channel_on_slot_denied(1u, due);
+			lost++;
+		} else if (k == 0u || t + guard < due || t > due + guard) {
+			zassert_false(radiant_channel_on_slot_missed(1u, due + guard),
+				      "back to search at slot %u", k);
+			lost++;
+		} else {
+			radiant_channel_on_slot(1u, t);
+		}
+	}
+	zassert_equal(RADIANT_CH_STATE_TRACKING, radiant_channel_state_get(1u));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_close(1u, radiant_radio_now()));
+	radio_clean();
+	return lost;
+}
+
+ZTEST(radiant_channel, test_a_master_that_moves_its_slots_is_found_after_two_misses)
+{
+	zassert_equal(2u, strap_jump(false));
+}
+
+ZTEST(radiant_channel, test_a_master_that_moves_during_a_denied_slot_is_found_too)
+{
+	/* The denied slot and the two misses after it. */
+	zassert_equal(3u, strap_jump(true));
 }
 
 ZTEST(radiant_channel, test_a_master_at_the_full_tolerance_limit_is_still_caught)
@@ -1730,8 +1784,15 @@ ZTEST(radiant_channel, test_denials_and_misses_are_charged_at_the_same_weight)
 	zassert_false(radiant_channel_on_slot_denied(1u, radiant_radio_now()));
 	zassert_false(radiant_channel_on_slot_missed(1u, radiant_radio_now()));
 
+	/* Two of the four are misses, so this is also the longer window after
+	 * two misses - and a third denial ends it. */
 	zassert_equal(RADIANT_CHANNEL_GUARD_MIN_US +
-			      4u * RADIANT_CHANNEL_DRIFT_WORST_US,
+			      4u * RADIANT_CHANNEL_DRIFT_WORST_US +
+			      RADIANT_CHANNEL_GUARD_MAX_US,
+		      radiant_channel_guard_us(1u));
+	zassert_false(radiant_channel_on_slot_denied(1u, radiant_radio_now()));
+	zassert_equal(RADIANT_CHANNEL_GUARD_MIN_US +
+			      5u * RADIANT_CHANNEL_DRIFT_WORST_US,
 		      radiant_channel_guard_us(1u));
 
 	/* And a master is untouched by either: it advances its slot and counts

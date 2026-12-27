@@ -744,7 +744,8 @@ window = 2 x guard  +  frame airtime  +  ramp-up
 ```
 
 `RADIANT_CHANNEL_GUARD_MAX_US` is 400 µs (`radiant_channel.h`), and that is the
-*widest* the guard ever gets — the residual estimator narrows it on a
+*widest* the guard gets, except in the one window after two misses in a row
+(up to 800 µs) — the residual estimator narrows it on a
 well-behaved link. ~150 µs is the 8-byte airtime at 1 M that
 `radiant-telemetry.md` section 6 already uses to budget a coding rate. So, at
 the ~4 Hz ANT+ profiles run (8182 counts, ~250 ms, the one period this project

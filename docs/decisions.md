@@ -1414,7 +1414,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 
 - **Status:** Accepted, amended 2026-12-22 (decision 5) and 2026-12-26
   (decision 6, on air the same day on one chip:
-  [bench](evidence/bench/2026-12-26-two-masters-ble.md)).
+  [bench](evidence/bench/2026-12-26-two-masters-ble.md); decision 7, not on air).
 - **Decision:**
   1. **Alternate the loser.** `radiant_sched.c` keeps `s.lost_mask`: a
      channel's bit is set when its bounded receive expires behind, or is cut
@@ -1477,6 +1477,18 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      every 820 cost one of the two its slot or its reply window); periods one
      count apart cross for a minute and a half, about every half hour; slaves,
      whose phase is their master's.
+  7. **After two misses in a row, one window looks further** (amendment
+     2026-12-26). A tracking slave's window is its measured guard, 25 µs wider a
+     miss or denial, at most 400 µs. That covers a clock, not a master that moves:
+     heart-rate strap #11625 sends each frame that follows a watch's request 92 µs
+     early, four or five in a row, every 10.8 s. In 12 of 22 such rounds our window
+     lost it for 8 slots and went to search. So the window after exactly two misses
+     reaches 400 µs further on each side, unless more than two windows of the run
+     were denied (`guard_core_us()`); a channel with the fast-beacon offset keeps its
+     own rule. In a model, 11 searches in 23 rounds become 1. Not tested on air. The
+     cost, also from the model: 1 µs of receive time a slot at 5 % loss, 33 µs at
+     30 %; that one window is refused more often beside another stack. Data, and the rules
+     compared: `archive/benchmarks/2026-12-26-strap-jumps/`.
 - **Why:** When two windows can neither merge nor both be armed, the earliest
   always won, so the later channel lost every period until drift parted them,
   and eight such losses sent it to search: FE-C, which carries Zwift's
