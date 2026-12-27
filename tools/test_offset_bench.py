@@ -220,7 +220,15 @@ class Plan(unittest.TestCase):
         """A lever gives a press up after 1000 ms."""
         for seg in B.block_plan(1, 0):
             t = [p[0] for p in seg["presses"]] + [seg["length"]]
-            self.assertGreater(min(b - a for a, b in zip(t, t[1:])) - 0.08, 1.15)
+            self.assertGreater(min(b - a for a, b in zip(t, t[1:])) - B.READ_S, 1.15)
+
+    def test_slow_answers_do_not_make_the_next_press_late(self):
+        """Beside Bluetooth three answers take up to 0.2 s: on 2026-12-26 half the presses were
+        over 100 ms late."""
+        rs = B.fake_rows(blocks=[0, 1], on={"read": 0.07}, off={"read": 0.07})
+        for r in segments(rs, "off") + segments(rs, "on"):
+            self.assertLess(max(p["slip"] for p in r["presses"]), 20)
+            self.assertEqual({p["invalid"] for p in r["presses"]}, {None})
 
     def test_the_boards_ran_that_plan(self):
         rs = B.fake_rows(blocks=[0, 1])
@@ -309,7 +317,7 @@ class Boards(unittest.TestCase):
                 B.fake_rows(blocks=[0, 1], on={fault: True})
         # Were the proof blind: the first also slides at another rate than it should. The
         # second does not, and is caught by the presses.
-        with self.assertRaisesRegex(B.Stop, "the two slide by 20"):
+        with self.assertRaisesRegex(B.Stop, "the two slide by (19|20)"):
             B.fake_rows(blocks=[0, 1], on={"dud": True, "blind": True})
 
     def test_a_pattern_in_the_old_image_is_refused(self):

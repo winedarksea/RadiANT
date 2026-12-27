@@ -81,7 +81,7 @@ same reason `missed` and `track` are also judged without the rear's display besi
   look to the last says which press met the neighbour; if the last is 200 µs off, or the stick
   cannot tell, the segment is invalid.
 
-**How chance is counted.** The sample is a *segment*, 14 presses in about 20 seconds. Each
+**How chance is counted.** The sample is a *segment*, 14 presses in about 22 seconds. Each
 segment of the new code has a twin of the old code: the same presses at the same times. If the
 codes were equal, each difference between twins could as well have the other sign. The script
 works out how often that alone gives a difference as large as the measured one. For `helps` the
@@ -211,7 +211,7 @@ What sets *D*, in millionths (ppm), which is also µs a second:
 
 So the two slide by 8.5 µs a second with either code, and that is too slow for this bench: the stick
 is deaf to the second of two frames up to 0.45 ms apart, and can place two even grids only when they
-are over 0.6 ms apart. From there to a meeting takes a minute, and a segment has 20 seconds.
+are over 0.6 ms apart. From there to a meeting takes a minute, and a segment has about 20 seconds.
 
 **So the neighbour gets a rate of its own:** `act rate -1` in its shell makes each of its periods
 1 µs shorter, 120 ppm. It is a switch of the bench spike (`archive/spikes/act_latency`), and no
@@ -485,6 +485,14 @@ counts has been run. **No limit of section 1 changed, nor those of the proof on 
 | Hardly a meeting in 250 starts | The stick's deaf time is 0.45 ms and not 0.15, and *D* was 8.5 µs a second | The neighbour's own rate, `act rate -1` (section 2). 40 starts, not 250 |
 | | The old code's grid jumps by up to 80 µs now and then while shifts run | The press that met the neighbour is found from the look before and the one after. They may differ by 200 µs from what was expected, not 100 |
 | | The rear's `0x22` beacon for stock displays was counted as one of its own | No longer |
+
+**The first whole run, on the evening of 2026-12-26, is NOT MEASURED.** All 16 blocks ran without a restart,
+but beside Bluetooth 517 of 1120 presses were over 100 ms late and so invalid by the rule of section 1; direct,
+14 of 1120. It was the script: after each press it reads three answers, which take 0.15 to 0.2 s, and it had left
+0.08 s for that. So every press went out about 0.09 s late, and beside Bluetooth 0.10. The trials had shown
+it, but the script did not print spoiled presses. Now it leaves 0.25 s, the presses are 1.45 to 1.65 s apart, not 1.3 to 1.5,
+and each line tells spoiled ones. The rule stays, and the whole run is made again in a new file. The time a
+lever has before its press counts as lost stays about the same (1.2 s, before 1.14).
 
 ## 7. Traps
 

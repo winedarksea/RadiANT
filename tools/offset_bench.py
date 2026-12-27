@@ -75,7 +75,9 @@ SLIDE = (60.0, 200.0)  # us a second: so fast the two have to slide past each ot
 #                        to where they meet; faster, a meeting is over before it does harm
 SEGMENTS = {"near": 4, "alone": 6}      # of each block
 PRESSES = {"rear": 8, "front": 6}      # of each segment
-GAP_S = (1.30, 1.50)                    # from press to press
+GAP_S = (1.45, 1.65)                    # from press to press
+READ_S = 0.25                           # of it, to read the boards before the next press:
+#                                         three answers take 0.2 at most beside Bluetooth
 RESTART_S = 0.02                        # the neighbour starts within this time: two beacons
 SETTLE_S = 3.0                          # from the end of a scan to the first press
 AIR_S = 12.0                            # the proof of the pattern, before each block
@@ -179,6 +181,9 @@ def label_fault(labels, code, radio):
         return "the images are of different commits: " + ", ".join(
             f"{b} {labels[b][2]}" for b in BOARDS)
     return None
+
+
+WRONG = re.compile(r"(\d+) beacons, (\d+) with the time of another")
 
 
 # ── The plan of the run ──────────────────────────────────────────────────────
@@ -297,9 +302,11 @@ class Runner:
             self.put({"row": "segment", "block": n, "seg": i, "code": code, "radio": radio, **row})
             self.partial = []
             lost = sum(p["ran"] == 0 for p in row["presses"] if not p["invalid"])
+            spoiled = sum(p["invalid"] is not None for p in row["presses"])
             self.say(f"  {RADIOS[radio]} {code} block {n + 1}/{len(ORDER)} segment {i + 1} "
                      f"{'near ' if seg['near'] else 'alone'} lost {lost} of {len(row['presses'])}"
                      + self.told(row)
+                     + (f" SPOILED {spoiled} presses" if spoiled else "")
                      + (f" RESTART {row['restart']}" if row["restart"] else "")
                      + (f" INVALID {row['invalid']}" if row["invalid"] else ""))
         self.bluetooth(radio)
@@ -463,7 +470,7 @@ class Runner:
         rows, covered = self.partial, []
         for i, (t, who, way) in enumerate(seg["presses"]):
             last = i + 1 == len(seg["presses"])
-            end = t0 + (seg["length"] if last else seg["presses"][i + 1][0]) - 0.08
+            end = t0 + (seg["length"] if last else seg["presses"][i + 1][0]) - READ_S
             rig.sleep(t0 + t - rig.now())
             row = {"who": who, "ran": None, "other": None, "ms": None, "invalid": None}
             if None in state.values():
@@ -833,6 +840,13 @@ def judge(rows):
                          f"{'its pattern' if code == 'on' else 'evenly'}, {min(early):+.1f} to "
                          f"{max(early):+.1f} ppm fast; the neighbour slid past it by "
                          f"{min(slid):+.1f} to {max(slid):+.1f} us a second")
+            wrong = [WRONG.match(a["boards"][w]["said"]) for a in airs for w in a["boards"]]
+            wrong = [(int(m[2]), int(m[1])) for m in wrong if m]
+            if wrong:
+                most = max(wrong, key=lambda w: w[0] / max(w[1], 1))
+                lines.append(f"{name} {code:3}: stamps left out as the stick got them wrong: "
+                             f"{sum(w[0] for w in wrong)} of {sum(w[1] for w in wrong)}, at most "
+                             f"{most[0]} of {most[1]} in one proof")
 
     def limit(name, ok, note, where=""):
         word = ok if isinstance(ok, str) else "PASS" if ok else "FAIL"
@@ -1491,7 +1505,7 @@ class FakeRig(Neighbour):
             self.t - self.born[board])
 
     def look(self, who):
-        self.pass_time(0.008)
+        self.pass_time(self.does[self.code].get("read", 0.008))
         if self.rng.random() < self.does[self.code].get("dumb", 0):
             return None
         g = self.gears[who]
