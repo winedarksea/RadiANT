@@ -820,15 +820,16 @@ struct radiant_transfer_stats {
  * embeddable by value, not because anything outside radiant_ack.c and radiant_burst.c
  * may read them. Use radiant_transfer_state(), radiant_transfer_op(),
  * radiant_transfer_is_idle() and radiant_transfer_stats().
+ *
+ * One per channel, so the order of the fields leaves no padding between them.
  */
 struct radiant_transfer {
 	struct radiant_transfer_cfg cfg;
 	const struct radiant_pkt_format *fmt;
+	uint32_t op;          /* the HAL operation in flight, or 0 */
+	enum radiant_transfer_state state;
 	bool     ready;
 	uint16_t min_lead_us;
-
-	enum radiant_transfer_state state;
-	uint32_t                op;      /* the HAL operation in flight, or 0 */
 
 	/* The block in hand. */
 	uint8_t *block;
@@ -842,9 +843,9 @@ struct radiant_transfer {
 	/* The next burst block, accepted while the block above is still on the
 	 * air and chained by advance() from the acknowledgement's callback.
 	 * NULL when none is staged. Never behind an END block. */
-	uint8_t *staged;
 	uint8_t  staged_len;
 	uint8_t  staged_seg;
+	uint8_t *staged;
 
 	/* Acknowledged data lives here, so that "a one-packet burst" is
 	 * literally what the engine runs and not a second code path. */
@@ -852,27 +853,23 @@ struct radiant_transfer {
 
 	uint32_t   pkt_index;      /* on-air packet index; bit 0 is the sequence */
 	uint32_t   pkt_acked;      /* packets of THIS transfer acknowledged */
-	uint8_t    cur_ctrl;       /* control byte of the packet in flight */
 	radiant_time_t next_t_sync;    /* when the next packet is due */
 	/* The t_sync the packet in flight actually achieved, from its TX event:
 	 * the anchor a retry is placed from. Not the TIMEOUT's time, which is
 	 * "now", ~1.8 ms later. */
 	radiant_time_t data_t_sync;
-	uint8_t    retries;        /* of the packet in flight; 0 on a new one */
-	uint8_t    waits;          /* slots packet 0 let pass; see SLOT_WAITS_MAX */
 #if defined(CONFIG_RADIANT_BURST_GIVE_WAY)
 	/* The instant the packet in flight was asked for, sent or not. */
 	radiant_time_t tx_at;
 #endif
+	uint8_t    cur_ctrl;       /* control byte of the packet in flight */
+	uint8_t    retries;        /* of the packet in flight; 0 on a new one */
+	uint8_t    waits;          /* slots packet 0 let pass; see SLOT_WAITS_MAX */
 
 	/* The acknowledger's side. */
 	uint8_t reply_ctrl;
 	uint8_t reply_payload[RADIANT_TRANSFER_PKT_BYTES];
 	uint8_t reply_attempts;   /* including the original; see _ATTEMPTS_MAX */
-	/* When the last acknowledgement of this exchange left, so that a
-	 * retransmission can be refused for being ancient rather than merely
-	 * over the attempt limit. See RADIANT_TRANSFER_REPLY_VALID_US. */
-	radiant_time_t reply_t_sync;
 
 	/* An inbound multi-packet burst: open (a non-LAST packet was heard and
 	 * acknowledged), and whether its LAST packet has been acknowledged.
@@ -883,6 +880,11 @@ struct radiant_transfer {
 	/* Control byte of the last inbound packet DELIVERED: its sequence bit
 	 * is what tells a duplicate from the next packet. */
 	uint8_t    in_data_ctrl;
+
+	/* When the last acknowledgement of this exchange left, so that a
+	 * retransmission can be refused for being ancient rather than merely
+	 * over the attempt limit. See RADIANT_TRANSFER_REPLY_VALID_US. */
+	radiant_time_t reply_t_sync;
 	/* The t_sync our acknowledgement in flight was armed for, used to place
 	 * the next window when the transmit reports no achieved t_sync (a
 	 * missed or denied reply). */

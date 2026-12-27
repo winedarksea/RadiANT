@@ -342,36 +342,41 @@ struct api_chan {
 
 	/* Master turnaround, deferred from api_sched_tx() to api_sched_done().
 	 * Posting it from the TX callback reuses the slot still in flight and
-	 * swallows that TX's own done(). */
-	bool           turn_pending;
+	 * swallows that TX's own done(). The TX's time is turn_t_sync. */
+	bool    turn_pending;
 
 	/* A tracked RX window is armed and the channel owes its next one on
 	 * completion. Bounds the re-post to depth one (see api_sched_done()). Also
 	 * set for a master's next TX slot after MISSED/DENIED MASTER_TX. */
-	bool           track_repost;
-	radiant_time_t turn_t_sync;
+	bool    track_repost;
 
 	/* Watchdog state for api_housekeep(): xfer_stuck_since is when the engine
 	 * was first seen busy with nothing armed; in_last is the last inbound
 	 * packet. Each has a validity flag, since zero is a valid time. */
-	bool           xfer_stuck_valid;
-	radiant_time_t xfer_stuck_since;
-	bool           in_last_valid;
-	radiant_time_t in_last;
+	bool    xfer_stuck_valid;
+	bool    in_last_valid;
 
 	/* Told once per assignment that its search is on a network address the
 	 * sweep does not hear (api_search_begin()). offaddr_acquire: it searches
 	 * in ACQUIRE mode there, so api_search_permit() refuses every claim.
 	 * Written in thread context before the search record is published, read
 	 * in the radio interrupt. */
-	bool           offaddr_logged;
-	bool           offaddr_acquire;
+	bool    offaddr_logged;
+	bool    offaddr_acquire;
 
 #if defined(CONFIG_RADIANT_SEARCH_PAST_UNANSWERED)
-	/* This search passed over an exchange, and when it did first
-	 * (api_search_takes()). Cleared in thread context before the search
-	 * record is published, written in the radio interrupt. */
-	bool           passed;
+	/* This search passed over an exchange, and in passed_since when it did
+	 * first (api_search_takes()). Cleared in thread context before the
+	 * search record is published, written in the radio interrupt. */
+	bool    passed;
+#endif
+
+	/* The times that go with the flags above. Last and together, because
+	 * each needs 8-byte alignment: next to its flag it costs 7 bytes. */
+	radiant_time_t turn_t_sync;
+	radiant_time_t xfer_stuck_since;
+	radiant_time_t in_last;
+#if defined(CONFIG_RADIANT_SEARCH_PAST_UNANSWERED)
 	radiant_time_t passed_since;
 #endif
 };
