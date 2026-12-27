@@ -1069,10 +1069,6 @@ static int rx_tier1(struct compat_ctx *c, const uint8_t *pay, uint64_t t_sync)
 	cand[0] = cand[1] & 0xFFFFu;
 	if (c->rx_t1_any) {
 		cand[0] = cand[1];
-		rc = apply_wraps(c, cand[0] >> 16);
-		if (rc != RADIANT_SEC_OK) {
-			return rc;
-		}
 
 		/* Replay is closed by the counter and the phase: the tag covers
 		 * no payload, so a recorded page stays validly-tagged forever. A
@@ -1097,7 +1093,8 @@ static int rx_tier1(struct compat_ctx *c, const uint8_t *pay, uint64_t t_sync)
 	 * derived into a local and moved into K_auth only if its tag matches, so
 	 * a page that fails every try leaves wraps, epoch and K_auth as they
 	 * were and is counted once below. The second try costs one CMAC and at
-	 * most one KDF, on first contact only.
+	 * most one KDF, on first contact only. An epoch that is not allowed fails
+	 * the try there; a locked receiver returns the refusal to its caller.
 	 */
 	memset(&tmp, 0, sizeof(tmp));
 	full = cand[0];
@@ -1110,7 +1107,11 @@ static int rx_tier1(struct compat_ctx *c, const uint8_t *pay, uint64_t t_sync)
 		wraps = full >> 16;
 		k = &c->k_auth;
 		if (wraps != c->wraps) {
-			if (wraps_allowed(c, wraps) != RADIANT_SEC_OK) {
+			rc = wraps_allowed(c, wraps);
+			if (rc != RADIANT_SEC_OK) {
+				if (!c->rx_t1_any) {
+					rc = RADIANT_SEC_OK;
+				}
 				break;
 			}
 			radiant_sec_key_destroy(&tmp);

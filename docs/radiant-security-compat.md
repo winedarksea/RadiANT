@@ -276,12 +276,12 @@ One self-contained page every `T` seconds, **decoupled from the data rate**:
     neither refreshes the stream verdict;
   - **the tag.**
 
-  Only a verified page moves the phase. A page with a higher counter that pulls
-  the phase earlier is trusted in full, because a keyless attacker cannot
-  produce a counter the sensor has not reached yet. A page that would pull it
-  later moves it by at most `SLEW` per interval, which is how crystal drift is
-  tracked. A wrap advances the epoch on both sides, exactly as section 3.5
-  requires. A new `T` clears the lock.
+  Only a verified page moves the phase, the epoch or the key. A page with a
+  higher counter that pulls the phase earlier is trusted in full, because a
+  keyless attacker cannot produce a counter the sensor has not reached yet. A
+  page that would pull it later moves it by at most `SLEW` per interval, which
+  is how crystal drift is tracked. A wrap advances the epoch on both sides,
+  exactly as section 3.5 requires. A new `T` clears the lock.
 - **40 bits of tag, not 48**, because the counter needs two bytes in-page when
   no window index is implied. 2^-40 per attempt (2^-39 before the first
   lock, where a page can be checked under two counters) against a mechanism
