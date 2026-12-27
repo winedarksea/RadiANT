@@ -374,6 +374,10 @@ jobs:
       # above, so a hand edit or a stale header fails here.
       - run: python tools/gen_provenance_c_vectors.py --check
 
+      # The same set's latch and energy vectors, as the input of the
+      # measurement glue's test (radiant/tests/src/prov_glue_vectors.h).
+      - run: python tools/gen_prov_glue_vectors.py --check
+
       # The session layer's differential vectors (radiant/tests/
       # prov_session_vectors.h, provenance package 7a): the reference device
       # (the model with tools/ant_provenance_session.py) recorded through

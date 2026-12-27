@@ -14,6 +14,10 @@
     decided before Kconfig runs, so a typo in -DANT_RADIO falls back to a
     default and ships the wrong backend green.
 
+    The images a release ships are the rows of release\shipping.toml, which the
+    workflow reads too: board, files, flash address, asserted settings. The rows
+    written here are the images that are built and not shipped.
+
     THREE MATRICES, NOT ONE: $targets (the dongle, apps/dongle and
     apps/dongle_ti - a release artifact with a bootloader offset, a transport
     and a package format), $nodeTargets (apps/hrm_ble - no bootloader, no
@@ -82,7 +86,8 @@
     matches hrtx_promicro_lp by its directory): -Only "hrtx_*", -Only ti_hr_tx.
     The power meter rows (apps/power_meter) match on directory as well:
     -Only "pm_*" (-Only "pm_dual*" for the ANT+/BLE CPS presets). So do the
-    speed/cadence sample's (radiant/samples/csc_sensor): -Only "csc_*".
+    speed/cadence sample's (radiant/samples/csc_sensor): -Only "csc_*", and
+    the weight scale simulator's (apps/scale): -Only "scale_*".
     And the Matter release images: -Only "matter_*". The Equipment
     Component Service rows (apps/equipment, apps/remote, apps/dongle_thread
     with ecomp.conf, and both bench image sets, staged in
@@ -187,19 +192,38 @@ $backendSymbol = "CONFIG_ANT_DONGLE_RADIO_$($Backend.ToUpper())=y"
 # backend has such a choice at all; sdk_ant and stub never look at
 # RADIANT_BACKEND.
 
+if (-not (Get-Command west -ErrorAction SilentlyContinue)) {
+    throw "west is not on PATH. Dot-source the environment first:`n" +
+          "  . .\scripts\env.ps1 -NcsVersion $NcsVersion"
+}
+
+# What a release ships: release\shipping.toml, read by ship_manifest.py, which
+# checks every field and prints the rows as JSON (PowerShell 5.1 has no TOML
+# parser). `python` is the NCS toolchain's, which env.ps1 put on PATH.
+$shipJson = & python (Join-Path $PSScriptRoot 'ship_manifest.py') --json
+if ($LASTEXITCODE -ne 0) { throw 'release\shipping.toml was refused; the reason is above' }
+$shipRows = ($shipJson -join "`n") | ConvertFrom-Json
+
 # Same fields as the CI matrix: 'offset' is where the app must link and
 # 'transport' is which of the three src/ transports must be compiled; both are
-# asserted after the build. The `release` row's overlay declares the LED node
-# and `rgb-led0` alias; its conf turns the module on. Either alone fails
-# loudly by design - see apps\dongle\rgb.conf.
-$targets = @(
-    @{ dir='release';        board='adafruit_feather_nrf52840/nrf52840/uf2'; artifact='radiant_dongle.uf2';                   pkg='uf2'; offset=0x26000; transport='USB_LEGACY'; conf='rgb.conf';    release=$true; overlay='rgb_feather.overlay' }
-    # The second shipping Feather image: no LED at all. No overlay, on purpose
-    # - see apps\dongle\quiet.conf.
-    @{ dir='feather_quiet';  board='adafruit_feather_nrf52840/nrf52840/uf2'; artifact='radiant_dongle_feather_quiet.uf2';     pkg='uf2'; offset=0x26000; transport='USB_LEGACY'; conf='quiet.conf';  release=$true; assert_config=@('# CONFIG_ANT_DONGLE_HEARTBEAT_LED is not set', '# CONFIG_ANT_DONGLE_RGB_LED is not set', '# CONFIG_LED_STRIP is not set') }
-    @{ dir='dongle';         board='nrf52840dongle/nrf52840';                artifact='radiant_dongle_nrf52840dongle.zip';    pkg='dfu'; offset=0x1000;  transport='USB_LEGACY'; conf=$null;         release=$true  }
-    @{ dir='promicro';       board='promicro_nrf52840/nrf52840/uf2';         artifact='radiant_dongle_promicro.uf2';          pkg='uf2'; offset=0x26000; transport='USB_LEGACY'; conf=$null;         release=$true; assert_config=@('CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y') }
-    @{ dir='promicro_synth'; board='promicro_nrf52840/nrf52840/uf2';         artifact='radiant_dongle_promicro_synth.uf2';    pkg='uf2'; offset=0x26000; transport='USB_LEGACY'; conf='synth.conf';  release=$true; assert_config=@('CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y') }
+# asserted after the build.
+#
+# The shipping dongle images. Another backend (the -Backend sdk_ant comparison,
+# the stub) has no RadiANT in it, so there the CONFIG_RADIANT_* lines cannot
+# hold and are left out, and the security image, which is nothing else, is not
+# built. Neither run writes dist\.
+$targets = @(foreach ($r in $shipRows) {
+    if ($r.kind -ne 'dongle') { continue }
+    $want = @($r.assert_config)
+    if ($Backend -ne 'core') {
+        if ($want -ccontains 'CONFIG_RADIANT_SEC=y') { continue }
+        $want = @($want | Where-Object { $_ -cnotmatch '^(# )?CONFIG_RADIANT_' })
+    }
+    @{ dir=$r.dir; board=$r.board; artifact=$r.artifact; pkg=$r.package; offset=$r.offset; transport=$r.transport
+       conf=$r.conf; overlay=$r.overlay; release=$true; assert_config=$want }
+})
+# Built, never shipped.
+$targets += @(
     @{ dir='feather_next';   board='adafruit_feather_nrf52840/nrf52840/uf2'; artifact='radiant_dongle_feather_usbd.uf2';      pkg='uf2'; offset=0x26000; transport='USB_NEXT';   conf='next.conf';   release=$false }
     @{ dir='l15';            board='nrf54l15dk/nrf54l15/cpuapp';             artifact='radiant_dongle_nrf54l15dk.hex';        pkg='hex'; offset=0x0;     transport='UART';       conf=$null;         release=$false }
     # One UART and no USB: ANT over the J-Link's COM port, no console or log.
@@ -216,16 +240,6 @@ $targets = @(
 # CONFIG_RADIANT, so a security build under -Backend sdk_ant would compile
 # nothing and pass - which looks like coverage but is not.
 if ($Backend -eq 'core') {
-    # The sixth shipping image: the crystal Pro Micro with security.conf. Here
-    # rather than in the list above for the reason this block exists - it is a
-    # security build, so only core can build it. Same assertions as its
-    # release.yml row: USB reboot (the board has no RESET button), the
-    # security layer and its host messages, the shipping CRC repair and -O2
-    # set, and provenance, X25519 pairing and compat off (owner rulings).
-    $targets += @{ dir='promicro_security'; board='promicro_nrf52840/nrf52840/uf2'; artifact='radiant_dongle_promicro_security.uf2'; pkg='uf2'; offset=0x26000; transport='USB_LEGACY'; conf='security.conf'; release=$true; assert_config=@(
-        'CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y', 'CONFIG_RADIANT_SEC=y', 'CONFIG_RADIANT_SEC_HOST_MESSAGES=y',
-        'CONFIG_RADIANT_CRC_REPAIR=y', 'CONFIG_RADIANT_PROFILE_SANITY=y', 'CONFIG_RADIANT_HOT_PATH_O2=y',
-        '# CONFIG_RADIANT_SEC_PROVENANCE is not set', '# CONFIG_RADIANT_SEC_PAIRING_X25519 is not set', '# CONFIG_RADIANT_SEC_COMPAT is not set') }
     $targets += @{ dir='feather_security';  board='adafruit_feather_nrf52840/nrf52840/uf2'; artifact='radiant_dongle_feather_security.uf2';   pkg='uf2'; offset=0x26000; transport='USB_LEGACY'; conf='security.conf';   release=$false }
     $targets += @{ dir='feather_encryption'; board='adafruit_feather_nrf52840/nrf52840/uf2'; artifact='radiant_dongle_feather_encryption.uf2'; pkg='uf2'; offset=0x26000; transport='USB_LEGACY'; conf='encryption.conf'; release=$false }
 }
@@ -617,6 +631,19 @@ $cscTargets = @(
     @{ dir='csc_nogate';     board='nrf54l15dk/nrf54l15/cpuapp'; conf='ant.conf;nogate.conf'; expect_fail='building the NULL radio backend' }
 )
 
+# ---- The weight scale simulator ------------------------------------------------
+#
+# apps/scale: the same four builds and checks as release.yml's step "The weight
+# scale simulator builds, with and without provenance", without sysbuild as its
+# README builds it. `want` is the line that shows the row's option took effect.
+# -Only "scale_*".
+$scaleTargets = @(
+    @{ dir='scale_l15';     board='nrf54l15dk/nrf54l15/cpuapp'; extra=@();                                      want='CONFIG_RADIANT_SEC_PROVENANCE=y' }
+    @{ dir='scale_52840';   board='nrf52840dk/nrf52840';        extra=@();                                      want='CONFIG_RADIANT_SEC_PROVENANCE=y' }
+    @{ dir='scale_l15_off'; board='nrf54l15dk/nrf54l15/cpuapp'; extra=@('-DCONFIG_RADIANT_SEC_PROVENANCE=n');   want='# CONFIG_RADIANT_SEC_PROVENANCE is not set' }
+    @{ dir='scale_l15_ble'; board='nrf54l15dk/nrf54l15/cpuapp'; extra=@('-DEXTRA_CONF_FILE=ble.conf');          want='CONFIG_RADIANT_BLE_WSS=y' }
+)
+
 # The TI LaunchXL, under the same hal_ti condition as the dongle_ti rows above
 # (skipped with their message when it is absent). Not in the sample's
 # sample.yaml: CI has no hal_ti.
@@ -672,20 +699,10 @@ $bareTargets = @(
 # manufacturer key; docs/decisions.md#adr-0027), and so does this row unless
 # -MatterKey <pem> or $env:RADIANT_MCUBOOT_KEY names another one.
 #
-# The checks mirror release.yml's L15 Matter row and its release list, plus
-# what makes this a release: MCUboot, the OTA requestor, factory data, the
-# heap at 0, and the key that sysbuild actually used. -Only "matter_*".
-$matterReleaseAsserts = @(
-    'CONFIG_CHIP=y', 'CONFIG_BT=y', 'CONFIG_ANT_DONGLE_MATTER=y', 'CONFIG_ANT_DONGLE_MATTER_MAP=y',
-    'CONFIG_ANT_DONGLE_MATTER_DISCOVERY_SWITCH=y', '# CONFIG_RADIANT_MATTER_BIKE_LIGHT is not set',
-    'CONFIG_CHIP_ENABLE_PAIRING_AUTOSTART=y', 'CONFIG_CHIP_BLE_ADVERTISING_DURATION=15',
-    'CONFIG_CHIP_LAST_FABRIC_REMOVED_ERASE_AND_REBOOT=y', 'CONFIG_OPENTHREAD_MANUAL_START=y',
-    '# CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT is not set', 'CONFIG_OPENTHREAD_SLAAC=y',
-    'CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS=20000', 'CONFIG_OPENTHREAD_MTD=y', '# CONFIG_OPENTHREAD_FTD is not set',
-    'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y', 'CONFIG_ANT_DONGLE_RADIO_CORE=y', 'CONFIG_RADIANT_BACKEND_NRF=y',
-    '# CONFIG_RADIANT_ACK_FAULTS is not set',
-    'CONFIG_BOOTLOADER_MCUBOOT=y', 'CONFIG_CHIP_OTA_REQUESTOR=y', 'CONFIG_CHIP_FACTORY_DATA=y',
-    'CONFIG_CHIP_FACTORY_DATA_BUILD=y', 'CONFIG_HEAP_MEM_POOL_SIZE=0')
+# The row, with the .config lines asserted, is release\shipping.toml's. Checked
+# here besides: release.yml's release list, what the linker kept, and the key
+# that sysbuild actually used. -Only "matter_*".
+
 # release.yml's RELEASE LIST (.github/actions/assert-kconfig) with the test
 # credentials accepted. Keep in step with it.
 $matterReleaseRefuse = @(
@@ -695,13 +712,11 @@ $matterReleaseRefuse = @(
 $matterElfSymbols = @('ant_matter_factory_reset_schedule', 'radiant_radio_init', 'radiant_sched_tick',
     'radiant_matter_row', 'radiant_matter_convert', 'radiant_matter_endpoint_for', 'radiant_matter_sink', 'ant_rgb_led_set_mode')
 $matterSinks = @('radiant_liveness_sink', 'radiant_matter_glue_sink', 'radiant_rules_sink', 'radiant_matter_sink')
-$matterTargets = @(
-    @{ dir='matter_xiao'; board='xiao_nrf54lm20a/nrf54lm20a/cpuapp'; artifact='radiant_matter_xiao_nrf54lm20a.hex'; ota='radiant_matter_xiao_nrf54lm20a.ota';
-       conf='thread.conf;matter.conf;matter_release.conf;rgb_pwm.conf'; overlay='matter_release_xiao.overlay;../dongle/rgb_xiao_nrf54lm20a.overlay';
-       sysbuild_conf='matter_release_sysbuild.conf'; release=$true; board_root=$true;
-       assert_config=$matterReleaseAsserts + @('CONFIG_ANT_DONGLE_RGB_LED=y', 'CONFIG_PWM=y', '# CONFIG_LED_STRIP is not set');
-       assert_sysbuild=@('SB_CONFIG_MATTER=y', 'SB_CONFIG_BOOTLOADER_MCUBOOT=y', 'SB_CONFIG_MATTER_OTA=y', 'SB_CONFIG_MATTER_FACTORY_DATA_GENERATE=y', 'SB_CONFIG_MERGED_HEX_FILES=y') }
-)
+$matterTargets = @(foreach ($r in $shipRows) {
+    if ($r.kind -ne 'matter') { continue }
+    @{ dir=$r.dir; app=$r.app; board=$r.board; artifact=$r.artifact; ota=$r.artifact_ota; conf=$r.conf; overlay=$r.overlay
+       sysbuild_conf=$r.sysbuild_conf; release=$true; assert_config=$r.assert_config; assert_sysbuild=$r.assert_sysbuild }
+})
 
 # ---- The Equipment Component Service (EC plan Phase 6) ------------------------
 #
@@ -939,11 +954,6 @@ $ecTargets += @{ dir='ec_bench_common_promicro_shift_lever'; app='apps\remote'; 
 $ecTargets += @{ dir='ec_bench_common_nrf52dk_bike_light';   app='apps\bike_light'; image='bike_light'; sysbuild=$true; board='nrf52dk/nrf52832'; conf=$null; radiant='nrf'; assert_config=@('CONFIG_RADIANT_BACKEND_NRF=y'); stage='common' }
 $ecTargets += @{ dir='ec_bench_common_b0_direct_l15'; app='apps\dongle_thread'; image='dongle_thread'; sysbuild=$false; dongle=$true; board='nrf54l15dk/nrf54l15/cpuapp'; conf=$null;       radiant='nrf'; assert_config=@('CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_ANT_DONGLE_TRANSPORT_UART=y'); refuse=@('CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y', 'CONFIG_RADIANT_GATE_MPSL_EXTEND=y'); stage='common' }
 $ecTargets += @{ dir='ec_bench_common_b0_mpsl_l15';   app='apps\dongle_thread'; image='dongle_thread'; sysbuild=$false; dongle=$true; board='nrf54l15dk/nrf54l15/cpuapp'; conf='gate.conf'; radiant='nrf'; extra=@('-DCONFIG_RADIANT_GATE_MPSL_EXTEND=y'); assert_config=@('CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_ANT_DONGLE_TRANSPORT_UART=y', 'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y', 'CONFIG_RADIANT_GATE_MPSL_EXTEND=y', 'CONFIG_RADIANT_SCHED_HELD_RESERVE=y', 'CONFIG_RADIANT_TRANSFER_BURST_ACK_RESERVE=y'); stage='common' }
-
-if (-not (Get-Command west -ErrorAction SilentlyContinue)) {
-    throw "west is not on PATH. Dot-source the environment first:`n" +
-          "  . .\scripts\env.ps1 -NcsVersion $NcsVersion"
-}
 
 # Resolve sdk-ant here rather than letting CMake do it silently. Only the
 # sdk_ant backend needs it; core and stub never look at it - the independence
@@ -1794,6 +1804,33 @@ try {
         }
     }
 
+    # ---- The weight scale simulator --------------------------------------------
+    if ($Backend -eq 'core') {
+        foreach ($t in $scaleTargets) {
+            if ($t.dir -notlike $Only) { continue }
+
+            $out = Join-Path $repo "build\$($t.dir)"
+            Write-Host "`n=== scale $($t.dir)  [$($t.board)]" -ForegroundColor Cyan
+            $extra = @('--', '-DRADIANT_BACKEND=nrf') + $t.extra
+            $log = Join-Path $env:TEMP "build_$($t.dir).log"
+            $rc = Invoke-West @('-z', $zephyr, 'build', '-s', (Join-Path $repo 'apps\scale'), '--no-sysbuild',
+                                '-d', $out, '-b', $t.board, '-p', 'always') $extra $log
+            if ($rc -ne 0) {
+                Get-Content $log -Tail 30
+                throw "build failed for scale $($t.dir); full log at $log"
+            }
+            $cfg = Get-Content (Join-Path $out 'zephyr\.config')
+            foreach ($line in @('CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_SCALE=y', $t.want)) {
+                if ($cfg -cnotcontains $line) { throw "scale $($t.dir): expected '$line' in .config" }
+            }
+            # No generic memory shell in a provenance image (ruling R152).
+            if ($cfg -ccontains 'CONFIG_RADIANT_SEC_PROVENANCE=y' -and $cfg -ccontains 'CONFIG_DEVMEM_SHELL=y') {
+                throw "scale $($t.dir): CONFIG_DEVMEM_SHELL is on"
+            }
+            Write-Host "  ok: $($t.want)"
+        }
+    }
+
     # ---- The starter bike light ------------------------------------------------
     if ($Backend -eq 'core') {
         foreach ($t in $lightTargets) {
@@ -1906,9 +1943,9 @@ try {
             if (-not (Test-Path $keyFile)) { throw "MCUboot signing key not found: $keyFile" }
             $keyFile = (Resolve-Path $keyFile).Path -replace '\\', '/'
         }
-        $threadApp = Join-Path $repo 'apps\dongle_thread'
         foreach ($t in $matterTargets) {
             if ($t.dir -notlike $Only) { continue }
+            $threadApp = Join-Path $repo $t.app
             $out = Join-Path $repo "build\$($t.dir)"
             Write-Host "`n=== $($t.artifact)  [$($t.board)]  Matter" -ForegroundColor Cyan
             # A fragment, not -DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE: a quoted
@@ -1922,8 +1959,7 @@ try {
             }
             $extra = @('--', "-DANT_RADIO=core", "-DRADIANT_BACKEND=nrf",
                        "-DEXTRA_CONF_FILE=$($t.conf)", "-DEXTRA_DTC_OVERLAY_FILE=$($t.overlay)",
-                       "-DSB_EXTRA_CONF_FILE=$sbConf")
-            if ($t.board_root) { $extra += "-DBOARD_ROOT=$($repo -replace '\\', '/')" }
+                       "-DSB_EXTRA_CONF_FILE=$sbConf", "-DBOARD_ROOT=$($repo -replace '\\', '/')")
             $log = Join-Path $env:TEMP "build_$($t.dir).log"
             $rc = Invoke-West @('-z', $zephyr, 'build', '-s', $threadApp, '--sysbuild',
                                 '-d', $out, '-b', $t.board, '-p', 'always') $extra $log
@@ -1949,7 +1985,7 @@ try {
                 }
             }
             $sb = Get-Content (Join-Path $out 'zephyr\.config')
-            foreach ($line in @($t.assert_sysbuild) + 'SB_CONFIG_BOOT_SIGNATURE_TYPE_ED25519=y') {
+            foreach ($line in @($t.assert_sysbuild)) {
                 if ($sb -cnotcontains $line) { throw "$($t.dir): expected '$line' in sysbuild .config" }
             }
             $keyLine = @($sb | Where-Object { $_ -clike 'SB_CONFIG_BOOT_SIGNATURE_KEY_FILE=*' })[0]

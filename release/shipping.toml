@@ -1,0 +1,204 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# THE FILES A RELEASE SHIPS, written down once. Three readers, all through
+# scripts/ship_manifest.py, which checks every field:
+#
+#   .github/workflows/release.yml   each ship-* job loads the row named after it
+#   scripts/build_all.ps1           builds the same rows on a PC
+#   scripts/check_release_artifacts.py   the publish job's list of file names
+#
+# TO ADD AN IMAGE: add a row here and a ship-* job of the same name in
+# release.yml, and give that job's upload to `publish`. The publish check
+# fails if the jobs and the rows differ.
+#
+# Images that are built but not shipped are not here: they are rows in
+# release.yml's build-core matrix and in build_all.ps1.
+#
+# Fields of a dongle row (kind = "dongle", apps/dongle):
+#   dir            build_all.ps1's folder under build\ (the workflow ignores it)
+#   board          the Zephyr board
+#   conf, overlay  extra configuration and devicetree files, ;-separated
+#   transport      which transport must have been compiled
+#   artifact       the file name on the release
+#   package        uf2, hex or dfu: how the image is packed
+#   offset         the flash address the image must be linked at
+#   assert_config  lines the built .config must hold, whole and exact
+#
+# An assert_config line is either CONFIG_X=value or "# CONFIG_X is not set",
+# the exact line Kconfig writes for an option that is off.
+
+# Every dongle image: the radio backend, and lines each one must hold on top
+# of its own.
+[dongle]
+radio = "core"
+assert_config = [
+    # CRC repair ships on (apps/dongle/prj.conf, owner acceptance 2026-11-15).
+    # PROFILE_SANITY is its third refutation and must travel with it.
+    "CONFIG_RADIANT_CRC_REPAIR=y",
+    "CONFIG_RADIANT_PROFILE_SANITY=y",
+    # The hot files at -O2 (apps/dongle/prj.conf, owner ruling 2026-11-16,
+    # step C2: pass-to-arm 289 us at -Os, 255 at -O2).
+    "CONFIG_RADIANT_HOT_PATH_O2=y",
+]
+
+[image.ship-feather]
+kind = "dongle"
+dir = "release"
+board = "adafruit_feather_nrf52840/nrf52840/uf2"
+conf = "rgb.conf"
+overlay = "rgb_feather.overlay"
+transport = "USB_LEGACY"
+artifact = "radiant_dongle.uf2"
+package = "uf2"
+offset = 0x26000
+assert_config = [
+    "CONFIG_ANT_DONGLE_RGB_LED=y",
+    # The driver the no-cost-to-the-radio argument depends on. If this is
+    # absent the LED is being driven some other way - the GPIO bit-bang holds
+    # irq_lock() for ~30 us per pixel against a maskable priority-0 radio ISR -
+    # and the build must fail.
+    "CONFIG_WS2812_STRIP_SPI=y",
+    "CONFIG_LED_STRIP=y",
+]
+
+# No overlay, on purpose: see apps/dongle/quiet.conf.
+[image.ship-feather-quiet]
+kind = "dongle"
+dir = "feather_quiet"
+board = "adafruit_feather_nrf52840/nrf52840/uf2"
+conf = "quiet.conf"
+transport = "USB_LEGACY"
+artifact = "radiant_dongle_feather_quiet.uf2"
+package = "uf2"
+offset = 0x26000
+assert_config = [
+    # The whole off-switch. If this stops reading back as unset, the board
+    # blinks again and the build must fail.
+    "# CONFIG_ANT_DONGLE_HEARTBEAT_LED is not set",
+    "# CONFIG_ANT_DONGLE_RGB_LED is not set",
+    "# CONFIG_LED_STRIP is not set",
+]
+
+[image.ship-nrf52840dongle]
+kind = "dongle"
+dir = "dongle"
+board = "nrf52840dongle/nrf52840"
+transport = "USB_LEGACY"
+artifact = "radiant_dongle_nrf52840dongle.zip"
+package = "dfu"
+offset = 0x1000
+
+[image.ship-promicro]
+kind = "dongle"
+dir = "promicro"
+board = "promicro_nrf52840/nrf52840/uf2"
+transport = "USB_LEGACY"
+artifact = "radiant_dongle_promicro.uf2"
+package = "uf2"
+offset = 0x26000
+assert_config = [
+    # Most of these boards have no RESET button. Without this every reflash
+    # means shorting RST to GND twice.
+    "CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y",
+]
+
+[image.ship-promicro-synth]
+kind = "dongle"
+dir = "promicro_synth"
+board = "promicro_nrf52840/nrf52840/uf2"
+conf = "synth.conf"
+transport = "USB_LEGACY"
+artifact = "radiant_dongle_promicro_synth.uf2"
+package = "uf2"
+offset = 0x26000
+assert_config = [
+    # No RESET button: see ship-promicro.
+    "CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y",
+]
+
+[image.ship-promicro-security]
+kind = "dongle"
+dir = "promicro_security"
+board = "promicro_nrf52840/nrf52840/uf2"
+conf = "security.conf"
+transport = "USB_LEGACY"
+artifact = "radiant_dongle_promicro_security.uf2"
+package = "uf2"
+offset = 0x26000
+assert_config = [
+    # No RESET button: see ship-promicro.
+    "CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y",
+    # The reason this image exists. HOST_MESSAGES has no default of its own in
+    # radiant/Kconfig; apps/common/Kconfig.ant_api turns it on wherever the
+    # adapter and RADIANT_SEC both are, and a security image a host cannot
+    # configure is a plain image.
+    "CONFIG_RADIANT_SEC=y",
+    "CONFIG_RADIANT_SEC_HOST_MESSAGES=y",
+    # Off, and visible (the parent is on), so the "# " form: a rename fails
+    # here instead of passing as absent. Provenance is a node feature and no
+    # dongle carries it; pairing and compat stay off by owner ruling.
+    "# CONFIG_RADIANT_SEC_PROVENANCE is not set",
+    "# CONFIG_RADIANT_SEC_PAIRING_X25519 is not set",
+    "# CONFIG_RADIANT_SEC_COMPAT is not set",
+]
+
+# The Matter bridge (kind = "matter"): apps/dongle_thread as a signed sysbuild
+# build, which ships two files, the merged hex for a first flash and the .ota
+# for updates. sysbuild_conf and assert_sysbuild are for sysbuild's own
+# .config. The assert_config lines are the nRF54L15 Matter row's in
+# release.yml's build-new-apps, plus what makes this one a release: MCUboot,
+# the OTA requestor, generated factory data and the heap at 0.
+[image.ship-xiao-matter]
+kind = "matter"
+dir = "matter_xiao"
+app = "apps/dongle_thread"
+board = "xiao_nrf54lm20a/nrf54lm20a/cpuapp"
+conf = "thread.conf;matter.conf;matter_release.conf;rgb_pwm.conf"
+overlay = "matter_release_xiao.overlay;../dongle/rgb_xiao_nrf54lm20a.overlay"
+sysbuild_conf = "matter_release_sysbuild.conf"
+artifact = "radiant_matter_xiao_nrf54lm20a.hex"
+artifact_ota = "radiant_matter_xiao_nrf54lm20a.ota"
+assert_config = [
+    "CONFIG_CHIP=y",
+    "CONFIG_BT=y",
+    "CONFIG_ANT_DONGLE_MATTER=y",
+    "CONFIG_ANT_DONGLE_MATTER_MAP=y",
+    "CONFIG_ANT_DONGLE_MATTER_DISCOVERY_SWITCH=y",
+    "# CONFIG_RADIANT_MATTER_BIKE_LIGHT is not set",
+    "CONFIG_CHIP_ENABLE_PAIRING_AUTOSTART=y",
+    "CONFIG_CHIP_BLE_ADVERTISING_DURATION=15",
+    "CONFIG_CHIP_LAST_FABRIC_REMOVED_ERASE_AND_REBOOT=y",
+    "CONFIG_OPENTHREAD_MANUAL_START=y",
+    "# CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT is not set",
+    "CONFIG_OPENTHREAD_SLAAC=y",
+    "CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS=20000",
+    "CONFIG_OPENTHREAD_MTD=y",
+    "# CONFIG_OPENTHREAD_FTD is not set",
+    "CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y",
+    "CONFIG_ANT_DONGLE_RADIO_CORE=y",
+    "CONFIG_RADIANT_BACKEND_NRF=y",
+    "# CONFIG_RADIANT_ACK_FAULTS is not set",
+    "CONFIG_BOOTLOADER_MCUBOOT=y",
+    "CONFIG_CHIP_OTA_REQUESTOR=y",
+    "CONFIG_CHIP_FACTORY_DATA=y",
+    "CONFIG_CHIP_FACTORY_DATA_BUILD=y",
+    "CONFIG_HEAP_MEM_POOL_SIZE=0",
+    "CONFIG_ANT_DONGLE_RGB_LED=y",
+    "CONFIG_PWM=y",
+    "# CONFIG_LED_STRIP is not set",
+]
+# The signature type only. Which key signed the image is checked where it is
+# built: build_all.ps1 may be given another one, the release may not.
+assert_sysbuild = [
+    "SB_CONFIG_MATTER=y",
+    "SB_CONFIG_BOOTLOADER_MCUBOOT=y",
+    "SB_CONFIG_MATTER_OTA=y",
+    "SB_CONFIG_MATTER_FACTORY_DATA_GENERATE=y",
+    "SB_CONFIG_MERGED_HEX_FILES=y",
+    "SB_CONFIG_BOOT_SIGNATURE_TYPE_ED25519=y",
+]
+
+# Not an image: the bill of materials, which ships like one (kind = "file").
+[image.ship-sbom]
+kind = "file"
+artifact = "radiant_sbom.spdx.json"

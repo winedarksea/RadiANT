@@ -224,6 +224,7 @@ command and a sensor sample through the individual source files, and
 | `tools/` | Host-side Python: probe, scan, session, bench, features, sim, verify, and the `test_*.py` that run in CI |
 | `boards/` | One `.conf` and one `.overlay` per board: output format, code partition, and moving the console off the USB device the dongle needs |
 | `scripts/` | Windows helpers: environment, flashing, DFU packaging, USB cache reset, and `build_all.ps1` |
+| `release/` | `shipping.toml`, the one list of what a release ships: board, files, flash address and the settings each image must have. `release.yml` and `build_all.ps1` both read it |
 | `host/` | Linux udev rule, Android device filter |
 | `docs/` | Everything this file links to. Start at [`docs/README.md`](docs/README.md) |
 | `archive/` | Preserved artefacts that would otherwise be lost: driver provenance and our own `.inf`, spec pointers with hashes, the `ANT_DLL` export tables, golden wire captures, benchmark baselines and bootloader readbacks. See [`docs/preservation.md`](docs/preservation.md) |
