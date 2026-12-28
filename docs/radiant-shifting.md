@@ -243,7 +243,7 @@ not ask for, or lose one the rider did.
 4. **A new press on a control ends any gesture still open on it.** A
    change of session ends every gesture. The new press may be known only
    from its *released* (rule 5): that ends the older gesture too
-   (coordinator's correction 2026-12-26, actuator section 16.2).
+   (correction 2026-12-26, actuator section 16.2).
 5. **A press that was lost while its release arrived is still one tap.**
    The counter only goes up, so once a *released* is accepted, a late retry
    of its *pressed* is refused. So *released* also carries the age of its
@@ -258,10 +258,10 @@ not ask for, or lose one the rider did.
    tap whose *pressed* was lost right after exactly 3 presses (or 7, 11,
    ...) not accepted either is lost, and so is, in one of four alignments,
    the first tap whose *pressed* was lost after a lever restarted within
-   the session (coordinator's correction 2026-12-26, actuator section 14.4).
+   the session (correction 2026-12-26, actuator section 14.4).
    The lever shows such a tap as unconfirmed (actuator section 14.4.1).
    **A press that was seen but never ran is one tap as well**
-   (coordinator's correction 2026-12-26): a control with a long press or
+   (correction 2026-12-26): a control with a long press or
    double press entry waits, and if its keep-alives are lost for 3
    intervals its gesture ends with nothing run. Its *released* then counts
    as for a press never seen, once, in every form of the message; not after
@@ -270,7 +270,7 @@ not ask for, or lose one the rider did.
    the override that the press starts itself does not count). The one short
    press of this rule is the press entry's action, or the default action
    when the control has no press entry, as for a press that was heard
-   (section 3.5; coordinator's correction 2026-12-26).
+   (section 3.5; correction 2026-12-26).
    **From the long press time on, such a *released* runs nothing** (owner
    decision 2026-12-26) when a long press entry applies to its control: the
    gear changer can no longer tell a long press from a short one. That holds

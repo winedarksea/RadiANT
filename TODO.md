@@ -187,6 +187,9 @@ Checks and decisions left over from work that has otherwise landed.
 
 - [ ] The bike light's device number made from the chip's ID has not run on a
   chip (`apps/bike_light` and the CH572 light).
+- [ ] The CH572's loader updater (`radiant/port/ch572/loader_update`), after five failed writes, says "do not
+  reset" but still resets itself on a 1200 baud touch or after 20 s without a USB host. The board then needs its
+  DOWNLOAD button. It should go on trying (by reading, 2026-12-27; needs the board).
 - [ ] The host tools now leave out SET_CONFIGURATION when the configuration is
   already active; tested with fakes only. Check on Linux with a USB_NEXT dongle
   that the first request is answered.
@@ -256,8 +259,8 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
     [12-24](docs/evidence/bench/2026-12-24-ecomp-buttons.md)). Open: step 2's time from
     press to acknowledgement at the rear, step 4's 200 presses with the Bluetooth lever
     (it pairs and shifts, 10 of 10), and step 5, two bikes with the timing offset
-    (decided 2026-12-25 to adopt; since 2026-12-26 `apps/equipment` and
-    `apps/remote` turn it on for the standby grid, bench pending).
+    (one bike beside another gear changer ran on
+    [12-26](docs/evidence/bench/2026-12-26-timing-offset-runbook.md)).
   - **A press out of standby was lost behind the rear's own Shifting beacon: changed
     2026-12-26, bench open.** The rear now wakes with the command in its first slot, and
     keeps the same slots in every standby

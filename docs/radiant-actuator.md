@@ -2010,7 +2010,7 @@ is one 8-byte frame in a beacon's reply slot.
   themselves. A remote using this form keeps at most 3 presses of one
   control unanswered; one that has more uses page 32. (`apps/remote` does not
   count them. It shows a press it can no longer be sure of, section 14.4.1.)
-- **Why P itself** (coordinator's correction, 2026-12-26, following owner
+- **Why P itself** (correction, 2026-12-26, following owner
   ruling 23: a lost tap over a double shift). A gesture can end before its
   *released* comes: its keep-alives stopped for 3 intervals, or it was the
   second press of a double. Until this correction that *released* was read
@@ -2029,7 +2029,7 @@ is one 8-byte frame in a beacon's reply slot.
   frames met the price. *Held* moves nothing in either reading, since
   it only renews an open press; it takes P so that its procedure names the
   press it belongs to.
-- **A press heard is not yet a press run** (coordinator's correction,
+- **A press heard is not yet a press run** (correction,
   2026-12-26). A control with a long press or double press entry waits
   before it acts (shifting section 3.5). If its keep-alives are lost for 3
   intervals meanwhile, its gesture ends and nothing has run. The component
@@ -2452,7 +2452,7 @@ a dropper describes itself once.
   waited for a resend, so with loss a short tap can still run as a long press. In
   a simulation of 150,000 taps, 24 of its 30 runs with 10 to 30 % loss, 1,792 did, and 1,766 without this rule: nearly all because the
   *released* came after the *long press time*.
-- **A press that ended undecided** (coordinator's correction, 2026-12-26).
+- **A press that ended undecided** (correction, 2026-12-26).
   When P's gesture ended for want of keep-alives while it still waited for a
   long or a double press, nothing ran. P's *released* is then treated once
   as if P were new: one short press if its age allows (previous point), on
@@ -2470,8 +2470,8 @@ a dropper describes itself once.
   the limit of the previous point, which stops the older of the 616. It does
   not help when no *released* arrives: that tap is lost, and the
   lever may count it done.
-- **A *released* can be the first news of a newer press** (coordinator's
-  correction, 2026-12-26). When a *released* carries a new press id while an
+- **A *released* can be the first news of a newer press**
+  (correction, 2026-12-26). When a *released* carries a new press id while an
   older press of that control is still open, the older press is over, as
   when a new *pressed* comes (rule 4 of shifting section 3.4), even if the
   *released* is too old to run. Its long press no longer acts. If it was
@@ -2485,7 +2485,7 @@ a dropper describes itself once.
   With the lever of `apps/remote`, which waits, the old rule ran none twice
   either.
 - **A press that was lost takes the same action as one that was heard**
-  (coordinator's correction, 2026-12-26): the press entry's, or the default
+  (correction, 2026-12-26): the press entry's, or the default
   action when the control has only a long press, double press or chord entry
   (shifting section 3.5). Until then such a tap did nothing on a control
   with a long or double press entry and no press entry. An entry that says

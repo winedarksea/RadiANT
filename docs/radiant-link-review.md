@@ -57,11 +57,11 @@ Each item must earn its place: it fixes something the bench or the
 specification shows, or it opens a use that is not possible today. Everything
 else waits for a product that needs it.
 
-| Priority | Work | What it gives | State on 2026-12-26 |
+| Priority | Work | What it gives | State on 2026-12-27 |
 |---:|---|---|---|
 | 1 | Send ANT frames with BLE's 1 Mbit/s modulation | Two results from one test: perhaps a US product on a pre-certified BLE module without a radio approval of its own, if the module's grant covers these frames ([not proven](radiant-light-maker-guide.md)), and a way onto [very cheap BLE chips](#the-same-change-opens-very-cheap-ble-chips) | **Done**, the nRF default since 2026-12-24. The bandwidth needs a lab |
 | 2 | A starter light with recommended module settings | A small maker has a product to copy | **Built and benched** (`light.conf;module.conf`, and on the PB-03F and CH572). The [maker guide](radiant-light-maker-guide.md) is written |
-| 3 | Timing offset on fast beacons | Ends long collisions between two drivetrains. On the test rig (2026-12-18, `CONFIG_RADIANT_FAST_SLOT_OFFSET`): 0 of 1529 presses lost against 26 of 1530, P99 22 ms against 180 ms. One pre-set limit failed, on a single observer event | **Decided 2026-12-25 to adopt.** `apps/equipment` and `apps/remote` turn it on for the standby grid since 2026-12-26; bench pending with the real gear changers and lever |
+| 3 | Timing offset on fast beacons | Ends long collisions between two drivetrains. On the test rig (2026-12-18, `CONFIG_RADIANT_FAST_SLOT_OFFSET`): 0 of 1529 presses lost against 26 of 1530, P99 22 ms against 180 ms. One pre-set limit failed, on a single observer event | **Adopted**, on in `apps/equipment` and `apps/remote`. Tested [on real gear changers and a lever](evidence/bench/2026-12-26-timing-offset-runbook.md#9-the-counted-run-evening-of-2026-12-26): 0 of 448 presses lost beside another gear changer, against 37. It **failed** its limit on the delay of the slowest 5 % (8.8 ms more beside Bluetooth, 3 allowed); the owner keeps it on (2026-12-27) |
 | 4 | Retry and confirmation for two remotes pressing together | Reliable chords, and no press lost without a sign | **Decided 2026-12-25, built** in `apps/remote`. [Bench 2026-12-26](evidence/bench/2026-12-26-two-levers.md): every lost press is shown, none runs twice; that fewer are lost was not shown |
 | 5 | Home beacon on RF 57, one computed fast frequency per component | Moves 29 of 30 awake slots off RF 57. No channel choice for the rider | Waits for a need. Medium effort |
 | 6 | Phone setup by NFC tap | Set up a RadiANT-only part from a phone, with no BLE in it and so no Bluetooth fee | Waits for a need. Medium effort |
@@ -635,8 +635,8 @@ Two 120 Hz gear changers on one frequency can stay aligned across many
 retries. **Try delaying each fast beacon by 0 to 1 ms** from its nominal
 slot. Derive the delay from the device number and slot (1–29) between
 home beacons. Two devices then have different patterns, so they separate within
-a few beacons. Keep slot 0 fixed so offsets never accumulate. **Decided 2026-12-25 to
-adopt; bench pending** with the real gear changers and lever. The model
+a few beacons. Keep slot 0 fixed so offsets never accumulate. **Adopted**; the
+bench with real gear changers and a lever is in the [table above](#suggested-priorities). The model
 uses independent random patterns. Test the actual function with adjacent
 device numbers and with two devices that generate the same pattern.
 
@@ -850,7 +850,8 @@ and the lever's code of 2026-12-25 ([`rm_link.c`](../apps/remote/src/rm_link.c))
   the component's session, and an answer to an earlier input ends the wait too. So
   the second press can be lost without a sign to the rider.
 
-**Decided 2026-12-25, built 2026-12-26; bench pending.** Neither change adds a pairing step:
+**Built and benched 2026-12-26, final since 2026-12-27**
+([result](evidence/bench/2026-12-26-two-levers.md)). Neither change adds a pairing step:
 
 1. **Retry by controller slot.** Send the first try at once. After a failure,
    the remote in slot *n* leaves out *n* beacons before it tries again. A
@@ -1028,11 +1029,12 @@ legacy reception, before proposing a separate 1 M decision record.
    works if a lab finds the bandwidth clear of 500 kHz with margin.
 2. **Timing offset.** The randomised two-pair test on one frequency
    [is done](evidence/bench/2026-12-18-fast-beacon-offset.md), also with the first gear
-   changer on MPSL and BLE advertising. **Decided 2026-12-25 to adopt; bench pending:** the
-   real rear, front and lever, with a stock stick as display. Still open after that: six
-   sensors and a busy BLE link. Report press-to-execution P50/P95/P99, lost, expired and duplicate
+   changer on MPSL and BLE advertising. The real
+   rear, front and lever [ran on 2026-12-26](evidence/bench/2026-12-26-timing-offset-runbook.md#9-the-counted-run-evening-of-2026-12-26).
+   Still open: six sensors and a busy BLE link. Report press-to-execution P50/P95/P99, lost, expired and duplicate
    actions, and missing acknowledgements separately.
-3. **Two remotes. Bench pending.** Press both together, at equal and at very different signal
+3. **Two remotes. Done** on [2026-12-26](evidence/bench/2026-12-26-two-levers.md) at the levels
+   that rig had. The plan was: press both together, at equal and at very different signal
    levels, with and without the retry and confirmation changes.
 4. **Home beacon and fast frequencies, if they are needed.** Compare RF 57 alone with fixed A,
    both with the same offsets. Test awake, standby and restart, then

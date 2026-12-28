@@ -186,19 +186,6 @@ reads.
   strap, user information, vulnerability handling, a test record, the
   declaration of conformity and a technical file index.
 
-- `CONFIG_RADIANT_NRF_TX_BLE_1MBIT`, default y: nRF transmits 1 Mbit/s ANT frames
-  with BLE's modulation ([ADR 0032](docs/decisions.md#adr-0032)). Receiving is
-  unchanged. Say `=n` for the narrower mode of earlier releases, also in any
-  measurement of it. On the bench, in one room, a Garmin stick needed 2.1 to 3.7 dB
-  less power for the same loss (six runs) and an ANT USB Stick 2 3.0 to 3.5 dB less
-  (three runs), sent by an nRF52840, an nRF54L15 or an nRF52832, and by the nRF52840
-  also beside a Bluetooth connection
-  ([record](docs/evidence/bench/2026-12-24-ble-default.md)). Acknowledged data, bursts
-  and arrival time did not change in the
-  [first comparison](docs/evidence/bench/2026-12-16-ble-modulation.md). The bandwidth
-  is not measured. The nRF5340 had only a quick check, and the smaller nRF52 parts
-  are untested in this mode.
-
 - nRF52832 support: the dongle over UART and the module's samples, checked on air
   on the nRF52 DK. nRF52810 and nRF52805 build too, checked on the same DK in
   emulation, not on their own chips. The nRF backend now works on a TIMER with
@@ -245,6 +232,18 @@ reads.
 
 ### Changed
 
+- `CONFIG_RADIANT_NRF_TX_BLE_1MBIT`, default y: nRF transmits 1 Mbit/s ANT frames
+  with BLE's modulation ([ADR 0032](docs/decisions.md#adr-0032)). Receiving is
+  unchanged. Say `=n` for the narrower mode of earlier releases, also in any
+  measurement of it. On the bench, in one room, a Garmin stick needed 2.1 to 3.7 dB
+  less power for the same loss (six runs) and an ANT USB Stick 2 3.0 to 3.5 dB less
+  (three runs), sent by an nRF52840, an nRF54L15 or an nRF52832, and by the nRF52840
+  also beside a Bluetooth connection
+  ([record](docs/evidence/bench/2026-12-24-ble-default.md)). Acknowledged data, bursts
+  and arrival time did not change in the
+  [first comparison](docs/evidence/bench/2026-12-16-ble-modulation.md). The bandwidth
+  is not measured. The nRF5340 had only a quick check, and the smaller nRF52 parts
+  are untested in this mode.
 - The trainer simulators (`apps/trainer`, `apps/smart_trainer`, the CH572 trainer)
   no longer report the target as the rider's power. A simulated rider pushes
   against a simulated brake: the power reaches a new target in a few seconds and
@@ -294,6 +293,8 @@ reads.
   command motion, also while riding and in any mode. A phone app that began to fill a
   tire could not stop it after 60 s. A tire's `HOLD` is obeyed the same way.
 - A `CANCEL` no longer keeps a fan running that is on its way to a stop.
+- Compat Tier I: a locked receiver takes a new epoch and key from a page only once the
+  page's tag matches. A forged page could move the epoch by one.
 - A suspension or dropper whose fallback after a lost link is stopped part way no
   longer reports that it is at its fallback.
 - An aero element stopped while teach is open rests where it is. It went back to where

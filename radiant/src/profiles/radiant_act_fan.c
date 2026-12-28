@@ -229,8 +229,7 @@ uint8_t radiant_act_fan_accepted_below(const struct radiant_act_fan *f,
 /* Fan.op_cancel: the speed reached becomes the requested speed, the
  * accepted value at or below it, completed with the fan's own basis. A fan
  * on its way to 0 goes on: no CANCEL undoes a STOP.
- * OWNER-PENDING: CANCEL basis and step (the fan CANCEL item; the
- * coordinator's recommendation, 2026-12-19). */
+ * OWNER-PENDING: CANCEL basis and step (the fan CANCEL item, 2026-12-19). */
 static void cancel(struct radiant_act_core *c, struct radiant_act_proc *p)
 {
 	struct radiant_act_fan *f = fan_of(c);
