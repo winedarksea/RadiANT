@@ -1318,8 +1318,8 @@ rotating through the inputs the element uses.
   *fallback after T*. Locked elements hold (section 4.5). After that
   fallback, the maker's automation, or the rider with the element's own
   button or lock control, or any controller's command moving the element
-  away from its fallback position ends *at fallback* (page 1 byte 4 bit 5), and T does not run
-  again until a controller whose role may command motion is heard (owner
+  away from its fallback position ends *at fallback* (page 1 byte 4 bit 5),
+  and T does not run again until a controller whose role may command motion is heard (owner
   rulings 83 and 88, 2026-12-22; actuator section 9).
 - **Battery** (owner rulings 43, 44 and 45, 2026-12-19, and 47,
   2026-12-20; actuator section 9): below the low threshold the element
@@ -2500,8 +2500,8 @@ section 9), not in a fan declaration.
   commands does, a Query included (actuator section 9, owner ruling
   2026-12-19), sent when nothing else went out for T/6. When the fan's own
   automation, the rider with the fan's own controls, or a command starts it
-  again after such a stop, it no longer reports *at fallback* (page 1 byte 4 bit
-  5), and T does not run again until a controller whose role may command
+  again after such a stop, it no longer reports *at fallback* (page 1 byte 4
+  bit 5), and T does not run again until a controller whose role may command
   motion is heard (owner rulings 83 and 88, 2026-12-22). Nor does T run
   before one is heard since power-up: a fan started at its own knob with no
   controller around keeps running (owner ruling 91, 2026-12-22).

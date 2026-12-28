@@ -1243,10 +1243,13 @@ static bool op_ends(struct radiant_act_core *c, uint8_t op)
 static void override_note(struct radiant_act_core *c, struct radiant_act_proc *p)
 {
 	bool mv = p->cls == CLS(MOTION) || p->cls == CLS(MODE);
+	/* teach has put the mode aside: a STOP is obeyed there too (16.6) */
+	uint8_t *mode = c->teach && c->mode == ST(MODE_SETUP)
+				? &c->mode_before_setup
+				: &c->mode;
 
 	if (p->rank != RADIANT_ACT_RANK_RIDER || !(mv || p->cls == CLS(INPUT))) {
-		/* a STOP that ended nothing set no target */
-		if (mv && (c->stop_ended || !op_ends(c, p->opcode))) {
+		if (mv && !p->ended_nothing) {
 			c->has_target_rank = true;
 			c->target_rank = p->rank;
 		}
@@ -1256,15 +1259,17 @@ static void override_note(struct radiant_act_core *c, struct radiant_act_proc *p
 		end_override(c, 2);
 		return;
 	}
-	if (p->opcode == OP(SET_MODE) || p->opcode == OP(STOP)) {
-		if (radiant_act_override_active(c) && p->opcode == OP(SET_MODE)) {
+	if (p->opcode == OP(SET_MODE)) {
+		if (radiant_act_override_active(c)) {
 			end_override(c, 1);
 		}
 		return;
 	}
 	if (radiant_act_override_active(c)) {
 		c->override_since = c->now;
-	} else if (c->mode == ST(MODE_AUTOMATIC) ||
+	} else if (p->ended_nothing) {
+		return;
+	} else if (*mode == ST(MODE_AUTOMATIC) ||
 		   (c->has_target_rank &&
 		    c->target_rank < RADIANT_ACT_RANK_RIDER)) {
 		int64_t timeout = param_or(c, RADIANT_ACT_P_OVERRIDE_TIMEOUT, 0);
@@ -1273,16 +1278,18 @@ static void override_note(struct radiant_act_core *c, struct radiant_act_proc *p
 		c->override = true;
 		c->override_slot = p->slot;
 		c->override_since = c->now;
-		c->override_auto_before = c->mode == ST(MODE_AUTOMATIC);
+		c->override_auto_before = *mode == ST(MODE_AUTOMATIC);
 		log4(c, EV(OVERRIDE_STARTED), p->slot, (uint8_t)(timeout & 0xFF),
 		     (uint8_t)((timeout >> 8) & 0xFF), 0, 3);
-		if (c->mode == ST(MODE_AUTOMATIC)) {
-			c->mode = ST(MODE_MANUAL);
+		if (*mode == ST(MODE_AUTOMATIC)) {
+			*mode = ST(MODE_MANUAL);
 		}
 		radiant_act_state_page_changed(c);
 	}
-	c->has_target_rank = true;
-	c->target_rank = RADIANT_ACT_RANK_RIDER;
+	if (!p->ended_nothing) {
+		c->has_target_rank = true;
+		c->target_rank = RADIANT_ACT_RANK_RIDER;
+	}
 }
 
 uint8_t radiant_act_authority_slot(const struct radiant_act_core *c)
@@ -2345,6 +2352,9 @@ static struct radiant_act_proc *command(struct radiant_act_core *c,
 	    !core_handle(c, p)) {
 		p->opcode_unknown = true;
 		(void)refuse(c, p, ST(REJECTED), R(NOT_SUPPORTED));
+	}
+	if (ends) {
+		p->ended_nothing = !c->stop_ended;
 	}
 	if (((p->cls == CLS(MOTION) || p->cls == CLS(MODE) || p->cls == CLS(INPUT)) &&
 	     !radiant_act_proc_terminal(p)) ||
@@ -3800,15 +3810,18 @@ static void run_action(struct radiant_act_core *c, struct radiant_act_proc *p,
 		return;
 	case RADIANT_ACT_A_STOP:
 		radiant_act_void_undecided(c);
-		if (c->kind != NULL && c->kind->action != NULL &&
-		    c->kind->action(c, p, action, 0)) {
-			return;
-		}
-		if (c->cfg.moving) {
+		c->stop_ended = false;
+		if (!(c->kind != NULL && c->kind->action != NULL &&
+		      c->kind->action(c, p, action, 0))) {
+			if (!c->cfg.moving) {
+				set_rs(c, p, ST(REJECTED), R(NOT_SUPPORTED));
+				return;
+			}
 			stop_motion_cmd(c, p);
-		} else {
-			set_rs(c, p, ST(REJECTED), R(NOT_SUPPORTED));
 		}
+		/* as the command: it is done at once, so noted here */
+		p->ended_nothing = !c->stop_ended;
+		override_note(c, p);
 		return;
 	default:
 		set_rs(c, p, ST(REJECTED), R(NOT_SUPPORTED));

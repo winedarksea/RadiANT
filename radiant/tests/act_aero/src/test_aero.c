@@ -2220,6 +2220,60 @@ ZTEST(aero_kind, test_an_apps_command_and_at_fallback)
 	zassert_false(fx.core.at_fallback);
 }
 
+static void automatic_to_100(uint8_t *slot)
+{
+	start(plain, NULL);
+	*slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	fx.core.mode = ST(MODE_AUTOMATIC);
+	radiant_act_aero_inputs(&fx.core, fx.now, true);
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 100,
+						RADIANT_ACT_AERO_DR_SPEED, -1));
+	advance(300);
+	zassert_not_null(radiant_act_motion(&fx.core));
+}
+
+/* 8 rule 1, ruling 49: a rider's STOP or CANCEL that ended the automation's move
+ * overrides the automation, in teach too; one that ended nothing does not, and the
+ * element's own fallback is not ended by one (9). */
+ZTEST(aero_kind, test_a_riders_stop_and_the_automation)
+{
+	static const uint8_t stops[] = { RADIANT_ACT_OP_STOP, RADIANT_ACT_OP_CANCEL };
+
+	for (size_t i = 0; i < 2 * ARRAY_SIZE(stops); i++) {
+		uint8_t how = stops[i / 2];
+		bool teach = i % 2 != 0;
+		uint8_t slot;
+
+		automatic_to_100(&slot);
+		if (teach) {
+			radiant_act_local_teach(&fx.core, fx.now, 0);
+		}
+		(void)op(slot, how);
+		zassert_true(fx.core.override);
+		if (teach) {
+			radiant_act_local_teach(&fx.core, fx.now, 3);
+		}
+		zassert_equal(fx.core.mode, ST(MODE_MANUAL));
+		advance(20000);
+		zassert_equal(page1().position, teach ? page1().position : 0);
+		zassert_false(radiant_act_aero_automatic(&fx.core, fx.now, 100,
+							 RADIANT_ACT_AERO_DR_SPEED,
+							 -1));
+
+		automatic_to_100(&slot);
+		advance(20000);                         /* there, at rest */
+		(void)op(slot, how);
+		zassert_false(fx.core.override);
+		zassert_equal(fx.core.mode, ST(MODE_AUTOMATIC));
+		radiant_act_set_battery(&fx.core, teach ? 3 : 8);
+		zassert_true(fx.core.at_fallback);
+		(void)op(slot, how);
+		zassert_false(fx.core.override, "the fallback goes on");
+		advance(2000);
+		zassert_equal(page1().position, 0);
+	}
+}
+
 static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 {
 	ACT_RX_PAGE(page, radiant_act_aero_page1, radiant_act_aero_page1_decode,

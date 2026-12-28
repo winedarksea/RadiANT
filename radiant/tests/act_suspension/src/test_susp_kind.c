@@ -1361,6 +1361,41 @@ ZTEST(act_susp_kind, test_commands_and_the_at_fallback_report)
 	zassert_false(fx.core.at_fallback);
 }
 
+/* 8 rule 1, ruling 49: a rider's STOP or CANCEL overrides the automation if it ended a
+ * change, and only then. */
+ZTEST(act_susp_kind, test_a_riders_stop_and_the_automation)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(STOPS); i++) {
+		uint8_t rider, head;
+
+		start(radiant_act_susp_config_fork, NULL);
+		rider = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+		head = pair(RADIANT_ACT_WINDOW_APP, 2);
+		fx.core.slots[head].role = RADIANT_ACT_ROLE_HEAD_UNIT;
+		(void)set_mode(head, ST(MODE_AUTOMATIC));
+		zassert_true(radiant_act_susp_automatic(&fx.core, now, FIRM, 19));
+		(void)simple(rider, STOPS[i]);          /* at rest */
+		zassert_false(fx.core.override);
+		zassert_equal(fx.core.target_rank, RADIANT_ACT_RANK_AUTOMATION);
+		zassert_true(radiant_act_susp_automatic(&fx.core, now, OPEN, 19));
+		expect(set_pos(head, LOCK), ST(EXECUTING), R(NONE));
+		(void)simple(rider, STOPS[i]);
+		zassert_is_null(radiant_act_motion(&fx.core));
+		zassert_true(fx.core.override);
+		zassert_equal(fx.core.mode, ST(MODE_MANUAL));
+		zassert_false(radiant_act_susp_automatic(&fx.core, now, FIRM, 19));
+		expect(set_pos(head, LOCK), ST(BLOCKED), R(OVERRIDDEN));
+		(void)simple(rider, STOPS[i]);          /* at rest: it stays */
+		zassert_true(fx.core.override);
+		/* and sets no target: the head unit's STOP was the last to */
+		(void)set_pos(rider, LOCK);
+		(void)simple(head, STOPS[i]);
+		(void)simple(rider, STOPS[i]);
+		zassert_true(fx.core.override);
+		zassert_equal(fx.core.target_rank, RADIANT_ACT_RANK_CONTROLLER);
+	}
+}
+
 static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 {
 	uint8_t v[4];

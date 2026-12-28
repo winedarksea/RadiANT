@@ -3009,6 +3009,9 @@ class Procedure:
     response: bytes = b""
     reported: bool = False
     executed: bool = False
+    # a STOP, CANCEL or mapped stop that did not end anything: it sets no
+    # target_rank and starts no override (8)
+    ended_nothing: bool = False
     data: dict = dataclasses.field(default_factory=dict)
 
     @property
@@ -3844,6 +3847,8 @@ class Component:
         self.stop_ended = False
         handler = self._handler(opcode)
         handler(proc)
+        if ends:
+            proc.ended_nothing = not self.stop_ended
         if proc.cls in (CLS_MOTION, CLS_MODE, CLS_INPUT) and not proc.terminal \
                 or proc.state == COMPLETED and proc.cls in (CLS_MOTION, CLS_MODE):
             self._override_note(proc)
@@ -3859,7 +3864,7 @@ class Component:
             self.kind == KIND_TIRE and opcode == OP_HOLD
 
     # The STOP or CANCEL in hand ended a procedure or changed where the
-    # component is bound for (_override_note).
+    # component is bound for (the procedure's ended_nothing).
     stop_ended = False
 
     def _refuse(self, proc, state, reason):
@@ -4068,32 +4073,40 @@ class Component:
         overrides something (automatic mode, or a lower rank's target)."""
         if proc.rank != RANK_RIDER or proc.cls not in (CLS_MOTION, CLS_MODE,
                                                        CLS_INPUT):
-            # a STOP that ended nothing set no target
             if proc.cls in (CLS_MOTION, CLS_MODE) and \
-                    (self.stop_ended or not self._ends(proc.opcode)):
+                    not proc.ended_nothing:
                 self.target_rank = proc.rank
             return
         if proc.opcode == OP_APPLY_PRESET and self._override_active():
             self._end_override(2)
             return
-        if proc.opcode in (OP_SET_MODE, OP_STOP):
-            if self._override_active() and proc.opcode == OP_SET_MODE:
+        if proc.opcode == OP_SET_MODE:
+            if self._override_active():
                 self._end_override(1)
             return
+        # teach has put the mode aside: a STOP is obeyed there too (16.6)
+        aside = self.teach is not None and self.mode == MODE_SETUP
+        automatic = MODE_AUTOMATIC == (self.mode_before_setup if aside
+                                       else self.mode)
         if self._override_active():
             self.override["since"] = self.now
-        elif self.mode == MODE_AUTOMATIC or getattr(
+        elif proc.ended_nothing:
+            return
+        elif automatic or getattr(
                 self, "target_rank", RANK_RIDER) < RANK_RIDER:
             self._void_undecided()
             self.override = {"slot": proc.slot, "since": self.now,
-                             "auto_before": self.mode == MODE_AUTOMATIC}
+                             "auto_before": automatic}
             timeout = self.param(P_OVERRIDE_TIMEOUT) or 0
             self.log_event(EV_OVERRIDE_STARTED, [proc.slot & 0xFF] +
                            list(le(timeout, 2)))
-            if self.mode == MODE_AUTOMATIC:
+            if automatic and aside:
+                self.mode_before_setup = MODE_MANUAL
+            elif automatic:
                 self.mode = MODE_MANUAL
             self.state_page_changed()
-        self.target_rank = RANK_RIDER
+        if not proc.ended_nothing:
+            self.target_rank = RANK_RIDER
 
     def _end_override(self, cause):
         ov = self.override
@@ -5051,7 +5064,12 @@ class Component:
             return self.op_apply_preset(proc)
         if action == A_STOP:
             self._void_undecided()
-            return self.op_stop(proc)
+            self.stop_ended = False
+            self.op_stop(proc)
+            # as the command: it is done at once, so noted here
+            proc.ended_nothing = not self.stop_ended
+            self._override_note(proc)
+            return
         if action == A_FRONT_TOGGLE:
             return self.do_front_toggle(proc)
         self._set(proc, REJECTED, R_NOT_SUPPORTED)

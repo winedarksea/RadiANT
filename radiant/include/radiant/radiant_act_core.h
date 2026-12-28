@@ -147,6 +147,8 @@ struct radiant_act_proc {
 	bool reported;
 	bool executed;
 	bool internal;         /* no link: a hold-repeat step */
+	bool ended_nothing;    /* a STOP, CANCEL or mapped stop that did not:
+				* no target_rank, no new override (8) */
 	uint8_t response_len;
 	uint8_t response[2];   /* Add Controller's slot, a kind's response */
 	uint16_t number;       /* page 33 bytes 2-3 */
@@ -707,7 +709,7 @@ struct radiant_act_core {
 	bool has_target_rank;
 	uint8_t target_rank;
 	/* the STOP or CANCEL in hand ended a procedure or changed where the
-	 * component is bound for; if not, it set no target_rank */
+	 * component is bound for (the procedure's ended_nothing) */
 	bool stop_ended;
 	/* the last command of a rider-rank or motion-capable controller: the
 	 * communication-loss timer (9) */

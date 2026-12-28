@@ -439,9 +439,17 @@ session id. Several slots may hold a session at once, because a rider uses a
 remote and a head unit together. Conflicts are settled by precedence:
 
 1. **The rider remote wins.** A motion or mode command from a rider remote
-   always overrides automation, a coordinator or a head unit. A `STOP` or
-   `CANCEL` from one of those that ended nothing set no target, so there is
-   nothing of it to override.
+   always overrides automation, a coordinator or a head unit. So does the
+   rider's `STOP` or `CANCEL`, or a control mapped to stop, when it ended
+   something: the automation may not start again what the rider stopped. One
+   that ended nothing starts no override and sets no target. It renews an
+   override that is active. A `STOP` or `CANCEL` of a coordinator or a head
+   unit that ended nothing set no target either, so there is nothing of it to
+   override. A tire's `HOLD` counts as its `CANCEL`. A `STOP` in teach
+   (section 16.6) overrides the automation that would come back when teach
+   ends. A press that still waits to be told from a long press, a double
+   press or a chord starts its override when it comes, whatever it turns out
+   to mean.
 2. **An override lasts** until the rider sends the next command, or until
    the override timeout (a parameter, default 0 = until told otherwise), or
    until a preset is applied by the rider. Then automation resumes only if

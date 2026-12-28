@@ -1242,6 +1242,32 @@ ZTEST(tire_cases, test_nothing_starts_in_teach)
 	EXPECT(p, S(EXECUTING), R(NONE));
 }
 
+/* 8 rule 1, ruling 49: a tire's HOLD is its CANCEL. One of the rider that ended a change
+ * overrides Maintain; one that ended nothing leaves it on (5.6: "stop here"). */
+ZTEST(tire_cases, test_a_riders_hold_and_maintain)
+{
+	static const uint8_t ops[] = { RADIANT_ACT_OP_HOLD, RADIANT_ACT_OP_CANCEL,
+				       RADIANT_ACT_OP_STOP };
+
+	for (size_t i = 0; i < ARRAY_SIZE(ops); i++) {
+		tf_init(5, NULL);
+		measure(3000);
+		tf_control();
+		EXPECT(tf_set_pressure(3000, 0xFF), S(COMPLETED), S(BASIS_ALREADY));
+		(void)tf_mode(RADIANT_ACT_TIRE_MAINTAIN);
+		tf.core.slots[0].role = RADIANT_ACT_ROLE_RIDER;
+		(void)tf_cmd1(ops[i]);
+		zassert_false(tf.core.override, "%u", ops[i]);
+		zassert_equal(tf.core.mode, RADIANT_ACT_TIRE_MAINTAIN);
+		measure(2900);
+		tf_advance(100);
+		zassert_not_null(radiant_act_motion(&tf.core), "it tops up");
+		(void)tf_cmd1(ops[i]);
+		zassert_true(tf.core.override, "%u", ops[i]);
+		zassert_equal(tf.core.mode, RADIANT_ACT_MODE_MANUAL);
+	}
+}
+
 static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 {
 	ACT_RX_PAGE(page, radiant_act_tire_p1, radiant_act_tire_p1_decode,
