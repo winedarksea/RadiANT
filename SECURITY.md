@@ -2,9 +2,9 @@
 
 ## Reporting a vulnerability
 
-Open a GitHub security advisory on this repository, or email the address in
-`NOTICE`. Please do not open a public issue for anything that affects a shipped
-image.
+Report it privately on GitHub: open the repository's **Security** tab and choose
+**Report a vulnerability**. Please do not open a public issue for anything that
+affects a shipped image.
 
 There is no bounty and no SLA. This is a small project and it is better to say
 so than to imply a response time nobody is on call to meet.

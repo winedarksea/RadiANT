@@ -1318,8 +1318,8 @@ rate is the press latency (section 8):
   moment.
 - **A member that takes routed shifts follows its primary** (section 3.6).
   It listens at 273 counts from the moment a routed shift reaches it or it
-  sees the primary's gear or shift count change. *Added 2026-12-22, for the
-  owner to confirm:* it also tries 273 counts as soon as it finds the primary,
+  sees the primary's gear or shift count change. *(Owner decision,
+  2026-12-27)* It also tries 273 counts as soon as it finds the primary,
   unless it is in standby itself, because the first press after a power-up is
   otherwise the slow one. If the primary is lost again within 2 s it was in
   standby, and the next try waits 5 s, then twice as long each time, up to
