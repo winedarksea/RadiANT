@@ -1547,6 +1547,17 @@ begin.
 | Manual (default) | M | Changes only on command |
 | Maintain | O (inflate-capable only) | The component's own firmware keeps the pressure in a band around the target: tops up a slow leak, temperature and altitude drift. Never deflates on its own unless it declares *maintain both ways* (feature bit 24) |
 
+**Maintain stays on when the rider commands** (owner ruling 2026-12-27). It
+only serves the pressure the rider chose. So `SET_PRESSURE`, `STEP` and
+`APPLY_PRESET` give it a new setpoint, and it goes on from there. After a
+`HOLD`, a `CANCEL` or a `STOP` during a top-up or a change, the pressure
+reached is the setpoint, and nothing pumps back to the old one. It is not an
+automation that a rider's command overrides (actuator section 8 rule 1). A
+rider's command against a pressure that a coordinator or a head unit has set
+starts an override as on every kind, and Maintain stays on then too. Maintain
+ends with a `SET_MODE`, a fault that degrades the device, or a restart. A failed change or top-up leaves it on with no target, so the tire rests
+until the next command (section 5.6).
+
 Plus the common modes: transport, service, storage, degraded. A **lock**
 (optional, bit 21) inhibits every change, persists across power loss, and
 is set and cleared as for aero. Unlike aero it is not mandatory, because

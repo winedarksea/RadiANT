@@ -1030,7 +1030,8 @@ min_scenarios: 137
 # radiant.act_suspension and radiant.act_tire +1 each.
 # 2026-12-27 (wip/sp-teach): +3, no command ends the fallback at a critical battery: radiant.dropper +2,
 # radiant.act_suspension +1.
-min_testcases: 37686
+# 2026-12-27 (wip/sp-teach): +2, a tire's Maintain and the rider's commands: radiant.act_tire.
+min_testcases: 37688
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2030,7 +2031,8 @@ min_cases.radiant.act_brake: 26
 # 2026-12-27 (wip/sp-stop): +1, HOLD from every role while riding and in teach.
 # 2026-12-27 (wip/sp-teach): +1, nothing starts in teach.
 # 2026-12-27 (wip/sp-teach): +1, a rider's STOP and the automation (section 8).
-min_cases.radiant.act_tire: 51
+# 2026-12-27 (wip/sp-teach): +2, Maintain stays on when the rider commands.
+min_cases.radiant.act_tire: 53
 # radiant.act_strength (2026-12-19, bluefin strength, EC plan 4 wave A):
 # radiant/tests/act_strength - every tests/vectors/ecomp/strength.json vector
 # byte-exact and the BLE records packed as the vectors at ATT_MTU 23 and 247

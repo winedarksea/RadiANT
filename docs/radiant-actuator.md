@@ -445,9 +445,10 @@ remote and a head unit together. Conflicts are settled by precedence:
    that ended nothing starts no override and sets no target. It renews an
    override that is active. A `STOP` or `CANCEL` of a coordinator or a head
    unit that ended nothing set no target either, so there is nothing of it to
-   override. A tire's `HOLD` counts as its `CANCEL`. A `STOP` in teach
-   (section 16.6) overrides the automation that would come back when teach
-   ends. A press that still waits to be told from a long press, a double
+   override. A tire's `HOLD` counts as its `CANCEL`, and its Maintain mode is
+   no automation: it serves the rider's pressure and stays on
+   (future-components 5.7). A `STOP` in teach (section 16.6) overrides the
+   automation that would come back when teach ends. A press that still waits to be told from a long press, a double
    press or a chord starts its override when it comes, whatever it turns out
    to mean.
 2. **An override lasts** until the rider sends the next command, or until

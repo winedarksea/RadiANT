@@ -473,6 +473,10 @@ struct radiant_act_kind_ops {
 	 * when the last one is removed. false: T runs from power-up, while a
 	 * controller is paired that was heard before (owner ruling 121). */
 	bool comm_loss_once_heard;
+	/* true: mode 1 is no automation. It serves the setpoint that commands
+	 * set (a tire's Maintain), so a rider's command does not end it (owner
+	 * ruling 2026-12-27). */
+	bool auto_keeps_setpoint;
 	void (*on_low_battery)(struct radiant_act_core *c);
 	void (*on_mode_changed)(struct radiant_act_core *c);
 	void (*on_parameter)(struct radiant_act_core *c, uint8_t pid);

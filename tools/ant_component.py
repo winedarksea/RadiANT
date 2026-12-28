@@ -3158,6 +3158,11 @@ class Component:
     # runs from power-up, while one is paired that was heard before
     comm_loss_once_heard = False
 
+    # True: mode 1 is no automation. It serves the setpoint that commands set
+    # (a tire's Maintain), so a rider's command does not end it (owner ruling
+    # 2026-12-27).
+    auto_keeps_setpoint = False
+
     def __init__(self, clock=None, devnum=0x1234, seed=1, table_size=8,
                  policy=POLICY_WINDOWED, open_role=ROLE_NONE, has_ble=True,
                  has_radiant=True, ble_level4=False, comm_loss=COMM_HOLD,
@@ -4086,8 +4091,8 @@ class Component:
             return
         # teach has put the mode aside: a STOP is obeyed there too (16.6)
         aside = self.teach is not None and self.mode == MODE_SETUP
-        automatic = MODE_AUTOMATIC == (self.mode_before_setup if aside
-                                       else self.mode)
+        automatic = not self.auto_keeps_setpoint and MODE_AUTOMATIC == (
+            self.mode_before_setup if aside else self.mode)
         if self._override_active():
             self.override["since"] = self.now
         elif proc.ended_nothing:
@@ -8106,6 +8111,7 @@ class Tire(_Moving):
     kind = KIND_TIRE
     data_name = "Tire Data"
     modes = (MODE_MANUAL, TIRE_MAINTAIN, MODE_SERVICE)
+    auto_keeps_setpoint = True
     motion_ops = (OP_HOLD, OP_STEP, OP_APPLY_PRESET)
     kind_ops = {OP_TIRE_SET_PRESSURE: CLS_MOTION}
     latency = (LATENCY_D, LATENCY_D)

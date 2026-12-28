@@ -55,7 +55,8 @@ extern "C" {
 #define RADIANT_ACT_TIRE_SRC_RESERVOIR      3u
 #define RADIANT_ACT_TIRE_SRC_CARTRIDGE      4u
 
-/* The kind's mode Maintain is the common automatic mode (5.7). */
+/* The kind's mode Maintain has the value of the common automatic mode, but a
+ * rider's command does not end it (5.7). */
 #define RADIANT_ACT_TIRE_MAINTAIN RADIANT_ACT_MODE_AUTOMATIC
 
 /* Page 1 byte 1 bits 4-7, the activity (5.10). */
