@@ -375,12 +375,17 @@ static void lock_reached(struct radiant_act_core *c)
 	radiant_act_state_page_changed(c);
 }
 
+static uint8_t lock_at(const struct radiant_act_aero *a)
+{
+	return a->cfg.lock_where_it_is ? round_pos(a->position)
+				       : a->cfg.lock_position;
+}
+
 static void start_lock_motion(struct radiant_act_core *c,
 			      struct radiant_act_proc *p)
 {
 	struct radiant_act_aero *a = aero_of(c);
-	uint8_t at = a->cfg.lock_where_it_is ? round_pos(a->position)
-					     : a->cfg.lock_position;
+	uint8_t at = lock_at(a);
 
 	a->lock = LOCK(MOVING);
 	a->lock_proc = radiant_act_proc_index(c, p);
@@ -401,6 +406,12 @@ static void op_lock(struct radiant_act_core *c, struct radiant_act_proc *p)
 
 	if (a->lock == LOCK(VERIFIED) || a->lock == LOCK(NOT_VERIFIED)) {
 		radiant_act_done(c, p, ST(BASIS_ALREADY));
+		return;
+	}
+	if (c->teach && a->lock != LOCK(MOVING) && !a->cfg.lock_where_it_is &&
+	    fabs_(a->position - (double)lock_at(a)) >= 0.5) {
+		/* 16.6: no command starts a motion in teach */
+		radiant_act_set(c, p, ST(BLOCKED), R(MODE), -1, -1);
 		return;
 	}
 	c->locked = true;

@@ -1031,7 +1031,8 @@ min_scenarios: 137
 # 2026-12-27 (wip/sp-teach): +3, no command ends the fallback at a critical battery: radiant.dropper +2,
 # radiant.act_suspension +1.
 # 2026-12-27 (wip/sp-teach): +2, a tire's Maintain and the rider's commands: radiant.act_tire.
-min_testcases: 37688
+# 2026-12-27 (wip/sp-teach): +1, a LOCK in teach moves nothing: radiant.act_aero.
+min_testcases: 37689
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2072,7 +2073,8 @@ min_cases.radiant.act_strength.history: 20
 # 2026-12-27 (wip/sp-stop): +1, a STOP in teach starts no return.
 # 2026-12-27 (wip/sp-teach): +6, the fallbacks wait for teach (5), a command ends *at fallback*.
 # 2026-12-27 (wip/sp-teach): +1, a rider's STOP and the automation (section 8).
-min_cases.radiant.act_aero: 79
+# 2026-12-27 (wip/sp-teach): +1, a LOCK in teach moves nothing.
+min_cases.radiant.act_aero: 80
 # radiant.fan_sink (2026-12-19, bluefin fansink, EC plan 5b): radiant/tests/fan_sink -
 # the bridge's RadiANT fan sink end to end (bus, rules, sink, controller, the real
 # fan kind on the core, a simulated channel): command bytes, levels, rate limit,

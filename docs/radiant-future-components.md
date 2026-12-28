@@ -1196,7 +1196,8 @@ nothing moves it while locked.
 
 Rules:
 
-- **Locking** is a Mode command, allowed while riding. **Unlocking** is a
+- **Locking** is a Mode command, allowed while riding. While teach is open it
+  starts no move (actuator section 16.6). **Unlocking** is a
   Configuration command from a windowed configuration slot, refused unless
   the riding state is stationary (sections 2.9 and 2.10).
 - **The lock persists across power loss** (NVM), unlike the modes. A battery

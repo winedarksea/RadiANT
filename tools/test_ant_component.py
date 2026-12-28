@@ -955,6 +955,33 @@ class StopEffectTests(unittest.TestCase):
         c.advance(3000)
         self.assertEqual((c.position, c.locked), (0, True))
 
+    def test_a_lock_in_teach_starts_no_move(self):
+        lock = {"opcode": A.OP_LOCK}
+        for how in ("away", "there", "under way", "local"):
+            with self.subTest(how=how):
+                c = make("aero")
+                rider = radiant(c)
+                if how != "there":
+                    rider.send({"opcode": A.OP_MOVE_TO, "target": 100})
+                    c.advance(3000)
+                if how == "under way":
+                    rider.send(lock)
+                    c.advance(100)
+                c.local_teach(0)
+                if how == "local":
+                    c.lock_now()
+                else:
+                    self.assertEqual(run(c, rider, lock)[0],
+                                     {"away": A.BLOCKED, "there": A.COMPLETED}
+                                     .get(how, A.EXECUTING))
+                c.advance(3000)
+                self.assertEqual((c.position, c.locked),
+                                 (100, False) if how == "away" else (0, True))
+                c.local_teach(3)
+                rider.send(lock)
+                c.advance(3000)
+                self.assertEqual((c.position, c.locked), (0, True))
+
     def test_fallback_waits_for_teach(self):
         for kind, cfg, moves, at, there in (
                 ("suspension", {}, {"opcode": A.OP_SET_POSITION,

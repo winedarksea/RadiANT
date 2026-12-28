@@ -7751,6 +7751,10 @@ class Aero(_Moving):
     def op_lock(self, proc):
         if self.lock in (LOCK_VERIFIED, LOCK_NOT_VERIFIED):
             return self._done(proc, BASIS_ALREADY)
+        if self.teach is not None and self.lock != LOCK_MOVING and \
+                abs(self.position - self.lock_position) >= 0.5:
+            # 16.6: no command starts a motion in teach
+            return self._set(proc, BLOCKED, R_MODE)
         self.locked = True
         self._void_undecided()
         self._start_lock_motion(proc)

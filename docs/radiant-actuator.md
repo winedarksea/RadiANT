@@ -2609,7 +2609,9 @@ every kind, so a rider learns it once:
    `STOP` or `CANCEL` is obeyed: it ends a motion where it is and starts no
    return (section 9), and the component rests there after teach too, until
    the next command, a fallback or its automation moves it. Inputs from other
-   slots are answered *blocked: mode*.
+   slots are answered *blocked: mode*, and so is a `LOCK` that would move an
+   aero element to its lock position. The lock control at the element itself
+   still moves it there, because the person at the part uses it.
 2. **Choose.** Each short action at the component steps through the kind's
    teach list, and the component shows which is chosen. The list is the
    kind's: gear changer harder, easier, front toggle, adjust, none; dropper

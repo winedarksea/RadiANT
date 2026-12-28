@@ -303,7 +303,8 @@ reads.
   stopped part way and still reported that it was at its fallback. After a `LOCK` it ends
   locked there. A `RELEASE` of a powered dropper is refused during that move.
 - While teach is open, no component starts to move by itself: a fallback after a lost
-  link or for a low battery waits until teach ends, and so do automatic changes.
+  link or for a low battery waits until teach ends, and so do automatic changes. A
+  controller's `LOCK` that would move an aero element is refused.
 - An aero element stopped while teach is open rests where it is. It went back to where
   the move began, and nothing may start to move in teach.
 - After a rider's `STOP` the automation no longer starts the same motion again: a `STOP`

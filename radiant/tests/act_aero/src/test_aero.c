@@ -2079,6 +2079,49 @@ ZTEST(aero_kind, test_the_fallbacks_wait_for_teach)
 	}
 }
 
+/* 16.6: a controller's LOCK starts no move to the lock position in teach. One that moves
+ * nothing is taken, one that repeats a lock motion under way too, and so is the lock
+ * control at the element. */
+ZTEST(aero_kind, test_a_lock_in_teach_starts_no_move)
+{
+	enum { AWAY, THERE, WHERE_IT_IS, UNDER_WAY, LOCAL_CONTROL, HOWS };
+
+	for (int how = 0; how < HOWS; how++) {
+		uint8_t slot;
+
+		start(panel, NULL);
+		slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+		if (how != THERE) {
+			(void)move_to(slot, 100);
+			advance(2000);
+		}
+		fx.aero.cfg.lock_where_it_is = how == WHERE_IT_IS;
+		if (how == UNDER_WAY) {
+			(void)op(slot, RADIANT_ACT_OP_LOCK);
+			advance(100);
+		}
+		radiant_act_local_teach(&fx.core, fx.now, 0);
+		if (how == LOCAL_CONTROL) {
+			radiant_act_aero_lock_local(&fx.core, fx.now);
+		} else if (how == AWAY) {
+			expect(op(slot, RADIANT_ACT_OP_LOCK), ST(BLOCKED), R(MODE));
+			zassert_false(fx.core.locked);
+			zassert_is_null(radiant_act_motion(&fx.core));
+		} else {
+			(void)op(slot, RADIANT_ACT_OP_LOCK);
+		}
+		advance(3000);
+		zassert_equal(page1().position,
+			      how == AWAY || how == WHERE_IT_IS ? 100 : 0, "%d", how);
+		zassert_equal(fx.aero.lock, how == AWAY ? LK(UNLOCKED) : LK(VERIFIED),
+			      "%d: %u", how, fx.aero.lock);
+		radiant_act_local_teach(&fx.core, fx.now, 3);
+		(void)op(slot, RADIANT_ACT_OP_LOCK);    /* after teach it is taken */
+		advance(3000);
+		zassert_true(fx.core.locked);
+	}
+}
+
 /* A restart ends teach, and with it what waited for it. */
 ZTEST(aero_kind, test_a_power_loss_in_teach_drops_a_waiting_fallback)
 {
