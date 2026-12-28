@@ -1726,6 +1726,7 @@ const struct radiant_act_kind_ops radiant_act_tire_ops = {
 	.handle = handle,
 	.action = action,
 	.override_exempt = override_exempt,
+	.auto_keeps_setpoint = true, /* Maintain (5.7) */
 	.on_low_battery = on_low_battery,
 	.stop_motion = stop_motion,
 	.motion_survives = motion_survives,

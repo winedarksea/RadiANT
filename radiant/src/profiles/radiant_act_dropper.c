@@ -247,6 +247,13 @@ static void release(struct radiant_act_core *c, struct radiant_act_proc *p,
 	if (radiant_act_motion_gate(c, p, false, true, false)) {
 		return;
 	}
+	m = radiant_act_motion(c);
+	if (powered(d) && m != NULL && !radiant_act_proc_terminal(m) &&
+	    !is_release(c, m) && radiant_act_fallback_finishes(c)) {
+		/* it would end the motor's move to the fallback part way (9) */
+		radiant_act_set(c, p, ST(BLOCKED), R(BATTERY), -1, -1);
+		return;
+	}
 	/* a target or an end needs the position (24.2) */
 	if (!d->known && (rk == REL(TARGETED) ||
 			  (rk == REL(CONDITIONAL) &&
@@ -282,7 +289,6 @@ static void release(struct radiant_act_core *c, struct radiant_act_proc *p,
 	if (old != NULL && !radiant_act_proc_terminal(old)) {
 		radiant_act_set(c, old, ST(SUPERSEDED), R(NONE), -1, -1);
 	}
-	m = radiant_act_motion(c);
 	if (m != NULL && m != old && !radiant_act_proc_terminal(m)) {
 		radiant_act_set(c, m, ST(SUPERSEDED), R(NONE), -1, -1);
 	}
@@ -408,7 +414,7 @@ static void keep_alive(struct radiant_act_core *c, struct radiant_act_proc *p)
 }
 
 /* Dropper.op_hold: ends a release where the post is, or a powered
- * motion. */
+ * motion; a fallback under a critical battery finishes, as with a STOP. */
 static void hold(struct radiant_act_core *c, struct radiant_act_proc *p)
 {
 	struct radiant_act_dropper *d = post_of(c);
@@ -417,6 +423,10 @@ static void hold(struct radiant_act_core *c, struct radiant_act_proc *p)
 	if (radiant_act_dropper_release_proc(c) != NULL) {
 		end_release(c, END(COMMAND), p->slot);
 	} else if (m != NULL && !radiant_act_proc_terminal(m)) {
+		if (radiant_act_fallback_finishes(c)) {
+			radiant_act_stop_cmd(c, p);
+			return;
+		}
 		d->has_target = false;
 		radiant_act_set(c, m, ST(CANCELLED), R(NONE), -1, -1);
 	} else {
@@ -569,7 +579,8 @@ static void stop_motion(struct radiant_act_core *c)
 /* Dropper.motion_survives: the common rule (12.12, 9). A release is no
  * powered motion and goes to the safe state, so a fault or a low battery
  * leaves it; a powered move to extended (the safe state) goes on too. The
- * lock ends both. Default for the least damage (owner ruling 2026-12-19):
+ * lock ends both, but not a powered fallback under a critical battery (owner
+ * ruling 2026-12-27). Default for the least damage (owner ruling 2026-12-19):
  * any other powered move stops, since a post held where it is cannot hurt
  * and a drive pushed on through a fault can. A low battery is a warning
  * (owner ruling 44): the rider's move goes on, and stops when the battery
@@ -580,7 +591,7 @@ static bool motion_survives(struct radiant_act_core *c,
 	const struct radiant_act_dropper *d = post_of(c);
 
 	if (reason == R(LOCKED)) {
-		return false;
+		return !is_release(c, p) && radiant_act_fallback_finishes(c);
 	}
 	if (is_release(c, p)) {
 		return true;

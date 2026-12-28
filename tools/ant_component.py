@@ -3158,6 +3158,11 @@ class Component:
     # runs from power-up, while one is paired that was heard before
     comm_loss_once_heard = False
 
+    # True: mode 1 is no automation. It serves the setpoint that commands set
+    # (a tire's Maintain), so a rider's command does not end it (owner ruling
+    # 2026-12-27).
+    auto_keeps_setpoint = False
+
     def __init__(self, clock=None, devnum=0x1234, seed=1, table_size=8,
                  policy=POLICY_WINDOWED, open_role=ROLE_NONE, has_ble=True,
                  has_radiant=True, ble_level4=False, comm_loss=COMM_HOLD,
@@ -4086,8 +4091,8 @@ class Component:
             return
         # teach has put the mode aside: a STOP is obeyed there too (16.6)
         aside = self.teach is not None and self.mode == MODE_SETUP
-        automatic = MODE_AUTOMATIC == (self.mode_before_setup if aside
-                                       else self.mode)
+        automatic = not self.auto_keeps_setpoint and MODE_AUTOMATIC == (
+            self.mode_before_setup if aside else self.mode)
         if self._override_active():
             self.override["since"] = self.now
         elif proc.ended_nothing:
@@ -5194,6 +5199,12 @@ class Component:
         self.fallback()
         self.state_page_changed()
 
+    def fallback_finishes(self):
+        """At its fallback, or on the way there, under a critical battery:
+        the bit stays, so no command ends the move part way, not STOP, HOLD
+        or LOCK (9, owner rulings 2026-12-27)."""
+        return self.at_fallback and self.battery_critical()
+
     def left_fallback(self):
         """Called when a command, the component's own automation or the
         rider's control at the component moves it away from its fallback, or
@@ -6220,7 +6231,7 @@ class _Moving(Component):
         m = self.motion
         if m is not None and not m.terminal:
             policy = self.stop_default(m)
-            if self.at_fallback and self.battery_critical():
+            if self.fallback_finishes():
                 policy = STOP_FINISH    # 9: nothing ends *at fallback* now
             if self.stop_policy is not None:
                 policy = self.stop_policy(self, m, policy)
@@ -6407,6 +6418,11 @@ class Dropper(_Moving):
     def _release(self, proc, rk, arg):
         if self._gate_or_refuse(proc, powered=False, to_safe=True):
             return
+        m = self.motion
+        if self.powered and m is not None and not m.terminal and \
+                m is not self.release_proc and self.fallback_finishes():
+            # it would end the motor's move to the fallback part way (9)
+            return self._set(proc, BLOCKED, R_BATTERY)
         # a target or an end needs the position (24.2)
         if not self.known and (rk == REL_TARGETED or rk == REL_CONDITIONAL
                                and arg & 0xFF != COND_SETTLED):
@@ -6484,6 +6500,8 @@ class Dropper(_Moving):
         if self.release_proc is not None:
             self._end_release(END_COMMAND, proc.slot)
         elif self.motion is not None and not self.motion.terminal:
+            if self.fallback_finishes():
+                return self.op_stop(proc)   # as a STOP: it finishes (9)
             self.target = None
             self._set(self.motion, CANCELLED, R_NONE)
         else:
@@ -6496,14 +6514,15 @@ class Dropper(_Moving):
         """The common rule (12.12, 9): a release is no powered motion and
         goes to the safe state, so a fault or a low battery leaves it; a
         powered move to extended (the safe state) goes on too. The lock
-        ends both. Default for the least damage (owner ruling 2026-12-19):
+        ends both, but not a powered fallback under a critical battery
+        (owner ruling 2026-12-27). Default for the least damage (owner ruling 2026-12-19):
         any other powered move stops, since a post held where it is cannot
         hurt and a drive pushed on through a fault can. A low battery is a
         warning (owner ruling 44): the rider's move goes on, and stops when
         the battery becomes critical; the post's own moves keep the rule
         above."""
         if reason == R_LOCKED:
-            return False
+            return proc is not self.release_proc and self.fallback_finishes()
         if proc is self.release_proc:
             return True
         if reason == R_BATTERY and proc.slot != COMPONENT and \
@@ -6990,9 +7009,12 @@ class Suspension(_Moving):
         since a damper between two settings is still rideable and a faulty
         valve drive pushed on is not. A low battery is a warning (owner
         ruling 44): a commanded change goes on, and stops when the battery
-        becomes critical."""
+        becomes critical. The lock ends either, but not a fallback under a
+        critical battery (owner ruling 2026-12-27)."""
         if reason == R_BATTERY and self.battery_warns():
             return True
+        if reason == R_LOCKED:
+            return self.fallback_finishes()
         return proc.slot == COMPONENT and reason in (R_FAULT, R_BATTERY)
 
     def fallback(self):
@@ -7729,6 +7751,10 @@ class Aero(_Moving):
     def op_lock(self, proc):
         if self.lock in (LOCK_VERIFIED, LOCK_NOT_VERIFIED):
             return self._done(proc, BASIS_ALREADY)
+        if self.teach is not None and self.lock != LOCK_MOVING and \
+                abs(self.position - self.lock_position) >= 0.5:
+            # 16.6: no command starts a motion in teach
+            return self._set(proc, BLOCKED, R_MODE)
         self.locked = True
         self._void_undecided()
         self._start_lock_motion(proc)
@@ -8089,6 +8115,7 @@ class Tire(_Moving):
     kind = KIND_TIRE
     data_name = "Tire Data"
     modes = (MODE_MANUAL, TIRE_MAINTAIN, MODE_SERVICE)
+    auto_keeps_setpoint = True
     motion_ops = (OP_HOLD, OP_STEP, OP_APPLY_PRESET)
     kind_ops = {OP_TIRE_SET_PRESSURE: CLS_MOTION}
     latency = (LATENCY_D, LATENCY_D)

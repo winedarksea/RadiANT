@@ -714,6 +714,11 @@ static void comm_loss_power_up(struct radiant_act_core *c)
 	c->comm_loss_acted = c->kind != NULL && c->kind->comm_loss_once_heard;
 }
 
+bool radiant_act_fallback_finishes(const struct radiant_act_core *c)
+{
+	return c->at_fallback && radiant_act_battery_critical(c);
+}
+
 bool radiant_act_left_fallback(struct radiant_act_core *c)
 {
 	if (!c->at_fallback || radiant_act_battery_critical(c)) {
@@ -1247,6 +1252,8 @@ static void override_note(struct radiant_act_core *c, struct radiant_act_proc *p
 	uint8_t *mode = c->teach && c->mode == ST(MODE_SETUP)
 				? &c->mode_before_setup
 				: &c->mode;
+	bool automatic = *mode == ST(MODE_AUTOMATIC) &&
+			 !(c->kind != NULL && c->kind->auto_keeps_setpoint);
 
 	if (p->rank != RADIANT_ACT_RANK_RIDER || !(mv || p->cls == CLS(INPUT))) {
 		if (mv && !p->ended_nothing) {
@@ -1269,7 +1276,7 @@ static void override_note(struct radiant_act_core *c, struct radiant_act_proc *p
 		c->override_since = c->now;
 	} else if (p->ended_nothing) {
 		return;
-	} else if (*mode == ST(MODE_AUTOMATIC) ||
+	} else if (automatic ||
 		   (c->has_target_rank &&
 		    c->target_rank < RADIANT_ACT_RANK_RIDER)) {
 		int64_t timeout = param_or(c, RADIANT_ACT_P_OVERRIDE_TIMEOUT, 0);
@@ -1278,10 +1285,10 @@ static void override_note(struct radiant_act_core *c, struct radiant_act_proc *p
 		c->override = true;
 		c->override_slot = p->slot;
 		c->override_since = c->now;
-		c->override_auto_before = *mode == ST(MODE_AUTOMATIC);
+		c->override_auto_before = automatic;
 		log4(c, EV(OVERRIDE_STARTED), p->slot, (uint8_t)(timeout & 0xFF),
 		     (uint8_t)((timeout >> 8) & 0xFF), 0, 3);
-		if (*mode == ST(MODE_AUTOMATIC)) {
+		if (automatic) {
 			*mode = ST(MODE_MANUAL);
 		}
 		radiant_act_state_page_changed(c);
@@ -2496,7 +2503,7 @@ static void stop_motion_cmd(struct radiant_act_core *c, struct radiant_act_proc 
 					 ? c->kind->stop_default(c, m)
 					 : RADIANT_ACT_STOP_KEEP;
 
-		if (c->at_fallback && radiant_act_battery_critical(c)) {
+		if (radiant_act_fallback_finishes(c)) {
 			/* 9: nothing ends *at fallback* now */
 			policy = RADIANT_ACT_STOP_FINISH;
 		}
@@ -6700,6 +6707,11 @@ void radiant_act_override_note(struct radiant_act_core *c,
 			       struct radiant_act_proc *p)
 {
 	override_note(c, p);
+}
+
+void radiant_act_stop_cmd(struct radiant_act_core *c, struct radiant_act_proc *p)
+{
+	stop_motion_cmd(c, p);
 }
 
 /* ── For a kind's own schedule (strength 4.6) ───────────────────────────── */

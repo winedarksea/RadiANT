@@ -1191,7 +1191,8 @@ ZTEST(tire_cases, test_hold_of_every_role_while_riding)
 					      sizeof(request), &cp);
 		tf.core.slots[0].role = role;
 		radiant_act_set_sensor(&tf.core, tf.now, 1);
-		tf.core.mode = RADIANT_ACT_MODE_AUTOMATIC;
+		tf.core.has_target_rank = true;
+		tf.core.target_rank = RADIANT_ACT_RANK_CONTROLLER;
 		p = radiant_act_ble_command(&tf.core, tf.now, (uint8_t)rider, fill,
 					    sizeof(fill), &cp);
 		zassert_not_null(p);
@@ -1242,29 +1243,105 @@ ZTEST(tire_cases, test_nothing_starts_in_teach)
 	EXPECT(p, S(EXECUTING), R(NONE));
 }
 
-/* 8 rule 1, ruling 49: a tire's HOLD is its CANCEL. One of the rider that ended a change
- * overrides Maintain; one that ended nothing leaves it on (5.6: "stop here"). */
+/* A rider in control, Maintain on at 3000 hPa. */
+static void maintain_3000(void)
+{
+	tf_init(5, NULL);
+	tf_control();
+	EXPECT(tf_list(RADIANT_ACT_TIRE_P_PRESETS, 1, 3400), S(COMPLETED), 0);
+	tf.core.slots[0].role = RADIANT_ACT_ROLE_RIDER;
+	EXPECT(tf_set_pressure(3000, 0xFF), S(COMPLETED), S(BASIS_ALREADY));
+	(void)tf_mode(RADIANT_ACT_TIRE_MAINTAIN);
+}
+
+/* Maintain is on, nobody has overridden it, and it keeps `target`. */
+static void maintains(int32_t target, int line)
+{
+	int autos = count_events(S(EV_AUTOMATIC_CHANGE));
+
+	zassert_equal(tf.core.mode, RADIANT_ACT_TIRE_MAINTAIN, "line %d", line);
+	zassert_false(tf.core.override, "line %d", line);
+	zassert_equal(tire()->target, target, "line %d: %d", line, tire()->target);
+	tf_advance(5000);
+	zassert_equal(radiant_act_tire_pressure(&tf.core), target, "line %d", line);
+	zassert_equal(count_events(S(EV_AUTOMATIC_CHANGE)), autos, "line %d", line);
+	measure(target - 100);
+	tf_advance(5000);
+	zassert_equal(radiant_act_tire_pressure(&tf.core), target, "line %d", line);
+	zassert_equal(count_events(S(EV_AUTOMATIC_CHANGE)), autos + 1, "line %d", line);
+}
+
+/* 5.6, 5.7 (owner ruling 2026-12-27): Maintain serves the pressure the rider chose. A
+ * HOLD, CANCEL or STOP, at rest, in a top-up or in a change, makes the pressure reached
+ * the setpoint, and Maintain goes on from there. */
 ZTEST(tire_cases, test_a_riders_hold_and_maintain)
 {
 	static const uint8_t ops[] = { RADIANT_ACT_OP_HOLD, RADIANT_ACT_OP_CANCEL,
 				       RADIANT_ACT_OP_STOP };
 
-	for (size_t i = 0; i < ARRAY_SIZE(ops); i++) {
-		tf_init(5, NULL);
-		measure(3000);
-		tf_control();
-		EXPECT(tf_set_pressure(3000, 0xFF), S(COMPLETED), S(BASIS_ALREADY));
-		(void)tf_mode(RADIANT_ACT_TIRE_MAINTAIN);
-		tf.core.slots[0].role = RADIANT_ACT_ROLE_RIDER;
-		(void)tf_cmd1(ops[i]);
-		zassert_false(tf.core.override, "%u", ops[i]);
+	for (size_t i = 0; i < 3u * ARRAY_SIZE(ops); i++) {
+		int32_t at;
+
+		maintain_3000();
+		if (i % 3u == 0u) {
+			measure(2970);
+		} else if (i % 3u == 1u) {
+			measure(2900);
+			tf_advance(300);
+			zassert_not_null(radiant_act_motion(&tf.core), "it tops up");
+		} else {
+			EXPECT(tf_set_pressure(4000, 0xFF), S(EXECUTING), R(NONE));
+			tf_advance(1000);
+		}
+		at = radiant_act_tire_pressure(&tf.core);
+		zassert_true(at != 3000 && at < 4000, "%d", at);
+		EXPECT(tf_cmd1(ops[i / 3u]), S(COMPLETED), 0);
+		maintains(at, (int)i);
+	}
+}
+
+/* So does a new pressure, a step from the setpoint, or a preset. A SET_MODE ends it. */
+ZTEST(tire_cases, test_maintain_takes_the_riders_pressure)
+{
+	static const int32_t want[] = { 3300, 2700, 3100, 2900, 3400 };
+
+	for (size_t i = 0; i < ARRAY_SIZE(want); i++) {
+		struct radiant_act_proc *p;
+
+		maintain_3000();
+		measure(2960);          /* a drift inside the band */
+		p = i < 2u   ? tf_set_pressure((uint16_t)want[i], 0xFF)
+		    : i < 4u ? tf_step(i == 2u ? 1 : -1)
+			     : tf_preset(1);
+		EXPECT(p, S(EXECUTING), R(NONE));
+		tf_advance(9000);
+		EXPECT(p, S(COMPLETED), S(BASIS_MEASURED));
+		maintains(want[i], (int)i);
+	}
+	zassert_equal(tf_mode(RADIANT_ACT_MODE_MANUAL)->state, S(COMPLETED));
+	measure(3300);
+	tf_advance(1000);
+	zassert_is_null(radiant_act_motion(&tf.core));
+}
+
+/* 8 rules 1 and 4: against a lower rank's pressure the rider's command starts an
+ * override, as on every kind, but Maintain stays on, also when that ends. */
+ZTEST(tire_cases, test_override_and_maintain)
+{
+	for (int resume = 0; resume < 2; resume++) {
+		maintain_3000();
+		tf.core.cfg.resume_after_override = resume != 0;
+		tf.core.target_rank = RADIANT_ACT_RANK_CONTROLLER;
+		EXPECT(tf_step(1), S(EXECUTING), R(NONE));
+		zassert_true(tf.core.override);
+		zassert_false(tf.core.override_auto_before);
 		zassert_equal(tf.core.mode, RADIANT_ACT_TIRE_MAINTAIN);
-		measure(2900);
-		tf_advance(100);
-		zassert_not_null(radiant_act_motion(&tf.core), "it tops up");
-		(void)tf_cmd1(ops[i]);
-		zassert_true(tf.core.override, "%u", ops[i]);
-		zassert_equal(tf.core.mode, RADIANT_ACT_MODE_MANUAL);
+		tf.core.slots[0].role = RADIANT_ACT_ROLE_HEAD_UNIT;
+		EXPECT(tf_set_pressure(3500, 0xFF), S(BLOCKED), R(OVERRIDDEN));
+		tf.core.slots[0].role = RADIANT_ACT_ROLE_RIDER;
+		EXPECT(tf_preset(1), S(EXECUTING), R(NONE));
+		tf_advance(9000);
+		maintains(3400, resume);
 	}
 }
 

@@ -1028,7 +1028,11 @@ min_scenarios: 137
 # radiant.act_aero +6, radiant.act_suspension +4, radiant.dropper +3, radiant.fan +2, radiant.act_tire +1.
 # 2026-12-27 (wip/sp-teach): +5, a rider's STOP and the automation: radiant.fan +2, radiant.act_aero,
 # radiant.act_suspension and radiant.act_tire +1 each.
-min_testcases: 37683
+# 2026-12-27 (wip/sp-teach): +3, no command ends the fallback at a critical battery: radiant.dropper +2,
+# radiant.act_suspension +1.
+# 2026-12-27 (wip/sp-teach): +2, a tire's Maintain and the rider's commands: radiant.act_tire.
+# 2026-12-27 (wip/sp-teach): +1, a LOCK in teach moves nothing: radiant.act_aero.
+min_testcases: 37689
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2028,7 +2032,8 @@ min_cases.radiant.act_brake: 26
 # 2026-12-27 (wip/sp-stop): +1, HOLD from every role while riding and in teach.
 # 2026-12-27 (wip/sp-teach): +1, nothing starts in teach.
 # 2026-12-27 (wip/sp-teach): +1, a rider's STOP and the automation (section 8).
-min_cases.radiant.act_tire: 51
+# 2026-12-27 (wip/sp-teach): +2, Maintain stays on when the rider commands.
+min_cases.radiant.act_tire: 53
 # radiant.act_strength (2026-12-19, bluefin strength, EC plan 4 wave A):
 # radiant/tests/act_strength - every tests/vectors/ecomp/strength.json vector
 # byte-exact and the BLE records packed as the vectors at ATT_MTU 23 and 247
@@ -2068,7 +2073,8 @@ min_cases.radiant.act_strength.history: 20
 # 2026-12-27 (wip/sp-stop): +1, a STOP in teach starts no return.
 # 2026-12-27 (wip/sp-teach): +6, the fallbacks wait for teach (5), a command ends *at fallback*.
 # 2026-12-27 (wip/sp-teach): +1, a rider's STOP and the automation (section 8).
-min_cases.radiant.act_aero: 79
+# 2026-12-27 (wip/sp-teach): +1, a LOCK in teach moves nothing.
+min_cases.radiant.act_aero: 80
 # radiant.fan_sink (2026-12-19, bluefin fansink, EC plan 5b): radiant/tests/fan_sink -
 # the bridge's RadiANT fan sink end to end (bus, rules, sink, controller, the real
 # fan kind on the core, a simulated channel): command bytes, levels, rate limit,
@@ -2108,7 +2114,8 @@ min_cases.radiant.act_motion: 4
 # 2026-12-23 (wip/ec-11k, owner ruling 121): +5, nothing moves with no controller to lose.
 # 2026-12-27 (wip/sp-stop): +3, a STOP during the fallback, at a critical battery, and in teach.
 # 2026-12-27 (wip/sp-teach): +3, the fallback waits for teach, commands that end *at fallback* or keep it (2).
-min_cases.radiant.dropper: 56
+# 2026-12-27 (wip/sp-teach): +2, HOLD, LOCK and a release at a critical battery.
+min_cases.radiant.dropper: 58
 # radiant.act_suspension (2026-12-19, bluefin susp, EC plan 4 wave B): radiant/tests/act_suspension -
 # the suspension kind on the core: the section 25 cases and its traces written out (17),
 # every suspension.json vector and trace byte string with the Data bounds (2), and the
@@ -2122,7 +2129,8 @@ min_cases.radiant.dropper: 56
 # 2026-12-27 (wip/sp-stop): +3, a STOP during the fallback, at a critical battery, and in teach.
 # 2026-12-27 (wip/sp-teach): +4, the fallback waits for teach (3), a command ends *at fallback*.
 # 2026-12-27 (wip/sp-teach): +1, a rider's STOP and the automation (section 8).
-min_cases.radiant.act_suspension: 39
+# 2026-12-27 (wip/sp-teach): +1, LOCK at a critical battery.
+min_cases.radiant.act_suspension: 40
 # radiant.act_shifting (2026-12-19, bluefin gear, EC plan 4 wave B): radiant/tests/act_shifting -
 # the gear changer on the core: the docs/radiant-shifting.md cases written out (26),
 # every shifting.json vector and the trace byte strings, the reason in kind bodies and

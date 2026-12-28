@@ -298,14 +298,22 @@ reads.
 - A suspension or dropper whose fallback after a lost link is stopped part way no
   longer reports that it is at its fallback. That holds for an app's `HOLD` or move
   and for a `LOCK` too, not only for `STOP`.
+- Under a critical battery a suspension or a powered dropper finishes its move to the
+  safe position also after a `LOCK` or a dropper's `HOLD`, as it does after a `STOP`. It
+  stopped part way and still reported that it was at its fallback. After a `LOCK` it ends
+  locked there. A `RELEASE` of a powered dropper is refused during that move.
 - While teach is open, no component starts to move by itself: a fallback after a lost
-  link or for a low battery waits until teach ends, and so do automatic changes.
+  link or for a low battery waits until teach ends, and so do automatic changes. A
+  controller's `LOCK` that would move an aero element is refused.
 - An aero element stopped while teach is open rests where it is. It went back to where
   the move began, and nothing may start to move in teach.
 - After a rider's `STOP` the automation no longer starts the same motion again: a `STOP`
   that ended something now overrides the automation, as every other command of the rider
-  does. A fan in automatic mode ran up again at once. A rider's `CANCEL`, or a tire's
-  `HOLD`, that ended nothing no longer ends automatic mode.
+  does. A fan in automatic mode ran up again at once. A rider's `CANCEL` that ended
+  nothing no longer ends automatic mode.
+- A tire's Maintain mode stays on when the rider sets a new pressure, steps, applies a
+  preset, or stops a top-up with `HOLD`, `CANCEL` or `STOP`. It keeps the new pressure,
+  or the one reached. Each of these ended Maintain, and the tire was no longer topped up.
 - A `STOP` or `CANCEL` from a head unit or an app that ended nothing no longer makes the
   rider's next command start an override.
 - A heart-rate strap that shifts its beacons when a watch asks it for a page no

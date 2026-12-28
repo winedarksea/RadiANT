@@ -623,21 +623,82 @@ class OverrideTests(unittest.TestCase):
         self.assertTrue(c._override_active())
         self.assertFalse(c.automatic_change(100, 5))
 
+    # A tire's Maintain serves the pressure the rider chose, so a rider's
+    # command does not end it (future-components 5.6, 5.7).
+
+    def maintained(self, c, target):
+        """Maintain is on, nothing is overridden, and it keeps `target`."""
+        self.assertEqual((c.mode, c.override, c.target),
+                         (A.TIRE_MAINTAIN, None, target))
+        c.advance(5000)
+        self.assertEqual(round(c.pressure), target)
+        c.measure(target - 100)
+        c.advance(100)
+        self.assertEqual((c.motion.slot, c.target), (A.COMPONENT, target))
+        c.advance(9000)
+        self.assertEqual(round(c.pressure), target)
+
+    def tire(self):
+        c = make("tire", pressure=3000)
+        c.params[16], c.params[17] = 1500, 5000
+        c.params[(29, 1)] = 3400
+        rider = radiant(c)
+        rider.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3000})
+        rider.send({"opcode": A.OP_SET_MODE, "mode": A.TIRE_MAINTAIN})
+        return c, rider
+
     def test_a_tires_hold_and_maintain(self):
         for how in (A.OP_HOLD, A.OP_CANCEL, A.OP_STOP):
-            with self.subTest(how=how):
-                c = make("tire", inflate=True)
-                rider = radiant(c)
-                c.mode = A.MODE_AUTOMATIC       # Maintain
-                rider.send({"opcode": how})
-                self.assertIsNone(c.override)
-                self.assertEqual(c.mode, A.MODE_AUTOMATIC)
-                c.motion = A.Procedure(A.COMPONENT, 0, A.OP_MOVE_TO,
-                                       A.CLS_MOTION, A.TRANSPORT_RADIANT, {},
-                                       arrived=c.now, reported=True)
-                c.motion.state = A.EXECUTING
-                rider.send({"opcode": how})
-                self.assertIsNotNone(c.override)
+            for when in ("rest", "top-up", "change"):
+                with self.subTest(how=how, when=when):
+                    c, rider = self.tire()
+                    if when == "change":
+                        rider.send({"opcode": A.OP_TIRE_SET_PRESSURE,
+                                    "target": 4000})
+                        c.advance(5000)
+                    else:
+                        c.measure(2970 if when == "rest" else 2900)
+                        c.advance(100 if when == "rest" else 2000)
+                    self.assertEqual(c.motion is None or c.motion.terminal,
+                                     when == "rest")
+                    rider.send({"opcode": how})
+                    self.assertNotIn(c.target, (3000, 4000))
+                    self.maintained(c, round(c.pressure))
+
+    def test_maintain_takes_the_riders_pressure(self):
+        for command, target in (
+                ({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3300}, 3300),
+                ({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 2700}, 2700),
+                ({"opcode": A.OP_STEP, "request_sequence": 1, "steps": 1},
+                 3100),
+                ({"opcode": A.OP_STEP, "request_sequence": 1, "steps": -1},
+                 2900),
+                ({"opcode": A.OP_APPLY_PRESET, "preset": 1}, 3400)):
+            with self.subTest(command=command):
+                c, rider = self.tire()
+                c.measure(2960)
+                self.assertEqual(run(c, rider, command)[0], A.EXECUTING)
+                c.advance(30000)
+                self.maintained(c, target)
+
+    def test_override_and_maintain(self):
+        c, rider = self.tire()
+        c.resume_after_override = True
+        head = ble(c)
+        head.send({"opcode": A.OP_SET_ROLE, "slot": 1,
+                   "role": A.ROLE_HEAD_UNIT})
+        head.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3200})
+        rider.send({"opcode": A.OP_HOLD})
+        self.assertIsNotNone(c.override)
+        self.assertEqual(c.mode, A.TIRE_MAINTAIN)
+        head.send({"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3500})
+        self.assertEqual(head.result(A.OP_TIRE_SET_PRESSURE),
+                         (A.BLOCKED, A.R_OVERRIDDEN))
+        rider.send({"opcode": A.OP_APPLY_PRESET, "preset": 1})
+        c.advance(30000)
+        self.maintained(c, 3400)
+        rider.send({"opcode": A.OP_SET_MODE, "mode": A.MODE_MANUAL})
+        self.assertEqual(c.mode, A.MODE_MANUAL)
 
     def test_fan_local_controls_override_ten_minutes(self):
         c = make("fan", steps=3)
@@ -761,6 +822,48 @@ class StopEffectTests(unittest.TestCase):
                     self.assertTrue(there(c))
                     self.assertEqual(self.bit(c), 1)
 
+    def test_no_command_ends_the_fallback_at_critical(self):
+        susp = {"opcode": A.OP_SET_POSITION, "semantic": 2}
+        down = {"opcode": A.OP_SET_POSITION, "semantic": 0}
+        press = {"opcode": A.OP_INPUT, "request_sequence": 1, "control_id": 0,
+                 "function": A.FN_PRIMARY, "action": A.ACT_PRESSED,
+                 "press_id": 1, "press_age_10ms": 0}
+        done, blocked = (A.COMPLETED, 0), (A.BLOCKED, A.R_BATTERY)
+        for kind, move, command, result in (
+                ("suspension", susp, {"opcode": A.OP_LOCK}, done),
+                ("dropper", down, {"opcode": A.OP_LOCK}, done),
+                ("dropper", down, {"opcode": A.OP_HOLD}, done),
+                ("dropper", down, {"opcode": A.OP_DROPPER_RELEASE,
+                                   "release_kind": A.REL_LATCHED,
+                                   "argument": 0xFFFF}, blocked),
+                ("dropper", down, press, blocked)):
+            for who in ("rider", "app"):
+                with self.subTest(kind=kind, command=command, who=who):
+                    c, rider, app = self.falling(
+                        kind, move, **({"post_type": 3} if kind == "dropper"
+                                       else {}))
+                    c.set_battery(3)
+                    c.confirm_stationary()
+                    self.assertEqual(run(c, rider if who == "rider" else app,
+                                         command), result)
+                    self.assertIsNotNone(c.motion)
+                    c.advance(5000)
+                    self.assertEqual(
+                        c.setting if kind == "suspension" else c.position,
+                        c.fallback_setting if kind == "suspension" else 100)
+                    self.assertEqual((self.bit(c), c.locked),
+                                     (1, command["opcode"] == A.OP_LOCK))
+
+    def test_a_passive_release_ends_at_critical(self):
+        for opcode in self.STOPS + (A.OP_HOLD, A.OP_LOCK):
+            with self.subTest(opcode=opcode):
+                c, _rider, app = self.falling(
+                    "dropper", {"opcode": A.OP_KEEP_ALIVE, "procedure": 0})
+                c.set_battery(3)
+                c.confirm_stationary()
+                self.ends(app, opcode)
+                self.assertEqual((c.release, c.motion), (0, None))
+
     def test_aero_fallback_still_finishes(self):
         c, _rider, app = self.falling("aero", {"opcode": A.OP_MOVE_TO,
                                                "target": 100})
@@ -851,6 +954,33 @@ class StopEffectTests(unittest.TestCase):
         self.ends(rider, A.OP_STOP)
         c.advance(3000)
         self.assertEqual((c.position, c.locked), (0, True))
+
+    def test_a_lock_in_teach_starts_no_move(self):
+        lock = {"opcode": A.OP_LOCK}
+        for how in ("away", "there", "under way", "local"):
+            with self.subTest(how=how):
+                c = make("aero")
+                rider = radiant(c)
+                if how != "there":
+                    rider.send({"opcode": A.OP_MOVE_TO, "target": 100})
+                    c.advance(3000)
+                if how == "under way":
+                    rider.send(lock)
+                    c.advance(100)
+                c.local_teach(0)
+                if how == "local":
+                    c.lock_now()
+                else:
+                    self.assertEqual(run(c, rider, lock)[0],
+                                     {"away": A.BLOCKED, "there": A.COMPLETED}
+                                     .get(how, A.EXECUTING))
+                c.advance(3000)
+                self.assertEqual((c.position, c.locked),
+                                 (100, False) if how == "away" else (0, True))
+                c.local_teach(3)
+                rider.send(lock)
+                c.advance(3000)
+                self.assertEqual((c.position, c.locked), (0, True))
 
     def test_fallback_waits_for_teach(self):
         for kind, cfg, moves, at, there in (

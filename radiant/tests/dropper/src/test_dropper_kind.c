@@ -1530,6 +1530,64 @@ ZTEST(dropper_kind, test_stop_at_critical_lets_the_fallback_finish)
 	zassert_true(fx.core.at_fallback);
 }
 
+/* Nor does a HOLD, the lock or a release (owner ruling 2026-12-27): the post ends at its
+ * fallback, locked if it was a LOCK. A maker's KEEP stops it, for a HOLD as for a STOP. */
+ZTEST(dropper_kind, test_no_command_ends_the_fallback_at_critical)
+{
+	for (int i = 0; i < 7; i++) {
+		uint8_t app = falling(powered);
+		uint8_t slot = i % 2 == 0 ? app : 0;    /* the app, or the rider */
+
+		radiant_act_set_battery(&fx.core, 3);
+		if (i == 6) {
+			int at = position();
+
+			stop_override = RADIANT_ACT_STOP_KEEP;
+			expect(hold(app), ST(COMPLETED), ST(BASIS_MEASURED));
+			stop_override = -1;
+			advance(1000);
+			zassert_equal(position(), at, "the maker's choice");
+			break;
+		}
+		if (i < 2) {
+			expect(hold(slot), ST(COMPLETED), ST(BASIS_MEASURED));
+		} else if (i < 4) {
+			expect(simple(slot, RADIANT_ACT_OP_LOCK), ST(COMPLETED),
+			       ST(BASIS_MEASURED));
+			zassert_true(fx.core.locked);
+		} else if (i == 4) {
+			expect(rel(slot, RADIANT_ACT_DROPPER_REL_LATCHED, 0xFFFF),
+			       ST(BLOCKED), R(BATTERY));
+		} else {
+			expect(input(slot, 1, 1), ST(BLOCKED), R(BATTERY));
+		}
+		zassert_not_null(radiant_act_motion(&fx.core), "case %d", i);
+		zassert_true(position() < 100);
+		advance(1000);
+		zassert_equal(position(), 100, "case %d", i);
+		zassert_true(fx.core.at_fallback);
+		zassert_equal(fx.core.locked, i == 2 || i == 3);
+		zassert_equal(fx.post.release, RADIANT_ACT_DROPPER_HOLDING);
+	}
+}
+
+/* A passive post's release has no motor to finish with: a HOLD and the lock end it at a
+ * critical battery too, as a STOP does. */
+ZTEST(dropper_kind, test_a_passive_release_ends_at_critical)
+{
+	static const uint8_t ops[] = { RADIANT_ACT_OP_STOP, RADIANT_ACT_OP_HOLD,
+				       RADIANT_ACT_OP_LOCK };
+
+	for (size_t i = 0; i < ARRAY_SIZE(ops); i++) {
+		uint8_t app = falling(passive);
+
+		radiant_act_set_battery(&fx.core, 3);
+		expect(simple(app, ops[i]), ST(COMPLETED), ST(BASIS_MEASURED));
+		zassert_is_null(radiant_act_motion(&fx.core));
+		zassert_equal(fx.post.release, RADIANT_ACT_DROPPER_HOLDING);
+	}
+}
+
 /* 16.6: a STOP in teach starts no move, whatever the maker chose, and ends the one
  * that an earlier STOP started. */
 ZTEST(dropper_kind, test_stop_in_teach_starts_no_move)

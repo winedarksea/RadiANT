@@ -445,9 +445,10 @@ remote and a head unit together. Conflicts are settled by precedence:
    that ended nothing starts no override and sets no target. It renews an
    override that is active. A `STOP` or `CANCEL` of a coordinator or a head
    unit that ended nothing set no target either, so there is nothing of it to
-   override. A tire's `HOLD` counts as its `CANCEL`. A `STOP` in teach
-   (section 16.6) overrides the automation that would come back when teach
-   ends. A press that still waits to be told from a long press, a double
+   override. A tire's `HOLD` counts as its `CANCEL`, and its Maintain mode is
+   no automation: it serves the rider's pressure and stays on
+   (future-components 5.7). A `STOP` in teach (section 16.6) overrides the
+   automation that would come back when teach ends. A press that still waits to be told from a long press, a double
    press or a chord starts its override when it comes, whatever it turns out
    to mean.
 2. **An override lasts** until the rider sends the next command, or until
@@ -591,8 +592,8 @@ overrides it with `radiant_act_motion_policy` (a weak function; the model's
 |---|---|---|
 | Shifting | **Finishes** the shift in progress | It lasts a few hundred ms, and a derailleur stopped between two sprockets drops or skips the chain under load |
 | Tire | **Stops** | A change runs for seconds; a pressure held is safe where one driven on through a fault (a leak, a pump) is not. A battery becoming low, and again critical, stops it as HOLD does (the kind's own rule); a rider's change made after the low `HOLD` goes on until critical |
-| Dropper | Stops, except a release (no powered motion) and a move to extended (the safe state) under a fault or a battery; a rider's move goes on under a low battery and stops at critical | A post held where it is cannot hurt; a drive pushed on through a fault can |
-| Suspension | Stops a commanded change (at critical, not at low); the element's own fallback to its safe setting goes on under a fault or a battery | A damper between two settings is still rideable; a faulty valve drive pushed on is not |
+| Dropper | Stops, except a release (no powered motion) and a move to extended (the safe state) under a fault or a battery; a powered fallback under a critical battery goes on under the lock too; a rider's move goes on under a low battery and stops at critical | A post held where it is cannot hurt; a drive pushed on through a fault can |
+| Suspension | Stops a commanded change (at critical, not at low); the element's own fallback to its safe setting goes on under a fault or a battery, and under the lock while the battery is critical | A damper between two settings is still rideable; a faulty valve drive pushed on is not |
 | Aero | Stops a commanded move, an automatic move and a `STOP`'s return; the move to the lock position, the fallback move to the safe position, and a return or automatic move whose destination is the safe position, go on under a fault or a battery. A rider's move goes on under a low battery and stops at critical (ruling 47, 2026-12-20); the battery fallback then does not run for that crossing (the rider has overridden it, ruling 43). Whether a move is the fallback is recorded when it starts, never inferred from the slot that owns it (review d55671e7) | Where stopping would have to go anyway |
 | Fan | A decrease goes on under a fault or a battery; the rider's increase goes on under a low battery and stops at critical; the automation's increase stops at low; anything under the lock stops | Slowing a faulty or starved motor is safe, speeding it up is not |
 | Brake, strength | No motion procedure | Their commands start no motion that could be in flight |
@@ -620,13 +621,25 @@ d55671e7). A lock given up is never driven on to the lock position, so
 *finish then return* on the lock motion is *return*. A fallback to the safe
 position is never reversed by a `STOP` while its cause stands: it finishes
 (aero; review d55671e7). A suspension's and a dropper's follow their rows
-below: a `STOP` ends it part way, and with it *at fallback*. Under a
-critical battery a `STOP` also leaves *at fallback* set (owner ruling 43),
-so there a suspension's and a powered dropper's fallback finishes too
-(owner ruling 2026-12-27).
+below: a `STOP` ends it part way, and with it *at fallback*.
+
+**Under a critical battery nothing a controller sends ends the fallback part
+way** (owner rulings 2026-12-27). *At fallback* stays set there (owner
+ruling 43), so a suspension's and a powered dropper's move to the fallback
+position finishes, also when a command, the rider's own included, has asked
+for that position again meanwhile. A `STOP`, a `CANCEL` and a dropper's
+`HOLD` are *completed* and the move goes on, unless the manufacturer's
+policy for a `STOP` says otherwise. A `LOCK` is *completed* too: the
+component is locked at once, finishes the move and stays locked there. A
+`RELEASE` of a powered post is *blocked: battery* until the move has ended.
+A passive post's release has no motor to finish with: a `STOP`, a `HOLD` or
+a `LOCK` ends it where the post is. An aero element's `LOCK` moves it on to
+its lock position, as always (future-components 4.5).
+
 **In teach a `STOP` starts no motion** (section 16.6): *return* and *finish
 then return* act as *keep*, and a return under way stops where it is. The
-lock motion and an aero element's fallback finish.
+lock motion, an aero element's fallback, and any powered fallback under a
+critical battery finish.
 
 | Kind | Default | Why | What a manufacturer may choose |
 |---|---|---|---|
@@ -694,15 +707,14 @@ manufacturer may set 0: never critical.
 - **Critical.** Every kind refuses ordinary powered movement (*blocked:
   battery*; a fan only its increases; a shift in progress finishes) and
   ends a rider's motion in flight (*failed: battery*) as the table above
-  says. A move to the safe state always passes: a release, a dropper's
-  move to extended, a suspension's change to its fallback setting, an
-  aero move to its fallback position, a fan's decrease, a tire's `HOLD`
-  or `STOP`. An element with a battery fallback goes on to it, or stays
-  at it. No
-  command, `STOP` included, clears *at fallback* while the battery is
-  critical. `STOP` still ends a motion as its policy says (rulings 42 and
-  24): the fallback in progress finishes, unless the manufacturer's policy
-  is *keep*, which stops it where it is. A rider's move made under a low
+  says. A move to the safe state always passes: a release (but not during a
+  powered post's move to its fallback), a dropper's move to extended, a
+  suspension's change to its fallback setting, an aero move to its fallback
+  position, a fan's decrease, a tire's `HOLD` or `STOP`. An element with a battery fallback goes on to it, or stays
+  at it. No command, `STOP`, `HOLD` and `LOCK` included, clears *at
+  fallback* while the battery is critical, or ends the move there part way.
+  `STOP` still ends a motion as its policy says (rulings 42 and 24): the
+  fallback in progress finishes, unless the manufacturer's policy is *keep*, which stops it where it is. A rider's move made under a low
   battery ends *failed: battery* when the battery becomes critical, and the
   fallback follows.
 - **Recovery.** A battery back above the critical threshold takes the
@@ -1422,7 +1434,8 @@ holds Query, Configuration and Service only, and its latency class on page
 
 The **lock is an inhibit independent of the mode**: a locked component
 keeps its mode and resumes it when unlocked, and nothing moves it while
-locked, except the one motion to its lock position. `LOCK` is a Mode
+locked, except the one motion to its lock position and a fallback that
+was already under way under a critical battery (section 9). `LOCK` is a Mode
 command; `UNLOCK` is a Configuration command, refused unless the activity
 state is *stationary*. **The lock persists across power loss** (NVM) and
 **beats the commanded fallback**: a locked component holds through
@@ -2596,7 +2609,9 @@ every kind, so a rider learns it once:
    `STOP` or `CANCEL` is obeyed: it ends a motion where it is and starts no
    return (section 9), and the component rests there after teach too, until
    the next command, a fallback or its automation moves it. Inputs from other
-   slots are answered *blocked: mode*.
+   slots are answered *blocked: mode*, and so is a `LOCK` that would move an
+   aero element to its lock position. The lock control at the element itself
+   still moves it there, because the person at the part uses it.
 2. **Choose.** Each short action at the component steps through the kind's
    teach list, and the component shows which is chosen. The list is the
    kind's: gear changer harder, easier, front toggle, adjust, none; dropper
