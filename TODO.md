@@ -237,6 +237,13 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
 - [ ] **Bluetooth lever: the first press after its link has ended is sometimes lost** (bench, 2026-12-27).
   Of 12 presses, 9 shifted after 0.51 to 0.65 s, one after 1.00 s, and 2 not at all. An input older than 1 s is
   dropped, and for one of the two the lever counted that. Find why the link sometimes needs over 1 s.
+- [ ] **Small gaps around the fallback and Maintain** (by reading, 2026-12-27).
+  1. *At fallback* stays reported under a critical battery when a passive post is stopped part way, when a maker's
+     *keep* stop policy stops the move, and when an aero lock takes the element elsewhere.
+  2. Suspension: when a command repeats the fallback setting, a degrading fault still stops that move.
+  3. Tire: a `HOLD` after a failed top-up gives Maintain a setpoint, but page 1 still says *target set* 0.
+  4. The changes of 2026-12-27 to teach, the fallback, a rider's `STOP` and Maintain ran in host tests only, not on
+     a board.
 - [ ] **Finish the bench sitting, blocks B0-B9.** The service has run on air since
   2026-12-20, but only B0 and B8 have records, and neither block is complete:
   - **B0, partly:** the idle 120 Hz MPSL master passed its 90 % limit (93.9 % of
