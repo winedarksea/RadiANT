@@ -4677,6 +4677,75 @@ class Phase4ReviewTests(unittest.TestCase):
         self.assertEqual((m.state, m.reason), (A.FAILED, A.R_SENSOR))
         self.assertIn(A.TIRE_FAULT_SENSOR, [f[:3] for f in c.faults])
 
+    # A stop's setpoint is the pressure the tire comes to rest at (5.7).
+
+    def stopped(self, how, **kw):
+        """A top-up to 3200 that `how` stops at a reading of 3140."""
+        c, ctl = self._tire(simulated_sensor=False, **kw)
+        c.measure(3200)
+        run(c, ctl, {"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3200})
+        run(c, ctl, {"opcode": A.OP_SET_MODE, "mode": A.TIRE_MAINTAIN})
+        c.measure(3100)
+        c.advance(1000)
+        c.measure(3140)
+        c.advance(100)
+        self.assertEqual(c.motion.state, A.EXECUTING)
+        if how is None:
+            c.set_battery(8)
+            c.set_battery(80)
+        else:
+            run(c, ctl, {"opcode": how})
+        self.assertEqual((c.target, c.settling), (3140, True))
+        return c, ctl
+
+    def rests_at(self, c, pressure):
+        before = c.motion
+        for _ in range(10):
+            c.measure(pressure)
+            c.advance(500)
+            self.assertIs(c.motion, before)
+        self.assertEqual((c.target, c.settling), (pressure, False))
+        c.measure(pressure - 60)
+        c.advance(100)
+        self.assertEqual((c.motion.slot, c.motion.state, c.target),
+                         (A.COMPONENT, A.EXECUTING, pressure))
+
+    def test_a_stop_keeps_the_pressure_at_rest(self):
+        for kw in ({}, {"static_only": True, "settle_ms": 2000}):
+            for how in (A.OP_HOLD, A.OP_CANCEL, A.OP_STOP, None):
+                for rest in (3040, 3190):
+                    with self.subTest(how=how, rest=rest, **kw):
+                        c, _ = self.stopped(how, **kw)
+                        c.advance(kw.get("settle_ms", A.TIRE_SETTLE_MS) - 100)
+                        c.measure(3080)
+                        self.assertEqual((c.target, c.settling), (3080, True))
+                        self.rests_at(c, rest)
+
+    def test_commands_while_the_pressure_settles(self):
+        c, ctl = self.stopped(A.OP_STOP)
+        c.advance(60000)                    # no reading: nothing starts
+        self.assertIsNone(c.motion)
+        self.assertTrue(c.settling)
+        c, ctl = self.stopped(A.OP_STOP)
+        c.measure(3080)
+        run(c, ctl, {"opcode": A.OP_STOP})
+        self.assertTrue(c.settling)
+        run(c, ctl, {"opcode": A.OP_STEP, "request_sequence": 1, "steps": 1})
+        self.assertEqual((c.target, c.settling), (3180, False))
+        c, ctl = self.stopped(A.OP_STOP)
+        run(c, ctl, {"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3120})
+        self.assertEqual((c.target, c.settling), (3120, False))
+
+    def test_a_stop_of_a_waiting_change_does_not_settle(self):
+        c, ctl = self._tire(simulated_sensor=False, source=A.SRC_WHEEL_PUMP,
+                            min_wheel_speed=30)
+        c.measure(3000)
+        run(c, ctl, {"opcode": A.OP_TIRE_SET_PRESSURE, "target": 3300})
+        self.assertEqual(c.motion.state, A.PENDING)
+        c.advance(100)
+        run(c, ctl, {"opcode": A.OP_STOP})
+        self.assertEqual((c.target, c.settling), (3000, False))
+
     def test_review05_real_sensor_reservoir_empty_fails(self):
         """Review 05: an exhausted reservoir fails a measured inflation
         that still needs air (5.6), keeping the real reading."""

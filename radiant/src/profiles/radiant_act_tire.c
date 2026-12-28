@@ -245,6 +245,7 @@ void radiant_act_tire_init(struct radiant_act_tire *t,
 		t->measured_t = now - RADIANT_ACT_TIRE_NO_READING_MS;
 		t->verified_t = now - RADIANT_ACT_TIRE_NO_READING_MS;
 	}
+	t->rest_t = now;
 	t->level = 100;
 	t->reservoir_pressure = 20000;
 	t->cartridges = 0xFF;
@@ -503,6 +504,17 @@ static void rest(struct radiant_act_tire *t)
 {
 	t->has_target = false;
 	t->target_set = false;
+	t->settling = false;
+}
+
+/* Tire._rest_at: a stop makes `pressure` the target. A reading taken while
+ * air flowed, or before it settled, is off; the target then follows the
+ * readings to the first one at rest (radiant_act_tire_measure). */
+static void rest_at(struct radiant_act_tire *t, double pressure)
+{
+	t->has_target = true;
+	t->target = (int32_t)round_even(pressure);
+	t->settling = t->measured_t < t->rest_t;
 }
 
 /* Tire._fail: a change or a Maintain top-up that fails rests (rest). */
@@ -519,13 +531,19 @@ static void fail(struct radiant_act_core *c, struct radiant_act_proc *p,
 }
 
 /* Tire._set: a change that never started and ends expired or blocked rests
- * where the tire is (rest): no target is put back. */
+ * where the tire is (rest): no target is put back. After one that ran, the
+ * air settles (a simulated sensor's reading is exact at once). */
 static void on_set(struct radiant_act_core *c, struct radiant_act_proc *p,
 		   bool was_terminal)
 {
 	struct radiant_act_tire *t = T(c);
 
 	(void)was_terminal;
+	if (is_change(c, p) && t->ch_has_t_run && !t->cfg.simulated_sensor) {
+		t->rest_t = c->now + (t->cfg.settle_ms < 0xFFFDu
+					      ? t->cfg.settle_ms
+					      : RADIANT_ACT_TIRE_SETTLE_MS);
+	}
 	if ((p->state == ST(EXPIRED) || p->state == ST(BLOCKED)) &&
 	    is_change(c, p) && t->ch_has_prev && !t->ch_has_t_run) {
 		t->ch_has_prev = false;
@@ -672,6 +690,7 @@ static void set_pressure(struct radiant_act_core *c, struct radiant_act_proc *p,
 		t->has_target = true;
 		t->target = (int32_t)target;
 		t->target_set = true;
+		t->settling = false;
 		radiant_act_done(c, p, ST(BASIS_ALREADY));
 		return;
 	}
@@ -698,6 +717,7 @@ static void set_pressure(struct radiant_act_core *c, struct radiant_act_proc *p,
 	t->has_target = true;
 	t->target = (int32_t)target;
 	t->target_set = true;
+	t->settling = false;
 	change_begin(c, p);
 	t->ch_has_prev = true;
 	t->ch_prev_has_target = prev_has_target;
@@ -708,8 +728,8 @@ static void set_pressure(struct radiant_act_core *c, struct radiant_act_proc *p,
 }
 
 /* Tire.op_hold (and op_cancel, op_stop): close the valves; the target
- * becomes the last valid pressure (in Maintain, the setpoint). Always
- * obeyed. */
+ * becomes the last valid pressure (in Maintain, the setpoint), and after a
+ * change the one the tire comes to rest at (rest_at). Always obeyed. */
 static void hold(struct radiant_act_core *c, struct radiant_act_proc *p)
 {
 	struct radiant_act_tire *t = T(c);
@@ -720,11 +740,9 @@ static void hold(struct radiant_act_core *c, struct radiant_act_proc *p)
 	}
 	/* 5.6: the last valid pressure */
 	if (t->valid) {
-		t->has_target = true;
-		t->target = (int32_t)round_even(t->pressure);
+		rest_at(t, t->pressure);
 	} else if (t->has_last_valid) {
-		t->has_target = true;
-		t->target = (int32_t)round_even(t->last_valid);
+		rest_at(t, t->last_valid);
 	}
 	radiant_act_done(c, p, ST(BASIS_MEASURED));
 }
@@ -901,8 +919,7 @@ static void on_low_battery(struct radiant_act_core *c)
 	if (m != NULL && !radiant_act_proc_terminal(m)) {
 		radiant_act_set(c, m, ST(FAILED), R(BATTERY), -1, -1);
 	}
-	t->has_target = true;
-	t->target = (int32_t)round_even(t->pressure);
+	rest_at(t, t->pressure);
 }
 
 /* ── Time (Tire.tick_kind) ──────────────────────────────────────────────── */
@@ -950,7 +967,7 @@ static void tick_maintain(struct radiant_act_core *c)
 	uint8_t data[3];
 
 	if (c->mode != RADIANT_ACT_TIRE_MAINTAIN || c->teach || !t->has_target ||
-	    c->locked) {
+	    t->settling || c->locked) {
 		return;
 	}
 	band = param_or(c, P(MAINTAIN_BAND), 50);
@@ -1246,6 +1263,14 @@ void radiant_act_tire_measure(struct radiant_act_core *c, radiant_act_ms_t now,
 		t->has_last_valid = true;
 		if (m == NULL || m->state != ST(EXECUTING)) {
 			verify(c);
+		}
+		if (t->settling) {
+			int32_t was = t->target;
+
+			rest_at(t, t->pressure);
+			if (t->target != was) {
+				radiant_act_state_page_changed(c);
+			}
 		}
 	} else if (m != NULL && m->state == ST(EXECUTING)) {
 		struct radiant_act_fault f = {

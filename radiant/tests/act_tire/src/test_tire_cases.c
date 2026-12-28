@@ -1324,6 +1324,198 @@ ZTEST(tire_cases, test_maintain_takes_the_riders_pressure)
 	zassert_is_null(radiant_act_motion(&tf.core));
 }
 
+static void real_continuous(struct radiant_act_tire_config *tc)
+{
+	real_sensor(tc);
+	tc->settle_ms = 0xFFFD;         /* none declared: 3 s */
+}
+
+/* A tire with a real sensor, in Maintain at 3200 hPa, that tops up from 3100 and reads
+ * 3140 while the air flows. */
+static void topping_up(bool static_only)
+{
+	tf_init(5, static_only ? real_static : real_continuous);
+	tf_control();
+	measure(3200);
+	EXPECT(tf_set_pressure(3200, 0xFF), S(COMPLETED), S(BASIS_ALREADY));
+	(void)tf_mode(RADIANT_ACT_TIRE_MAINTAIN);
+	measure(3100);
+	tf_advance(1000);
+	measure(3140);
+	tf_advance(100);
+	zassert_not_null(radiant_act_motion(&tf.core), "it tops up");
+}
+
+/* The tire reads `p` for 5 s, nothing starts, and `p` is the setpoint. */
+static void rests_at(int32_t p, int line)
+{
+	uint32_t top_ups = tire()->top_ups;
+
+	for (int i = 0; i < 10; i++) {
+		measure(p);
+		tf_advance(500);
+		zassert_is_null(radiant_act_motion(&tf.core), "line %d: %d", line, i);
+	}
+	zassert_equal(p1().target, p, "line %d: %u", line, p1().target);
+	zassert_equal(tire()->top_ups, top_ups, "line %d", line);
+	zassert_false(tire()->settling, "line %d", line);
+	/* and Maintain goes on from there */
+	measure(p - 40);
+	tf_advance(500);
+	zassert_is_null(radiant_act_motion(&tf.core), "line %d", line);
+	if (!tire()->cfg.inflate || radiant_act_battery_low(&tf.core)) {
+		return;
+	}
+	measure(p - 60);
+	tf_advance(500);
+	zassert_not_null(radiant_act_motion(&tf.core), "line %d", line);
+	zassert_equal(tire()->target, p, "line %d", line);
+}
+
+/* 5.7: a reading taken while air flows is off. After a stop the setpoint is the pressure
+ * the tire comes to rest at, so a pump that the rider stopped stays stopped. */
+ZTEST(tire_cases, test_a_stop_keeps_the_pressure_at_rest)
+{
+	static const uint8_t ops[] = { RADIANT_ACT_OP_HOLD, RADIANT_ACT_OP_CANCEL,
+				       RADIANT_ACT_OP_STOP };
+
+	for (int i = 0; i < 2 * (int)ARRAY_SIZE(ops); i++) {
+		bool st = (i & 1) != 0;
+		uint8_t seq;
+
+		topping_up(st);
+		EXPECT(tf_cmd1(ops[i / 2]), S(COMPLETED), 0);
+		zassert_equal(p1().target, 3140);
+		zassert_true(p1().target_set);
+		/* it follows the readings, one before the settle time is not the last */
+		seq = tf.core.seq;
+		tf_advance(500);
+		measure(3080);
+		zassert_equal(p1().target, 3080);
+		zassert_not_equal(tf.core.seq, seq);
+		tf_advance(st ? 1490 : 2490);
+		measure(3060);
+		zassert_true(tire()->settling, "%d", i);
+		tf_advance(10);
+		measure(3040);
+		zassert_false(tire()->settling, "%d", i);
+		rests_at(3040, i);
+
+		/* a stopped deflation settles higher, and nothing lets it out again */
+		topping_up(st);
+		EXPECT(tf_set_pressure(2500, 0xFF), S(EXECUTING), R(NONE));
+		tf_advance(500);
+		measure(2800);
+		tf_advance(100);
+		EXPECT(tf_cmd1(ops[i / 2]), S(COMPLETED), 0);
+		rests_at(2900, i);
+	}
+	/* 5.8 rule 5: a low battery stops as HOLD does, also for the time after it */
+	topping_up(false);
+	radiant_act_set_battery(&tf.core, 8);
+	zassert_is_null(radiant_act_motion(&tf.core));
+	zassert_equal(tire()->target, 3140);
+	radiant_act_set_battery(&tf.core, 80);
+	rests_at(3040, 0);
+}
+
+/* What comes while the pressure settles after a stop. */
+ZTEST(tire_cases, test_commands_while_the_pressure_settles)
+{
+	for (int i = 0; i < 12; i++) {
+		topping_up((i & 1) != 0);
+		(void)tf_cmd1(RADIANT_ACT_OP_STOP);
+		tf_advance(500);
+		measure(3080);
+		tf_advance(500);
+		switch (i / 2) {
+		case 0:                 /* a second stop */
+			(void)tf_cmd1(RADIANT_ACT_OP_STOP);
+			rests_at(3020, i);
+			break;
+		case 1:                 /* a step: from the newest reading */
+			EXPECT(tf_step(1), S(EXECUTING), R(NONE));
+			zassert_equal(tire()->target, 3180);
+			tf_advance(500);
+			measure(3120);
+			tf_advance(4000);
+			zassert_equal(tire()->target, 3180);
+			break;
+		case 2:                 /* a new pressure wins, also one already there */
+			EXPECT(tf_set_pressure(3120, 0xFF), S(COMPLETED),
+			       S(BASIS_ALREADY));
+			measure(3040);
+			tf_advance(100);
+			zassert_not_null(radiant_act_motion(&tf.core));
+			zassert_equal(tire()->target, 3120);
+			break;
+		case 3:                 /* one that is refused changes nothing */
+			EXPECT(tf_set_pressure(9000, 0xFF), S(REJECTED), R(OUT_OF_RANGE));
+			rests_at(3020, i);
+			break;
+		case 4:                 /* Manual and back, then teach */
+			(void)tf_mode(RADIANT_ACT_MODE_MANUAL);
+			(void)tf_mode(RADIANT_ACT_TIRE_MAINTAIN);
+			radiant_act_local_teach(&tf.core, tf.now, 0);
+			measure(3020);
+			tf_advance(100);
+			radiant_act_local_teach(&tf.core, tf.now, 3);
+			zassert_equal(tf.core.mode, RADIANT_ACT_TIRE_MAINTAIN);
+			rests_at(3020, i);
+			break;
+		default:                /* no reading comes, then a low one */
+			tf_advance(60000);
+			radiant_act_tire_measure(&tf.core, tf.now, 2900, false);
+			tf_advance(5000);
+			zassert_is_null(radiant_act_motion(&tf.core));
+			zassert_equal(tire()->target, 3080);
+			rests_at(2900, i);
+			break;
+		}
+	}
+	/* a stop in Manual counts too, for the Maintain that follows */
+	topping_up(false);
+	(void)tf_mode(RADIANT_ACT_MODE_MANUAL);
+	(void)tf_cmd1(RADIANT_ACT_OP_STOP);
+	(void)tf_mode(RADIANT_ACT_TIRE_MAINTAIN);
+	rests_at(3040, 0);
+}
+
+/* A stop with nothing in flight: the air of the change before it may still settle. Where
+ * none flowed, the reading in hand is one at rest. */
+ZTEST(tire_cases, test_a_stop_with_no_air_flowing)
+{
+	struct radiant_act_proc *p;
+
+	for (int i = 0; i < 2; i++) {
+		topping_up(i != 0);
+		radiant_act_tire_set_reservoir_empty(&tf.core, true);
+		tf_advance(100);
+		zassert_false(tire()->has_target, "the top-up failed");
+		radiant_act_tire_set_reservoir_empty(&tf.core, false);
+		(void)tf_cmd1(RADIANT_ACT_OP_STOP);
+		zassert_equal(tire()->target, 3140);
+		rests_at(3040, i);
+	}
+
+	tf_init(6, real_sensor);        /* a wheel-driven pump */
+	tf_control();
+	measure(2500);
+	p = tf_set_pressure(2700, 0xFF);
+	EXPECT(p, S(PENDING), R(WAIT_WHEEL_SPEED));
+	(void)tf_mode(RADIANT_ACT_TIRE_MAINTAIN);
+	tf_advance(200);
+	EXPECT(tf_cmd1(RADIANT_ACT_OP_STOP), S(COMPLETED), 0);
+	EXPECT(p, S(CANCELLED), R(NONE));
+	zassert_equal(tire()->target, 2500);
+	zassert_false(tire()->settling);
+	radiant_act_tire_set_wheel_speed(&tf.core, 40);
+	measure(2440);
+	tf_advance(100);
+	zassert_not_null(radiant_act_motion(&tf.core));
+	zassert_equal(tire()->target, 2500);
+}
+
 /* 8 rules 1 and 4: against a lower rank's pressure the rider's command starts an
  * override, as on every kind, but Maintain stays on, also when that ends. */
 ZTEST(tire_cases, test_override_and_maintain)

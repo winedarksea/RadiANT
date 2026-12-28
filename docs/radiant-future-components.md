@@ -1487,7 +1487,7 @@ The declaration records (section 2.12), besides the common position:
 | Command | Class | Level | Meaning |
 |---|---|---|---|
 | `SET_PRESSURE(target)` | Motion | M | Absolute: go to *target* hPa. The primary command. Safe to repeat |
-| `HOLD` | Motion | M | Close the valves, stop the pump, and set the target to the last valid pressure. In Maintain mode the target is the maintained setpoint, so `HOLD` sets it there: "stop here" |
+| `HOLD` | Motion | M | Close the valves, stop the pump, and set the target to the last valid pressure (while air still settles, see section 5.7). In Maintain mode the target is the maintained setpoint, so `HOLD` sets it there: "stop here" |
 | `CANCEL` | Motion | M | End the current procedure; the same as `HOLD` for this kind, **in every mode** (owner ruling 2026-12-17). In Maintain mode the pressure reached becomes the setpoint, so nothing tops it back up afterwards |
 | `STEP(up \| down)` | Motion | O | Set a new target one configured step from its base (the up and down steps may differ; the base is in the table below). Carries the request sequence of actuator section 6 |
 | `APPLY_PRESET(n)` | Mode | O | A stored pressure (Road, Gravel, Cobbles, Wet, Custom *n*) |
@@ -1558,6 +1558,20 @@ rider's command against a pressure that a coordinator or a head unit has set
 starts an override as on every kind, and Maintain stays on then too. Maintain
 ends with a `SET_MODE`, a fault that degrades the device, or a restart. A failed change or top-up leaves it on with no target, so the tire rests
 until the next command (section 5.6).
+
+**The pressure reached is the one at rest.** A reading taken while air flows,
+or before it has settled, is off (section 5.3). So after a stop the target
+follows the valid readings until the first one taken at least the settle time
+after the air stopped, and that one stays. The settle time is the declared
+one, or 3 s on a device that declares none. Until then Maintain starts
+nothing, and without a reading it does not start at all: a pump that the rider
+stopped stays stopped, and a tire that settles higher is not let out by
+*maintain both ways*. This holds for `HOLD`, `CANCEL`, `STOP` and the stop at a
+low battery, in every mode, and for a stop that comes just after a change has
+ended. If no air flowed, for example because the change was still *pending*,
+the reading in hand counts at once. A `STEP` in this time steps from the newest
+reading, which is the target then. A new pressure that is accepted ends the
+wait.
 
 Plus the common modes: transport, service, storage, degraded. A **lock**
 (optional, bit 21) inhibits every change, persists across power loss, and

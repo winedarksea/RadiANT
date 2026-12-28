@@ -1032,7 +1032,8 @@ min_scenarios: 137
 # radiant.act_suspension +1.
 # 2026-12-27 (wip/sp-teach): +2, a tire's Maintain and the rider's commands: radiant.act_tire.
 # 2026-12-27 (wip/sp-teach): +1, a LOCK in teach moves nothing: radiant.act_aero.
-min_testcases: 37689
+# 2026-12-27 (wip/sp-teach): +3, a tire's stop keeps the pressure at rest: radiant.act_tire.
+min_testcases: 37692
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2033,7 +2034,8 @@ min_cases.radiant.act_brake: 26
 # 2026-12-27 (wip/sp-teach): +1, nothing starts in teach.
 # 2026-12-27 (wip/sp-teach): +1, a rider's STOP and the automation (section 8).
 # 2026-12-27 (wip/sp-teach): +2, Maintain stays on when the rider commands.
-min_cases.radiant.act_tire: 53
+# 2026-12-27 (wip/sp-teach): +3, a stop keeps the pressure the tire comes to rest at.
+min_cases.radiant.act_tire: 56
 # radiant.act_strength (2026-12-19, bluefin strength, EC plan 4 wave A):
 # radiant/tests/act_strength - every tests/vectors/ecomp/strength.json vector
 # byte-exact and the BLE records packed as the vectors at ATT_MTU 23 and 247

@@ -244,6 +244,11 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
   3. Tire: a `HOLD` after a failed top-up gives Maintain a setpoint, but page 1 still says *target set* 0.
   4. The changes of 2026-12-27 to teach, the fallback, a rider's `STOP` and Maintain ran in host tests only, not on
      a board.
+  5. A powered dropper with a position sensor that stalls on its way to its safe position under a critical battery:
+     the dropper has no execution limit, so the move stays *executing*, and `STOP`, `HOLD`, `LOCK` and `RELEASE` do
+     not end it (without a sensor it completes by dead reckoning). The library has no jam input: a maker's jam
+     detection must cut the motor itself. The fault it raises does not end the move either, because a move to
+     extended goes on through a fault, unless the maker's `radiant_act_motion_policy` says no.
 - [ ] **Finish the bench sitting, blocks B0-B9.** The service has run on air since
   2026-12-20, but only B0 and B8 have records, and neither block is complete:
   - **B0, partly:** the idle 120 Hz MPSL master passed its 90 % limit (93.9 % of

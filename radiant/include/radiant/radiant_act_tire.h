@@ -131,6 +131,10 @@ extern "C" {
  * page 2 ages saturate (0xFC). */
 #define RADIANT_ACT_TIRE_NO_READING_MS 252000
 
+/* How long the air settles after a change before a reading is one at rest, on
+ * a device that declares no settle time (a continuous sensor). */
+#define RADIANT_ACT_TIRE_SETTLE_MS 3000
+
 /* A device (the model's constructor arguments). Rates in 0.1 hPa/s. */
 struct radiant_act_tire_config {
 	bool inflate;
@@ -197,6 +201,10 @@ struct radiant_act_tire {
 	double leak_rate;          /* hPa/s, positive a loss */
 	double last_valid;         /* the last valid reading (HOLD's target) */
 	bool has_last_valid;
+	radiant_act_ms_t rest_t;   /* a reading from here on is one at rest */
+	bool settling;             /* the target was taken from an earlier one:
+				    * it follows the readings until rest_t,
+				    * and Maintain waits */
 	double verified;           /* the last static, settled reading */
 	radiant_act_ms_t verified_t;
 	bool has_last_tick;

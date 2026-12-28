@@ -8098,6 +8098,9 @@ TIRE_FAULT_SENSOR = (2, 4, 3)    # not working, sensor, no signal
 # Without a simulated sensor, the ages before the first reading: both page
 # 2 ages saturate (radiant_act_tire.h RADIANT_ACT_TIRE_NO_READING_MS).
 TIRE_NO_READING_MS = 252000.0
+# How long the air settles after a change before a reading is one at rest, on
+# a device that declares no settle time (RADIANT_ACT_TIRE_SETTLE_MS).
+TIRE_SETTLE_MS = 3000
 TIRE_FAULT_LEAK = (1, 0, 8)      # degraded, other, leaking
 EV_TIRE_COMPLETED, EV_TIRE_LEAK, EV_TIRE_PUNCTURE = 16, 17, 18
 EV_TIRE_REFUSED_BY_LIMIT, EV_TIRE_LIMITS_CHANGED = 21, 22
@@ -8159,6 +8162,9 @@ class Tire(_Moving):
         self.reservoir_empty = False
         self.target = None
         self.target_set = False
+        # The target was taken from a reading before `rest_t`: it follows the
+        # readings until then, and Maintain waits (_rest_at).
+        self.settling = False
         self.has_lock = has_lock
         self.leak_rate = 0.0
         # The reservoir (page 4, source 3): level %, pressure hPa, capacity
@@ -8176,6 +8182,7 @@ class Tire(_Moving):
             self.last_valid = None
             self.verified = 0.0
             self.measured_t = self.verified_t = self.now - TIRE_NO_READING_MS
+        self.rest_t = self.now      # a reading from here on is one at rest
 
     def default_features(self):
         """Bits 16-31 as FC 5.12 defines them: 16 inflate, 17 deflate,
@@ -8224,6 +8231,11 @@ class Tire(_Moving):
             self.last_valid = self.pressure
             if self.motion is None or self.motion.state != EXECUTING:
                 self._verify()
+            if self.settling:
+                was = self.target
+                self._rest_at(self.pressure)
+                if self.target != was:
+                    self.state_page_changed()
         elif self.motion is not None and self.motion.state == EXECUTING:
             self._fail(self.motion, R_SENSOR)
             # FC 2.14: not working, part 4 sensor, failure 3 no signal
@@ -8336,6 +8348,7 @@ class Tire(_Moving):
             self._supersede_motion(proc)
             self.target = float(target)
             self.target_set = True
+            self.settling = False
             return self._done(proc, BASIS_ALREADY)
         up = target > self.pressure
         if up and not self.inflate or not up and not self.deflate:
@@ -8349,6 +8362,7 @@ class Tire(_Moving):
         self._supersede_motion(proc)
         self.target = float(target)
         self.target_set = True
+        self.settling = False
         proc.data.update(start=self.pressure, t_run=None, run_ms=0.0,
                          prev_target=prev)
         self._advance_state(proc)
@@ -8356,9 +8370,14 @@ class Tire(_Moving):
     def _set(self, proc, state, reason=None, progress=None, remaining=None):
         """A change that never started and ends expired or blocked rests
         where the tire is (_rest): no target is put back (owner ruling
-        2026-12-19, FC 5.6)."""
+        2026-12-19, FC 5.6). After one that ran, the air settles (a
+        simulated sensor's reading is exact at once)."""
         was_terminal = proc.terminal
         super()._set(proc, state, reason, progress, remaining)
+        if not was_terminal and proc.data.get("t_run") is not None and \
+                not self.simulated_sensor:
+            self.rest_t = self.now + (self.settle_ms if self.settle_ms <
+                                      0xFFFD else TIRE_SETTLE_MS)
         if not was_terminal and state in (EXPIRED, BLOCKED) and \
                 "prev_target" in proc.data and proc.data.get("t_run") is None:
             proc.data.pop("prev_target")
@@ -8371,6 +8390,14 @@ class Tire(_Moving):
         own; a new command sets the next. A low battery is HOLD's rule
         instead (on_low_battery: the target becomes the pressure)."""
         self.target, self.target_set = None, False
+        self.settling = False
+
+    def _rest_at(self, pressure):
+        """A stop makes `pressure` the target. A reading taken while air
+        flowed, or before it settled, is off; the target then follows the
+        readings to the first one at rest (measure)."""
+        self.target = round(pressure)
+        self.settling = self.measured_t < self.rest_t
 
     def _fail(self, proc, reason):
         """A change or a Maintain top-up that fails: the tire rests where
@@ -8420,15 +8447,16 @@ class Tire(_Moving):
 
     def op_hold(self, proc):
         """Close the valves; the target becomes the last valid pressure
-        (in Maintain, the setpoint becomes it). Always obeyed."""
+        (in Maintain, the setpoint), and after a change the one the tire
+        comes to rest at (_rest_at). Always obeyed."""
         m = self.motion
         if m is not None and not m.terminal:
             self._set(m, CANCELLED, R_NONE)
         # 5.6: the last valid pressure
         if self.valid:
-            self.target = round(self.pressure)
+            self._rest_at(self.pressure)
         elif self.last_valid is not None:
-            self.target = round(self.last_valid)
+            self._rest_at(self.last_valid)
         self._done(proc)
 
     def op_cancel(self, proc):
@@ -8498,7 +8526,7 @@ class Tire(_Moving):
         m = self.motion
         if m is not None and not m.terminal:
             self._set(m, FAILED, R_BATTERY)
-        self.target = round(self.pressure)
+        self._rest_at(self.pressure)
 
     def set_wheel_speed(self, speed):
         self.wheel_speed = speed
@@ -8650,7 +8678,8 @@ class Tire(_Moving):
         self._complete(m)
 
     def _tick_maintain(self):
-        if self.mode != TIRE_MAINTAIN or self.target is None or self.locked:
+        if self.mode != TIRE_MAINTAIN or self.target is None or \
+                self.settling or self.locked:
             return
         band = self.params.get(26) or 50
         if self.pressure < self.target - band and self.inflate and self.fresh() \
