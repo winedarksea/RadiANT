@@ -177,14 +177,15 @@ class Dry(unittest.TestCase):
 
     def test_dry_opens_nothing(self):
         # Nothing here may touch the bench: another run may be on it.
-        with unittest.mock.patch.object(B, "Rig", side_effect=AssertionError), \
+        # None: an import of it fails, also when another test has loaded it.
+        with unittest.mock.patch.dict(sys.modules, {"usb": None, "serial": None}), \
+                unittest.mock.patch.object(B, "Rig", side_effect=AssertionError), \
                 unittest.mock.patch.object(B, "Port", side_effect=AssertionError), \
                 unittest.mock.patch.object(B.subprocess, "run", side_effect=AssertionError), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(B.main(["dry"]), 0)
             self.assertEqual(B.main(["dry", "--bad", "grid"]), 1)
         self.assertIn("with the owner", out.getvalue())
-        self.assertNotIn("usb", sys.modules)
 
     def test_run_needs_the_lock(self):
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as out:
@@ -359,8 +360,7 @@ class PortTest(unittest.TestCase):
         s, p = self.port()
         self.assertEqual(B.short(p.diag()), 0)
         s.discarded_bytes = 5       # from before
-        with unittest.mock.patch.object(B.time, "sleep"):
-            whole, broken = p.flood(0.2, 100)
+        whole, broken = p.flood(0.2, 100)
         self.assertGreater(whole, 10)
         self.assertEqual(broken, 0)
 
