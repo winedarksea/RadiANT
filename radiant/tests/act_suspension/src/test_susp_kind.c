@@ -1172,6 +1172,30 @@ ZTEST(act_susp_kind, test_stop_at_critical_lets_the_fallback_finish)
 	}
 }
 
+/* Nor does the lock (owner ruling 2026-12-27): the element ends locked at its fallback,
+ * also when a command has asked for that setting again. */
+ZTEST(act_susp_kind, test_lock_at_critical_lets_the_fallback_finish)
+{
+	for (int again = 0; again < 2; again++) {
+		uint8_t rider;
+		uint8_t app = falling(&rider);
+
+		radiant_act_set_battery(&fx.core, 3);
+		if (again != 0) {
+			expect(set_pos(rider, SUPPORT), ST(EXECUTING), R(NONE));
+		}
+		expect(simple(app, RADIANT_ACT_OP_LOCK), ST(COMPLETED),
+		       ST(BASIS_MEASURED));
+		zassert_true(fx.core.locked);
+		zassert_equal(fx.susp.setting, LOCK, "still on its way");
+		advance(500, 5);
+		zassert_equal(fx.susp.setting, SUPPORT);
+		zassert_is_null(radiant_act_motion(&fx.core));
+		zassert_true(fx.core.locked && fx.core.at_fallback);
+		expect(set_pos(rider, SUPPORT), ST(BLOCKED), R(LOCKED));
+	}
+}
+
 /* 16.6: a STOP in teach starts no change, whatever the maker chose, and ends the one
  * that an earlier STOP started. */
 ZTEST(act_susp_kind, test_stop_in_teach_starts_no_change)

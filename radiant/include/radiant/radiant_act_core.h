@@ -1151,6 +1151,13 @@ void radiant_act_void_undecided(struct radiant_act_core *c);
  * for the same silence. True when the bit cleared: the caller's page 1 has
  * changed. */
 bool radiant_act_left_fallback(struct radiant_act_core *c);
+/* At its fallback, or on the way there, under a critical battery: the bit
+ * stays, so no command ends the move part way, not STOP, HOLD or LOCK (section 9,
+ * owner rulings 2026-12-27). */
+bool radiant_act_fallback_finishes(const struct radiant_act_core *c);
+/* The core's STOP, for a kind's command that does the same. */
+void radiant_act_stop_cmd(struct radiant_act_core *c,
+			  struct radiant_act_proc *p);
 /* Queue a tagged answer page for a RadiANT procedure. */
 void radiant_act_tag_page(struct radiant_act_core *c,
 			  const struct radiant_act_proc *p,

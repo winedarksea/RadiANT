@@ -435,12 +435,16 @@ static void drop_procedures(struct radiant_act_core *c)
  * commanded change stops, since a damper between two settings is still
  * rideable and a faulty valve drive pushed on is not. A low battery is a
  * warning (owner ruling 44): a commanded change goes on, and stops when the
- * battery becomes critical. */
+ * battery becomes critical. The lock ends either, but not a fallback under a
+ * critical battery (owner ruling 2026-12-27). */
 static bool motion_survives(struct radiant_act_core *c,
 			    const struct radiant_act_proc *p, uint8_t reason)
 {
 	if (reason == R(BATTERY) && radiant_act_battery_warns(c)) {
 		return true;
+	}
+	if (reason == R(LOCKED)) {
+		return radiant_act_fallback_finishes(c);
 	}
 	return p->slot == RADIANT_ACT_COMPONENT &&
 	       (reason == R(FAULT) || reason == R(BATTERY));

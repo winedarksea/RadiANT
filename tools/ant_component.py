@@ -5194,6 +5194,12 @@ class Component:
         self.fallback()
         self.state_page_changed()
 
+    def fallback_finishes(self):
+        """At its fallback, or on the way there, under a critical battery:
+        the bit stays, so no command ends the move part way, not STOP, HOLD
+        or LOCK (9, owner rulings 2026-12-27)."""
+        return self.at_fallback and self.battery_critical()
+
     def left_fallback(self):
         """Called when a command, the component's own automation or the
         rider's control at the component moves it away from its fallback, or
@@ -6220,7 +6226,7 @@ class _Moving(Component):
         m = self.motion
         if m is not None and not m.terminal:
             policy = self.stop_default(m)
-            if self.at_fallback and self.battery_critical():
+            if self.fallback_finishes():
                 policy = STOP_FINISH    # 9: nothing ends *at fallback* now
             if self.stop_policy is not None:
                 policy = self.stop_policy(self, m, policy)
@@ -6407,6 +6413,11 @@ class Dropper(_Moving):
     def _release(self, proc, rk, arg):
         if self._gate_or_refuse(proc, powered=False, to_safe=True):
             return
+        m = self.motion
+        if self.powered and m is not None and not m.terminal and \
+                m is not self.release_proc and self.fallback_finishes():
+            # it would end the motor's move to the fallback part way (9)
+            return self._set(proc, BLOCKED, R_BATTERY)
         # a target or an end needs the position (24.2)
         if not self.known and (rk == REL_TARGETED or rk == REL_CONDITIONAL
                                and arg & 0xFF != COND_SETTLED):
@@ -6484,6 +6495,8 @@ class Dropper(_Moving):
         if self.release_proc is not None:
             self._end_release(END_COMMAND, proc.slot)
         elif self.motion is not None and not self.motion.terminal:
+            if self.fallback_finishes():
+                return self.op_stop(proc)   # as a STOP: it finishes (9)
             self.target = None
             self._set(self.motion, CANCELLED, R_NONE)
         else:
@@ -6496,14 +6509,15 @@ class Dropper(_Moving):
         """The common rule (12.12, 9): a release is no powered motion and
         goes to the safe state, so a fault or a low battery leaves it; a
         powered move to extended (the safe state) goes on too. The lock
-        ends both. Default for the least damage (owner ruling 2026-12-19):
+        ends both, but not a powered fallback under a critical battery
+        (owner ruling 2026-12-27). Default for the least damage (owner ruling 2026-12-19):
         any other powered move stops, since a post held where it is cannot
         hurt and a drive pushed on through a fault can. A low battery is a
         warning (owner ruling 44): the rider's move goes on, and stops when
         the battery becomes critical; the post's own moves keep the rule
         above."""
         if reason == R_LOCKED:
-            return False
+            return proc is not self.release_proc and self.fallback_finishes()
         if proc is self.release_proc:
             return True
         if reason == R_BATTERY and proc.slot != COMPONENT and \
@@ -6990,9 +7004,12 @@ class Suspension(_Moving):
         since a damper between two settings is still rideable and a faulty
         valve drive pushed on is not. A low battery is a warning (owner
         ruling 44): a commanded change goes on, and stops when the battery
-        becomes critical."""
+        becomes critical. The lock ends either, but not a fallback under a
+        critical battery (owner ruling 2026-12-27)."""
         if reason == R_BATTERY and self.battery_warns():
             return True
+        if reason == R_LOCKED:
+            return self.fallback_finishes()
         return proc.slot == COMPONENT and reason in (R_FAULT, R_BATTERY)
 
     def fallback(self):

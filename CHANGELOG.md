@@ -298,6 +298,10 @@ reads.
 - A suspension or dropper whose fallback after a lost link is stopped part way no
   longer reports that it is at its fallback. That holds for an app's `HOLD` or move
   and for a `LOCK` too, not only for `STOP`.
+- Under a critical battery a suspension or a powered dropper finishes its move to the
+  safe position also after a `LOCK` or a dropper's `HOLD`, as it does after a `STOP`. It
+  stopped part way and still reported that it was at its fallback. After a `LOCK` it ends
+  locked there. A `RELEASE` of a powered dropper is refused during that move.
 - While teach is open, no component starts to move by itself: a fallback after a lost
   link or for a low battery waits until teach ends, and so do automatic changes.
 - An aero element stopped while teach is open rests where it is. It went back to where

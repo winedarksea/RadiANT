@@ -761,6 +761,48 @@ class StopEffectTests(unittest.TestCase):
                     self.assertTrue(there(c))
                     self.assertEqual(self.bit(c), 1)
 
+    def test_no_command_ends_the_fallback_at_critical(self):
+        susp = {"opcode": A.OP_SET_POSITION, "semantic": 2}
+        down = {"opcode": A.OP_SET_POSITION, "semantic": 0}
+        press = {"opcode": A.OP_INPUT, "request_sequence": 1, "control_id": 0,
+                 "function": A.FN_PRIMARY, "action": A.ACT_PRESSED,
+                 "press_id": 1, "press_age_10ms": 0}
+        done, blocked = (A.COMPLETED, 0), (A.BLOCKED, A.R_BATTERY)
+        for kind, move, command, result in (
+                ("suspension", susp, {"opcode": A.OP_LOCK}, done),
+                ("dropper", down, {"opcode": A.OP_LOCK}, done),
+                ("dropper", down, {"opcode": A.OP_HOLD}, done),
+                ("dropper", down, {"opcode": A.OP_DROPPER_RELEASE,
+                                   "release_kind": A.REL_LATCHED,
+                                   "argument": 0xFFFF}, blocked),
+                ("dropper", down, press, blocked)):
+            for who in ("rider", "app"):
+                with self.subTest(kind=kind, command=command, who=who):
+                    c, rider, app = self.falling(
+                        kind, move, **({"post_type": 3} if kind == "dropper"
+                                       else {}))
+                    c.set_battery(3)
+                    c.confirm_stationary()
+                    self.assertEqual(run(c, rider if who == "rider" else app,
+                                         command), result)
+                    self.assertIsNotNone(c.motion)
+                    c.advance(5000)
+                    self.assertEqual(
+                        c.setting if kind == "suspension" else c.position,
+                        c.fallback_setting if kind == "suspension" else 100)
+                    self.assertEqual((self.bit(c), c.locked),
+                                     (1, command["opcode"] == A.OP_LOCK))
+
+    def test_a_passive_release_ends_at_critical(self):
+        for opcode in self.STOPS + (A.OP_HOLD, A.OP_LOCK):
+            with self.subTest(opcode=opcode):
+                c, _rider, app = self.falling(
+                    "dropper", {"opcode": A.OP_KEEP_ALIVE, "procedure": 0})
+                c.set_battery(3)
+                c.confirm_stationary()
+                self.ends(app, opcode)
+                self.assertEqual((c.release, c.motion), (0, None))
+
     def test_aero_fallback_still_finishes(self):
         c, _rider, app = self.falling("aero", {"opcode": A.OP_MOVE_TO,
                                                "target": 100})

@@ -714,6 +714,11 @@ static void comm_loss_power_up(struct radiant_act_core *c)
 	c->comm_loss_acted = c->kind != NULL && c->kind->comm_loss_once_heard;
 }
 
+bool radiant_act_fallback_finishes(const struct radiant_act_core *c)
+{
+	return c->at_fallback && radiant_act_battery_critical(c);
+}
+
 bool radiant_act_left_fallback(struct radiant_act_core *c)
 {
 	if (!c->at_fallback || radiant_act_battery_critical(c)) {
@@ -2496,7 +2501,7 @@ static void stop_motion_cmd(struct radiant_act_core *c, struct radiant_act_proc 
 					 ? c->kind->stop_default(c, m)
 					 : RADIANT_ACT_STOP_KEEP;
 
-		if (c->at_fallback && radiant_act_battery_critical(c)) {
+		if (radiant_act_fallback_finishes(c)) {
 			/* 9: nothing ends *at fallback* now */
 			policy = RADIANT_ACT_STOP_FINISH;
 		}
@@ -6700,6 +6705,11 @@ void radiant_act_override_note(struct radiant_act_core *c,
 			       struct radiant_act_proc *p)
 {
 	override_note(c, p);
+}
+
+void radiant_act_stop_cmd(struct radiant_act_core *c, struct radiant_act_proc *p)
+{
+	stop_motion_cmd(c, p);
 }
 
 /* ── For a kind's own schedule (strength 4.6) ───────────────────────────── */
