@@ -41,6 +41,10 @@ if(TRAINER_BLE)
 	set(CH572_RF_IN_SRAM ON)
 	set(CH572_BONDS ${BLE_SECURITY})
 endif()
+if(TRAINER_BLE AND BLE_SECURITY AND BLE_PAIR_BUTTON STREQUAL "")
+	message(WARNING "No BLE_PAIR_BUTTON: any app in range may pair at any time. "
+		"For the development board only; a product names its button's pin.")
+endif()
 include(${RADIANT_ROOT}/port/ch572/ch572.cmake)
 
 set(APPS ${RADIANT_ROOT}/../apps)

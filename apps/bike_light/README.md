@@ -12,7 +12,7 @@ changes its mode, and several of these flash in step.
 
 ```
 west build -b nrf54l15dk/nrf54l15/cpuapp apps/bike_light -- \
-    -DRADIANT_BACKEND=nrf -DCONFIG_BIKE_LIGHT_MANUFACTURER_ID=1
+    -DRADIANT_BACKEND=nrf
 ```
 
 Builds for `nrf54l15dk/nrf54l15/cpuapp`, `nrf52840dk/nrf52840` (also

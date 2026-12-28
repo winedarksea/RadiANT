@@ -191,7 +191,8 @@ _Static_assert(RADIANT_FAST_OFFSET_SLOTS <= 32u, "fo_cand is one 32-bit mask");
  * starts with all 30 and narrows them from the gaps between frames it hears;
  * it applies offsets only once one bit is left and fo_proof is set (locked).
  *
- * fo_proof: one bit a channel, a slave's only: a gap that a plain grid does not
+ * fo_proof: a slave's only, a byte each because a thread that opens one channel
+ * may be interrupted by a frame on another: a gap that a plain grid does not
  * have has been among those that narrowed fo_cand. Two offsets of the pattern
  * can be alike, and the gap between them is then the one of a master that sends
  * no offsets: such gaps alone can leave one candidate, but not prove it.
@@ -212,7 +213,7 @@ _Static_assert(RADIANT_FAST_OFFSET_SLOTS <= 32u, "fo_cand is one 32-bit mask");
 #define FO_TOL_STEP_US 2u
 
 static uint32_t fo_on;
-static uint32_t fo_proof;
+static bool fo_proof[RADIANT_CHANNEL_COUNT];
 static uint32_t fo_cand[RADIANT_CHANNEL_COUNT];
 static uint8_t fo_n[RADIANT_CHANNEL_COUNT];
 #endif
@@ -309,14 +310,14 @@ static bool fo_locked(const struct chan *c)
 	uint32_t m = fo_cand[c - channels];
 
 	return m != 0u && (m & (m - 1u)) == 0u &&
-	       (fo_is_master(c) || (fo_proof & (1u << (uint32_t)(c - channels))) != 0u);
+	       (fo_is_master(c) || fo_proof[c - channels]);
 }
 
 /* A slave that knows nothing of its place. */
 static void fo_forget(uint8_t i)
 {
 	fo_cand[i] = FO_ALL;
-	fo_proof &= ~(1u << i);
+	fo_proof[i] = false;
 }
 
 static uint8_t fo_idx(const struct chan *c)
@@ -409,7 +410,7 @@ static bool fo_narrow(struct chan *c, radiant_time_t t_sync)
 	}
 	fo_cand[i] = keep;
 	if (d > (int64_t)tol || d < -(int64_t)tol) {
-		fo_proof |= 1u << i;
+		fo_proof[i] = true;
 	}
 	return fo_locked(c);
 }
@@ -591,7 +592,7 @@ static void chan_defaults(struct chan *c)
 #endif
 #if defined(CONFIG_RADIANT_FAST_SLOT_OFFSET)
 	fo_on &= ~(1u << (uint32_t)(c - channels));
-	fo_proof &= ~(1u << (uint32_t)(c - channels));
+	fo_proof[c - channels] = false;
 	fo_cand[c - channels] = 0u;
 	fo_n[c - channels] = 0u;
 #endif
