@@ -187,6 +187,12 @@ static uint8_t remaining_s(uint32_t ms)
 	return s > 0xFCu ? 0xFCu : (uint8_t)s;
 }
 
+/* The setting the element is going to, or has. */
+static uint8_t base_setting(const struct radiant_act_susp *s)
+{
+	return s->has_target ? s->target : s->setting;
+}
+
 /* Suspension._change: the motion guards, then the new target. */
 static void change(struct radiant_act_core *c, struct radiant_act_proc *p,
 		   uint8_t target)
@@ -199,6 +205,9 @@ static void change(struct radiant_act_core *c, struct radiant_act_proc *p,
 	if (radiant_act_motion_gate(c, p, !safe, false, false)) {
 		return;
 	}
+	if (!safe && target != base_setting(s) && radiant_act_left_fallback(c)) {
+		radiant_act_state_page_changed(c); /* 9: it goes elsewhere */
+	}
 	radiant_act_supersede_motion(c, p);
 	if (target == s->setting) {
 		s->has_target = false;
@@ -210,11 +219,6 @@ static void change(struct radiant_act_core *c, struct radiant_act_proc *p,
 	s->t0 = c->now;
 	radiant_act_set(c, p, ST(EXECUTING), R(NONE), 0,
 			remaining_s(s->cfg.change_ms));
-}
-
-static uint8_t base_setting(const struct radiant_act_susp *s)
-{
-	return s->has_target ? s->target : s->setting;
 }
 
 /* Suspension.do_step: by firmness rank, saturating at the ends. */
@@ -508,7 +512,7 @@ bool radiant_act_susp_automatic(struct radiant_act_core *c, radiant_act_ms_t now
 	 * its completion would overwrite the automation's setting with no
 	 * event (ambiguity, the model follows) */
 	/* a setting change is powered: below the threshold it waits (9) */
-	if (c->mode != ST(MODE_AUTOMATIC) || c->locked ||
+	if (c->mode != ST(MODE_AUTOMATIC) || c->teach || c->locked ||
 	    radiant_act_override_active(c) || semantic == s->setting ||
 	    !radiant_act_susp_has(s, semantic) || s->has_target ||
 	    radiant_act_battery_low(c)) {

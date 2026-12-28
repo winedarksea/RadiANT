@@ -184,6 +184,11 @@ static void go(struct radiant_act_core *c, struct radiant_act_proc *p,
 				    false)) {
 		return;
 	}
+	/* no longer stopped by rule (9, owner ruling 88) */
+	if (target != f->requested && target != 0u &&
+	    radiant_act_left_fallback(c)) {
+		radiant_act_state_page_changed(c);
+	}
 	radiant_act_supersede_motion(c, p);
 	f->requested = target;
 	if (fabs_(f->speed - (double)target) < 0.5) {
@@ -522,7 +527,6 @@ struct radiant_act_proc *radiant_act_fan_local_speed(struct radiant_act_core *c,
 						     uint8_t target)
 {
 	struct radiant_act_fan *f = fan_of(c);
-	uint8_t before = f->requested;
 	struct radiant_act_proc *p;
 
 	c->now = now;
@@ -535,11 +539,6 @@ struct radiant_act_proc *radiant_act_fan_local_speed(struct radiant_act_core *c,
 	if (!radiant_act_proc_terminal(p) || p->state == ST(COMPLETED)) {
 		radiant_act_override_note(c, p);
 	}
-	/* no longer stopped by rule (owner ruling 88) */
-	if (f->requested != before && f->requested != 0u &&
-	    radiant_act_left_fallback(c)) {
-		radiant_act_state_page_changed(c);
-	}
 	return p;
 }
 
@@ -550,7 +549,8 @@ static bool gate_refuses(struct radiant_act_core *c, bool to_safe)
 		return true;
 	}
 	if (c->mode == ST(MODE_TRANSPORT) || c->mode == ST(MODE_STORAGE) ||
-	    c->mode == ST(MODE_SETUP) || c->mode == ST(MODE_SERVICE)) {
+	    c->mode == ST(MODE_SETUP) || c->mode == ST(MODE_SERVICE) ||
+	    c->teach) {
 		return true; /* service: the fan's automation is no service slot */
 	}
 	return radiant_act_fault_bit(c) && !to_safe;

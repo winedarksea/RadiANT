@@ -1146,6 +1146,54 @@ ZTEST(fan_kind, test_cancel_does_not_undo_a_stop)
 	}
 }
 
+/* 9: an app that starts the fan again after a stop by rule ends *at fallback*; one that
+ * asks for 0 % does not. */
+ZTEST(fan_kind, test_an_app_that_starts_it_ends_at_fallback)
+{
+	uint8_t remote, app;
+
+	for (int i = 0; i < 2; i++) {
+		start(three_speed, NULL);
+		remote = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+		app = pair(RADIANT_ACT_WINDOW_APP, 2);
+		(void)set_speed(remote, 100);
+		advance(i == 0 ? 31000 : 40000, 100);   /* slowing, stopped */
+		zassert_true(fx.core.at_fallback);
+		(void)set_speed(app, 0);
+		zassert_true(fx.core.at_fallback);
+		expect(set_speed(app, 100), ST(EXECUTING), R(NONE));
+		zassert_false(fx.core.at_fallback);
+		advance(60000, 100);
+		zassert_equal(fx.fan.speed, 100.0, "nobody heard: no second stop");
+	}
+}
+
+/* 16.6: a lost link stops the fan when teach ends, and nothing of its own changes its
+ * speed before. */
+ZTEST(fan_kind, test_the_fallback_waits_for_teach)
+{
+	uint8_t remote;
+
+	start(three_speed, NULL);
+	remote = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)set_speed(remote, 100);
+	advance(10000, 100);
+	radiant_act_local_teach(&fx.core, fx.now, 0);
+	advance(20000, 100);
+	radiant_act_local_teach(&fx.core, fx.now, 1);
+	advance(20000, 100);
+	zassert_equal(fx.fan.requested, 100);
+	zassert_false(fx.core.at_fallback);
+	fx.core.mode = ST(MODE_AUTOMATIC);
+	zassert_false(radiant_act_fan_automatic(&fx.core, fx.now, 33, 16));
+	expect(radiant_act_fan_local_speed(&fx.core, fx.now, 33), ST(BLOCKED),
+	       R(MODE));
+	radiant_act_local_teach(&fx.core, fx.now, 3);
+	advance(6000, 100);
+	zassert_true(fx.core.at_fallback);
+	zassert_equal(fx.fan.speed, 0.0);
+}
+
 static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 {
 	uint8_t feedback;

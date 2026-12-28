@@ -1886,7 +1886,8 @@ bool radiant_act_shifting_automatic(struct radiant_act_core *c,
 	int n = count_of(c);
 
 	c->now = now;
-	if (c->mode != ST(MODE_AUTOMATIC) || radiant_act_override_active(c) ||
+	if (c->mode != ST(MODE_AUTOMATIC) || c->teach ||
+	    radiant_act_override_active(c) ||
 	    n < 0 || gear >= n) {
 		return false;
 	}

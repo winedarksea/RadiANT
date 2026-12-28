@@ -499,12 +499,21 @@ fallback* on page 1 (aero, suspension, fan). A rider's move made at the
 component does the same (owner ruling 88, 2026-12-22): the aero element's
 button and its lock control, the fan's knob, and the control of any other
 component that has one. So does a `STOP` or `CANCEL` that ends the fallback
-part way (suspension and dropper; an aero element's fallback finishes). A
+part way (suspension and dropper; an aero element's fallback finishes). And
+so does any other command that sends the component elsewhere or stops it
+part way, also from a controller that may not command motion while riding:
+an app's move or `HOLD`, or a `LOCK` (owner ruling 2026-12-27). A
 move to the fallback position itself, a refused one and one that changes
 nothing keep the report; with the fallback *hold* any change ends it. The communication-loss timer still does not fire again
 until a controller whose role may command motion while riding is heard. A
 critical battery keeps the report whatever moves the component (*Battery*
 below).
+
+**A fallback waits for teach** (owner ruling 2026-12-27). While teach is open
+(section 16.6) neither a lost link, a low or critical battery nor a lost
+input starts a fallback move. It starts when teach ends, if its reason still
+holds then: no controller was heard meanwhile, the battery is still low, the
+inputs are still missing.
 
 **A fan's T runs only once such a controller has been heard since power-up**
 (owner ruling 91, 2026-12-22), so a fan started at its own knob with none
@@ -2573,11 +2582,13 @@ every kind, so a rider learns it once:
 
 1. **Open.** A teach action at the component, which the maker documents and
    which is never the pairing action. The component enters mode 5 *setup*
-   and shows *teach open*. Nothing starts to move until teach ends. A
+   and shows *teach open*. Nothing starts to move until teach ends: no
+   fallback (section 9), no automation, also when the mode has changed
+   meanwhile, and no change that was waiting. A motion under way goes on. A
    `STOP` or `CANCEL` is obeyed: it ends a motion where it is and starts no
    return (section 9), and the component rests there after teach too, until
-   the next command or its automation moves it. Inputs from other slots are
-   answered *blocked: mode*.
+   the next command, a fallback or its automation moves it. Inputs from other
+   slots are answered *blocked: mode*.
 2. **Choose.** Each short action at the component steps through the kind's
    teach list, and the component shows which is chosen. The list is the
    kind's: gear changer harder, easier, front toggle, adjust, none; dropper
@@ -2589,7 +2600,10 @@ every kind, so a rider learns it once:
    any entry for the same slot, control and pattern. The component sends
    event 14 *input map changed* and leaves *setup*.
 5. **Abandon.** 30 s with no step, or a change of session, ends teach with
-   nothing written.
+   nothing written. While a fallback waits for teach to end, only a step made
+   at the component starts the 30 s again. One sent by a controller, or a
+   press of the rider's control, does not, so no controller can hold a
+   fallback off.
 
 Teach writes nothing an app could not write with `Set Parameter`; it exists
 so that two identical pods with no side can get opposite jobs without an
@@ -3071,7 +3085,7 @@ Kind feature bits: 16 travel page (page 2), 17 measurement records (page 3),
 | 1 | Bits 0-3 SEQ. Bits 4-7 mode (section 12.7) |
 | 2 | Setting, semantic id (`0xFF` unknown) |
 | 3 | Requested setting. Meaningful only when *request present* is 1 |
-| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 changing. Bit 3 fault present. Bit 4 rider override active. Bit 5 at fallback by rule (cleared when the component's own automation, or the rider at the component, moves it away, section 9). Bit 6 request present. Bit 7 locked |
+| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 changing. Bit 3 fault present. Bit 4 rider override active. Bit 5 at fallback by rule (cleared when the component's own automation, or the rider at the component, moves it away, or a command does, section 9). Bit 6 request present. Bit 7 locked |
 | 5 | Last procedure: bits 0-3 state, bits 4-7 slot |
 | 6 | Decision reason of the last automatic change (`0xFF` none since boot) |
 | 7 | `X_AUTH` tag byte, or `0xFF` |

@@ -221,6 +221,21 @@ static void end_release(struct radiant_act_core *c, uint8_t cause, int slot)
 	radiant_act_state_page_changed(c);
 }
 
+/* The post is sent from where it is, or is going, to `target` (-1: wherever
+ * the weight or the spring takes it): not to its fallback, extended, so it is
+ * no longer *at fallback* (actuator 9). */
+static void sent_to(struct radiant_act_core *c, int32_t target)
+{
+	struct radiant_act_dropper *d = post_of(c);
+	double before = d->has_target ? (double)d->target : d->position;
+
+	if (target != 100 &&
+	    (target < 0 || fabs_(before - (double)target) >= 0.5) &&
+	    radiant_act_left_fallback(c)) {
+		radiant_act_state_page_changed(c);
+	}
+}
+
 /* Dropper._release: a release of kind `rk` (0-4) with its argument. */
 static void release(struct radiant_act_core *c, struct radiant_act_proc *p,
 		    uint8_t rk, uint16_t arg)
@@ -239,6 +254,11 @@ static void release(struct radiant_act_core *c, struct radiant_act_proc *p,
 		radiant_act_set(c, p, ST(BLOCKED), R(MEASUREMENT_STALE), -1, -1);
 		return;
 	}
+	sent_to(c, rk == REL(TARGETED) ? (int32_t)(arg & 0xFFu)
+		   : rk == REL(CONDITIONAL) &&
+				   (arg & 0xFFu) == RADIANT_ACT_DROPPER_COND_EXTENDED
+			   ? 100
+			   : -1);
 	d->r_kind = rk;
 	/* a release supersedes a move: its target goes with it */
 	d->has_target = false;
@@ -318,6 +338,7 @@ static void move(struct radiant_act_core *c, struct radiant_act_proc *p,
 		radiant_act_set(c, p, ST(BLOCKED), R(MEASUREMENT_STALE), -1, -1);
 		return;
 	}
+	sent_to(c, target);
 	if (radiant_act_dropper_release_proc(c) != NULL) {
 		end_release(c, END(COMMAND), p->slot);
 	}
@@ -401,6 +422,9 @@ static void hold(struct radiant_act_core *c, struct radiant_act_proc *p)
 	} else {
 		radiant_act_done(c, p, ST(BASIS_ALREADY));
 		return;
+	}
+	if (radiant_act_left_fallback(c)) {
+		radiant_act_state_page_changed(c); /* ended part way (9) */
 	}
 	radiant_act_done(c, p, ST(BASIS_MEASURED));
 }

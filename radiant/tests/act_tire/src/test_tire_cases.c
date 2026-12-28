@@ -1211,6 +1211,37 @@ ZTEST(tire_cases, test_hold_of_every_role_while_riding)
 	}
 }
 
+/* 16.6: in teach Maintain tops nothing up and a change that waits does not start. */
+ZTEST(tire_cases, test_nothing_starts_in_teach)
+{
+	struct radiant_act_proc *p;
+
+	tf_control();
+	EXPECT(tf_set_pressure(3000, 0xFF), S(COMPLETED), S(BASIS_ALREADY));
+	zassert_equal(tf_mode(RADIANT_ACT_TIRE_MAINTAIN)->state, S(COMPLETED));
+	radiant_act_local_teach(&tf.core, tf.now, 0);
+	tf.core.mode = RADIANT_ACT_TIRE_MAINTAIN;
+	measure(2900);
+	tf_advance(1000);
+	zassert_is_null(radiant_act_motion(&tf.core));
+	radiant_act_local_teach(&tf.core, tf.now, 3);
+	tf_advance(100);
+	zassert_not_null(radiant_act_motion(&tf.core));
+
+	tf_init(6, NULL);
+	tf_control();
+	EXPECT(tf_param(RADIANT_ACT_P_DEFAULT_MAX_AGE, 500), S(COMPLETED), 0);
+	p = tf_set_pressure(2700, 0xFF);
+	EXPECT(p, S(PENDING), R(WAIT_WHEEL_SPEED));
+	radiant_act_local_teach(&tf.core, tf.now, 0);
+	radiant_act_tire_set_wheel_speed(&tf.core, 40);
+	tf_advance(1000);
+	EXPECT(p, S(PENDING), R(WAIT_WHEEL_SPEED));
+	radiant_act_local_teach(&tf.core, tf.now, 3);
+	tf_advance(100);
+	EXPECT(p, S(EXECUTING), R(NONE));
+}
+
 static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 {
 	ACT_RX_PAGE(page, radiant_act_tire_p1, radiant_act_tire_p1_decode,

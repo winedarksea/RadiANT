@@ -732,6 +732,136 @@ class StopEffectTests(unittest.TestCase):
         c.advance(3000)
         self.assertEqual((c.position, c.locked), (0, True))
 
+    def test_fallback_waits_for_teach(self):
+        for kind, cfg, moves, at, there in (
+                ("suspension", {}, {"opcode": A.OP_SET_POSITION,
+                                    "semantic": 2}, "setting", 0),
+                ("dropper", {"post_type": 3}, {"opcode": A.OP_SET_POSITION,
+                                               "semantic": 0},
+                 "position", 100),
+                ("aero", {}, {"opcode": A.OP_MOVE_TO, "target": 100},
+                 "position", 0),
+                ("fan", {}, {"opcode": A.OP_MOVE_TO, "target": 100},
+                 "speed", 0)):
+            for heard in (False, True):
+                with self.subTest(kind=kind, heard=heard):
+                    c = make(kind, comm_loss=A.COMM_SAFE_AFTER_T,
+                             comm_loss_t_s=5, **cfg)
+                    rider = radiant(c)
+                    rider.send(moves)
+                    c.advance(4000)
+                    was = getattr(c, at)
+                    self.assertNotEqual(was, there)
+                    c.local_teach(0)
+                    c.advance(29000)
+                    self.assertEqual((getattr(c, at), self.bit(c),
+                                      self.fallbacks(c)), (was, 0, 0))
+                    if heard:           # the link is back: nothing falls
+                        rider.send(moves)
+                    c.advance(4000)
+                    self.assertIsNone(c.teach)
+                    c.advance(0 if heard else 5000)
+                    self.assertEqual((getattr(c, at), self.bit(c)),
+                                     (was, 0) if heard else (there, 1))
+
+    def test_battery_and_input_fallbacks_wait_for_teach(self):
+        for cause, over in (("low", False), ("critical", False),
+                            ("inputs", False), ("low", True),
+                            ("inputs", True)):
+            with self.subTest(cause=cause, over=over):
+                c = make("aero")
+                radiant(c).send({"opcode": A.OP_MOVE_TO, "target": 100})
+                c.advance(3000)
+                c.mode = A.MODE_AUTOMATIC
+                c.inputs(True)
+                c.local_teach(0)
+                if cause == "inputs":
+                    c.inputs(False)
+                else:
+                    c.set_battery(8 if cause == "low" else 3)
+                c.advance(3000)
+                self.assertEqual((c.position, self.fallbacks(c)), (100, 0))
+                if over:
+                    c.inputs(True)
+                    c.set_battery(80)
+                c.local_teach(3)
+                c.advance(3000)
+                self.assertEqual((c.position, self.fallbacks(c)),
+                                 (100, 0) if over else (0, 1))
+
+    def test_no_controller_holds_the_fallback_off(self):
+        c = make("suspension", comm_loss=A.COMM_SAFE_AFTER_T, comm_loss_t_s=5)
+        radiant(c).send({"opcode": A.OP_SET_POSITION, "semantic": 2})
+        app = self.lower(c)
+        c.advance(1000)
+        c.local_teach(0)
+        for i in range(16):
+            c.advance(2500)
+            if c.teach is None:
+                break
+            c.confirm_stationary()
+            for step in (1,) if i % 2 else (3, 0):
+                app.send({"opcode": A.OP_TEACH, "step": step})
+        self.assertIsNone(c.teach)
+        self.assertGreater(i, 8)
+        c.advance(500)
+        self.assertEqual((c.setting, self.bit(c)), (0, 1))
+
+    def test_automation_waits_for_teach(self):
+        for kind, value in (("suspension", 2), ("aero", 100), ("fan", 100),
+                            ("gear_changer", 5)):
+            with self.subTest(kind=kind):
+                c = make(kind, **({"gear_count": 11}
+                                  if kind == "gear_changer" else {}))
+                if kind == "aero":
+                    c.inputs(True)
+                c.local_teach(0)
+                c.mode = A.MODE_AUTOMATIC       # SET_MODE, an override's end
+                self.assertFalse(c.automatic_change(value, 5))
+                c.local_teach(3)
+                self.assertTrue(c.automatic_change(value, 5))
+
+    # --- *at fallback* and an app's commands (section 9) ---
+
+    def test_commands_and_the_at_fallback_report(self):
+        susp = {"opcode": A.OP_SET_POSITION, "semantic": 2}
+        down = {"opcode": A.OP_SET_POSITION, "semantic": 0}
+        lock = {"opcode": A.OP_LOCK}
+        hold = {"opcode": A.OP_HOLD}
+        keep = {"opcode": A.OP_KEEP_ALIVE, "procedure": 0}
+        full = {"opcode": A.OP_MOVE_TO, "target": 100}
+        home = {"opcode": A.OP_MOVE_TO, "target": 0}
+        up = {"opcode": A.OP_SET_POSITION, "semantic": 1}
+        far = {"opcode": A.OP_MOVE_TO, "target": 101}
+        for kind, cfg, move, command, bit in (
+                ("suspension", {}, susp, lock, 0),
+                ("suspension", {}, susp, susp, 0),
+                ("suspension", {}, susp, down, 1),      # open: the fallback
+                ("dropper", {"post_type": 3}, down, hold, 0),
+                ("dropper", {"post_type": 3}, down, lock, 0),
+                ("dropper", {"post_type": 3}, down, down, 0),
+                ("dropper", {"post_type": 3}, down, up, 1),
+                ("dropper", {"post_type": 3}, down, far, 1),
+                ("dropper", {}, keep, hold, 0),
+                ("dropper", {}, keep, lock, 0),
+                ("dropper", {}, keep, down, 0),
+                ("dropper", {}, keep, up, 1),
+                ("aero", {}, full, full, 0),
+                ("aero", {}, full, home, 1),
+                ("aero", {}, full, far, 1),
+                ("aero", {}, full, lock, 1),
+                ("aero", {"lock_position": 100}, full, lock, 0),
+                ("fan", {}, full, full, 0),
+                ("fan", {}, full, home, 1)):
+            with self.subTest(kind=kind, cfg=cfg, command=command):
+                c, _rider, app = self.falling(kind, move, **cfg)
+                c.confirm_stationary()
+                app.send(command)
+                self.assertEqual(self.bit(c), bit)
+                if bit and kind != "fan" and command not in (far, lock):
+                    self.ends(app, A.OP_STOP)   # on its way there: stopped
+                    self.assertEqual(self.bit(c), 0)
+
     # --- whose target it is (section 8, rule 2) ---
 
     KINDS = (("suspension", {}, {"opcode": A.OP_SET_POSITION}, "semantic",

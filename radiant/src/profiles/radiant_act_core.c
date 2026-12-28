@@ -699,6 +699,13 @@ static bool comm_loss_due(const struct radiant_act_core *c)
 		can_lose_one(c));
 }
 
+/* The communication-loss fallback is due and has not run (9). */
+static bool comm_loss_ready(const struct radiant_act_core *c)
+{
+	return !c->at_fallback && !c->comm_loss_acted && !c->locked &&
+	       comm_loss_due(c);
+}
+
 /* Power-up, or a reset of the pairings: nothing to act on, or for a kind with
  * comm_loss_once_heard nothing to act on until a controller is heard (owner
  * ruling 91). */
@@ -2384,8 +2391,8 @@ bool radiant_act_motion_gate(struct radiant_act_core *c,
 	if (c->locked && !lock_motion) {
 		reason = R(LOCKED);
 	} else if (c->mode == ST(MODE_TRANSPORT) || c->mode == ST(MODE_STORAGE) ||
-		   c->mode == ST(MODE_SETUP)) {
-		reason = R(MODE);
+		   c->mode == ST(MODE_SETUP) || c->teach) {
+		reason = R(MODE);       /* 16.6: also when the mode has moved on */
 	} else if (c->mode == ST(MODE_SERVICE) && role != RADIANT_ACT_ROLE_SERVICE) {
 		reason = R(MODE);
 	} else if (radiant_act_fault_bit(c) && !to_safe) {
@@ -2449,6 +2456,11 @@ void radiant_act_end_motion_for(struct radiant_act_core *c, uint8_t reason)
 	if (m != NULL && !radiant_act_proc_terminal(m)) {
 		set_rs(c, m, ST(FAILED), reason);
 	}
+	/* while *at fallback* is set, a motion is on its way there (a move
+	 * elsewhere clears it): this one did not arrive (9) */
+	if (radiant_act_left_fallback(c)) {
+		radiant_act_state_page_changed(c);
+	}
 }
 
 /* What STOP and CANCEL do to the motion in flight (owner ruling 2026-12-19:
@@ -2473,9 +2485,8 @@ static void stop_motion_cmd(struct radiant_act_core *c, struct radiant_act_proc 
 		uint8_t policy = c->kind != NULL && c->kind->stop_default != NULL
 					 ? c->kind->stop_default(c, m)
 					 : RADIANT_ACT_STOP_KEEP;
-		bool own = m->slot == RADIANT_ACT_COMPONENT;
 
-		if (own && c->at_fallback && radiant_act_battery_critical(c)) {
+		if (c->at_fallback && radiant_act_battery_critical(c)) {
 			/* 9: nothing ends *at fallback* now */
 			policy = RADIANT_ACT_STOP_FINISH;
 		}
@@ -2491,8 +2502,9 @@ static void stop_motion_cmd(struct radiant_act_core *c, struct radiant_act_proc 
 				set_rs(c, m, ST(CANCELLED), R(NONE));
 			}
 		}
-		/* a fallback ended part way: not *at fallback* (9) */
-		if (own && c->stop_ended && radiant_act_left_fallback(c)) {
+		/* a fallback, or a command's move there, ended part way: not
+		 * *at fallback* (9) */
+		if (c->stop_ended && radiant_act_left_fallback(c)) {
 			radiant_act_state_page_changed(c);
 		}
 	}
@@ -3331,13 +3343,23 @@ static void op_set_parameter(struct radiant_act_core *c,
 
 /* ── Teach (16.6) ───────────────────────────────────────────────────────── */
 
+/* A step restarts the 30 s. One that came over the air does not while a
+ * fallback waits for teach to end: no controller can hold it off (16.6). */
+static void teach_stepped(struct radiant_act_core *c, uint8_t slot)
+{
+	if (slot == RADIANT_ACT_LOCAL ||
+	    (c->fallback_waits == 0u && !comm_loss_ready(c))) {
+		c->teach_t = c->now;
+	}
+}
+
 static void teach_open(struct radiant_act_core *c, uint8_t slot)
 {
 	c->teach = true;
 	c->teach_index = -1;
 	c->teach_has_choice = false;
 	c->teach_has_heard = false;
-	c->teach_t = c->now;
+	teach_stepped(c, slot);
 	if (c->mode != ST(MODE_SETUP)) {
 		c->mode_before_setup = c->mode;
 		c->has_mode_before_setup = true;
@@ -3368,7 +3390,7 @@ static bool teach_capture(struct radiant_act_core *c, struct radiant_act_proc *p
 	c->teach_has_heard = true;
 	c->teach_heard_slot = p->slot;
 	c->teach_heard_control = (uint8_t)fp(&p->f, 1, 0);
-	c->teach_t = c->now;
+	teach_stepped(c, p->slot);
 	radiant_act_done(c, p, ST(BASIS_ALREADY));
 	return true;
 }
@@ -3415,7 +3437,7 @@ static bool teach_confirm(struct radiant_act_core *c, uint8_t slot)
 	return true;
 }
 
-static void teach_choose_next(struct radiant_act_core *c)
+static void teach_choose_next(struct radiant_act_core *c, uint8_t slot)
 {
 	if (c->kind == NULL || c->kind->nteach == 0u) {
 		return;
@@ -3424,7 +3446,7 @@ static void teach_choose_next(struct radiant_act_core *c)
 	c->teach_has_choice = true;
 	c->teach_action = c->kind->teach_list[c->teach_index][0];
 	c->teach_value = c->kind->teach_list[c->teach_index][1];
-	c->teach_t = c->now;
+	teach_stepped(c, slot);
 }
 
 void radiant_act_local_teach(struct radiant_act_core *c, radiant_act_ms_t now,
@@ -3436,7 +3458,7 @@ void radiant_act_local_teach(struct radiant_act_core *c, radiant_act_ms_t now,
 	} else if (!c->teach) {
 		return;
 	} else if (step == 1u) {
-		teach_choose_next(c);
+		teach_choose_next(c, RADIANT_ACT_LOCAL);
 	} else if (step == 2u) {
 		(void)teach_confirm(c, RADIANT_ACT_LOCAL);
 	} else {
@@ -3459,9 +3481,9 @@ static void op_teach(struct radiant_act_core *c, struct radiant_act_proc *p)
 			c->teach_has_choice = true;
 			c->teach_action = (uint8_t)f->p[1];
 			c->teach_value = (uint8_t)fp(f, 2, 0xFF);
-			c->teach_t = c->now;
+			teach_stepped(c, p->slot);
 		} else {
-			teach_choose_next(c);
+			teach_choose_next(c, p->slot);
 		}
 	} else if (step == 2) {
 		if (!teach_confirm(c, p->slot)) {
@@ -4435,9 +4457,8 @@ static void end_slot_activity(struct radiant_act_core *c, uint8_t index,
 
 static void tick_comm_loss(struct radiant_act_core *c)
 {
-	if (c->at_fallback || c->comm_loss_acted || c->locked ||
-	    !comm_loss_due(c)) {
-		return;
+	if (c->teach || !comm_loss_ready(c)) {
+		return;                 /* 16.6: in teach it waits */
 	}
 	c->at_fallback = true;
 	c->comm_loss_acted = true;
@@ -6542,6 +6563,7 @@ void radiant_act_power_loss(struct radiant_act_core *c, radiant_act_ms_t now,
 	c->mode = ST(MODE_MANUAL);
 	c->override = false;
 	c->at_fallback = false;
+	c->fallback_waits = 0u;
 	comm_loss_power_up(c);
 	c->battery_acted = 0u;  /* RAM: a low level read again acts again */
 	param_defaults(c, true);

@@ -295,7 +295,10 @@ reads.
   tire could not stop it after 60 s. A tire's `HOLD` is obeyed the same way.
 - A `CANCEL` no longer keeps a fan running that is on its way to a stop.
 - A suspension or dropper whose fallback after a lost link is stopped part way no
-  longer reports that it is at its fallback.
+  longer reports that it is at its fallback. That holds for an app's `HOLD` or move
+  and for a `LOCK` too, not only for `STOP`.
+- While teach is open, no component starts to move by itself: a fallback after a lost
+  link or for a low battery waits until teach ends, and so do automatic changes.
 - An aero element stopped while teach is open rests where it is. It went back to where
   the move began, and nothing may start to move in teach.
 - A `STOP` or `CANCEL` from a head unit or an app that ended nothing no longer makes the

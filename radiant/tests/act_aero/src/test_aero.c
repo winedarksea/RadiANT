@@ -2032,6 +2032,194 @@ ZTEST(aero_kind, test_stop_in_teach_starts_no_return)
 	zassert_equal(fx.aero.lock, LK(VERIFIED));
 }
 
+/* 16.6: a lost link, a low or critical battery and a lost input move the element only
+ * when teach ends, and only if they still hold then. */
+ZTEST(aero_kind, test_the_fallbacks_wait_for_teach)
+{
+	enum { LINK, LOW, CRITICAL, INPUTS };
+
+	for (int i = 0; i < 8; i++) {
+		int cause = i % 4;
+		bool gone = i >= 4;             /* it is over before teach is */
+		uint8_t slot;
+
+		start(plain, safe_after_5);
+		slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+		(void)move_to(slot, 100);
+		advance(2000);
+		fx.core.mode = ST(MODE_AUTOMATIC);
+		radiant_act_aero_inputs(&fx.core, fx.now, true);
+		radiant_act_local_teach(&fx.core, fx.now, 0);
+		if (cause == LOW || cause == CRITICAL) {
+			radiant_act_set_battery(&fx.core, cause == LOW ? 8 : 3);
+		} else if (cause == INPUTS) {
+			radiant_act_aero_inputs(&fx.core, fx.now, false);
+		}
+		for (int k = 0; k < 8; k++) {   /* the link lost for LINK only */
+			advance(cause == LINK ? 1000 : 500);
+			if (cause != LINK) {
+				(void)move_to(slot, 50);
+			}
+			zassert_is_null(radiant_act_motion(&fx.core), "%d", i);
+			zassert_equal(page1().position, 100);
+			zassert_equal(events(RADIANT_ACT_EV_FALLBACK), 0);
+		}
+		if (gone && cause == LINK) {
+			(void)move_to(slot, 50);
+		} else if (gone && cause == INPUTS) {
+			radiant_act_aero_inputs(&fx.core, fx.now, true);
+		} else if (gone) {
+			radiant_act_set_battery(&fx.core, 80);
+		}
+		radiant_act_local_teach(&fx.core, fx.now, 3);
+		advance(2000);
+		zassert_equal(page1().position, gone ? 100 : 0, "%d", i);
+		zassert_equal(events(RADIANT_ACT_EV_FALLBACK), gone ? 0 : 1);
+		zassert_equal(fx.core.at_fallback, !gone && cause != INPUTS);
+	}
+}
+
+/* A restart ends teach, and with it what waited for it. */
+ZTEST(aero_kind, test_a_power_loss_in_teach_drops_a_waiting_fallback)
+{
+	start(plain, NULL);
+	fx.core.mode = ST(MODE_AUTOMATIC);
+	radiant_act_aero_inputs(&fx.core, fx.now, true);
+	(void)radiant_act_aero_automatic(&fx.core, fx.now, 100,
+					 RADIANT_ACT_AERO_DR_SPEED, -1);
+	advance(2000);
+	radiant_act_local_teach(&fx.core, fx.now, 0);
+	radiant_act_aero_inputs(&fx.core, fx.now, false);
+	radiant_act_power_loss(&fx.core, fx.now, 0);
+	fx.core.mode = ST(MODE_AUTOMATIC);
+	advance(2000);
+	zassert_equal(page1().position, 100);
+}
+
+/* Owner ruling 47 in teach: a rider's move in flight when the battery becomes low has
+ * overridden the fallback; it does not come after teach either. */
+ZTEST(aero_kind, test_a_move_that_overrode_the_battery_fallback_in_teach)
+{
+	uint8_t slot;
+
+	start(panel, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)move_to(slot, 100);
+	advance(300);
+	radiant_act_local_teach(&fx.core, fx.now, 0);
+	radiant_act_set_battery(&fx.core, 8);
+	advance(2000);
+	radiant_act_local_teach(&fx.core, fx.now, 3);
+	advance(2000);
+	zassert_equal(page1().position, 100);
+	zassert_false(fx.core.at_fallback);
+}
+
+/* While the battery's fallback waits, an app's steps do not keep teach open. */
+ZTEST(aero_kind, test_steps_over_the_air_do_not_hold_the_battery_fallback_off)
+{
+	static const uint8_t again[] = { RADIANT_ACT_OP_TEACH, 0 };
+	uint8_t slot, app;
+
+	start(plain, NULL);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	app = pair(RADIANT_ACT_WINDOW_APP, 2);
+	(void)move_to(slot, 100);
+	advance(2000);
+	radiant_act_set_sensor(&fx.core, fx.now, 0);
+	radiant_act_local_teach(&fx.core, fx.now, 0);
+	radiant_act_set_battery(&fx.core, 3);
+	for (int i = 0; i < 9; i++) {
+		advance(3000);
+		expect(cmd(app, again, sizeof(again)), ST(COMPLETED),
+		       ST(BASIS_MEASURED));
+		zassert_equal(page1().position, 100);
+	}
+	advance(5000);
+	zassert_false(fx.core.teach);
+	zassert_equal(page1().position, 0);
+}
+
+/* 16.6: the automation and the element's own button move nothing in teach, not when an
+ * override that ran out, or a SET_MODE, has set the mode to automatic again either. */
+ZTEST(aero_kind, test_nothing_of_its_own_moves_in_teach)
+{
+	start(plain, NULL);
+	(void)pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	radiant_act_local_teach(&fx.core, fx.now, 0);
+	radiant_act_aero_inputs(&fx.core, fx.now, true);
+	fx.core.mode = ST(MODE_AUTOMATIC);
+	zassert_false(radiant_act_aero_automatic(&fx.core, fx.now, 100,
+						 RADIANT_ACT_AERO_DR_SPEED, -1));
+	zassert_is_null(radiant_act_aero_local_move(&fx.core, fx.now, 100));
+	radiant_act_local_teach(&fx.core, fx.now, 3);
+	zassert_true(radiant_act_aero_automatic(&fx.core, fx.now, 100,
+						RADIANT_ACT_AERO_DR_SPEED, -1));
+}
+
+/* An app at the element's fallback, in flight or arrived. */
+static uint8_t app_at_fallback(int64_t since)
+{
+	uint8_t slot, app;
+
+	start(plain, safe_after_5);
+	slot = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	app = pair(RADIANT_ACT_WINDOW_APP, 2);
+	radiant_act_set_sensor(&fx.core, fx.now, 0);
+	(void)move_to(slot, 100);
+	for (int k = 0; k < 2000 && !fx.core.at_fallback; k++) {
+		advance(5);
+	}
+	advance(since);
+	zassert_true(fx.core.at_fallback);
+	return app;
+}
+
+/* 9: an app's move away, or its LOCK that takes the element elsewhere, ends *at
+ * fallback*; a move there, a refused one and one that changes nothing do not. */
+ZTEST(aero_kind, test_an_apps_command_and_at_fallback)
+{
+	uint8_t app;
+
+	for (int i = 0; i < 2; i++) {
+		int64_t since = i == 0 ? 100 : 3000;
+
+		app = app_at_fallback(since);
+		(void)move_to(app, 0);
+		zassert_true(fx.core.at_fallback);
+		expect(move_to(app, 101), ST(REJECTED), R(OUT_OF_RANGE));
+		zassert_true(fx.core.at_fallback);
+		expect(move_to(app, 60), ST(EXECUTING), R(NONE));
+		zassert_false(fx.core.at_fallback);
+
+		app = app_at_fallback(since);
+		(void)op(app, RADIANT_ACT_OP_LOCK);     /* at 0, the fallback */
+		zassert_true(fx.core.at_fallback);
+		app = app_at_fallback(since);
+		fx.aero.cfg.lock_position = 80;
+		(void)op(app, RADIANT_ACT_OP_LOCK);
+		zassert_false(fx.core.at_fallback);
+	}
+	/* where it is, part way; and a move there that is then stopped */
+	for (int64_t since = 100; since < 130; since += 5) {
+		app = app_at_fallback(since);
+		fx.aero.cfg.lock_where_it_is = true;
+		(void)op(app, RADIANT_ACT_OP_LOCK);
+		zassert_false(fx.core.at_fallback, "%d", (int)since);
+	}
+	app = app_at_fallback(100);
+	(void)move_to(app, 0);
+	(void)op(app, RADIANT_ACT_OP_STOP);
+	zassert_false(fx.core.at_fallback);
+	/* its LOCK there, given up part way by UNLOCK */
+	app = app_at_fallback(100);
+	(void)op(app, RADIANT_ACT_OP_LOCK);
+	zassert_true(fx.core.at_fallback);
+	(void)op(app, RADIANT_ACT_OP_UNLOCK);
+	zassert_is_null(radiant_act_motion(&fx.core));
+	zassert_false(fx.core.at_fallback);
+}
+
 static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 {
 	ACT_RX_PAGE(page, radiant_act_aero_page1, radiant_act_aero_page1_decode,

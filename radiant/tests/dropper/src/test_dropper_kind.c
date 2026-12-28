@@ -1402,6 +1402,116 @@ ZTEST(dropper_kind, test_stop_ends_the_fallback_and_its_report)
 	}
 }
 
+/* A post on its way to its fallback, extended; the app that pairs is stationary. */
+static uint8_t falling(void (*kind)(void))
+{
+	uint8_t slot, app;
+
+	start(kind, after_t);
+	slot = rider();
+	app = config_app();
+	if (kind == powered) {
+		(void)move_to(slot, 0);
+	} else {
+		fx.post.position = 40.0;
+		(void)keep_alive(slot, 0);
+	}
+	for (int k = 0; k < 1000 && !fx.core.at_fallback; k++) {
+		advance(5);
+	}
+	advance(100);
+	zassert_true(fx.core.at_fallback);
+	zassert_true(position() < 100);
+	return app;
+}
+
+/* 9: an app's HOLD, the lock or an app's move elsewhere ends the fallback, and with it
+ * *at fallback*. */
+ZTEST(dropper_kind, test_commands_that_end_the_fallback_end_its_report)
+{
+	for (int i = 0; i < 2; i++) {
+		void (*kind)(void) = i == 0 ? powered : passive;
+		uint8_t app = falling(kind);
+		uint8_t seq = fx.core.seq;
+
+		expect(hold(app), ST(COMPLETED), ST(BASIS_MEASURED));
+		zassert_false(fx.core.at_fallback, "HOLD");
+		zassert_not_equal(fx.core.seq, seq);
+		app = falling(kind);
+		(void)simple(app, RADIANT_ACT_OP_LOCK);
+		zassert_is_null(radiant_act_motion(&fx.core));
+		zassert_false(fx.core.at_fallback, "LOCK");
+		app = falling(kind);
+		expect(set_position(app, 0), ST(EXECUTING), R(NONE));
+		zassert_false(fx.core.at_fallback, "a move");
+		app = falling(kind);
+		expect(move_to(app, 60), ST(EXECUTING), R(NONE));
+		zassert_false(fx.core.at_fallback, "a height");
+		app = falling(kind);
+		expect(rel(app, RADIANT_ACT_DROPPER_REL_LATCHED, 0xFFFF),
+		       ST(EXECUTING), R(NONE));
+		zassert_false(fx.core.at_fallback, "a release");
+	}
+}
+
+/* A move to the fallback, a refused one and one that changes nothing keep it. */
+ZTEST(dropper_kind, test_commands_that_keep_at_fallback)
+{
+	for (int i = 0; i < 2; i++) {
+		uint8_t app = falling(i == 0 ? powered : passive);
+
+		expect(set_position(app, 1), ST(EXECUTING), R(NONE));
+		zassert_true(fx.core.at_fallback);
+		expect(move_to(app, 100), ST(EXECUTING), R(NONE));
+		zassert_true(fx.core.at_fallback);
+		advance(3000);
+		zassert_equal(position(), 100);
+		expect(hold(app), ST(COMPLETED), ST(BASIS_ALREADY));
+		(void)simple(app, RADIANT_ACT_OP_LOCK);
+		expect(set_position(app, 0), ST(BLOCKED), R(LOCKED));
+		(void)simple(app, RADIANT_ACT_OP_UNLOCK);
+		zassert_true(fx.core.at_fallback);
+		expect(set_position(app, 0), ST(EXECUTING), R(NONE));
+		zassert_false(fx.core.at_fallback, "now it leaves");
+
+		app = falling(i == 0 ? powered : passive);
+		(void)set_position(app, 1);
+		(void)simple(app, RADIANT_ACT_OP_STOP);
+		zassert_false(fx.core.at_fallback, "stopped on its way there");
+	}
+}
+
+/* 16.6: a link lost while teach is open starts no move and no release until it ends. */
+ZTEST(dropper_kind, test_the_fallback_waits_for_teach)
+{
+	for (int i = 0; i < 2; i++) {
+		uint8_t slot;
+		int at;
+
+		start(i == 0 ? powered : passive, after_t);
+		slot = rider();
+		if (i == 0) {
+			(void)move_to(slot, 40);
+			advance(1000);
+		} else {
+			fx.post.position = 40.0;
+			(void)keep_alive(slot, 0);
+		}
+		at = position();
+		zassert_equal(at, 40);
+		radiant_act_local_teach(&fx.core, fx.now, 0);
+		advance(29000);
+		zassert_true(fx.core.teach);
+		zassert_equal(position(), at);
+		zassert_is_null(radiant_act_motion(&fx.core));
+		zassert_false(fx.core.at_fallback);
+		advance(4000);
+		zassert_false(fx.core.teach);
+		zassert_true(fx.core.at_fallback);
+		zassert_equal(position(), 100);
+	}
+}
+
 /* No STOP ends *at fallback* under a critical battery, so none ends the fallback. */
 ZTEST(dropper_kind, test_stop_at_critical_lets_the_fallback_finish)
 {

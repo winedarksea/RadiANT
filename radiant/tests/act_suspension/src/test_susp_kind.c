@@ -1198,6 +1198,169 @@ ZTEST(act_susp_kind, test_stop_in_teach_starts_no_change)
 	}
 }
 
+static struct radiant_act_proc *teach_step(uint8_t slot, uint8_t step)
+{
+	uint8_t b[2] = { RADIANT_ACT_OP_TEACH, step };
+
+	return cmd(slot, b, sizeof(b));
+}
+
+/* A rider's LOCK setting, teach open since 1 s after it. */
+static uint8_t teaching(void)
+{
+	uint8_t rider;
+
+	start(radiant_act_susp_config_fork, safe_after_5);
+	rider = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)set_pos(rider, LOCK);
+	advance(1000, 5);
+	radiant_act_local_teach(&fx.core, now, 0);
+	return rider;
+}
+
+/* 16.6: a link lost while teach is open starts nothing; the fallback runs when teach
+ * ends, however it ends, if nobody was heard until then. */
+ZTEST(act_susp_kind, test_the_fallback_waits_for_teach)
+{
+	static const uint8_t press[] = { RADIANT_ACT_OP_INPUT, 1, 3,
+					 RADIANT_ACT_FN_PRIMARY, 1, 1, 0 };
+	uint8_t rider;
+
+	for (int how = 0; how < 3; how++) {
+		rider = teaching();
+		advance(1000, 5);
+		expect(cmd(rider, press, sizeof(press)), ST(COMPLETED),
+		       ST(BASIS_ALREADY));
+		radiant_act_local_teach(&fx.core, now, 1);
+		advance(29000, 5);
+		zassert_true(fx.core.teach);
+		zassert_false(fx.core.at_fallback);
+		zassert_is_null(radiant_act_motion(&fx.core));
+		zassert_false(event_logged(RADIANT_ACT_EV_FALLBACK));
+		if (how < 2) {          /* confirmed, abandoned, forgotten */
+			radiant_act_local_teach(&fx.core, now, how == 0 ? 2 : 3);
+			zassert_false(fx.core.teach);
+			zassert_equal(fx.core.map_used, how == 0 ? 1u : 0u);
+		}
+		advance(1200, 5);
+		zassert_false(fx.core.teach);
+		zassert_true(fx.core.at_fallback);
+		zassert_true(event_logged(RADIANT_ACT_EV_FALLBACK));
+		zassert_equal(fx.susp.setting, SUPPORT);
+	}
+
+	rider = teaching();
+	advance(10000, 5);
+	expect(set_pos(rider, OPEN), ST(BLOCKED), R(MODE));  /* heard again */
+	radiant_act_local_teach(&fx.core, now, 3);
+	advance(4000, 5);
+	zassert_false(fx.core.at_fallback);
+	zassert_equal(fx.susp.setting, LOCK);
+	advance(2000, 5);
+	zassert_true(fx.core.at_fallback, "T from the last command");
+}
+
+/* 16.6: with the rider's link lost, no other controller's steps hold the fallback off;
+ * those of the person at the component go on restarting the 30 s. */
+ZTEST(act_susp_kind, test_steps_over_the_air_do_not_hold_the_fallback_off)
+{
+	uint8_t app;
+
+	(void)teaching();
+	app = pair(RADIANT_ACT_WINDOW_APP, 2);
+	for (int i = 0; i < 9; i++) {           /* the link is not lost yet */
+		radiant_act_set_sensor(&fx.core, now, 0);
+		expect(teach_step(app, i == 0 ? 0 : 1), ST(COMPLETED),
+		       ST(BASIS_MEASURED));
+		advance(500, 5);
+	}
+	for (int i = 0; i < 12 && fx.core.teach; i++) {
+		(void)teach_step(app, 1);
+		if (i == 4) {                   /* nor does opening it again */
+			(void)teach_step(app, 3);
+			(void)teach_step(app, 0);
+		}
+		zassert_true(fx.core.teach);
+		zassert_false(fx.core.at_fallback);
+		advance(3000, 5);
+	}
+	zassert_false(fx.core.teach);
+	zassert_true(fx.core.at_fallback);
+
+	(void)teaching();
+	for (int i = 0; i < 6; i++) {
+		advance(20000, 5);
+		zassert_true(fx.core.teach);
+		zassert_false(fx.core.at_fallback);
+		radiant_act_local_teach(&fx.core, now, 1);
+	}
+}
+
+/* 16.6: a SET_MODE in teach does not let the automation move it. */
+ZTEST(act_susp_kind, test_automation_waits_for_teach)
+{
+	uint8_t rider = teaching();
+
+	expect(set_mode(rider, ST(MODE_AUTOMATIC)), ST(COMPLETED),
+	       ST(BASIS_MEASURED));
+	zassert_false(radiant_act_susp_automatic(&fx.core, now, OPEN, 4));
+	radiant_act_local_teach(&fx.core, now, 3);
+	zassert_equal(fx.core.mode, ST(MODE_AUTOMATIC));
+	zassert_true(radiant_act_susp_automatic(&fx.core, now, OPEN, 4));
+}
+
+/* 9: an app's command that sends it elsewhere, and the lock that stops it part way,
+ * end *at fallback*; one to the fallback, one refused and one that changes nothing do
+ * not. */
+ZTEST(act_susp_kind, test_commands_and_the_at_fallback_report)
+{
+	uint8_t rider;
+	uint8_t app = falling(&rider);
+
+	(void)simple(app, RADIANT_ACT_OP_LOCK);         /* part way */
+	zassert_is_null(radiant_act_motion(&fx.core));
+	zassert_equal(fx.susp.setting, LOCK);
+	zassert_false(fx.core.at_fallback);
+
+	app = falling(&rider);                          /* back, part way */
+	expect(set_pos(app, LOCK), ST(BLOCKED), R(NOT_STATIONARY));
+	zassert_true(fx.core.at_fallback);
+	radiant_act_set_sensor(&fx.core, now, 0);
+	expect(set_pos(app, LOCK), ST(COMPLETED), ST(BASIS_ALREADY));
+	zassert_false(fx.core.at_fallback);
+
+	app = falling(&rider);                          /* there itself */
+	radiant_act_set_sensor(&fx.core, now, 0);
+	expect(set_pos(app, SUPPORT), ST(EXECUTING), R(NONE));
+	zassert_true(fx.core.at_fallback);
+	expect(simple(app, RADIANT_ACT_OP_STOP), ST(COMPLETED), ST(BASIS_MEASURED));
+	zassert_false(fx.core.at_fallback, "and stopped on its way");
+
+	app = falling(&rider);                          /* critical: it finishes */
+	radiant_act_set_battery(&fx.core, 3);
+	radiant_act_set_sensor(&fx.core, now, 0);
+	expect(set_pos(app, SUPPORT), ST(EXECUTING), R(NONE));
+	(void)simple(app, RADIANT_ACT_OP_STOP);
+	zassert_not_null(radiant_act_motion(&fx.core));
+	advance(500, 5);
+	zassert_equal(fx.susp.setting, SUPPORT);
+	zassert_true(fx.core.at_fallback);
+
+	app = falling(&rider);                          /* arrived */
+	advance(500, 5);
+	radiant_act_set_sensor(&fx.core, now, 0);
+	expect(set_pos(app, SUPPORT), ST(COMPLETED), ST(BASIS_ALREADY));
+	(void)simple(app, RADIANT_ACT_OP_LOCK);
+	expect(set_pos(app, OPEN), ST(BLOCKED), R(LOCKED));
+	(void)simple(app, RADIANT_ACT_OP_UNLOCK);
+	zassert_true(fx.core.at_fallback);
+	expect(set_pos(app, OPEN), ST(EXECUTING), R(NONE));
+	zassert_false(fx.core.at_fallback);
+	advance(20000, 5);
+	zassert_equal(fx.susp.setting, OPEN, "nobody heard: no second fallback");
+	zassert_false(fx.core.at_fallback);
+}
+
 static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 {
 	uint8_t v[4];

@@ -271,6 +271,11 @@ static double rate_to(const struct radiant_act_aero *a, uint8_t target)
 #define D_RETURN   2
 #define D_FALLBACK 3
 
+/* c->fallback_waits: the element's own fallbacks that came due in teach and run
+ * when it ends, if what caused them still holds (actuator 16.6). */
+#define WAITS_BATTERY 0x01u
+#define WAITS_INPUTS  0x02u
+
 /* Aero._from: where a motion begins, for a STOP's return: the start of the
  * motion it supersedes, else the position now. */
 static int32_t from_of(struct radiant_act_core *c,
@@ -292,6 +297,25 @@ static bool to_safe(const struct radiant_act_aero *a, uint8_t target)
 	return !a->cfg.fallback_hold && target == a->cfg.fallback_position;
 }
 
+/* Where the element is going, or is. */
+static double bound_for(const struct radiant_act_aero *a)
+{
+	return a->has_target ? (double)a->target : a->position;
+}
+
+/* A command, or the rider at the element, sends it to `target`: away from the
+ * fallback position it is no longer *at fallback* (actuator 9, owner ruling
+ * 88); where it was going already changes nothing. */
+static void sent_to(struct radiant_act_core *c, uint8_t target)
+{
+	const struct radiant_act_aero *a = aero_of(c);
+
+	if (fabs_(bound_for(a) - (double)target) >= 0.5 && !to_safe(a, target) &&
+	    radiant_act_left_fallback(c)) {
+		radiant_act_state_page_changed(c);
+	}
+}
+
 /* Aero._move: the motion guards, supersession, then the new target. A low
  * battery is a warning (owner rulings 43, 44): the fallback runs and the
  * rider may override it; the motion gate refuses only at critical, and
@@ -307,6 +331,7 @@ static void move(struct radiant_act_core *c, struct radiant_act_proc *p,
 	    radiant_act_motion_gate(c, p, !to_safe(a, target), false, false)) {
 		return;
 	}
+	sent_to(c, target);
 	start = from_of(c, p);
 	radiant_act_supersede_motion(c, p);
 	p->data[D_FROM] = start + 1;
@@ -362,6 +387,7 @@ static void start_lock_motion(struct radiant_act_core *c,
 	a->lock_serial = p->serial;
 	lock_event(c, p->slot);
 	if (fabs_(a->position - (double)at) < 0.5) {
+		sent_to(c, at);
 		lock_reached(c);
 		return;
 	}
@@ -407,6 +433,7 @@ static bool end_lock_motion_for_unlock(struct radiant_act_core *c,
 	if (m != NULL && radiant_act_motion(c) == m &&
 	    !radiant_act_proc_terminal(m)) {
 		a->has_target = false;   /* Aero.stop_motion */
+		(void)radiant_act_left_fallback(c); /* ended part way (9) */
 		if (m->slot != RADIANT_ACT_COMPONENT) {
 			radiant_act_set(c, m, ST(CANCELLED), R(NONE), -1, -1);
 		} else {
@@ -443,29 +470,10 @@ static void op_unlock(struct radiant_act_core *c, struct radiant_act_proc *p)
 	radiant_act_done(c, p, ST(BASIS_MEASURED));
 }
 
-/* Where the element is going, or is. */
-static double bound_for(const struct radiant_act_aero *a)
-{
-	return a->has_target ? (double)a->target : a->position;
-}
-
-/* The rider sends the element from `before` to `target` at the element: away
- * from the fallback position it is no longer *at fallback* (owner ruling
- * 88); where it was going already changes nothing. */
-static void local_left(struct radiant_act_core *c, double before,
-		       uint8_t target)
-{
-	if (fabs_(before - (double)target) >= 0.5 &&
-	    !to_safe(aero_of(c), target) && radiant_act_left_fallback(c)) {
-		radiant_act_state_page_changed(c);
-	}
-}
-
 void radiant_act_aero_lock_local(struct radiant_act_core *c,
 				 radiant_act_ms_t now)
 {
 	struct radiant_act_aero *a = aero_of(c);
-	double before = bound_for(a);
 
 	c->now = now;
 	if (a->lock == LOCK(VERIFIED) || a->lock == LOCK(NOT_VERIFIED)) {
@@ -476,9 +484,6 @@ void radiant_act_aero_lock_local(struct radiant_act_core *c,
 	nvm_lock(c);
 	start_lock_motion(c, own_proc(c, RADIANT_ACT_LOCAL, OP(LOCK), CLS(MODE),
 				      RADIANT_ACT_RANK_RIDER));
-	local_left(c, before,
-		   a->cfg.lock_where_it_is ? round_pos(a->position)
-					   : a->cfg.lock_position);
 }
 
 /* ── Automation and the guards (4.6) ────────────────────────────────────── */
@@ -599,12 +604,23 @@ static bool inputs_all_fresh(const struct radiant_act_core *c,
 	return any;
 }
 
+/* Aero._inputs_lost: in automatic mode the fallback runs (4.6 rule 1). */
+static void inputs_lost(struct radiant_act_core *c)
+{
+	if (c->mode == ST(MODE_AUTOMATIC) && !c->locked) {
+		c->decision_reason = RADIANT_ACT_AERO_DR_INPUT_LOST;
+		fallback_event(c, 1);
+		fallback_move(c, RADIANT_ACT_AERO_DR_INPUT_LOST);
+	}
+}
+
 static void inputs(struct radiant_act_core *c, bool fresh)
 {
 	struct radiant_act_aero *a = aero_of(c);
 	bool was = a->has_fresh;
 
 	if (fresh) {
+		c->fallback_waits &= (uint8_t)~WAITS_INPUTS;
 		if (!a->has_fresh) {
 			a->has_fresh = true;
 			a->fresh_t = c->now;
@@ -612,10 +628,13 @@ static void inputs(struct radiant_act_core *c, bool fresh)
 		return;
 	}
 	a->has_fresh = false;
-	if (was && c->mode == ST(MODE_AUTOMATIC) && !c->locked) {
-		c->decision_reason = RADIANT_ACT_AERO_DR_INPUT_LOST;
-		fallback_event(c, 1);
-		fallback_move(c, RADIANT_ACT_AERO_DR_INPUT_LOST);
+	if (was && c->teach) {
+		if (c->mode == ST(MODE_AUTOMATIC) ||
+		    c->mode_before_setup == ST(MODE_AUTOMATIC)) {
+			c->fallback_waits |= WAITS_INPUTS;
+		}
+	} else if (was) {
+		inputs_lost(c);
 	}
 }
 
@@ -668,7 +687,8 @@ static bool gate_refuses(struct radiant_act_core *c, bool safe)
 		return true;
 	}
 	if (c->mode == ST(MODE_TRANSPORT) || c->mode == ST(MODE_STORAGE) ||
-	    c->mode == ST(MODE_SETUP) || c->mode == ST(MODE_SERVICE)) {
+	    c->mode == ST(MODE_SETUP) || c->mode == ST(MODE_SERVICE) ||
+	    c->teach) {
 		return true;
 	}
 	return radiant_act_fault_bit(c) ||
@@ -680,7 +700,6 @@ struct radiant_act_proc *radiant_act_aero_local_move(struct radiant_act_core *c,
 						     uint8_t target)
 {
 	struct radiant_act_aero *a = aero_of(c);
-	double before = bound_for(a);
 	struct radiant_act_proc *p;
 
 	c->now = now;
@@ -694,7 +713,6 @@ struct radiant_act_proc *radiant_act_aero_local_move(struct radiant_act_core *c,
 	p->f.present = 1u;
 	move(c, p, radiant_act_aero_accepted(a, target), false);
 	radiant_act_override_note(c, p);
-	local_left(c, before, radiant_act_aero_accepted(a, target));
 	return p;
 }
 
@@ -706,7 +724,7 @@ bool radiant_act_aero_automatic(struct radiant_act_core *c, radiant_act_ms_t now
 	c->now = now;
 	/* a low battery: the element stays at its fallback (4.9); owner
 	 * ruling 43 lets the rider override it, not the automation */
-	if (c->mode != ST(MODE_AUTOMATIC) || c->locked ||
+	if (c->mode != ST(MODE_AUTOMATIC) || c->teach || c->locked ||
 	    radiant_act_override_active(c) || !a->has_fresh ||
 	    radiant_act_battery_low(c) ||
 	    (a->cfg.npositions != 0u && !listed(a, target))) {
@@ -1066,6 +1084,10 @@ static void on_low_battery(struct radiant_act_core *c)
 	    m->slot != RADIANT_ACT_COMPONENT) {
 		return;
 	}
+	if (c->teach) {
+		c->fallback_waits |= WAITS_BATTERY;
+		return;
+	}
 	if (!c->locked) {
 		c->at_fallback = true;
 		fallback_event(c, 2);
@@ -1124,6 +1146,17 @@ static void tick(struct radiant_act_core *c)
 	a->last_tick = c->now;
 	if (a->ninputs != 0u && a->has_fresh && !inputs_all_fresh(c, a)) {
 		inputs(c, false);        /* 4.6 rule 1: an input went stale */
+	}
+	if (c->fallback_waits != 0u && !c->teach) {
+		uint8_t waits = c->fallback_waits;
+
+		c->fallback_waits = 0u;
+		if ((waits & WAITS_INPUTS) != 0u) {
+			inputs_lost(c);
+		}
+		if ((waits & WAITS_BATTERY) != 0u && radiant_act_battery_low(c)) {
+			on_low_battery(c);
+		}
 	}
 	m = radiant_act_motion(c);
 	if (m == NULL || !a->has_target || a->jam) {
