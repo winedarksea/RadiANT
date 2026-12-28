@@ -1292,7 +1292,7 @@ thresholds as a pair with hysteresis.
 | 1 | Bits 0-3 SEQ. Bits 4-7 mode: 0 manual, 1 automatic, 2 transport, 3 service, 4 degraded, 14 manufacturer, 15 unknown |
 | 2 | Requested position, % (0-100). Meaningful only when *request present* is 1 (section 2.3, rule 4) |
 | 3 | Position, % (0-100; `0xFF` unknown, `0xFE` not available) |
-| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 moving. Bit 3 fault present. Bit 4 rider override active. Bit 5 at fallback by rule (cleared when the element's own automation, or the rider at the element, moves it away, section 4.9). Bit 6 request present: a requested change is outstanding, set while a move to byte 2's position is in flight and cleared when it ends (owner ruling 2026-12-19; the same meaning on every kind). Whether the element is open or closed is its position, byte 3. Bit 7 reserved |
+| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 moving. Bit 3 fault present. Bit 4 rider override active. Bit 5 at fallback by rule (cleared when the element's own automation, or the rider at the element, moves it away, or a command does, section 4.9). Bit 6 request present: a requested change is outstanding, set while a move to byte 2's position is in flight and cleared when it ends (owner ruling 2026-12-19; the same meaning on every kind). Whether the element is open or closed is its position, byte 3. Bit 7 reserved |
 | 5 | Bits 0-2 lock state (section 4.5: 0 unlocked to 5 lock failed; 7 unknown). Bits 3-6 last procedure, the state alone (section 2.7; the slot is on page 33). Bit 7 reserved |
 | 6 | Decision reason of the last automatic change (section 4.6; `0xF0`-`0xFC` manufacturer) |
 | 7 | The `X_AUTH` tag byte when page 1 is secured (section 2.4); otherwise `0xFF` |
@@ -1317,9 +1317,9 @@ rotating through the inputs the element uses.
 - **Communication loss**: *Hold* by default. An element may declare
   *fallback after T*. Locked elements hold (section 4.5). After that
   fallback, the maker's automation, or the rider with the element's own
-  button or lock control, moving the element away from its fallback
-  position ends *at fallback* (page 1 byte 4 bit 5), and T does not run
-  again until a controller whose role may command motion is heard (owner
+  button or lock control, or any controller's command moving the element
+  away from its fallback position ends *at fallback* (page 1 byte 4 bit 5),
+  and T does not run again until a controller whose role may command motion is heard (owner
   rulings 83 and 88, 2026-12-22; actuator section 9).
 - **Battery** (owner rulings 43, 44 and 45, 2026-12-19, and 47,
   2026-12-20; actuator section 9): below the low threshold the element
@@ -2499,9 +2499,9 @@ section 9), not in a fan declaration.
   holds a speed with nothing to change keeps the timer alive: any of its
   commands does, a Query included (actuator section 9, owner ruling
   2026-12-19), sent when nothing else went out for T/6. When the fan's own
-  automation, or the rider with the fan's own controls, starts it again
-  after such a stop, it no longer reports *at fallback* (page 1 byte 4 bit
-  5), and T does not run again until a controller whose role may command
+  automation, the rider with the fan's own controls, or a command starts it
+  again after such a stop, it no longer reports *at fallback* (page 1 byte 4
+  bit 5), and T does not run again until a controller whose role may command
   motion is heard (owner rulings 83 and 88, 2026-12-22). Nor does T run
   before one is heard since power-up: a fan started at its own knob with no
   controller around keeps running (owner ruling 91, 2026-12-22).
@@ -2545,7 +2545,7 @@ section 9), not in a fan declaration.
 | 1 | Bits 0-3 SEQ. Bits 4-7 mode (section 12.3) |
 | 2 | Requested speed, % (0-100), after rounding. Meaningful only when *request present* is 1 (section 2.3, rule 4) |
 | 3 | Speed, % (0-100; `0xFF` unknown) |
-| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 changing. Bit 3 fault present. Bit 4 operator override active. Bit 5 at fallback by rule (stopped after communication loss; cleared when the fan's own automation, or the rider at the fan, starts it again, section 12.6). Bit 6 request present: a requested change is outstanding, set while the fan is on its way to byte 2's speed (owner ruling 2026-12-19). Bit 7 oscillating (0 when bit 16 is not set) |
+| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 changing. Bit 3 fault present. Bit 4 operator override active. Bit 5 at fallback by rule (stopped after communication loss; cleared when the fan's own automation, or the rider at the fan, or a command, starts it again, section 12.6). Bit 6 request present: a requested change is outstanding, set while the fan is on its way to byte 2's speed (owner ruling 2026-12-19). Bit 7 oscillating (0 when bit 16 is not set) |
 | 5 | Bits 0-3 last procedure, the state alone (section 2.7; the slot is on page 33). Bits 4-7 reserved |
 | 6 | Decision reason of the last automatic change, the common table (actuator section 12.7: 16 heart rate, 17 power, 5 speed, 10 temperature, 18 schedule, 11 operator, 12 input lost, ...), `0xF0`-`0xFC` manufacturer, `0xFF` none since boot. The draft's own values 0-7 are withdrawn |
 | 7 | The `X_AUTH` tag byte when page 1 is secured (section 2.4); otherwise `0xFF` |

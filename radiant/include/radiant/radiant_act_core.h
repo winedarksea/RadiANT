@@ -147,6 +147,8 @@ struct radiant_act_proc {
 	bool reported;
 	bool executed;
 	bool internal;         /* no link: a hold-repeat step */
+	bool ended_nothing;    /* a STOP, CANCEL or mapped stop that did not:
+				* no target_rank, no new override (8) */
 	uint8_t response_len;
 	uint8_t response[2];   /* Add Controller's slot, a kind's response */
 	uint16_t number;       /* page 33 bytes 2-3 */
@@ -691,6 +693,9 @@ struct radiant_act_core {
 	 * of the component's own has ended *at fallback* (ruling 83). Set from
 	 * power-up for a kind with comm_loss_once_heard (ruling 91) */
 	bool comm_loss_acted;
+	/* fallbacks that wait for teach to end (16.6), bits of the kind's,
+	 * which sets them and runs them; communication loss is not among them */
+	uint8_t fallback_waits;
 	int8_t activity_source;    /* -1 none, 0 stationary, 1 active */
 	bool has_stationary_until;
 	radiant_act_ms_t stationary_until;
@@ -704,7 +709,7 @@ struct radiant_act_core {
 	bool has_target_rank;
 	uint8_t target_rank;
 	/* the STOP or CANCEL in hand ended a procedure or changed where the
-	 * component is bound for; if not, it set no target_rank */
+	 * component is bound for (the procedure's ended_nothing) */
 	bool stop_ended;
 	/* the last command of a rider-rank or motion-capable controller: the
 	 * communication-loss timer (9) */

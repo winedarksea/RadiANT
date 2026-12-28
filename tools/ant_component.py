@@ -3009,6 +3009,9 @@ class Procedure:
     response: bytes = b""
     reported: bool = False
     executed: bool = False
+    # a STOP, CANCEL or mapped stop that did not end anything: it sets no
+    # target_rank and starts no override (8)
+    ended_nothing: bool = False
     data: dict = dataclasses.field(default_factory=dict)
 
     @property
@@ -3231,6 +3234,8 @@ class Component:
         self.decision_reason = DR_NONE
         self.faults = []
         self.at_fallback = False        # page 1's bit
+        # the kind's fallbacks that wait for teach to end (16.6)
+        self.fallback_waits = set()
         # the communication-loss rule has run: not again until a controller
         # whose role may command motion is heard (owner ruling 83)
         self.comm_loss_acted = self.comm_loss_once_heard
@@ -3363,6 +3368,7 @@ class Component:
         self.mode = MODE_MANUAL
         self.override = None
         self.at_fallback = False
+        self.fallback_waits = set()
         self.comm_loss_acted = self.comm_loss_once_heard
         self.battery_acted = 0      # RAM: a low level read again acts again
         for pid, pd in list(COMMON_PARAMS.items()) + list(
@@ -3841,6 +3847,8 @@ class Component:
         self.stop_ended = False
         handler = self._handler(opcode)
         handler(proc)
+        if ends:
+            proc.ended_nothing = not self.stop_ended
         if proc.cls in (CLS_MOTION, CLS_MODE, CLS_INPUT) and not proc.terminal \
                 or proc.state == COMPLETED and proc.cls in (CLS_MOTION, CLS_MODE):
             self._override_note(proc)
@@ -3856,7 +3864,7 @@ class Component:
             self.kind == KIND_TIRE and opcode == OP_HOLD
 
     # The STOP or CANCEL in hand ended a procedure or changed where the
-    # component is bound for (_override_note).
+    # component is bound for (the procedure's ended_nothing).
     stop_ended = False
 
     def _refuse(self, proc, state, reason):
@@ -4065,32 +4073,40 @@ class Component:
         overrides something (automatic mode, or a lower rank's target)."""
         if proc.rank != RANK_RIDER or proc.cls not in (CLS_MOTION, CLS_MODE,
                                                        CLS_INPUT):
-            # a STOP that ended nothing set no target
             if proc.cls in (CLS_MOTION, CLS_MODE) and \
-                    (self.stop_ended or not self._ends(proc.opcode)):
+                    not proc.ended_nothing:
                 self.target_rank = proc.rank
             return
         if proc.opcode == OP_APPLY_PRESET and self._override_active():
             self._end_override(2)
             return
-        if proc.opcode in (OP_SET_MODE, OP_STOP):
-            if self._override_active() and proc.opcode == OP_SET_MODE:
+        if proc.opcode == OP_SET_MODE:
+            if self._override_active():
                 self._end_override(1)
             return
+        # teach has put the mode aside: a STOP is obeyed there too (16.6)
+        aside = self.teach is not None and self.mode == MODE_SETUP
+        automatic = MODE_AUTOMATIC == (self.mode_before_setup if aside
+                                       else self.mode)
         if self._override_active():
             self.override["since"] = self.now
-        elif self.mode == MODE_AUTOMATIC or getattr(
+        elif proc.ended_nothing:
+            return
+        elif automatic or getattr(
                 self, "target_rank", RANK_RIDER) < RANK_RIDER:
             self._void_undecided()
             self.override = {"slot": proc.slot, "since": self.now,
-                             "auto_before": self.mode == MODE_AUTOMATIC}
+                             "auto_before": automatic}
             timeout = self.param(P_OVERRIDE_TIMEOUT) or 0
             self.log_event(EV_OVERRIDE_STARTED, [proc.slot & 0xFF] +
                            list(le(timeout, 2)))
-            if self.mode == MODE_AUTOMATIC:
+            if automatic and aside:
+                self.mode_before_setup = MODE_MANUAL
+            elif automatic:
                 self.mode = MODE_MANUAL
             self.state_page_changed()
-        self.target_rank = RANK_RIDER
+        if not proc.ended_nothing:
+            self.target_rank = RANK_RIDER
 
     def _end_override(self, cause):
         ov = self.override
@@ -4168,6 +4184,10 @@ class Component:
         m = self.motion
         if m is not None and not m.terminal:
             self._set(m, FAILED, reason)
+        # while *at fallback* is set, a motion is on its way there (a move
+        # elsewhere clears it): this one did not arrive (9)
+        if self.left_fallback():
+            self.state_page_changed()
 
     def motion_survives(self, proc, reason):
         # a low battery is a warning (owner ruling 44), so a rider's motion
@@ -4540,9 +4560,9 @@ class Component:
         elif step == 1:
             if "action" in f:
                 self.teach["choice"] = (None, f["action"], f.get("value", 0xFF))
-                self.teach["t"] = self.now
+                self._teach_stepped(proc.slot)
             else:
-                self.local_teach(1)
+                self._teach_choose_next(proc.slot)
         elif step == 2:
             if not self._teach_confirm(proc.slot):
                 return self._set(proc, BLOCKED, R_NOT_CONFIGURED)
@@ -4559,19 +4579,34 @@ class Component:
         elif self.teach is None:
             return None
         elif step == 1:
-            t = self.teach
-            t["index"] = (t["index"] + 1) % len(self.teach_list)
-            t["choice"] = self.teach_list[t["index"]]
-            t["t"] = self.now
+            self._teach_choose_next(LOCAL)
         elif step == 2:
             self._teach_confirm(LOCAL)
         else:
             self._teach_end(written=False)
         return self.teach
 
+    def _teach_choose_next(self, slot):
+        t = self.teach
+        t["index"] = (t["index"] + 1) % len(self.teach_list)
+        t["choice"] = self.teach_list[t["index"]]
+        self._teach_stepped(slot)
+
+    # When the last step of teach was made: kept outside `teach`, so opening
+    # it again over the air does not restart the 30 s either.
+    teach_t = 0.0
+
+    def _teach_stepped(self, slot):
+        """A step restarts the 30 s. One that came over the air does not
+        while a fallback waits for teach to end: no controller can hold it
+        off (16.6)."""
+        if slot == LOCAL or not (self.fallback_waits or
+                                 self._comm_loss_ready()):
+            self.teach_t = self.now
+
     def _teach_open(self, slot):
-        self.teach = {"index": -1, "choice": None, "heard": None,
-                      "t": self.now}
+        self.teach = {"index": -1, "choice": None, "heard": None}
+        self._teach_stepped(slot)
         if self.mode != MODE_SETUP:
             self.mode_before_setup = self.mode
             self._set_mode(MODE_SETUP, slot, CR_NONE)
@@ -4588,7 +4623,7 @@ class Component:
         if t["heard"] is not None and t["heard"][0] != proc.slot:
             return False
         t["heard"] = (proc.slot, f["control_id"])
-        t["t"] = self.now
+        self._teach_stepped(proc.slot)
         self._done(proc, BASIS_ALREADY)
         return True
 
@@ -5029,7 +5064,12 @@ class Component:
             return self.op_apply_preset(proc)
         if action == A_STOP:
             self._void_undecided()
-            return self.op_stop(proc)
+            self.stop_ended = False
+            self.op_stop(proc)
+            # as the command: it is done at once, so noted here
+            proc.ended_nothing = not self.stop_ended
+            self._override_note(proc)
+            return
         if action == A_FRONT_TOGGLE:
             return self.do_front_toggle(proc)
         self._set(proc, REJECTED, R_NOT_SUPPORTED)
@@ -5140,10 +5180,14 @@ class Component:
              any(s.heard and permission(s.role, CLS_MOTION) == YES
                  for s in self.used_slots()))
 
+    def _comm_loss_ready(self):
+        """The communication-loss fallback is due and has not run (9)."""
+        return not self.at_fallback and not self.comm_loss_acted and \
+            not self.locked and self._comm_loss_due()
+
     def _tick_comm_loss(self):
-        if self.at_fallback or self.comm_loss_acted or self.locked or \
-                not self._comm_loss_due():
-            return
+        if self.teach is not None or not self._comm_loss_ready():
+            return                      # 16.6: in teach it waits
         self.at_fallback = True
         self.comm_loss_acted = True
         self.log_event(EV_FALLBACK, [0, COMM_SAFE_AFTER_T])
@@ -5151,9 +5195,10 @@ class Component:
         self.state_page_changed()
 
     def left_fallback(self):
-        """A kind calls this when its own automation, or the rider's control
-        at the component, moves it away from its fallback: it is no longer
-        *at fallback* (owner rulings 83, 88 and 89, 2026-12-22). A critical
+        """Called when a command, the component's own automation or the
+        rider's control at the component moves it away from its fallback, or
+        ends the move there part way: it is no longer *at fallback* (9;
+        owner rulings 83, 88 and 89, 2026-12-22). A critical
         battery keeps the bit (ruling 43). The communication-loss rule does
         not run a second time for the same silence. True when the bit
         cleared."""
@@ -5242,7 +5287,7 @@ class Component:
         """Run everything that is due at clock.now."""
         if self.window != WINDOW_CLOSED and self.now >= self.window_until:
             self._close_window()
-        if self.teach is not None and self.now - self.teach["t"] >= TEACH_TIMEOUT_MS:
+        if self.teach is not None and self.now - self.teach_t >= TEACH_TIMEOUT_MS:
             self._teach_end(written=False)
         self._override_active()
         self._tick_gestures()
@@ -6127,7 +6172,8 @@ class _Moving(Component):
         """The common refusals of a motion: (state, reason) or None."""
         if self.locked and not lock_motion:
             return BLOCKED, R_LOCKED
-        if self.mode in (MODE_TRANSPORT, MODE_STORAGE, MODE_SETUP):
+        if self.mode in (MODE_TRANSPORT, MODE_STORAGE, MODE_SETUP) or \
+                self.teach is not None:     # also when the mode has moved on
             return BLOCKED, R_MODE
         if self.mode == MODE_SERVICE and self._role(proc) != ROLE_SERVICE:
             return BLOCKED, R_MODE
@@ -6174,16 +6220,16 @@ class _Moving(Component):
         m = self.motion
         if m is not None and not m.terminal:
             policy = self.stop_default(m)
-            if m.slot == COMPONENT and self.at_fallback and \
-                    self.battery_critical():
+            if self.at_fallback and self.battery_critical():
                 policy = STOP_FINISH    # 9: nothing ends *at fallback* now
             if self.stop_policy is not None:
                 policy = self.stop_policy(self, m, policy)
             if not self.stop_as(m, policy):
                 self.stop_motion()
                 self._set(self.motion, CANCELLED, R_NONE)
-            # a fallback ended part way: not *at fallback* (9)
-            if m.terminal and m.slot == COMPONENT and self.left_fallback():
+            # a fallback, or a command's move there, ended part way: not
+            # *at fallback* (9)
+            if m.terminal and self.left_fallback():
                 self.state_page_changed()
         self._done(proc)
 
@@ -6348,6 +6394,16 @@ class Dropper(_Moving):
         no position sensing (its basis is *assumed*)."""
         return self.simulated or not self.sensing
 
+    def _sent_to(self, target):
+        """The post is sent from where it is, or is going, to `target`
+        (None: wherever the weight or the spring takes it): not to its
+        fallback, extended, so it is no longer *at fallback* (9)."""
+        before = self.position if self.target is None else self.target
+        if target != 100 and (target is None or
+                              abs(before - target) >= 0.5) and \
+                self.left_fallback():
+            self.state_page_changed()
+
     def _release(self, proc, rk, arg):
         if self._gate_or_refuse(proc, powered=False, to_safe=True):
             return
@@ -6355,6 +6411,9 @@ class Dropper(_Moving):
         if not self.known and (rk == REL_TARGETED or rk == REL_CONDITIONAL
                                and arg & 0xFF != COND_SETTLED):
             return self._set(proc, BLOCKED, R_MEASUREMENT_STALE)
+        self._sent_to(arg & 0xFF if rk == REL_TARGETED else
+                      100 if rk == REL_CONDITIONAL and
+                      arg & 0xFF == COND_EXTENDED else None)
         data = proc.data
         data["kind"] = rk
         self.target = None              # a release supersedes a move
@@ -6429,6 +6488,8 @@ class Dropper(_Moving):
             self._set(self.motion, CANCELLED, R_NONE)
         else:
             return self._done(proc, BASIS_ALREADY)
+        if self.left_fallback():
+            self.state_page_changed()       # ended part way (9)
         self._done(proc)
 
     def motion_survives(self, proc, reason):
@@ -6505,6 +6566,7 @@ class Dropper(_Moving):
             return
         if not self.known:
             return self._set(proc, BLOCKED, R_MEASUREMENT_STALE)
+        self._sent_to(target)
         if self.release_proc is not None:
             self._end_release(END_COMMAND, proc.slot)
         start = self._from(proc)
@@ -6791,6 +6853,10 @@ class Suspension(_Moving):
         if self._gate_or_refuse(
                 proc, powered=target != self.fallback_setting):
             return
+        base = self.target if self.target is not None else self.setting
+        if target not in (base, self.fallback_setting) and \
+                self.left_fallback():
+            self.state_page_changed()       # 9: it goes elsewhere
         self._supersede_motion(proc)
         if target == self.setting:
             self.target = None
@@ -6899,7 +6965,8 @@ class Suspension(_Moving):
     def automatic_change(self, setting, reason):
         """The maker's automation (mode automatic): blocked by the lock and
         by a rider override. Returns True if it changed."""
-        if self.mode != MODE_AUTOMATIC or self.locked or \
+        if self.mode != MODE_AUTOMATIC or self.teach is not None or \
+                self.locked or \
                 self._override_active() or setting == self.setting or \
                 self.target is not None or self.battery_low():
             # a change in flight is not overtaken: its completion would
@@ -7520,6 +7587,7 @@ class Aero(_Moving):
         if not lock_motion and self._gate_or_refuse(
                 proc, powered=not self._to_safe(target)):
             return
+        self._sent_to(target)
         start = self._from(proc)
         self._supersede_motion(proc)
         proc.data["from"] = start
@@ -7670,6 +7738,7 @@ class Aero(_Moving):
         self.lock_proc = proc
         self.log_event(EV_LOCK_CHANGED, [self.lock, proc.slot & 0xFF])
         if abs(self.position - self.lock_position) < 0.5:
+            self._sent_to(self.lock_position)
             return self._lock_reached()
         proc.executed = True
         self._move(proc, self.lock_position, lock_motion=True)
@@ -7705,9 +7774,7 @@ class Aero(_Moving):
         self._void_undecided()
         proc = Procedure(slot, 0, OP_LOCK, CLS_MODE, TRANSPORT_RADIANT, {},
                          arrived=self.now, reported=True, rank=RANK_RIDER)
-        before = self._bound_for()
         self._start_lock_motion(proc)
-        self._local_left(before, self.lock_position)
 
     def _end_lock_motion_for_unlock(self, proc):
         """UNLOCK meets the lock motion: True when UNLOCK was refused."""
@@ -7721,6 +7788,7 @@ class Aero(_Moving):
         self.lock_proc = None
         if policy == "cancel" and self.motion is m and not m.terminal:
             self.stop_motion()
+            self.left_fallback()            # ended part way (9)
             if m.slot != COMPONENT:
                 self._set(m, CANCELLED, R_NONE)
             else:
@@ -7768,12 +7836,22 @@ class Aero(_Moving):
     def inputs(self, fresh=True):
         """The automation's inputs: fresh (True) or stale (False)."""
         if fresh:
+            self.fallback_waits.discard("inputs")
             if self.inputs_fresh_t is None:
                 self.inputs_fresh_t = self.now
             return
         was = self.inputs_fresh_t
         self.inputs_fresh_t = None
-        if was is not None and self.mode == MODE_AUTOMATIC and not self.locked:
+        if was is None:
+            return
+        if self.teach is None:
+            self._inputs_lost()
+        elif MODE_AUTOMATIC in (self.mode, self.mode_before_setup):
+            self.fallback_waits.add("inputs")       # 16.6
+
+    def _inputs_lost(self):
+        """In automatic mode the fallback runs (4.6 rule 1)."""
+        if self.mode == MODE_AUTOMATIC and not self.locked:
             self.decision_reason = DR_INPUT_LOST
             self.log_event(EV_FALLBACK, [1, self.param(P_COMM_LOSS_BEHAVIOUR)])
             self._auto_move(self.fallback_position, DR_INPUT_LOST, guard=False,
@@ -7785,7 +7863,8 @@ class Aero(_Moving):
         dwell, or over the moves-per-minute limit, or with a low battery
         (4.9: the element stays at its fallback; owner ruling 43 lets the
         rider override it, not the automation)."""
-        if self.mode != MODE_AUTOMATIC or self.locked or \
+        if self.mode != MODE_AUTOMATIC or self.teach is not None or \
+                self.locked or \
                 self._override_active() or self.inputs_fresh_t is None or \
                 self.battery_low():
             return False
@@ -7834,13 +7913,12 @@ class Aero(_Moving):
         """Where the element is going, or is."""
         return self.position if self.target is None else self.target
 
-    def _local_left(self, before, target):
-        """The rider sends the element from `before` to `target` at the
-        element: away from the fallback position it is no longer *at
-        fallback* (owner ruling 88); where it was going already changes
-        nothing."""
-        if abs(before - target) >= 0.5 and not self._to_safe(target) and \
-                self.left_fallback():
+    def _sent_to(self, target):
+        """A command, or the rider at the element, sends it to `target`:
+        away from the fallback position it is no longer *at fallback* (9,
+        owner ruling 88); where it was going already changes nothing."""
+        if abs(self._bound_for() - target) >= 0.5 and \
+                not self._to_safe(target) and self.left_fallback():
             self.state_page_changed()
 
     def local_move(self, target):
@@ -7856,10 +7934,8 @@ class Aero(_Moving):
             proc, powered=not self._to_safe(self.accepted_target(target)))
         if bad is not None:
             return None
-        before = self._bound_for()
         self._move(proc, self.accepted_target(target))
         self._override_note(proc)
-        self._local_left(before, self.accepted_target(target))
         return proc
 
     def on_low_battery(self):
@@ -7871,6 +7947,9 @@ class Aero(_Moving):
         m = self.motion
         if self.battery_warns() and m is not None and not m.terminal and \
                 m is not self.lock_proc and m.slot != COMPONENT:
+            return
+        if self.teach is not None:
+            self.fallback_waits.add("battery")      # 16.6
             return
         if not self.locked:
             self.at_fallback = True
@@ -7915,6 +7994,13 @@ class Aero(_Moving):
         if self.input_records and self.inputs_fresh_t is not None and \
                 not self._inputs_all_fresh():
             self.inputs(False)              # 4.6 rule 1: an input went stale
+        if self.fallback_waits and self.teach is None:
+            # what waited for teach to end, if its cause still holds (16.6)
+            waits, self.fallback_waits = self.fallback_waits, set()
+            if "inputs" in waits:
+                self._inputs_lost()
+            if "battery" in waits and self.battery_low():
+                self.on_low_battery()
         m = self.motion
         if m is None or self.target is None or self.jam:
             return
@@ -8427,8 +8513,10 @@ class Tire(_Moving):
         # return before the effort's own test (review d55671e7 07)
         if self._leak_spent(m, self.rates[0]):
             return
-        if m.state == PENDING and not self._advance_state(m):
-            return
+        if m.state == PENDING and (
+                self.teach is not None and m.data.get("t_run") is None or
+                not self._advance_state(m)):
+            return                      # 16.6: none starts in teach
         if m.state != EXECUTING:
             return
         if m.data.get("leak_t") is None and m.data.get("t_run") is not None \
@@ -8682,6 +8770,9 @@ class Fan(_Moving):
             return self._set(proc, BLOCKED, R_BATTERY)
         if self._gate_or_refuse(proc, powered=False, to_safe=target <= self.speed):
             return
+        # no longer stopped by rule (9, owner ruling 88)
+        if target not in (0, self.requested) and self.left_fallback():
+            self.state_page_changed()
         self._supersede_motion(proc)
         self.requested = target
         if abs(self.speed - target) < 0.5:
@@ -8799,15 +8890,10 @@ class Fan(_Moving):
         proc = Procedure(LOCAL, 0, OP_MOVE_TO, CLS_MOTION, TRANSPORT_RADIANT,
                          {"target": target}, arrived=self.now, reported=True,
                          rank=RANK_RIDER)
-        before = self.requested
         self._go(proc, self.accepted(target))
         # as the common pipeline: a refused press starts no override
         if not proc.terminal or proc.state == COMPLETED:
             self._override_note(proc)
-        # no longer stopped by rule (owner ruling 88)
-        if self.requested != before and self.requested and \
-                self.left_fallback():
-            self.state_page_changed()
         return proc
 
     def fallback(self):
@@ -9440,7 +9526,8 @@ class GearChanger(_Moving):
         return GS_COMMAND
 
     def automatic_change(self, gear, reason):
-        if self.mode != MODE_AUTOMATIC or self._override_active() or \
+        if self.mode != MODE_AUTOMATIC or self.teach is not None or \
+                self._override_active() or \
                 self.count is None or not 0 <= gear < self.count:
             return False
         # Section 6: the guards hold whoever decides (a lost position, the

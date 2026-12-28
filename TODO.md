@@ -237,12 +237,6 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
 - [ ] **Bluetooth lever: the first press after its link has ended is sometimes lost** (bench, 2026-12-27).
   Of 12 presses, 9 shifted after 0.51 to 0.65 s, one after 1.00 s, and 2 not at all. An input older than 1 s is
   dropped, and for one of the two the lever counted that. Find why the link sometimes needs over 1 s.
-- [ ] **"At fallback" that stays on after a lost link** (found in review, 2026-12-27; older than the `STOP`
-  change of that day). A suspension or a dropper in its fallback, stopped part way by an app's `HOLD`, goes on
-  reporting *at fallback* (seen on the model for `HOLD`; `LOCK` and an app's move while stationary by reading).
-  `STOP` and `CANCEL` are right. `radiant_act_left_fallback` is not called on those paths.
-- [ ] **A lost link while teach is open** can still start the fallback move, against actuator 16.6 step 1
-  (by reading, 2026-12-27). Decide which rule gives way.
 - [ ] **Finish the bench sitting, blocks B0-B9.** The service has run on air since
   2026-12-20, but only B0 and B8 have records, and neither block is complete:
   - **B0, partly:** the idle 120 Hz MPSL master passed its 90 % limit (93.9 % of

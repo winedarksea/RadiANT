@@ -296,9 +296,16 @@ reads.
 - Compat Tier I: a locked receiver takes a new epoch and key from a page only once the
   page's tag matches. A forged page could move the epoch by one.
 - A suspension or dropper whose fallback after a lost link is stopped part way no
-  longer reports that it is at its fallback.
+  longer reports that it is at its fallback. That holds for an app's `HOLD` or move
+  and for a `LOCK` too, not only for `STOP`.
+- While teach is open, no component starts to move by itself: a fallback after a lost
+  link or for a low battery waits until teach ends, and so do automatic changes.
 - An aero element stopped while teach is open rests where it is. It went back to where
   the move began, and nothing may start to move in teach.
+- After a rider's `STOP` the automation no longer starts the same motion again: a `STOP`
+  that ended something now overrides the automation, as every other command of the rider
+  does. A fan in automatic mode ran up again at once. A rider's `CANCEL`, or a tire's
+  `HOLD`, that ended nothing no longer ends automatic mode.
 - A `STOP` or `CANCEL` from a head unit or an app that ended nothing no longer makes the
   rider's next command start an override.
 - A heart-rate strap that shifts its beacons when a watch asks it for a page no

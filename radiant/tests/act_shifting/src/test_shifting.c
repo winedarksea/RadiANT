@@ -900,6 +900,12 @@ ZTEST(act_shifting, test_automatic_shift_guards)
 	fx.protect_mask = 1u << 7;
 	zassert_false(radiant_act_shifting_automatic(&fx.core, fx.now, 7, 1),
 		      "protected");
+	radiant_act_local_teach(&fx.core, fx.now, 0);   /* 16.6 */
+	(void)radiant_act_set_mode(&fx.core, RADIANT_ACT_MODE_AUTOMATIC,
+				   RADIANT_ACT_LOCAL, 0);
+	zassert_false(radiant_act_shifting_automatic(&fx.core, fx.now, 6, 3),
+		      "in teach");
+	radiant_act_local_teach(&fx.core, fx.now, 3);
 	zassert_true(radiant_act_shifting_automatic(&fx.core, fx.now, 6, 3));
 	zassert_equal(events(RADIANT_ACT_EV_AUTOMATIC_CHANGE, e), 1);
 	zassert_equal(e[4], 3);

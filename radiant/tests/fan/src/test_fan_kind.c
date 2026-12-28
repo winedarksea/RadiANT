@@ -1146,6 +1146,147 @@ ZTEST(fan_kind, test_cancel_does_not_undo_a_stop)
 	}
 }
 
+/* 9: an app that starts the fan again after a stop by rule ends *at fallback*; one that
+ * asks for 0 % does not. */
+ZTEST(fan_kind, test_an_app_that_starts_it_ends_at_fallback)
+{
+	uint8_t remote, app;
+
+	for (int i = 0; i < 2; i++) {
+		start(three_speed, NULL);
+		remote = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+		app = pair(RADIANT_ACT_WINDOW_APP, 2);
+		(void)set_speed(remote, 100);
+		advance(i == 0 ? 31000 : 40000, 100);   /* slowing, stopped */
+		zassert_true(fx.core.at_fallback);
+		(void)set_speed(app, 0);
+		zassert_true(fx.core.at_fallback);
+		expect(set_speed(app, 100), ST(EXECUTING), R(NONE));
+		zassert_false(fx.core.at_fallback);
+		advance(60000, 100);
+		zassert_equal(fx.fan.speed, 100.0, "nobody heard: no second stop");
+	}
+}
+
+/* 16.6: a lost link stops the fan when teach ends, and nothing of its own changes its
+ * speed before. */
+ZTEST(fan_kind, test_the_fallback_waits_for_teach)
+{
+	uint8_t remote;
+
+	start(three_speed, NULL);
+	remote = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	(void)set_speed(remote, 100);
+	advance(10000, 100);
+	radiant_act_local_teach(&fx.core, fx.now, 0);
+	advance(20000, 100);
+	radiant_act_local_teach(&fx.core, fx.now, 1);
+	advance(20000, 100);
+	zassert_equal(fx.fan.requested, 100);
+	zassert_false(fx.core.at_fallback);
+	fx.core.mode = ST(MODE_AUTOMATIC);
+	zassert_false(radiant_act_fan_automatic(&fx.core, fx.now, 33, 16));
+	expect(radiant_act_fan_local_speed(&fx.core, fx.now, 33), ST(BLOCKED),
+	       R(MODE));
+	radiant_act_local_teach(&fx.core, fx.now, 3);
+	advance(6000, 100);
+	zassert_true(fx.core.at_fallback);
+	zassert_equal(fx.fan.speed, 0.0);
+}
+
+static struct radiant_act_proc *mapped_stop(uint8_t slot, uint8_t id)
+{
+	uint8_t press[] = { RADIANT_ACT_OP_INPUT, id, 3,
+			    RADIANT_ACT_FN_PRIMARY, 1, id, 0 };
+	const uint8_t entry[5] = { slot, 3, 0xFF, RADIANT_ACT_A_STOP, 0xFF };
+
+	memcpy(fx.core.input_map[0], entry, sizeof(entry));
+	fx.core.map_used |= 1u;
+	return cmd(slot, press, sizeof(press));
+}
+
+/* The automation runs the fan at 100 %. */
+static uint8_t automatic_100(bool resume)
+{
+	uint8_t remote;
+
+	start(three_speed, NULL);
+	fx.core.cfg.resume_after_override = resume;
+	remote = pair(RADIANT_ACT_WINDOW_REMOTE, 1);
+	fx.core.mode = ST(MODE_AUTOMATIC);
+	zassert_true(radiant_act_fan_automatic(&fx.core, fx.now, 100, 16));
+	return remote;
+}
+
+/* 8 rule 1, ruling 49: a rider's STOP or CANCEL that ended something overrides the
+ * automation, as any command of the rider. */
+ZTEST(fan_kind, test_a_riders_stop_overrides_the_automation)
+{
+	static const uint8_t stop[] = { RADIANT_ACT_OP_STOP };
+	static const uint8_t cancel[] = { RADIANT_ACT_OP_CANCEL };
+
+	for (int i = 0; i < 6; i++) {
+		bool resume = i >= 3;
+		uint8_t remote = automatic_100(resume);
+
+		advance(i % 3 == 1 ? 1000 : 10000, 100); /* CANCEL: on its way up */
+		if (i % 3 == 2) {
+			(void)mapped_stop(remote, 1);
+		} else {
+			(void)cmd(remote, i % 3 == 0 ? stop : cancel, 1);
+		}
+		zassert_true(fx.fan.requested < 100);
+		zassert_true(fx.core.override, "%d", i);
+		zassert_equal(fx.core.override_slot, remote);
+		zassert_equal(fx.core.mode, ST(MODE_MANUAL));
+		zassert_true(event_logged(RADIANT_ACT_EV_OVERRIDE_STARTED));
+		zassert_false(radiant_act_fan_automatic(&fx.core, fx.now, 100, 16));
+		advance(599000, 1000);
+		zassert_true(fx.core.override);
+		zassert_false(radiant_act_fan_automatic(&fx.core, fx.now, 100, 16));
+		advance(2000, 100);             /* 12.3: 10 minutes */
+		zassert_false(fx.core.override);
+		zassert_equal(radiant_act_fan_automatic(&fx.core, fx.now, 100, 16),
+			      resume);
+	}
+}
+
+/* One that ended nothing starts none and sets no target, but renews an override. */
+ZTEST(fan_kind, test_a_riders_stop_that_ended_nothing)
+{
+	static const uint8_t stop[] = { RADIANT_ACT_OP_STOP };
+	static const uint8_t cancel[] = { RADIANT_ACT_OP_CANCEL };
+
+	for (int i = 0; i < 4; i++) {
+		uint8_t remote = automatic_100(false);
+
+		advance(10000, 100);
+		if (i != 1) {                   /* CANCEL of a steady speed */
+			(void)radiant_act_fan_automatic(&fx.core, fx.now, 0, 16);
+			advance(i == 3 ? 200 : 10000, 100);
+		}
+		if (i >= 2) {                   /* stopped, still slowing */
+			(void)mapped_stop(remote, 1);
+		} else {
+			(void)cmd(remote, i == 0 ? stop : cancel, 1);
+		}
+		zassert_false(fx.core.override, "%d", i);
+		zassert_equal(fx.core.target_rank, RADIANT_ACT_RANK_AUTOMATION);
+		zassert_equal(fx.core.mode, ST(MODE_AUTOMATIC));
+		zassert_true(radiant_act_fan_automatic(&fx.core, fx.now, 67, 16));
+		(void)set_speed(remote, 0);     /* a command starts one */
+		zassert_true(fx.core.override);
+		advance(400000, 1000);
+		if (i >= 2) {
+			(void)mapped_stop(remote, 2);
+		} else {
+			(void)cmd(remote, i == 0 ? stop : cancel, 1);
+		}
+		advance(400000, 1000);
+		zassert_true(fx.core.override, "renewed");
+	}
+}
+
 static void decode_all(const uint8_t page[8], const uint8_t *data, size_t len)
 {
 	uint8_t feedback;

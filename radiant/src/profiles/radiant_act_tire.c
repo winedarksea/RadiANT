@@ -949,7 +949,8 @@ static void tick_maintain(struct radiant_act_core *c)
 	int64_t before;
 	uint8_t data[3];
 
-	if (c->mode != RADIANT_ACT_TIRE_MAINTAIN || !t->has_target || c->locked) {
+	if (c->mode != RADIANT_ACT_TIRE_MAINTAIN || c->teach || !t->has_target ||
+	    c->locked) {
 		return;
 	}
 	band = param_or(c, P(MAINTAIN_BAND), 50);
@@ -1156,8 +1157,9 @@ static void tick(struct radiant_act_core *c)
 	if (leak_spent(c, m, inflate_rate(t))) {
 		return;
 	}
-	if (m->state == ST(PENDING) && !advance_state(c, m)) {
-		return;
+	if (m->state == ST(PENDING) &&
+	    ((c->teach && !t->ch_has_t_run) || !advance_state(c, m))) {
+		return;                 /* 16.6: none starts in teach */
 	}
 	if (m->state != ST(EXECUTING)) {
 		return;
