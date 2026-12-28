@@ -335,9 +335,13 @@ build as a working node.
 Fourteen items. Items 3 and 4 are met by the firmware since ADR 0020 — see §5.1 for
 what you still check.
 
-1. **Manufacturer ID ≠ 255.** `CONFIG_RADIANT_PRODUCT_MANUFACTURER_ID`
-   defaults to 255, the ANT+ development ID. A shipped product needs a real one
-   from the alliance; using someone else's is claiming someone else's.
+1. **Manufacturer ID.** Set `CONFIG_RADIANT_PRODUCT_MANUFACTURER_ID` to your own ANT+
+   ID if you have one. Never use someone else's. Without one, stay on the default 255
+   and say so in your product's documents. It is the ANT+ development ID: a display
+   may show no maker name, or "development". `CONFIG_RADIANT_PRODUCT_STRICT` (item 2)
+   refuses 255, so set it to `n` in `product.conf` and check by hand what it checks
+   for you: the names, and that the boot log takes the device number from the identity
+   record (item 3).
 2. **Model number, hardware and software revision, names.** Common pages
    0x50/0x51 (and page 0x02) and, with BLE, the Device Information Service come
    from one record, `CONFIG_RADIANT_PRODUCT_*` (`radiant_product.h`). The model

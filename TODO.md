@@ -655,14 +655,6 @@ Remove an item when it lands or when a later pass takes it.
 - [ ] **A replayed genuine close of another session ends a pending fetch**
   (LOW, denial).
 - [ ] **A no-gun ride skips R154 coverage** (LOW; inconsistent with R121).
-- [ ] **May a late reboot proof amend a final receipt?** (owner question;
-  R155/R185 against R157). Current behaviour: no, per the spec ("a final
-  receipt never changes"): once a receipt has been served final, a later
-  boot's opening that verifies afterwards is logged ("reboot cap not
-  applied") and moves no bound. The R185 cap still shortens latched bounds
-  before that, because the old session normally latches at its idle end
-  before the later opening verifies. Open: whether such a late proof should
-  instead issue an amended receipt.
 
 - [ ] **An up-link stall starting exactly at the finish window's start loses
   the stalled checkpoints** (F5 residue; honest cost, stays eligible with a
@@ -778,9 +770,7 @@ Details and reproducers are in the phase B audit report (outside the repo).
 - [ ] Treadmill Kconfig: conditional shell defaults, as the trainer and power
   meter have.
 - [ ] SDM sibling channel for the treadmill (milestone 2; R149).
-- [ ] **FTMS Reset follow-ups** (2026-12-09, after a2221b90). Owner question:
-  should a self-paced belt with neither set_speed nor a stop hook answer Reset
-  0x04 instead of success (25372b8e keeps success)? Also open: the stop hook
+- [ ] **FTMS Reset follow-ups** (2026-12-09, after a2221b90). The stop hook
   is tried only when set_speed returns -ENOTSUP, not on other refusals (e.g.
   a minimum speed); and Reset decides whether to level from the target, so a
   deck raised at the console is not levelled.
@@ -982,9 +972,9 @@ group.
      receiver that copy (`rx_take()` holds one frame A). Fix: hold two.
   2. A command the node verified but refused with `-EBUSY` or `-EAGAIN` is not
      in the replay floor (`radiant_profile_private_on_command()`), so a
-     recording of it can work later in the same interval. Recording its tag
-     would also block the owner's own resend, which is byte-identical. Needs a
-     decision.
+     recording of it can work later in the same interval. Accepted (owner decision,
+     2026-12-27): recording its tag would also block the owner's own resend,
+     which is byte-identical.
   3. A receiver that did not follow the first announcement can still be moved
      once by a replay in the same interval. It comes back by re-acquisition.
 - [ ] **`radiant_node_ident_wipe()` deletes K_dev but does not erase it**
@@ -1117,7 +1107,7 @@ so the RadiANT command link matters as much.
   adopt; `apps/equipment` and `apps/remote` turn it on since 2026-12-26. The bench with the real gear
   changers and lever is done: no shift lost with it against 37 without, but **FAIL** on the delay limit
   ([runbook](docs/evidence/bench/2026-12-26-timing-offset-runbook.md), section 9). The owner
-  keeps it on without a second run (2026-12-27). Open: the level of the rule (actuator 13.1.1).
+  keeps it on without a second run (2026-12-27).
 - [ ] **A master without the timing offset runs its grid 251 ppm short** at 273 counts, about 2 us a
   slot, on a stick's receive clock
   ([record](docs/evidence/bench/2026-12-18-fast-beacon-offset.md)). 36 ppm of that is arithmetic: the

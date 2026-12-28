@@ -1079,7 +1079,7 @@ or the one closer to ANT+. Each is listed here for the owner's review.
 | # | Ruling |
 |---|---|
 | 1 | The `ri` one-frame tag stays **32 bits** (decision 6) |
-| 2 | **One RF channel for every drivetrain** (RF 57 in v1). Two 120 Hz grids on one channel are separated by the 0-1 ms per-slot timing offset of the link review, tested at bench block B8; the announced-move plan is the fallback only if that fails. No channel is chosen at pairing. *2026-12-25:* the owner decided to adopt the offset. Its rule is section 13.1.1, proposed until the bench passes |
+| 2 | **One RF channel for every drivetrain** (RF 57 in v1). Two 120 Hz grids on one channel are separated by the 0-1 ms per-slot timing offset of the link review, tested at bench block B8; the announced-move plan is the fallback only if that fails. No channel is chosen at pairing. *2026-12-25:* the owner decided to adopt the offset. Its rule is section 13.1.1, in force since 2026-12-27 |
 | 3 | **Strength page 1 is exempt** from the mode field and the last-procedure byte in v1 ([radiant-strength.md](radiant-strength.md)); resistance control (v2) adds both on page 14 |
 | 4 | **RadiANT history replies are tagged, not encrypted**, in v1: anyone in range can read them, as with the live pages they repeat. Earlier-session history stays BLE only |
 | 5 | Three gaps are settled in Phase 2 of the build plan, with research and bench tests as needed: the RadiANT pairing channel and beacon bytes, the `X_AUTH` counter scheme on a component's page 1, and how app-route commands reach a remote |
@@ -1599,7 +1599,7 @@ Two awake components on one RF channel can start side by side and then collide
 slot after slot. So a component on the standby grid may send each awake slot 0
 to 1 ms late, by a pattern that differs from one component to the next.
 
-**Level** (proposed, the owner has not decided). Only on a channel of 273
+**Level** (owner decision, 2026-12-27). Only on a channel of 273
 counts. No page announces the offset, so a slave cannot know beforehand:
 
 - a slave that listens at 273 counts for longer than its first reply MUST follow
@@ -2226,9 +2226,9 @@ lever that has no room for one more open press ends the oldest as unconfirmed.
   past the maximum age, which only ends the gesture (section 16.2). When the
   session changed after the *pressed* went, no *released* goes.
 
-**Open owner question:** may a lever leave the tagged answers to other
-controllers unacknowledged, as section 14.3 has it for a device that only
-follows, given that ruling 111 allows that filter for front gear changers only?
+**A lever acknowledges the tagged answers to other controllers too** (owner
+decision, 2026-12-27). Section 14.3 lets a front gear changer that only follows
+leave them unacknowledged; that does not extend to levers.
 
 ## 15. Opcodes, results and reasons
 

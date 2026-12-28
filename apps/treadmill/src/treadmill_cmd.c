@@ -346,7 +346,7 @@ int treadmill_cmd_ftms_reset(bool motion_ok, uint32_t epoch, void *ctx)
 	 * if there is no hook - a harmless repeat). Only -ENOTSUP from BOTH is
 	 * "this machine cannot": a self-paced belt with no stop hook still
 	 * Resets (25372b8e). Any other refusal from either door is a failure.
-	 * (Answering 0x04 there instead is an open owner question.)
+	 * (Not 0x04, owner decision 2026-12-27: many apps Reset as they connect.)
 	 */
 	(void)treadmill_state_command_speed(cfg.state, 0u, &adopted_speed);
 	speed_rc = treadmill_cmd_drive_speed(TREADMILL_MOTION_STOP, 0u, epoch, false);

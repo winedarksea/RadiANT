@@ -1032,7 +1032,7 @@ ZTEST(treadmill_cmd, test_reset_on_a_self_paced_belt_still_succeeds)
 	/* Neither set_speed nor a stop hook: -ENOTSUP from both is "this
 	 * machine cannot", and a self-paced belt still Resets (25372b8e). The
 	 * stop hook is still tried through the door, after set_speed(0) and
-	 * before the deck moves. (0x04 here is an open owner question.) */
+	 * before the deck moves. (Not 0x04: owner decision 2026-12-27.) */
 	st.target_incline_centi_pct = 400;
 	fake.speed_rc = -ENOTSUP;
 	fake.stop_rc = -ENOTSUP;

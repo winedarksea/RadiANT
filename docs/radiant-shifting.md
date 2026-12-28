@@ -1296,7 +1296,7 @@ rate is the press latency (section 8):
 |---|---|---|
 | Awake | 273 counts (120 Hz) | For 5 minutes from power-on (owner decision 2026-12-26), and for the awake time, 30 minutes, after the last accepted input, command or other wake source |
 | Standby | Every 30th slot of the same grid: 8190 counts (4 Hz) | After that, until the next accepted input or command. Also while it groups with another gear changer (section 3.6.1) |
-| Awake, a RadiANT primary commands it | Every 30th slot too | While a slot of its table is a RadiANT bike coordinator, except for 3 s after a command on its own channel (1 s when it removed its own controller, 0.3 s once an answer to the primary was acknowledged), during a pairing window with room or a key exchange and until the primary has its role, at most 30 s after the exchange, and 10 s when it went silent (section 5.1.1; 2026-12-22, for the owner to confirm) |
+| Awake, a RadiANT primary commands it | Every 30th slot too | While a slot of its table is a RadiANT bike coordinator, except for 3 s after a command on its own channel (1 s when it removed its own controller, 0.3 s once an answer to the primary was acknowledged), during a pairing window with room or a key exchange and until the primary has its role, at most 30 s after the exchange, and 10 s when it went silent (section 5.1.1) |
 
 - **The awake rate is for links that wait on a beacon**: a paired RadiANT
   lever, or a member that takes routed shifts over RadiANT. A gear changer
@@ -1366,7 +1366,7 @@ rate is the press latency (section 8):
 
 #### 5.1.1 A member that beacons and follows: its own slots
 
-*(2026-12-22. The rule is for the owner to confirm. Direct radio: 40 of 40
+*(2026-12-22; owner decision, 2026-12-27. Direct radio: 40 of 40
 forwarded presses on the bench, median 132 ms. The standby and MPSL parts are
 simulation only.)*
 
@@ -1471,8 +1471,8 @@ and a member that treats the slot it learnt from a burst's first packet as
 unconfirmed until a second frame fits it. The first part alone was tried and did
 not help.
 
-**The primary's own `0x22` beacon keeps clear of the kept slot** (2026-12-23,
-for the owner to confirm). The primary sends the shifting beacon at 8192 counts
+**The primary's own `0x22` beacon keeps clear of the kept slot** (2026-12-23;
+owner decision, 2026-12-27). The primary sends the shifting beacon at 8192 counts
 and its kept slots at 8190, so the two slide past each other about every 17
 minutes. While they lie side by side on a shared (MPSL) radio, a press that
 should wake the member can fail. So a primary with a member closes the `0x22`
@@ -1482,7 +1482,7 @@ about 14 minutes. A head unit that follows the beacon searches once each time.
 In simulation, without a Bluetooth connection, 30 of 173 presses that woke both
 gear changers were lost before the change, and 2 of 192 after it.
 
-**A press out of standby** (2026-12-26, for the owner to confirm; simulation only).
+**A press out of standby** (2026-12-26; owner decision, 2026-12-27; simulation only).
 A member that searches finds the primary by the first beacon it hears. If that is a
 page 62 or 33 it knows that the primary is awake, and listens at 273 counts. If it is any
 other page, a member in standby stays at 8190 counts, at that beacon's place in the
@@ -1505,7 +1505,7 @@ from 51 to 5 of 3452. Presses soon after standby begins are also faster: beside
 Bluetooth 95 % arrive in 176 ms, not 655 ms. From 30 s into a standby the receivers
 are on for the same time as before.
 
-**Standby slots that Bluetooth refuses** (2026-12-26, for the owner to confirm;
+**Standby slots that Bluetooth refuses** (2026-12-26; owner decision, 2026-12-27;
 simulation only). On a shared (MPSL) radio a slot beside a Bluetooth connection event is
 refused, and the app is not told. 30 slots are 249.94 ms, 61 µs less than 250 ms. Beside
 a connection interval that divides 250 ms (12.5, 25, 31.25, 50, 62.5 or 125 ms) a kept slot

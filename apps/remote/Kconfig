@@ -149,7 +149,7 @@ config REMOTE_QUIET_LEVER
 	help
 	  FOR THE BENCH. No shipped configuration may turn this on: owner
 	  ruling 111 (2026-12-23) allowed an answer filter for front gear
-	  changers only, and the owner has not decided about levers.
+	  changers only, and on 2026-12-27 the owner kept it off for levers.
 
 	  A component answers a command in a burst that every lever on its
 	  channel acknowledges. Two acknowledgements at once collide, and the

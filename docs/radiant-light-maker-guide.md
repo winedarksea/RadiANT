@@ -56,8 +56,9 @@ button controls it.
   update. Two can still get the same number: in a batch of 100 the chance that some two do is 10 %. That matters only when both
   are in range, where a bike computer takes them for one light.
   [To choose the numbers yourself](../apps/bike_light/README.md#the-device-number), make one build for each light.
-- **Manufacturer ID:** `CONFIG_BIKE_LIGHT_MANUFACTURER_ID` stays at the development value 255. What a seller should use is
-  not settled yet.
+- **Manufacturer ID:** set `CONFIG_BIKE_LIGHT_MANUFACTURER_ID` to your own ANT+ ID if you have one, never to someone else's.
+  Without one, leave it at 255 and say so in your light's documents. 255 means "development", so a bike computer may show no
+  maker name.
 
 ## 3. Change the pins and the power
 

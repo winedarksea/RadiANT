@@ -543,8 +543,9 @@ stops the belt and answers `0x04`; with no incline half to run it succeeds.
 Reset's speed half is `set_speed(0)`, or the stop hook when the source has no
 speed control (`set_speed` answers `-ENOTSUP`). Any other refusal from either
 is `0x04`. `-ENOTSUP` from both is "this machine cannot": a self-paced belt with
-no stop hook still Resets (25372b8e). Whether it should answer `0x04` there, as
-FTMS Stop does, is an open owner question. A target (incline or speed) changes only when the source
+no stop hook still Resets (25372b8e). It does not answer `0x04` there, as FTMS
+Stop does, because many apps send Reset as they connect (owner decision,
+2026-12-27). A target (incline or speed) changes only when the source
 accepts the command, so a refused "incline 0" cannot make a raised deck look
 level to the next Reset. A speed-0 target is the exception: a requested stop
 zeroes the target whatever the driver said.
@@ -673,8 +674,9 @@ reason is recorded.
    `identity boot failed ... falling back to Kconfig device number`, every
    machine built from that image shares one number — **for a gym that is
    fatal**. `dual.conf`'s strict identity refuses that fallback.
-2. **A real manufacturer id.** 255 is the ANT+ development id. Shipping with it
-   is claiming somebody else's identity.
+2. **Your own manufacturer id, if you have one.** Never use someone else's. Without
+   one, stay on 255, the ANT+ development id: see
+   [the heart rate checklist](hrm-reference-design.md#5-the-production-checklist), item 1.
 3. **Real model and revision numbers** in the product record,
    `CONFIG_RADIANT_PRODUCT_MODEL_NUMBER` and `CONFIG_RADIANT_PRODUCT_HW_REV` -
    strict identity cannot tell their placeholder `1` from a real 1.
