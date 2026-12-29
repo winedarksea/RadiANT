@@ -435,16 +435,19 @@ bike-cadence --profile sdm --seconds 420`.
    Bluetooth settings and check that `Get-PnpDevice` lists no
    `BTHLE\DEV_<address>` for it: Windows keeps a bond when the board has
    lost its keys, and that shows as *Unreachable*, which is not this check.
-   Connect, subscribe to Attempt Data, Set Data and RACP, and write
+   Connect, subscribe to Attempt Data, Set Data and RACP (note whether each
+   subscription is taken), and write
    `01 01 10` to RACP. The write is refused (and any pairing the phone then
    offers fails), and no record arrives.
 
    **Then bonded** (`eq pair app`, pair the phone). Subscribe again and write
    `01 01 10` to RACP (report all attempts), then `01 01 11` (all sets). The
    store holds at most 64 attempts, so these are the run's last ones: IDs
-   without a gap, ending at `<last>`, and RACP answers *success*. An
-   encrypted link with no bond cannot be made from a phone; the host suite
-   `ble_ecomp` covers it (RACP answers *op code not supported*, no record).
+   without a gap, ending at `<last>`, and RACP answers *success*. One case
+   is left to the host suite `ble_ecomp`, since nobody has made it with a phone
+   here: a link that is encrypted but not bonded. There the write is taken and
+   RACP answers *op code not supported*, with no record. On a phone without
+   any pairing the link is not encrypted, so the write itself is refused.
 4. **MTU 23** (MPSL set; **HANDS**). Leave the phone's MTU at 23. After
    `eq strength rep`, the Attempt record arrives in more than one
    notification (flags bit 0 *more data*, then the last without it); after

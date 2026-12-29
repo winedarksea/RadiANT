@@ -23,8 +23,8 @@ rate a page can go out only once).
     --judge FILE [--received FILE]   judge a saved console log again
 
 Exit status: 0 pass (every attempt's page 2 was sent); 1 fail (one was not);
-2 no verdict (the run did not finish, was not the stated run, or the console
-log lost lines).
+2 no verdict (the run did not finish, was not the stated run or did not hold its
+rate, the console log lost lines, or this tool failed).
 """
 
 from __future__ import annotations
