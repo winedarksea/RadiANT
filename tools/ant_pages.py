@@ -6430,6 +6430,8 @@ LGT_REQUEST_DEFAULT = 2
 LGT_MAX_SECONDARIES = 8
 LGT_MAX_CUSTOM = 4
 LGT_MISSED_ROUNDS = 4  # poll rounds without page 1 before a secondary is not relayed
+# A Light Settings for every light, again to a secondary whose page 1 does not show it.
+LGT_REPEAT_TRIES, LGT_REPEAT_MSGS = 4, 160
 LGT_LEVEL_OFF, LGT_LEVEL_LOW, LGT_LEVEL_MED, LGT_LEVEL_HIGH = 0, 1, 2, 3
 LGT_UNCONNECTED, LGT_MAIN, LGT_SECONDARY = "unconnected", "main", "secondary"
 LGT_ACT_OPEN_SHARED_MASTER = "open-shared-master"
@@ -7081,9 +7083,12 @@ class LightMaster:
         self.req = None                    # [page, descriptor, copies left]
         self.relay_next = 0
         self.main_device = self.main_trans = 0
-        self.secondaries = []              # [index or 0, page1 or None, missed]
+        # [index or 0, page1 or None, missed, repeats owed, behind,
+        #  sequence numbers: shown last, last sent before `again`, last sent]
+        self.secondaries = []
         self.sm = self.poll_i = self.poll_left = 0
         self.fwd, self.fwd_left, self.fwd_acked = b"", 0, False
+        self.again, self.again_sm = b"", 0  # the command kept for repeats
         self.disc_left = 0
         self.sreq = None
         # Pattern position: (tick_n - phase_origin) mod 65536 messages plus
@@ -7445,13 +7450,16 @@ class LightMaster:
                     self.poll_i = n - 1
                     self.pending = (LGT_ACT_OPEN_SHARED_MASTER, self.device_number,
                                     (self.trans_type & 0xF0) | LGT_SHARED_TT_LSN)
-                self.secondaries += [[i + 2, None, 0]
+                self.secondaries += [[i + 2, None, 0, 0, False] + [c["controller_id"]] * 3
                                      for i in range(len(self.secondaries), n)]
         elif 2 <= idx <= LGT_INDEX_MAX:
             if self.role == LGT_MAIN:
-                if self._find_sec(idx) is None:
+                sec = self._find_sec(idx)
+                if sec is None:
                     return False
                 self._forward(body, True)
+                if c["state"]:
+                    sec[3] = 0
                 self.seq = c["controller_id"]
                 self._event()
                 return True
@@ -7482,6 +7490,31 @@ class LightMaster:
         self.fwd, self.fwd_acked = lgt_to_shared(body), acked
         self.fwd_left = 1 if acked else 2
 
+    def _keep_settings(self, s: dict, sec) -> None:
+        if sec is not None:
+            sec[3], sec[7] = 0, s["seq"]
+            return
+        # A brake alone is not repeated.
+        keep = s["mode"] or s["beam"] or s["adjust_intensity"] or s["auto_setting"]
+        if keep:
+            self.again = self.fwd[:5] + bytes([self.fwd[5] & ~0x0C & 0xFF]) + self.fwd[6:]
+            self.again_sm = self.sm
+        for sec in self.secondaries:
+            if keep:
+                sec[3], sec[4] = LGT_REPEAT_TRIES, False
+                if sec[7] != s["seq"]:
+                    sec[6] = sec[7]
+            sec[7] = s["seq"]
+
+    def _check_repeat(self, sec, b: bytes) -> None:
+        seq = b[4]
+        if not sec[3]:
+            return
+        if seq == self.again[3] or seq not in (*sec[5:8], self.controller_id):
+            sec[3] = 0                   # shown, or news such as a press on the light
+        elif not self.fwd_left:
+            sec[4] = True                # a number from before the command
+
     def _rx_settings(self, body: bytes) -> bool:
         s = decode_lgt_settings(body)
         if (s["mode"] and not self.mode_supported(s["mode"])
@@ -7490,15 +7523,18 @@ class LightMaster:
         if self.role == LGT_MAIN:
             if s["light_index"] == 0:
                 self._forward(body, False)
+                self._keep_settings(s, None)
                 if not self._apply_settings(s):
                     self.seq = s["seq"]
                     self._event()
                 return True
             if s["light_index"] == 1:
                 return self._apply_settings(s)
-            if self._find_sec(s["light_index"]) is None:
+            sec = self._find_sec(s["light_index"])
+            if sec is None:
                 return False
             self._forward(body, True)
+            self._keep_settings(s, sec)
             self.seq = s["seq"]
             self._event()
             return True
@@ -7619,6 +7655,9 @@ class LightMaster:
             if sec[2] > LGT_MISSED_ROUNDS:
                 sec[1] = None
             self.poll_left = 2
+            if sec[3] and sec[4] and self.sm - self.again_sm <= LGT_REPEAT_MSGS:
+                sec[3], sec[4] = sec[3] - 1, False
+                return bytes([sec[0]]) + self.again[1:], False
         self.poll_left -= 1
         return lgt_to_shared(encode_lgt_request(self.secondaries[self.poll_i][0],
                                                 PAGE_LGT_STATE, 0xFF, 0x01)), False
@@ -7639,7 +7678,8 @@ class LightMaster:
             sec = self._find_sec(b[1])
             if b[0] != PAGE_LGT_STATE or sec is None:
                 return False
-            sec[1], sec[2] = b, 0
+            self._check_repeat(sec, b)
+            sec[1], sec[2], sec[5] = b, 0, b[4]
             return True
         if self.role != LGT_SECONDARY:
             return False

@@ -329,7 +329,7 @@ static void radio_close(void)
 	}
 }
 
-/* ── A secondary's 0x23 slot, away from its main's shared slot ───────── */
+/* ── A secondary's 0x23 slot, away from its main's two ───────────────── */
 
 /* EVENT_CHANNEL_CLOSED on 0x23, or the wait for it timed out, or an open
  * was refused: open the channel again. A master's first frame is a period
@@ -345,7 +345,7 @@ static void light_reopen(void)
 	if (!rephasing) {
 		return;
 	}
-	off_us = light_slot_reopen_us((uint32_t)now, (uint32_t)shared_rx_at);
+	off_us = light_slot_reopen_us((uint32_t)now, (uint32_t)shared_rx_at, lm.index);
 	if (radiant_ant_channel_open_with_offset(LIGHT_CH, light_slot_offset_counts(off_us)) !=
 		    RADIANT_WIRE_RESPONSE_NO_ERROR &&
 	    radiant_ant_channel_open(LIGHT_CH) != RADIANT_WIRE_RESPONSE_NO_ERROR) {
@@ -361,7 +361,7 @@ static void light_reopen(void)
 	take_action();
 	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
 	kick();
-	lb_puts("0x23 moved from the shared slot\r\n");
+	lb_puts("0x23 moved from the main's slots\r\n");
 }
 
 /* Once a second (light_slot.h): a skipped slot keeps its grid, so the
