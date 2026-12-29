@@ -9,7 +9,7 @@
  * 0x1fff0000  the jump table the ROM dispatches interrupts through (.jt)
  * 0x1fff0400  the ROM's configuration table (zeroed at start, as the SDK
  *             does), then the ROM's own data up to 0x1fff1838. An image that
- *             asks for it (phy62xx.cmake, ROM_RAM) has zeroed data in the two
+ *             asks for it (PHY62XX_ROM_RAM) has zeroed data in the two
  *             parts only the ROM's Bluetooth link layer uses (README.md)
  * 0x1fff1838  this image: code, constants, data, zeroed data
  *   ...
@@ -58,14 +58,17 @@ SECTIONS
 	} > ram
 
 	/* With --enable-non-contiguous-regions a variable that does not fit one
-	 * of these goes on to the next. */
+	 * of these goes on to the next. The largest are named first, so that the
+	 * small ones fill what is left (a name that is not there costs nothing). */
 	.bss_rom1 (NOLOAD) : {
 		_sbss_rom1 = .;
+		*(.bss.g.lto_priv.* .bss.api_search)
 		*(.bss .bss.* COMMON)
 	} > rom1
 	_ebss_rom1 = ALIGN(4);
 	.bss_rom2 (NOLOAD) : {
 		_sbss_rom2 = .;
+		*(.bss.api_xfer .bss.s .bss.channels .bss.ring)
 		*(.bss .bss.* COMMON)
 	} > rom2
 	_ebss_rom2 = ALIGN(4);

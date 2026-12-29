@@ -80,26 +80,27 @@ done yet.
 
 The chip's boot ROM keeps variables of its own in the 6 KB below the image, at
 0x1fff0800-0x1fff1838. Most of them belong to the ROM's Bluetooth link layer,
-which no image here runs. The light puts 3,108 B of its zeroed data there, in two
-parts (`ROM_RAM` in `phy62xx.cmake`):
+which no image here runs. A build with `-DPHY62XX_ROM_RAM=ON` puts 3,108 B of its
+zeroed data there, in two parts:
 
 | Range | The ROM's use (the SDK's symbol list) | Here |
 |---|---|---|
 | 0x1fff0800-0x1fff0b84 | clocks, timers, flash and radio set-up | left alone |
-| 0x1fff0b88-0x1fff0ffc | link layer: `syncInfo` to `g_llResolvinglist` | the light's data |
+| 0x1fff0b88-0x1fff0ffc | link layer: `syncInfo` to `g_llResolvinglist` | the image's data |
 | 0x1fff0ffc-0x1fff1084 | `g_pmCounters`, which `ll_hw_rst_rfifo()` and others count in | left alone |
-| 0x1fff1088-0x1fff1838 | link layer packet buffers up to 0x1fff159c, then nothing named; the SDK runs the ROM's download mode with its stack there | the light's data |
+| 0x1fff1088-0x1fff1838 | link layer packet buffers up to 0x1fff159c, then nothing named; the SDK runs the ROM's download mode with its stack there | the image's data |
 
 What this rests on: the symbol list, and the SDK's source of the `ll_hw_*`
 functions, which use no other variable there. Seven of the ROM functions the light
 calls have no source in the SDK (`clk_init`, `spif_config` and others), so for them it is
-an inference until the check below has run on a chip. An image with `ROM_RAM` can
+an inference until the check below has run on a chip. Such an image can
 only call the ROM functions listed in `phy62xx.cmake`; any other fails the link.
 
-**The check.** Build with `-DPHY62XX_ROM_RAM_CHECK=ON`: the light then leaves
+**The check.** It is off by default because this has not been run yet. Build with
+`-DPHY62XX_ROM_RAM=CHECK`: the light then leaves
 that RAM alone, fills it with a pattern at the start, and `c` prints how many
 words have changed since. It must stay 0 after presses, mode changes, a stored
-mode and a time in a network. Not run yet.
+mode and a time in a network.
 
 ## Make it your light
 

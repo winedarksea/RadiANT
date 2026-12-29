@@ -36,5 +36,5 @@ target_compile_definitions(radiant_light PRIVATE ${LIGHT_DEFINES})
 target_compile_options(radiant_light PRIVATE -Wall -fno-tree-forwprop)
 radiant_baremetal_add(radiant_light NO_NOISE_LOG PROFILES light
 	CONFIG_HEADER ${CMAKE_CURRENT_LIST_DIR}/radiant_config.h)
-phy62xx_image(radiant_light ROM_RAM)
+phy62xx_image(radiant_light)
 phy62xx_stage2()
