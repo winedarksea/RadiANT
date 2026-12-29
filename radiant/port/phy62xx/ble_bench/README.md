@@ -32,7 +32,7 @@ cmake -G Ninja -B build/ble_bench -DPHY62XX_SDK_DIR=<SDK> \
       -DCMAKE_TOOLCHAIN_FILE=radiant/port/phy62xx/arm-gcc.cmake \
       -DARM_GCC_PREFIX=arm-none-eabi- radiant/port/phy62xx/ble_bench
 cmake --build build/ble_bench
-west build -b nrf52dk/nrf52832 -d build/ble_timer radiant/port/phy62xx/ble_bench/timer \
+west build --no-sysbuild -b nrf52dk/nrf52832 -d build/ble_timer radiant/port/phy62xx/ble_bench/timer \
       -- -DTIMER_CHECK_ADDR=<address of the checking board>
 ```
 

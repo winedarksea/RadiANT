@@ -499,6 +499,7 @@ ZTEST(phy62xx_ble, test_stale_packet)
 	event(0);
 	ble_link_poll();
 	at = ble_conn.anchor;
+	(void)phy62xx_app_command("Z"); /* the counters are the tests' together */
 	event(-1000);
 	zassert_equal(radio.doing, OFF);
 	ble_link_poll();

@@ -213,14 +213,22 @@ both:
 |---|---|---|
 | Radio | ANT+ FE-C, through RadiANT | Bluetooth FTMS, with this repository's small link layer ([`port/ble`](../ble/)) and no RadiANT |
 | Who may control it | As on ANT+: anyone near | Any app that connects. **There is no pairing and no encryption** |
-| RAM used, of 59,336 B | 49,148 B | 25,356 B |
-| Left for the stack (the link refuses less than 2,048 B) | 10,188 B | 33,980 B |
+| RAM used, of 59,336 B | 49,332 B | 25,888 B |
+| Left for the stack (the link refuses less than 2,048 B) | 10,004 B | 33,448 B |
 
 Sizes are from GCC 14.3, 2026-12-29. How much stack each needs is not measured;
 the console's `C` shows it. Build them as the light, with the folder
 `trainer` or `trainer_ble`, or with `scripts/build_all.ps1 -Only "pb03f_trainer*"`.
 Settings go in `-DTRAINER_DEFINES="TRAINER_DEVICE_NUMBER=1234"`
-([`trainer_main.c`](../trainer/trainer_main.c) lists them).
+([`trainer_main.c`](../trainer/trainer_main.c) lists them). **Give each unit its
+own number:** without one every unit is #40278, and `s` says so.
+
+**Getting back to the loader.** For 1.5 s after every start these images read the
+console before they start the radio, and `q` in that time stops them there with
+the loader ready. So a radio start that hangs, which the watchdog answers with a
+reset, or one that is refused, does not lock you out: `ramload.py` asks again
+until it is heard. An image so broken that even this fails is replaced through
+the chip's boot ROM, with one press of RST while the flasher waits.
 
 **What the Bluetooth image waits for.** A Bluetooth answer must start 150 µs
 after a packet ends, give or take 2 µs. Here the radio's interrupt makes the
@@ -242,10 +250,10 @@ consoles take:
 |---|---|
 | `s` | The trainer's status |
 | `C` | Why the chip started, the longest pass of the main loop, unused stack |
-| `B` | Bluetooth image: the link's counters. `late` counts answers not ready in time; `think` is the longest time one took to make, in quarter µs |
+| `B` | Bluetooth image: the link's counters. `late` counts answers not ready in time; `think` is the longest time one took to make, in quarter µs; `handler` is [how late its interrupt runs](ble_bench/README.md#pass) |
 | `Z` | Bluetooth image: clear those counters |
 | `A 0` / `A 1` | Bluetooth image: stop or start advertising |
-| `I <n>` | Bluetooth image: move every answer by n quarter µs, for the bench |
+| `I <n>` | Bluetooth image: move every answer by n quarter µs (160 either way at most), for the bench |
 
 ## Tested
 
