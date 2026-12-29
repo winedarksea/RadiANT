@@ -237,8 +237,10 @@ way, a few seconds at most, because a flash that is still erasing may not
 answer the boot ROM, which could then stay in its programming mode. The watchdog
 and the reset button do not wait. An erase is 0.4 s at most, once in 1024 writes
 (and on the first write to a sector with foreign data), so for them the risk is
-small but there; a second reset should then start the light. None of this has
-been seen or tried on hardware.
+small but there; a second reset should then start the light. The [RAM loader's
+stage 2](loader/README.md#getting-in-again) does not wait either, but it resets
+1.5 s or more after it started, when an erase begun before it is over. None of
+this has been seen or tried on hardware.
 
 ## Load it
 
@@ -326,7 +328,7 @@ stick playing controller and other light (RF 57, period 4084, device number 2319
 | Secondary light | Connect as index 2 under another main light: found the main's shared channel, answered 248 polls, took forwarded and broadcast Settings, left on Disconnect |
 | Main light silent for 4 s | The secondary searched again and relocked. After 30 s of silence it gives up and returns to unconnected |
 | From flash, with a Garmin Edge and a Varia | Paired as a new light; main on its own; with the Varia on, moved into the Varia's network as light 2 and followed the Edge's modes without dropping |
-| Secondary's slot move (forced crossing) | Under a main one count fast, 15 min: 8 moves, each landing half a period from the shared slot; the main never lost |
+| Secondary's slot move (forced crossing) | Under a main one count fast, 15 min: 8 moves, each landing half a period from the shared slot (the rule until 2026-12-29; now each light index has its own place, not measured yet); the main never lost |
 
 Records: [docs/evidence/bench/2026-12-17-phy62xx-light.md](../../../docs/evidence/bench/2026-12-17-phy62xx-light.md),
 and with a Zephyr light in the same network,
@@ -360,8 +362,8 @@ Not yet tested:
 - A secondary's own 0x23 slot runs on its clock and the main's shared slot on
   the main's, at one period, so they slide through each other. Met, both lose
   frames and the secondary loses its main (bench, under a Varia). The light
-  reopens its 0x23 channel half a period from the shared slot when they come
-  within a sixth of a period (`phase_check()` in `port/light/light_main.c`, the
+  reopens its 0x23 channel elsewhere when they come within a sixth of a
+  period, or when it comes near the main's own 0x23 slot (`phase_check()` in `port/light/light_main.c`, the
   arithmetic in `apps/bike_light/src/light_slot.h`, which the Zephyr light
   shares).
 - The CPU runs at 48 MHz from the DLL (`PHY62XX_SYS_CLK`). At 16 MHz the stack

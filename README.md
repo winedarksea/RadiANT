@@ -346,13 +346,13 @@ board-specific build breaks are invisible until a tag or a manual run.**
 
 | Lane | File | Runs on | Jobs |
 |---|---|---|---|
-| Fast | [`ci.yml`](.github/workflows/ci.yml) | PR, push to `master`, dispatch | `host-tests`, `ztest`, `generated-drift`, `readme-cap`, `import-smoke`, `upstream-zephyr`, `bike-light`, `ch572` |
+| Fast | [`ci.yml`](.github/workflows/ci.yml) | PR, push to `master`, dispatch | `host-tests`, `ztest`, `generated-drift`, `readme-cap`, `import-smoke`, `upstream-zephyr`, `bike-light`, `equipment-lever`, `ch572` |
 | Release | [`release.yml`](.github/workflows/release.yml) | `v*` tags, dispatch | The firmware matrix, then `verify-tag` and `publish` (tags only) |
 | Links | [`linkcheck.yml`](.github/workflows/linkcheck.yml) | weekly, dispatch | external URLs, `archive/` budget |
 
 **No job in either lane needs a secret**, including the one that publishes, so
 a fork gets the whole release matrix. `ztest` is the only job that runs the C
-tests on every change; the last three only build; [`docs/testing.md`](docs/testing.md) covers running it
+tests on every change; the last four only build; [`docs/testing.md`](docs/testing.md) covers running it
 yourself.
 
 The release lane attaches these eight images to a `v*` release, and a software

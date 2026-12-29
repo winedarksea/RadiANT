@@ -14,7 +14,8 @@ new light before it is worth a flash.
 It began as the owner's 2026-12-17 bench loader
 (`archive/benchmarks/2026-12-17-phy62xx-light/scripts/stage2.c` and
 `s2load.py`). Since 2026-12-29 the stage 2 has a protocol with checksums and
-leaves by itself. **That version is tested on a PC only**, not yet on the chip.
+leaves by itself. That version [has run on a PB-03F](#on-the-bench-2026-12-29),
+but not in every case.
 
 ## How it works
 
@@ -36,6 +37,11 @@ leaves by itself. **That version is tested on a PC only**, not yet on the chip.
    The stage 2 compares that with what is in RAM, answers `go`, and starts the
    image at 0x1fff1838 as the boot ROM would. So noise, or an image with a piece
    missing, cannot be started.
+
+   It does not check the image's first two words, the stack pointer and the entry
+   address, as `J` checks the stage 2's own. There is no room: the smallest form
+   of that check tried needs 24 bytes, and 16 are free. A whole image with bad
+   words should crash, and end in a reset as any hang does (not tried).
 
 [`ramload.py`](ramload.py) does all of it:
 
@@ -77,6 +83,10 @@ one alone ends it.
 One small risk is left: a reset while the flash is being erased may leave the chip
 in its boot ROM ([why](../README.md#the-flash-the-light-writes)), and then only RST
 helps. Of these images only the light writes to flash.
+
+The stage 2's own reset does not wait for an erase, as `R` does. It does not need
+to for an erase begun before it: it resets 1.5 s or more after it started, and an
+erase takes 0.4 s at most. It writes nothing to flash itself.
 
 ## Where the stage 2 runs
 
@@ -125,7 +135,21 @@ protocol on a PC: spoiled and cut frames, noise, silence, an image with a piece
 missing. [`tools/test_phy62xx_ramload.py`](../../../../tools/test_phy62xx_ramload.py)
 runs `ramload.py` against a board played in Python, from each state above that
 needs no hand, and stopped at many points of a load. Neither shows that the chip's reset,
-timer and watchdog do what the SDK's headers say.
+timer and watchdog do what the SDK's headers say; the bench below shows part of it.
+
+## On the bench (2026-12-29)
+
+On a PB-03F with light #23199 in flash, all built from commit 8495da54:
+
+- the stage 2 loaded a 55 KB light, and the timing bench
+  ([`ble_bench`](../ble_bench/));
+- a load cut off after 3 s was followed by a good load, with no press;
+- `X` (a deliberate hang) in a light loaded into RAM came back to the light in
+  flash after 2.0 s, by the watchdog;
+- `R` returned to the light in flash.
+
+Not run: the trainers, a hang with interrupts off, and a reset during a flash
+erase.
 
 ## On the bench (2026-12-18, the first version)
 

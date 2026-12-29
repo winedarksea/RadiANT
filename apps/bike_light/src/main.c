@@ -304,7 +304,7 @@ static void shared_work_fn(struct k_work *w)
 	}
 }
 
-/* ── A secondary's 0x23 slot, away from its main's shared slot ───────── */
+/* ── A secondary's 0x23 slot, away from its main's two ───────────────── */
 
 enum slot_step { SLOT_IDLE = 0, SLOT_CLOSING, SLOT_OPENING };
 
@@ -313,14 +313,15 @@ static enum slot_step slot_step; /* the slot work item's */
 static void slot_work_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(slot_work, slot_work_fn);
 
-/* on_light_tx() found the 0x23 slot on the main's shared slot: close the
- * channel, then, once its EVENT_CHANNEL_CLOSED came, open it again half a
- * period from the shared slot (light_slot.h). One silent period. */
+/* on_light_tx() found the 0x23 slot on one of the main's two: close the
+ * channel, then, once its EVENT_CHANNEL_CLOSED came, open it again at this
+ * light's place between them (light_slot.h). One silent period. */
 static void slot_work_fn(struct k_work *w)
 {
 	uint8_t body[8];
 	uint32_t sh;
 	uint32_t off_us;
+	uint8_t index;
 	k_spinlock_key_t key;
 
 	ARG_UNUSED(w);
@@ -345,8 +346,9 @@ static void slot_work_fn(struct k_work *w)
 	}
 	key = k_spin_lock(&lock);
 	sh = shared_rx_at;
+	index = lm.index;
 	k_spin_unlock(&lock, key);
-	off_us = light_slot_reopen_us(now_us(), sh);
+	off_us = light_slot_reopen_us(now_us(), sh, index);
 	if (radiant_ant_channel_open_with_offset(LIGHT_CH, light_slot_offset_counts(off_us)) !=
 		    RADIANT_WIRE_RESPONSE_NO_ERROR &&
 	    radiant_ant_channel_open(LIGHT_CH) != RADIANT_WIRE_RESPONSE_NO_ERROR) {
@@ -366,7 +368,7 @@ static void slot_work_fn(struct k_work *w)
 	slot_step = SLOT_IDLE;
 	atomic_inc(&n_slot_moves);
 	(void)atomic_set(&slot_moving, 0);
-	LOG_INF("0x23 moved half a period from the shared slot");
+	LOG_INF("0x23 moved from the main's slots");
 }
 
 /* ── Pattern clock ────────────────────────────────────────────────────── */
@@ -418,7 +420,7 @@ static void on_light_tx(void)
 	radiant_light_master_next(&lm, body);
 	bcn.light_us = now;
 	take_action();
-	/* A secondary: once a second, is its slot on its main's? */
+	/* A secondary: once a second, is its slot on one of its main's? */
 	light_tx_at = now;
 	if (open_kind == SH_SLAVE && atomic_get(&slot_moving) == 0 &&
 	    (uint32_t)(now - slot_checked_at) >= LIGHT_SLOT_CHECK_US) {

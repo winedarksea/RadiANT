@@ -23,6 +23,7 @@ tests:
   # four-button lever, and a one-button pod stating its side.
   remote.shift_lever:
     platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
       - nrf52840dk/nrf52840
     extra_args:
       - RADIANT_BACKEND=nrf
@@ -47,6 +48,7 @@ tests:
   # radio, so the null backend; the link logic is tests/ble.
   remote.shift_lever_ble:
     platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
       - nrf52840dk/nrf52840
     extra_args:
       - RADIANT_BACKEND=null

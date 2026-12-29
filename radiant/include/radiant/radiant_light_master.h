@@ -154,6 +154,12 @@ extern "C" {
 #define RADIANT_LIGHT_MAX_CUSTOM 4u
 /* Poll rounds without a page 1 before a secondary is no longer relayed. */
 #define RADIANT_LIGHT_MISSED_ROUNDS 4u
+/* A Light Settings for every light goes out twice, unacknowledged. A secondary
+ * whose page 1 then does not show it gets it again, at most this many times,
+ * and only within so many shared messages (20 s) of the command: a light that
+ * joins later is not given an old one. */
+#define RADIANT_LIGHT_REPEAT_TRIES 4u
+#define RADIANT_LIGHT_REPEAT_MSGS  160u
 
 enum radiant_light_role {
 	RADIANT_LIGHT_UNCONNECTED = 0,
@@ -261,6 +267,10 @@ struct radiant_light_secondary {
 	uint8_t index;   /* 2-63, 0 = slot free or disconnected */
 	bool    heard;   /* page 1 received since connect */
 	uint8_t missed;  /* poll rounds since its last page 1 */
+	uint8_t repeats; /* of `again` this light may still get; 0: none owed */
+	bool    behind;  /* a page 1 since the last copy showed an older number */
+	uint8_t before;  /* sequence number last sent to it before `again` */
+	uint8_t last;    /* and last sent to it, a brake alone included */
 	uint8_t page1[8]; /* latest page 1, broadcast layout */
 };
 
@@ -305,6 +315,9 @@ struct radiant_light_master {
 	uint8_t  fwd[8];          /* command forwarded to secondaries */
 	uint8_t  fwd_left;
 	bool     fwd_acked;
+	uint8_t  again[8];        /* the last Light Settings for every light,
+				   * for the secondaries that missed it */
+	uint32_t again_sm;        /* sm when it came */
 	uint8_t  disc_left;       /* shared messages owed before closing: the
 				   * disconnects, then the call that closes */
 	uint8_t  sreq_page;       /* secondary: page the main asked for */
@@ -401,7 +414,19 @@ int radiant_light_master_rx(struct radiant_light_master *m, const uint8_t *body)
  * broadcast buffer (the core sends it only in a window addressed to this
  * light); call after each received shared frame. -EAGAIN when the light
  * has no shared channel. A command forwarded to secondaries waits in one
- * slot: a second one before the first went out replaces it. */
+ * slot: a second one before the first went out replaces it.
+ *
+ * A Light Settings for every light is also repeated to each secondary whose
+ * page 1 still shows a sequence number from before it (5.4.1),
+ * RADIANT_LIGHT_REPEAT_TRIES at most, one copy before that light's polls:
+ * markers and new commands go first. From before it are: the number the light
+ * showed last, the last one this main sent it before the command or since, and
+ * the Connect's. Any other number ends the repeats, so a press on the light holds
+ * once the main has heard it. A light that shows a still older number, with two
+ * commands lost since, gets no repeat. The next command for that light ends them
+ * too. Not repeated: a brake setting, which would come too late to be true, and
+ * a command for one light, which goes acknowledged and whose controller sees
+ * that light's page 1 and retries (5.4.1). */
 int radiant_light_master_next_shared(struct radiant_light_master *m, uint8_t *body,
 				     bool *acked);
 
