@@ -38,6 +38,8 @@ class Board:
     """Time runs only in read(): as fast as the test can go."""
 
     def __init__(self, state="app", loader=True, spoil=None):
+        self.deep = False       # its frames reach into the loader window
+        self.hangs = False      # a loaded image hangs before its first line
         self.now, self.wire, self.line_free, self.out = 0.0, [], 0.0, b""
         self.flash_loader = loader
         self.spoil = spoil or (lambda n, b: bytes([b]))     # what arrives for byte n
@@ -151,7 +153,7 @@ class Board:
                 return
             self.say("go")
             self.started = mem
-            self.go("ram")
+            self.go("hung" if self.hangs else "ram")
             return
         self.fed = self.now
         self.say("ok")
@@ -165,6 +167,8 @@ class Board:
         elif line == "q":
             self.say("quiet, channels closed")
             self.go("quiet")
+        elif self.state == "quiet" and line[:1] == "L" and self.deep:
+            self.say("bad -2")
         elif self.state == "quiet" and line[:1] == "L":
             self.want = [int(x, 16) for x in line[1:].split()]
             if len(self.want) != 2 or self.want[0] < 8 or self.want[0] % 4:
@@ -203,7 +207,7 @@ class Ramload(unittest.TestCase):
         self.assertLess(b.now, 5.0)
 
     def test_from_every_state(self):
-        for state in ("app", "start", "boot", "quiet", "take", "s2", "radio_hangs", "ram"):
+        for state in ("app", "start", "boot", "quiet", "take", "s2", "radio_hangs", "ram", "hung"):
             for late in (0.0, 0.37, 0.71):      # the questions against the board's clock
                 with self.subTest(state=state, late=late):
                     b = Board(state)
@@ -213,6 +217,36 @@ class Ramload(unittest.TestCase):
                     load(b)
                     self.assertRuns(b)
                     self.assertLess(b.now, 15.0)
+
+    def test_an_image_that_hangs_after_the_start(self):
+        """It reads and feeds nothing: the watchdog brings back the flash's."""
+        b = Board()
+        b.hangs = True
+        load(b)
+        self.assertEqual(b.state, "hung")
+        t = b.now
+        while b.resets == 0 and b.now < t + 5.0:
+            b.tick()
+        self.assertAlmostEqual(b.now - t, WDT_S, delta=0.2)
+        b.hangs = False
+        load(b)
+        self.assertRuns(b)
+
+    def test_too_little_stack_on_the_board_is_said(self):
+        b = Board()
+        b.deep = True
+        with self.assertRaises(SystemExit) as e:
+            load(b)
+        self.assertIn("stack", str(e.exception))
+        self.assertLess(b.now, 10.0, "asking again cannot help")
+
+    def test_giving_up_blames_the_step_that_failed(self):
+        """A console answered every time: not "no console answered q"."""
+        b = Board()
+        b.spoil = lambda n, c: b"" if c == ord("J") else bytes([c])
+        with self.assertRaises(SystemExit) as e:
+            load(b, patience=20.0)
+        self.assertIn("the stage 2 did not start", str(e.exception))
 
     def test_ram_image_without_the_loader(self):
         """rx_bench and spectrum_tx know R, not q."""
@@ -341,6 +375,16 @@ class Files(unittest.TestCase):
                 rl.image_of(self.elf([(rl.IMAGE_START, b"abcd"), (a, b)]))
         with self.assertRaises(SystemExit):
             rl.image_of(self.elf([(rl.IMAGE_START + 4, b"abcd")]))
+
+    def test_a_cut_file_is_refused(self):
+        """Its slices are short, and a CRC over them would still fit."""
+        path = Path(self.elf([(rl.IMAGE_START, bytes(64)), (rl.IMAGE_START + 64, bytes(64))]))
+        whole = path.read_bytes()
+        rl.image_of(path)
+        for n in (len(whole) - 1, len(whole) - 64, 52 + 32 + 8, 40):
+            path.write_bytes(whole[:n])
+            with self.subTest(n=n), self.assertRaises(SystemExit):
+                rl.image_of(path)
 
     def test_an_old_stage2_is_refused(self):
         """It would wait for ever, and only the button would help."""

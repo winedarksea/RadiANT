@@ -53,16 +53,22 @@ def image_of(path):
     """(jump table, image from IMAGE_START) of an ELF32 LE, gaps as zeros."""
     with open(path, "rb") as f:
         d = f.read()
-    if d[:4] != b"\x7fELF" or d[4] != 1 or d[5] != 1:
+    if len(d) < 52 or d[:4] != b"\x7fELF" or d[4] != 1 or d[5] != 1:
         raise SystemExit(f"{path}: not a 32-bit little-endian ELF")
     phoff, = struct.unpack_from("<I", d, 0x1C)
     phentsize, phnum = struct.unpack_from("<HH", d, 0x2A)
     jt, image, starts = bytearray(JT_SIZE), bytearray(), False
+    # A cut file would else give a shorter image whose CRC fits.
+    cut = SystemExit(f"{path}: the file is cut short: build it again")
+    if phoff + phnum * phentsize > len(d):
+        raise cut
     for i in range(phnum):
         p_type, p_offset, a, _p_paddr, n = struct.unpack_from("<IIIII", d, phoff + i * phentsize)
         if p_type != 1 or n == 0:
             continue
         b = d[p_offset:p_offset + n]
+        if len(b) != n:
+            raise cut
         if JT_START <= a and a + n <= JT_START + JT_SIZE:
             jt[a - JT_START:a - JT_START + n] = b
         elif IMAGE_START <= a and a + n <= WINDOW:
@@ -112,6 +118,7 @@ class Loader:
     def __init__(self, port, clock=time.monotonic, say=print):
         self.port, self.clock, self.say = port, clock, say
         self.buf = b""
+        self.why = ""       # why the last try did not end in a loaded image
 
     def line(self, until):
         """The next line that is not empty, or None at that time."""
@@ -163,6 +170,8 @@ class Loader:
                 closing += 1
                 n = 0       # not to be reset meanwhile
                 self.wait(("quiet",), 0.3)
+        if self.why:
+            raise SystemExit(f"gave up: a console answered, but {self.why}")
         raise SystemExit(
             "no console answered q. If the board runs an image without a console, or was "
             "switched off with O, unplug it and plug it in again; if the image in flash has "
@@ -178,6 +187,11 @@ class Loader:
                 if got is not None and got.startswith("ok"):
                     break
             self.say("    stage 2 not taken:", got)
+            if got == "bad -2":     # PHY62XX_LOADER_EDEEP: the same every time
+                raise SystemExit(
+                    "the image on the board uses too much stack to take the stage 2 (bad -2): "
+                    "its frames reach into the loader window. Load from another image: reset "
+                    "the board, or flash one with more stack to spare")
         else:
             raise Restart("the stage 2 was not taken")
         got = self.ask("J", ("s2 ready", "bad"), ASK_S)
@@ -211,6 +225,7 @@ class Loader:
                 self.say(f"loaded in {self.clock() - t0:.1f} s")
                 return
             except Restart as e:
+                self.why = str(e)
                 self.say(f"{e}: again from the start")
 
 

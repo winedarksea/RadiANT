@@ -67,7 +67,8 @@ static uint32_t s2_window(void)
 	return (uint32_t)phy62xx_loader_window;
 }
 
-/* phy62xx_reset()'s way, the console's `R`. */
+/* As phy62xx_reset(), without its wait for an erase: this comes S2_LIFE after
+ * the start or later, and an erase is over by then. */
 static void s2_reset(void)
 {
 	AP_AON->SLEEP_R[0] = 4u;
