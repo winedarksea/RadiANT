@@ -916,9 +916,12 @@ static bool channels_closed(void)
 
 static void go_quiet(void)
 {
+	/* Asked again while one is still open: closed again, in case it was refused. */
+	if (!quiet || !channels_closed()) {
+		radio_close();
+	}
 	if (!quiet) {
 		quiet = true;
-		radio_close();
 		led_dark();
 	}
 	lb_printf("quiet, channels %s (R to reset)\r\n",
