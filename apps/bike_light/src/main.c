@@ -1474,7 +1474,8 @@ int main(void)
 	cfg.beacon_modes = BIKE_LIGHT_BEACON_MODES;
 	cfg.brake_only_mode = BIKE_LIGHT_BRAKE_ONLY;
 	cfg.battery_capacity = 0xFFu;
-	cfg.battery = RADIANT_PROFILE_LIGHT_BATTERY_GOOD;
+	/* Unknown until /vbatt is read, if there is one. */
+	cfg.battery = RADIANT_PROFILE_LIGHT_BATTERY_INVALID;
 	cfg.initial_mode = start_mode();
 	cfg.id.hw_revision = 1u;
 	cfg.id.manufacturer_id = CONFIG_BIKE_LIGHT_MANUFACTURER_ID;
