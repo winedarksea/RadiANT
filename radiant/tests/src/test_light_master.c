@@ -3023,7 +3023,7 @@ ZTEST(radiant_light_master, test_press_ends_the_repeats)
 	zassert_equal(lm3.mode, 6u);
 }
 
-/* Every number a press can have, 1 to 32 below a command the light missed, with
+/* Every number a press can have (not one the main remembers), 1 to 32 below a command the light missed, with
  * the light heard throughout and after a gap that ends its relay. The command
  * before was shown; its number is never the press's. */
 ZTEST(radiant_light_master, test_press_holds_at_every_number)
