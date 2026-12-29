@@ -2723,4 +2723,301 @@ ZTEST(radiant_light_master, test_leave)
 	zassert_equal(lm.role, RADIANT_LIGHT_UNCONNECTED);
 }
 
+/* ── A command for every light, repeated to a light that missed it ────── */
+
+/* A main (lm) and its secondaries lm2 (index 2) and lm3 (index 3) on the shared
+ * channel, message by message. A secondary answers a frame addressed to it with
+ * the page it loaded after the frame before. */
+static struct radiant_light_master *const rep_sec[2] = {&lm2, &lm3};
+static uint8_t rep_reply[2][8];
+static bool rep_deaf[2];         /* hears nothing, so answers nothing */
+static bool rep_no_settings[2];  /* loses every Light Settings only */
+static bool rep_reply_first;     /* the reply before the main's EVENT_TX */
+static int rep_copies[2];        /* Light Settings addressed to each */
+static uint8_t rep_last[8];      /* the last of them */
+
+static void rep_msg(void)
+{
+	uint8_t reply[8];
+	bool acked;
+	int from = -1;
+
+	for (int i = 0; i < 2; i++) {
+		bool mine = net_body[0] == rep_sec[i]->index;
+		bool set = net_body[1] == RADIANT_PROFILE_LIGHT_PAGE_SETTINGS;
+
+		if (mine && set) {
+			rep_copies[i]++;
+			memcpy(rep_last, net_body, 8u);
+		}
+		if (rep_deaf[i] || !(mine || net_body[0] == 0u)) {
+			continue;
+		}
+		if (mine) {
+			from = i;
+			memcpy(reply, rep_reply[i], 8u);
+		}
+		if (!(set && rep_no_settings[i])) {
+			(void)radiant_light_master_rx_shared(rep_sec[i], net_body);
+		}
+		zassert_equal(radiant_light_master_next_shared(rep_sec[i], rep_reply[i], &acked), 0);
+	}
+	if (from >= 0 && rep_reply_first) {
+		(void)radiant_light_master_rx_shared(&lm, reply);
+	}
+	zassert_equal(radiant_light_master_next_shared(&lm, net_body, &acked), 0);
+	if (from >= 0 && !rep_reply_first) {
+		(void)radiant_light_master_rx_shared(&lm, reply);
+	}
+}
+
+static void rep_run(int msgs)
+{
+	for (int i = 0; i < msgs; i++) {
+		rep_msg();
+	}
+}
+
+/* Both secondaries joined under controller `cid`; `settled`: and heard. */
+static void rep_start(uint8_t cid, bool settled)
+{
+	struct radiant_light_action_args a;
+	uint8_t c[8];
+	bool acked;
+
+	init_tail(&lm);
+	memcpy(c, edge_connect_main, 8u);
+	c[2] = 2u;
+	c[3] = cid;
+	zassert_equal(radiant_light_master_rx(&lm, c), 0);
+	(void)radiant_light_master_action(&lm, &a);
+	for (int i = 0; i < 2; i++) {
+		init_tail(rep_sec[i]);
+		memcpy(c, edge_connect_sec, 8u);
+		c[1] = (uint8_t)(2 + i);
+		c[3] = cid;
+		zassert_equal(radiant_light_master_rx(rep_sec[i], c), 0);
+		zassert_equal(radiant_light_master_next_shared(rep_sec[i], rep_reply[i], &acked), 0);
+		rep_deaf[i] = false;
+		rep_no_settings[i] = false;
+	}
+	rep_reply_first = false;
+	net_open(&lm);
+	rep_run(settled ? 12 : 0);
+	rep_copies[0] = rep_copies[1] = 0;
+}
+
+static void rep_cmd(uint8_t index, uint8_t seq, uint8_t byte5, uint8_t mode)
+{
+	uint8_t b[8];
+
+	settings(b, index, 0u, byte5, mode, 0xFFu);
+	b[2] = 0xF0u; /* any light type */
+	b[3] = seq;
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+}
+
+/* Both first copies lost to light 3: it gets the command once more, under its
+ * own index and the same number, and no more once its page 1 shows it. Light 2
+ * heard them and gets none. */
+ZTEST(radiant_light_master, test_lost_forward_is_repeated_until_shown)
+{
+	for (int k = 0; k < 2; k++) {
+		rep_start(4u, true);
+		rep_reply_first = k == 1;
+		rep_cmd(0u, 10u, 0x10u, 6u);
+		rep_no_settings[1] = true;
+		rep_run(3);
+		rep_no_settings[1] = false;
+		zassert_equal(lm2.mode, 6u);
+		zassert_equal(lm3.mode, 1u, "setup: missed");
+		rep_run(16);
+		zassert_equal(lm3.mode, 6u, "order %d", k);
+		zassert_equal(lm3.seq, 10u);
+		zassert_equal(rep_last[3], 10u);
+		rep_run(100);
+		zassert_equal(rep_copies[0], 0, "order %d: %d to light 2", k, rep_copies[0]);
+		zassert_equal(rep_copies[1], 1, "order %d: %d to light 3", k, rep_copies[1]);
+	}
+}
+
+/* The bench's case (2026-12-29): the command comes before the secondary found the
+ * shared channel. Within 20 s it still gets it; one that joins later does not. */
+ZTEST(radiant_light_master, test_command_before_the_secondary_answers)
+{
+	rep_start(4u, false);
+	rep_deaf[1] = true;
+	rep_cmd(0u, 10u, 0x10u, 6u);
+	rep_run(120);
+	zassert_equal(rep_copies[1], 0, "nothing is repeated to a light that is not there");
+	rep_deaf[1] = false;
+	rep_run(20);
+	zassert_equal(lm3.mode, 6u);
+
+	rep_start(4u, false);
+	rep_deaf[1] = true;
+	rep_cmd(0u, 10u, 0x10u, 6u);
+	rep_run((int)RADIANT_LIGHT_REPEAT_MSGS + 8);
+	rep_deaf[1] = false;
+	rep_run(60);
+	zassert_equal(rep_copies[1], 0, "an old command");
+	zassert_equal(lm3.mode, 1u);
+}
+
+/* A light that never shows it (no such mode, or the frame always lost) gets
+ * RADIANT_LIGHT_REPEAT_TRIES copies, and the marker is never more than a message
+ * late. */
+ZTEST(radiant_light_master, test_repeats_are_bounded_and_the_marker_keeps_time)
+{
+	struct radiant_light_phase ph;
+	int since = 0;
+
+	rep_start(4u, true);
+	rep_no_settings[1] = true;
+	rep_cmd(0u, 10u, 0x10u, 6u);
+	rep_run(4);
+	while (radiant_light_phase_decode(net_body, &ph) != 0) {
+		rep_msg();
+	}
+	for (int i = 0; i < 200; i++) {
+		rep_msg();
+		since++;
+		if (radiant_light_phase_decode(net_body, &ph) == 0) {
+			zassert_equal(since, RADIANT_LIGHT_PHASE_EVERY, "message %d", i);
+			since = 0;
+		}
+	}
+	zassert_equal(rep_copies[1], RADIANT_LIGHT_REPEAT_TRIES);
+	zassert_equal(rep_copies[0], 0);
+	zassert_true(lm.sec[1].heard, "it is still polled and relayed");
+}
+
+/* A newer command replaces the kept one: for every light, for one light (that
+ * light only), and a forwarded Connect that sets a state. */
+ZTEST(radiant_light_master, test_newer_command_ends_the_repeats)
+{
+	uint8_t c[8];
+
+	rep_start(4u, true);
+	rep_no_settings[0] = rep_no_settings[1] = true;
+	rep_cmd(0u, 10u, 0x10u, 6u);
+	rep_run(2);
+	rep_cmd(0u, 11u, 0x10u, 7u);
+	rep_run(3);
+	rep_no_settings[0] = rep_no_settings[1] = false;
+	for (int i = 0; i < 40; i++) {
+		rep_msg();
+		zassert_not_equal(lm2.mode, 6u, "message %d", i);
+		zassert_not_equal(lm3.mode, 6u, "message %d", i);
+	}
+	zassert_equal(lm2.mode, 7u);
+	zassert_equal(lm3.mode, 7u);
+
+	/* Light 3 alone is then told mode 1; light 2 still gets the old one. */
+	rep_no_settings[0] = rep_no_settings[1] = true;
+	rep_cmd(0u, 12u, 0x10u, 6u);
+	rep_run(3);
+	rep_no_settings[0] = rep_no_settings[1] = false;
+	rep_cmd(3u, 13u, 0x10u, 1u);
+	rep_run(40);
+	zassert_equal(lm2.mode, 6u);
+	zassert_equal(lm3.mode, 1u);
+	zassert_equal(lm3.seq, 13u);
+
+	rep_no_settings[1] = true;
+	rep_cmd(0u, 14u, 0x10u, 7u);
+	rep_run(3);
+	rep_no_settings[1] = false;
+	rep_copies[1] = 0;
+	memcpy(c, edge_connect_sec, 8u);
+	c[1] = 3u;
+	c[4] = (uint8_t)((c[4] & (uint8_t)~0x18u) |
+			 (RADIANT_PROFILE_LIGHT_CONNECT_STATE_OFF << 3));
+	zassert_equal(radiant_light_master_rx(&lm, c), 0);
+	rep_run(40);
+	zassert_equal(rep_copies[1], 0);
+}
+
+/* A brake goes out at once, twice, while a mode is owed; it does not end the
+ * mode's repeats, is not in them, and is not repeated itself. */
+ZTEST(radiant_light_master, test_brake_goes_before_the_repeats)
+{
+	rep_start(4u, true);
+	rep_no_settings[1] = true;
+	rep_cmd(0u, 10u, B5(1u, 0u), 6u); /* mode and brake in one command */
+	rep_run(3);
+	while (!lm.sec[1].behind) {
+		rep_msg();
+	}
+	rep_cmd(0u, 11u, B5(1u, 0u), 0u);
+	for (int i = 0; i < 2; i++) {
+		rep_msg();
+		zassert_equal(net_body[0], 0u, "copy %d", i);
+		zassert_equal(net_body[1], RADIANT_PROFILE_LIGHT_PAGE_SETTINGS);
+		zassert_equal(net_body[3], 11u);
+		zassert_equal(net_body[5], B5(1u, 0u));
+	}
+	rep_msg();
+	rep_no_settings[1] = false;
+	rep_run(30);
+	zassert_equal(lm3.mode, 6u, "the mode still came");
+	zassert_equal(rep_last[3], 10u);
+	zassert_equal(rep_last[5], B5(0u, 0u), "without the brake");
+
+	rep_start(4u, true);
+	rep_no_settings[1] = true;
+	rep_cmd(0u, 12u, B5(1u, 0u), 0u);
+	rep_run(60);
+	zassert_equal(rep_copies[1], 0, "a brake alone is not repeated");
+}
+
+/* The rider presses the light after the command it missed: the press stays. A
+ * press the main knew of before the command is older, and the command wins.
+ * Neither a controller ID nor a controller's own numbers in the range of the
+ * presses are taken for one. */
+ZTEST(radiant_light_master, test_press_ends_the_repeats)
+{
+	rep_start(4u, true);
+	rep_no_settings[1] = true;
+	rep_cmd(0u, 10u, 0x10u, 6u);
+	rep_run(4);
+	zassert_equal(radiant_light_master_set_local_mode(&lm3, 4u), 0);
+	rep_run(12);
+	rep_no_settings[1] = false;
+	rep_copies[1] = 0;
+	rep_run(60);
+	zassert_equal(lm3.mode, 4u, "switched back");
+	zassert_equal(rep_copies[1], 0);
+
+	/* The next command is lost too, and is newer than that press. */
+	rep_no_settings[1] = true;
+	rep_cmd(0u, 11u, 0x10u, 7u);
+	rep_run(4);
+	rep_no_settings[1] = false;
+	rep_run(20);
+	zassert_equal(lm3.mode, 7u);
+
+	/* Controller ID 0x64; it answers only after the command. */
+	rep_start(0x64u, true);
+	rep_deaf[1] = true;
+	rep_run(60);
+	rep_cmd(0u, 0x70u, 0x10u, 6u);
+	rep_run(10);
+	rep_deaf[1] = false;
+	rep_run(20);
+	zassert_equal(lm3.mode, 6u);
+
+	/* 0x71 came but had not been shown when 0x72 was given, and that was
+	 * lost: 0x71 is no press. */
+	rep_cmd(0u, 0x71u, 0x10u, 7u);
+	rep_run(3);
+	zassert_equal(lm3.mode, 7u);
+	rep_no_settings[1] = true;
+	rep_cmd(0u, 0x72u, 0x10u, 6u);
+	rep_run(3);
+	rep_no_settings[1] = false;
+	rep_run(20);
+	zassert_equal(lm3.mode, 6u);
+}
+
 ZTEST_SUITE(radiant_light_master, NULL, NULL, NULL, NULL, NULL);

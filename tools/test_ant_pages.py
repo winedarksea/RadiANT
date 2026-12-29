@@ -4516,6 +4516,40 @@ class TestLightMaster(unittest.TestCase):
         self.assertIsNotNone(ap.decode_lgt_phase(m.next_shared()[0]))
         self.assertEqual(m.next_shared()[0][1], ap.PAGE_COMMON_REQUEST)
 
+    def test_lost_forward_is_repeated(self):
+        """As test_light_master.c's repeat cases: shown, bounded, pressed."""
+        for case in ("shown", "bounded", "pressed", "brake"):
+            with self.subTest(case=case):
+                main, sec = self.tail(), self.tail()
+                self.connect_main(main, 1)
+                main.action()
+                sec.rx(self.CONNECT_SEC)
+                reply, body, copies = sec.next_shared()[0], main.next_shared()[0], 0
+                for i in range(80):
+                    if i == 6:
+                        s = ap.encode_lgt_settings(0, 4, 10, mode=0 if case == "brake" else 6,
+                                                   brake_setting=1, keep_focus=True)
+                        main.rx(s)
+                    if i == 10 and case == "pressed":
+                        sec.seq = 0x61
+                    got = None
+                    settings = body[1] == ap.PAGE_LGT_SETTINGS
+                    if body[0] == 2:
+                        got = reply
+                        copies += settings
+                    if body[0] in (0, 2):
+                        if not settings or (case == "shown" and i > 9):
+                            sec.rx_shared(body)
+                        reply = sec.next_shared()[0]
+                    body = main.next_shared()[0]
+                    if got is not None:
+                        main.rx_shared(got)
+                self.assertEqual(copies, {"shown": 1, "bounded": ap.LGT_REPEAT_TRIES,
+                                          "pressed": copies, "brake": 0}[case])
+                self.assertEqual(sec.mode, 6 if case == "shown" else 1)
+                if case == "pressed":
+                    self.assertLess(copies, ap.LGT_REPEAT_TRIES)
+
     def test_silent_secondary_is_no_longer_relayed(self):
         main, sec = self.tail(), self.tail()
         main.rx(self.CONNECT_MAIN)

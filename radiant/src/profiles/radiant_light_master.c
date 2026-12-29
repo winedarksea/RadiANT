@@ -812,6 +812,53 @@ static void forward(struct radiant_light_master *m, const uint8_t *body, bool ac
 	m->fwd_left = acked ? 1u : 2u;
 }
 
+/* A Light Settings the main has just forwarded, in m->fwd: one for every light is
+ * kept for the secondaries that miss it, one for `sec` replaces what is kept for
+ * it. The brake setting is neither kept nor a reason to drop a kept mode. */
+static void keep_settings(struct radiant_light_master *m,
+			  const struct radiant_profile_light_settings *s,
+			  struct radiant_light_secondary *sec)
+{
+	if (s->mode == 0u && s->beam == RADIANT_PROFILE_LIGHT_BEAM_KEEP &&
+	    !s->adjust_intensity && s->auto_setting == 0u) {
+		return;
+	}
+	if (sec != NULL) {
+		sec->repeats = 0u;
+		return;
+	}
+	memcpy(m->again, m->fwd, 8u);
+	m->again[5] &= (uint8_t)~0x0Cu; /* 7.18.7: brake setting, no change */
+	m->again_sm = m->sm;
+	for (uint8_t i = 0u; i < m->n_secondaries; i++) {
+		m->sec[i].repeats = RADIANT_LIGHT_REPEAT_TRIES;
+		m->sec[i].behind = false;
+	}
+}
+
+/* Page 1 `b` from `sec`, before it is stored: does the light still miss the
+ * command kept for it? */
+static void check_repeat(const struct radiant_light_master *m,
+			 struct radiant_light_secondary *sec, const uint8_t *b)
+{
+	uint8_t seq = b[4];
+
+	if (sec->repeats == 0u || m->fwd_left > 0u) {
+		return; /* nothing kept, or its first copies are not out yet */
+	}
+	/* A press on the light since: a new number from its own range. A
+	 * controller's numbers pass through that range too: not a press are the
+	 * Connect's and the ones just before this command's. */
+	if (seq == m->again[3] ||
+	    (sec->heard && seq != sec->page1[4] && seq != m->controller_id &&
+	     (seq & (uint8_t)~RADIANT_LIGHT_LOCAL_SEQ_MASK) == RADIANT_LIGHT_LOCAL_SEQ &&
+	     (uint8_t)(m->again[3] - seq) > 8u)) {
+		sec->repeats = 0u;
+	} else {
+		sec->behind = true;
+	}
+}
+
 static bool has_phase(const struct radiant_light_master *m);
 
 /* A Connect for a secondary index that names a main light other than the
@@ -912,10 +959,15 @@ static int rx_connect(struct radiant_light_master *m, const uint8_t *body)
 		if (m->role == RADIANT_LIGHT_MAIN) {
 			/* 7.17.1: a Connect for a secondary reaching the main
 			 * is forwarded to it. */
-			if (find_sec(m, c.light_index) == NULL) {
+			struct radiant_light_secondary *sec = find_sec(m, c.light_index);
+
+			if (sec == NULL) {
 				return -ENOTSUP;
 			}
 			forward(m, body, true);
+			if (c.state != RADIANT_PROFILE_LIGHT_CONNECT_STATE_KEEP) {
+				sec->repeats = 0u; /* newer than what is kept */
+			}
 			m->seq = c.controller_id;
 			event(m);
 			return 0;
@@ -967,6 +1019,7 @@ static int rx_settings(struct radiant_light_master *m, const uint8_t *body)
 	case RADIANT_LIGHT_MAIN:
 		if (s.light_index == 0u) {
 			forward(m, body, false);
+			keep_settings(m, &s, NULL);
 			if (apply_settings(m, &s) != 0) {
 				m->seq = s.seq; /* forwarded; the main still confirms */
 				event(m);
@@ -981,6 +1034,7 @@ static int rx_settings(struct radiant_light_master *m, const uint8_t *body)
 			return -ENOTSUP;
 		}
 		forward(m, body, true);
+		keep_settings(m, &s, sec);
 		m->seq = s.seq; /* 5.4.1: checked on index 1 and the destination */
 		event(m);
 		return 0;
@@ -1216,6 +1270,7 @@ int radiant_light_master_next_shared(struct radiant_light_master *m, uint8_t *bo
 		m->poll_left = 0u;
 	}
 	if (m->poll_left == 0u) {
+		struct radiant_light_secondary *sec;
 		uint8_t k;
 
 		for (k = 0u; k < m->n_secondaries; k++) {
@@ -1228,13 +1283,24 @@ int radiant_light_master_next_shared(struct radiant_light_master *m, uint8_t *bo
 			/* Every secondary disconnected: the marker alone. */
 			return marker(m, body);
 		}
-		if (m->sec[m->poll_i].missed < 0xFFu) {
-			m->sec[m->poll_i].missed++;
+		sec = &m->sec[m->poll_i];
+		if (sec->missed < 0xFFu) {
+			sec->missed++;
 		}
-		if (m->sec[m->poll_i].missed > RADIANT_LIGHT_MISSED_ROUNDS) {
-			m->sec[m->poll_i].heard = false;
+		if (sec->missed > RADIANT_LIGHT_MISSED_ROUNDS) {
+			sec->heard = false;
 		}
 		m->poll_left = 2u;
+		if (sec->repeats > 0u && sec->behind &&
+		    m->sm - m->again_sm <= RADIANT_LIGHT_REPEAT_MSGS) {
+			/* It answered without the last command: once more, then
+			 * its polls, which show whether it came. */
+			sec->repeats--;
+			sec->behind = false;
+			memcpy(body, m->again, 8u);
+			body[0] = sec->index;
+			return 0;
+		}
 	}
 	m->poll_left--;
 	(void)radiant_profile_light_encode_request(m->sec[m->poll_i].index,
@@ -1261,6 +1327,7 @@ int radiant_light_master_rx_shared(struct radiant_light_master *m, const uint8_t
 		if (b[0] != RADIANT_PROFILE_LIGHT_PAGE_STATE || sec == NULL) {
 			return -ENOTSUP;
 		}
+		check_repeat(m, sec, b);
 		memcpy(sec->page1, b, 8u);
 		sec->heard = true;
 		sec->missed = 0u;
