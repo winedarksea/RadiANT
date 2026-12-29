@@ -31,9 +31,9 @@ target_include_directories(radiant_light PRIVATE
 	# apps/bike_light's pattern clock, dimming, button and tick order, shared.
 	${RADIANT_ROOT}/../apps/bike_light/src)
 target_compile_definitions(radiant_light PRIVATE ${LIGHT_DEFINES})
-# -fno-tree-forwprop: 600 B smaller with GCC 14.3, and the console build does
-# not fit without it.
-target_compile_options(radiant_light PRIVATE -Wall -fno-tree-forwprop)
+# Smaller with GCC 14.3: 600 B without forwprop, 200 B without the other two.
+target_compile_options(radiant_light PRIVATE -Wall -fno-tree-forwprop -fno-tree-loop-im
+	-fno-tree-switch-conversion)
 radiant_baremetal_add(radiant_light NO_NOISE_LOG PROFILES light
 	CONFIG_HEADER ${CMAKE_CURRENT_LIST_DIR}/radiant_config.h)
 phy62xx_image(radiant_light)
