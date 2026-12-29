@@ -83,7 +83,8 @@ static inline uint32_t light_slot_reopen_us(uint32_t now, uint32_t shared_rx_at)
 }
 
 /* The open offset in 1/32768 s, as radiant_ant_channel_open_with_offset()
- * takes it. 32-bit: off_us is under 130 ms. */
+ * takes it. In 32 bits: off_us is under 130 ms here and at most two periods,
+ * 249 ms, in light_beacon_send(); the product fits up to 1 s. */
 static inline uint16_t light_slot_offset_counts(uint32_t off_us)
 {
 	return (uint16_t)(off_us * 4096u / 125000u);

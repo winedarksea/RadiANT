@@ -901,6 +901,16 @@ static bool channels_closed(void)
 	 * 3 tracking. Anything below 2 is not on the air. */
 	(void)radiant_ant_channel_status_get(LIGHT_CH, &a);
 	(void)radiant_ant_channel_status_get(SHARED_CH, &b);
+#if LIGHT_GROUP_SYNC
+	for (uint8_t ch = BEACON_CH; ch <= SCAN_CH; ch++) {
+		uint8_t c = 0xFFu;
+
+		(void)radiant_ant_channel_status_get(ch, &c);
+		if ((c & 3u) >= 2u) {
+			return false;
+		}
+	}
+#endif
 	return (a & 3u) < 2u && (b & 3u) < 2u;
 }
 

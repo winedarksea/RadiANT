@@ -29,7 +29,10 @@
 #define RADIANT_EVENT_TERMINAL_RESERVE (CONFIG_RADIANT_MAX_CHANNELS + 4u)
 /* What it owes a full queue, for the channels there are. */
 #define RADIANT_EVENT_CHANNEL_MAX (CONFIG_RADIANT_MAX_CHANNELS - 1u)
-/* These radios match one address at a time: a window never has a second. */
+/* These radios match one address at a time (caps.max_filters and
+ * caps.max_addr_groups are 1): a window never has a second. With the default 8 the
+ * scheduler clamps to those same caps, and no caller here asks for more than one
+ * address, so this only makes its arrays smaller. */
 #define RADIANT_SCHED_MAX_FILTERS 1u
 
 /* The search (radiant_search.h) is only ever for one light, by its full

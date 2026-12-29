@@ -73,7 +73,9 @@ LOG_MODULE_REGISTER(bike_light, LOG_LEVEL_INF);
 #define SHARED_CH   1u
 #define SCAN_CH     2u
 #define BEACON_CH   3u
-BUILD_ASSERT(BEACON_CH < CONFIG_RADIANT_MAX_CHANNELS, "a channel number the stack does not hold");
+BUILD_ASSERT((IS_ENABLED(CONFIG_RADIANT_LIGHT_GROUP_SYNC) ? BEACON_CH : SHARED_CH) <
+		     CONFIG_RADIANT_MAX_CHANNELS,
+	     "a channel number the stack does not hold");
 /* Group sync housekeeping and its channels' open/close, this often. */
 #define GROUP_STEP_MS 100
 #define ANT_NETWORK 0u
@@ -502,6 +504,7 @@ static void beacon_step(void)
 {
 	uint8_t page[8];
 	uint32_t slot;
+	bool ready = false;
 	enum light_beacon_act act;
 	k_spinlock_key_t key = k_spin_lock(&lock);
 
@@ -509,13 +512,13 @@ static void beacon_step(void)
 	bcn.open = bcn.open && act != LIGHT_BEACON_CLOSE;
 	if (act == LIGHT_BEACON_OPEN) {
 		light_beacon_plan(&bcn, now_us());
-		(void)light_beacon_body(&bcn, &lm, &clk, now_us(), page);
+		ready = light_beacon_body(&bcn, &lm, &clk, now_us(), page);
 	}
 	slot = bcn.slot_us;
 	k_spin_unlock(&lock, key);
 	if (act == LIGHT_BEACON_CLOSE) {
 		(void)radiant_ant_channel_close(BEACON_CH);
-	} else if (act == LIGHT_BEACON_OPEN && light_beacon_send(BEACON_CH, slot, page)) {
+	} else if (ready && light_beacon_send(BEACON_CH, slot, page)) {
 		key = k_spin_lock(&lock);
 		bcn.open = true;
 		k_spin_unlock(&lock, key);
@@ -1040,7 +1043,7 @@ static void light_off(void)
 	kick();
 	/* The beacon and the scan end now: a light that leaves has no part in
 	 * the group. */
-	if (lm.cfg.group_sync) {
+	if (IS_ENABLED(CONFIG_RADIANT_LIGHT_GROUP_SYNC) && lm.cfg.group_sync) {
 		(void)k_work_reschedule(&group_work, K_NO_WAIT);
 	}
 	end = k_uptime_get() + OFF_CLOSE_MS;
@@ -1049,11 +1052,13 @@ static void light_off(void)
 	}
 	(void)k_work_cancel_delayable_sync(&shared_work, &sync);
 	(void)k_work_cancel_delayable_sync(&slot_work, &sync);
-	(void)k_work_cancel_delayable_sync(&group_work, &sync);
-	if (scan_is_open) {
-		(void)radiant_ant_channel_close(SCAN_CH);
+	if (IS_ENABLED(CONFIG_RADIANT_LIGHT_GROUP_SYNC)) {
+		(void)k_work_cancel_delayable_sync(&group_work, &sync);
+		if (scan_is_open) {
+			(void)radiant_ant_channel_close(SCAN_CH);
+		}
+		(void)radiant_ant_channel_close(BEACON_CH);
 	}
-	(void)radiant_ant_channel_close(BEACON_CH);
 	(void)radiant_ant_channel_close(SHARED_CH); /* only if the wait ran out */
 	(void)atomic_set(&light_closed, 0);
 	(void)radiant_ant_channel_close(LIGHT_CH);
@@ -1551,7 +1556,7 @@ int main(void)
 	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
 	kick();
 	/* Group sync: a fresh start at every switch-on (nothing stored). */
-	if (cfg.group_sync) {
+	if (IS_ENABLED(CONFIG_RADIANT_LIGHT_GROUP_SYNC)) {
 		bool ok = group_setup() == 0;
 		k_spinlock_key_t key = k_spin_lock(&lock);
 

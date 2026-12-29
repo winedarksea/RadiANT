@@ -203,7 +203,9 @@ void lb_power_off(void)
 	PFIC->IRER[0] = 0xFFFFFFFFu;
 	PFIC->IRER[1] = 0xFFFFFFFFu;
 #if LIGHT_GROUP_SYNC
-	/* Off mode's code, over .bss: no variable is used from here on. */
+	/* Off mode's code, over .bss: no variable is used from here on. The link
+	 * checks that code (ch572.ld); the calls below that stay in flash,
+	 * GPIOA_ITModeCfg() and PWR_PeriphWakeUpCfg(), use registers only. */
 	for (uint32_t i = 0u; &_bss_start[i] < _offcode_end; i++) {
 		((volatile uint32_t *)_bss_start)[i] = _offcode_load[i];
 	}

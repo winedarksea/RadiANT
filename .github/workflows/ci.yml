@@ -723,7 +723,7 @@ jobs:
           args=()
           for board in ${BOARDS}; do args+=(-p "${board}"); done
           "${zephyr_base}/scripts/twister" -T app/apps/bike_light \
-            -s bike_light.light "${args[@]}" --build-only --inline-logs -v
+            -s bike_light.light -s bike_light.light_no_sync "${args[@]}" --build-only --inline-logs -v
 
       - name: Every board has an image with the light's settings
         run: |
@@ -749,6 +749,16 @@ jobs:
             done
             echo "ok: ${board}"
           done
+          # Without group sync across riders, on one board.
+          dir="$(find twister-out/nrf52dk_nrf52832 -type d \
+            -path '*/bike_light.light_no_sync/bike_light/zephyr' 2>/dev/null || true)"
+          for line in '# CONFIG_RADIANT_LIGHT_GROUP_SYNC is not set' CONFIG_RADIANT_MAX_CHANNELS=2; do
+            if [[ -z "${dir}" || ! -s "${dir}/zephyr.elf" ]] || ! grep -qxF "${line}" "${dir}/.config"; then
+              echo "::error::no image without group sync, or '${line}' is not in .config"
+              exit 1
+            fi
+          done
+          echo "ok: no group sync"
 
   # The bare-metal port on WCH's CH572 (radiant/port/ch572). No Zephyr: a
   # compiler, CMake and WCH's SDK.

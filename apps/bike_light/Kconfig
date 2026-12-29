@@ -211,10 +211,11 @@ config BIKE_LIGHT_CERTIFIED_MODULE
 	  modulation, has no coded PHY, and stays at 2457 MHz and +4 dBm or
 	  less. It checks this image's settings, not the module's grant.
 
-# The light opens its own 0x23 channel, the shared 0x24 one, the group sync
-# scan and its beacon (src/main.c); the default 32 is for a dongle.
+# The light opens its own 0x23 channel and the shared 0x24 one, and with group
+# sync the scan and the beacon (src/main.c); the default 32 is for a dongle.
 config RADIANT_MAX_CHANNELS
-	default 4
+	default 4 if RADIANT_LIGHT_GROUP_SYNC
+	default 2
 
 # A light that stays dark, with a dead button, is worse than a quick retry.
 config APP_RESTART_WAIT_MAX_S

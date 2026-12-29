@@ -1043,6 +1043,7 @@ ZTEST(light_group, test_spoofer_flipping_domains)
 ZTEST(light_group, test_a_stranger_moves_only_the_timing)
 {
 	uint8_t ids[3];
+	uint8_t n_sec[3];
 
 	sim_reset(10u, 0x64u);
 	all_in_range();
@@ -1053,7 +1054,9 @@ ZTEST(light_group, test_a_stranger_moves_only_the_timing)
 	ids[2] = add(K_SOLO, 1u, 3001u, RADIANT_LIGHT_MODE_BEACON);
 	for (uint8_t i = 0u; i < 3u; i++) {
 		power_on(ids[i]);
+		n_sec[i] = G[ids[i]].lm.n_secondaries;
 	}
+	zassert_equal(n_sec[0], 1u);
 	spoof_on = true;
 	spoof_rider = 2u;
 	for (uint32_t s = 0u; s < 3600u; s++) {
@@ -1068,7 +1071,7 @@ ZTEST(light_group, test_a_stranger_moves_only_the_timing)
 			zassert_equal(l->lm.role, i == 0u   ? RADIANT_LIGHT_MAIN
 						  : i == 1u ? RADIANT_LIGHT_SECONDARY
 							    : RADIANT_LIGHT_UNCONNECTED);
-			zassert_equal(l->lm.n_secondaries, i == 0u ? 1u : l->lm.n_secondaries);
+			zassert_equal(l->lm.n_secondaries, n_sec[i], "light %u", i);
 			zassert_equal(radiant_light_master_overrides(&l->lm), 0u);
 			zassert_ok(radiant_light_master_override(&l->lm,
 								 RADIANT_LIGHT_OVR_BRAKE_LOCAL,
@@ -1582,7 +1585,10 @@ ZTEST(light_group, test_no_beacon_from_a_light_that_stops)
 
 /* The three scenarios with a time limit, over many seeds: how often the limit
  * is met, not only for the seed the cases above run. MANY 10 gives the
- * numbers in docs/evidence/bench/2026-12-29-light-sync-simulation.md. */
+ * numbers in docs/evidence/bench/2026-12-29-light-sync-simulation.md. Every limit
+ * must be met by every seed, but for the chain's: 2 % may be late. That is none of
+ * the 20 seeds of a default run, and up to 4 of the 200 of MANY 10, where 2 are
+ * (147 and 175). */
 #ifndef MANY
 #define MANY 1u
 #endif

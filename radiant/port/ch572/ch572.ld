@@ -78,7 +78,8 @@ SECTIONS
 
 	/* Code that runs once nothing uses the variables any more, and is copied
 	 * over .bss then: off mode of a light with group sync (light/light_chip.c,
-	 * light/sdk_highcode.h). Empty in every other image. */
+	 * light/sdk_highcode.h). Empty in every other image. NOCROSSREFS_TO, below,
+	 * stops the link if that code names a variable it lies over. */
 	.offcode _bss_start : {
 		*(.offcode .offcode.*)
 		. = ALIGN(4);
@@ -92,6 +93,7 @@ SECTIONS
 	/DISCARD/ : { *(.eh_frame) *(.eh_frame_hdr) }
 }
 
+NOCROSSREFS_TO(.bss .offcode)
 ASSERT(ORIGIN(RAM) == ADDR(.ramcode), "the interrupt table is not at the start of SRAM")
 ASSERT(_flashcode_end - _flashcode_start <= 400, "CH572_FLASH_ROOM")
 ASSERT(_offcode_end <= _bss_end, "off mode's code is longer than .bss")

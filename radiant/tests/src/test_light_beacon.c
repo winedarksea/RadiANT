@@ -29,6 +29,13 @@ ZTEST(radiant_light_beacon, test_codec)
 	zassert_equal(o.age, 5u);
 	zassert_true(o.relay);
 	zassert_equal(from, 0x1234u);
+
+	/* The highest age there is, with the relay bit beside it. */
+	g.age = RADIANT_LIGHT_SYNC_AGE_MAX;
+	zassert_equal(radiant_light_beacon_encode(&g, 0x1234u, b), 0);
+	zassert_equal(b[7], 0x80u | 72u);
+	zassert_equal(radiant_light_beacon_decode(b, &o, &from), 0);
+	zassert_true(o.relay && o.age == RADIANT_LIGHT_SYNC_AGE_MAX);
 }
 
 ZTEST(radiant_light_beacon, test_codec_refuses)
@@ -45,8 +52,12 @@ ZTEST(radiant_light_beacon, test_codec_refuses)
 	zassert_equal(radiant_light_beacon_encode(&g, 7u, b), -EINVAL, "domain 0");
 	g.domain = 1u;
 	zassert_equal(radiant_light_beacon_encode(&g, 7u, b), 0);
-	b[0] = 0x02u;
-	zassert_equal(radiant_light_beacon_decode(b, &g, &from), -EINVAL, "another page");
+	/* The page number is the layout's version too: only this one is read. */
+	for (uint32_t page = 0u; page < 256u; page++) {
+		b[0] = (uint8_t)page;
+		zassert_equal(radiant_light_beacon_decode(b, &g, &from),
+			      page == RADIANT_LIGHT_BEACON_PAGE ? 0 : -EINVAL, "page 0x%02x", page);
+	}
 	b[0] = RADIANT_LIGHT_BEACON_PAGE;
 	b[5] = 0u;
 	zassert_equal(radiant_light_beacon_decode(b, &g, &from), -EINVAL, "sender 0");

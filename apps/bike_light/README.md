@@ -197,7 +197,10 @@ minutes at 40 ppm (`src/light_slot.h`, tested in `tests/clock`, with a
 two-hour drift run). `light counts` shows the moves.
 
 **Group sync across riders** (`CONFIG_RADIANT_LIGHT_GROUP_SYNC=y` in
-`prj.conf`, `docs/device-profiles.md` §3.21). Channel `BEACON_CH`
+`prj.conf`, `docs/device-profiles.md` §3.21). **It has only run in simulation: no
+beacon has been sent on the air yet.** Build with
+`-DCONFIG_RADIANT_LIGHT_GROUP_SYNC=n` for a light without it: two channels, no
+beacon and no scan. Channel `BEACON_CH`
 sends the sync beacon on a channel ID that every light shares (device type
 `0x68`), 0.4-0.7 s after the last one and at a random place clear of the light's
 own slots. `src/light_beacon.h` decides when, and what the page says. The channel

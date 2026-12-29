@@ -4634,7 +4634,11 @@ class TestLightMaster(unittest.TestCase):
                           "age": 5, "relay": True})
         for args in ((0, 0, 7, 0), (0, 1, 0, 0), (0, 1, 7, ap.LGT_SYNC_AGE_MAX + 1)):
             self.assertRaises(ValueError, ap.encode_lgt_beacon, *args)
+        oldest = ap.decode_lgt_beacon(ap.encode_lgt_beacon(0, 1, 7, ap.LGT_SYNC_AGE_MAX, True))
+        self.assertEqual((oldest["age"], oldest["relay"]), (72, True))
         good = ap.encode_lgt_beacon(0, 1, 7, 0)
+        for page in range(256):
+            self.assertEqual(ap.decode_lgt_beacon(bytes([page]) + good[1:]) is not None, page == 1)
         for i, v in ((0, 2), (3, 0), (5, 0), (7, 0x80 | (ap.LGT_SYNC_AGE_MAX + 1))):
             bad = bytearray(good)
             bad[i] = v

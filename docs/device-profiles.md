@@ -2633,10 +2633,13 @@ a domain to join and the one before did not.
   57, the ANT+ key, channel period 12252 counts (374 ms). The sender's own
   device number is in the page. One ID for all, because some radios (PHY62xx,
   CH572) match one full address at a time and could not search for every
-  light's own number. An ANT receiver that searches for its own sensors does
-  not report these frames. One in continuous scan mode, or one that searches
-  for any device type, does, as a device of type `0x68` with the number
-  `0x5247` (21063): every light under one number.
+  light's own number. By the ANT protocol a receiver takes only frames that match
+  the channel ID it asked for, where 0 matches anything (*ANT Message Protocol and
+  Usage* Rev 5.1, 5.2.3 and 9.5.4.5). So one that searches for a heart rate strap
+  should not report a beacon. One that asks for any device type should, also in
+  continuous scan mode, as a device of type `0x68` with the number `0x5247`
+  (21063): every light under one number. That is from the document. No receiver
+  has been tried with these beacons.
 - **Its place.** The light opens the channel for each beacon and closes it
   after, so beacons are 0.4-0.7 s apart and each falls at a random place in the
   message period, an eighth of a period (16 ms) clear of the light's own `0x23`

@@ -317,7 +317,7 @@ is enumerated here and in `tools/ant_pages.py` where
 | `0x22` | standard (default) | 8192 | 4 Hz | `SHF_PERIOD` |
 | `0x23` | standard (default) | 4084 | ~8.02 Hz | `LGT_PERIOD` |
 | `0x24` | shared channel | 4084 | ~8.02 Hz | `LGT_PERIOD` |
-| `0x68` | only; the channel is opened for each beacon | 12252 | ~2.67 Hz | `LGT_BEACON_PERIOD` |
+| `0x68` | only; the channel is opened for each beacon and closed after it | 12252 | ~2.67 Hz on paper; one beacon every 0.4-0.7 s in fact, at a random time | `LGT_BEACON_PERIOD` |
 | `0x14` | standard (default) | 8192 | 4 Hz | `LEV_PERIOD` |
 | `0x10` | standard (default) | 8192 | 4 Hz | `CTRL_PERIOD` |
 | `0x29` | standard (default) | 2048 | 16 Hz | `TRK_PERIOD` |
