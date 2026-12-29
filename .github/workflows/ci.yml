@@ -843,9 +843,10 @@ jobs:
           "${RISCV_GCC_PREFIX}nm" "${RUNNER_TEMP}/build/trainer_button/ch572_trainer.elf" | grep ' ble_pair_button$'
 
       # LIGHT_CERTIFIED_MODULE and LIGHT_STEADY_ONLY (a flash mode on its
-      # button): the settings that build, and those that must be refused. A refusal counts only with its own message in the log. The
-      # PB-03F's light cannot be built here (its SDK), so its rule is compiled
-      # from the two config headers alone.
+      # button): the settings that build, and those that must be refused. A
+      # refusal counts only with its own message in the log. The PB-03F's
+      # light cannot be built here (its SDK), so the certified rule is
+      # compiled from the two config headers alone.
       - name: A certified or steady-only light refuses other settings
         run: |
           set -euxo pipefail
