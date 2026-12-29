@@ -268,8 +268,8 @@ It is `port/light/`, as on the PB-03F, with these differences:
 **Built, not yet run on a board.** Off is the chip's Shutdown mode, entered by
 WCH's `LowPower_Shutdown()`, and the button wakes it through the GPIO wake of
 the datasheet ("Low-power modes": about 0.3 uA for the chip, not measured here).
-Hold the button 2 s; the next press starts the light again. The console's `O 1`
-does the same without a button.
+Hold the button 2 s, or send `O 1` on the console; the next press of the button
+starts the light again.
 
 - A wake is a reset. The console's `s` shows why the chip started: `start 5`
   after a wake from off, `start 1` after power-on, `start 0` after a software
