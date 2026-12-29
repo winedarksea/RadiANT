@@ -369,9 +369,41 @@ static bool take_steer(struct radiant_search *s, uint16_t *set)
 	return true;
 }
 
+/*
+ * The set to listen to at round-robin position pos when every channel heard
+ * where the sweep is (its frequency and address) names its device, else
+ * RADIANT_SEARCH_SETS_NONE. No other set can hold a wanted device, so the
+ * channels take turns on theirs instead of a pass over all n_sets.
+ *
+ * Asked at every set boundary, so a wildcard that joins gets the full sweep
+ * from the next dwell. Two channels on one set count as two turns. Meanwhile
+ * the seen cache learns no other device, so such a wildcard may need up to a
+ * full pass for a device it would otherwise have been steered to.
+ */
+static uint16_t named_set(const struct radiant_search *s, uint16_t pos)
+{
+	uint16_t sets[RADIANT_SEARCH_MAX_CHANNELS];
+	uint16_t n = 0u;
+
+	for (uint8_t c = 0; c < (uint8_t)RADIANT_SEARCH_MAX_CHANNELS; c++) {
+		const struct radiant_search_chan *ch = &s->chans[c];
+
+		if (!ch->active || !steer_rf_here(s, ch->rf_plus1) ||
+		    !chan_on_lane(s, ch)) {
+			continue;
+		}
+		if (ch->want.device_number == 0u) {
+			return RADIANT_SEARCH_SETS_NONE;
+		}
+		sets[n++] = radiant_search_set_for_devnum(s, ch->want.device_number);
+	}
+	return (n == 0u) ? RADIANT_SEARCH_SETS_NONE : sets[pos % n];
+}
+
 static void select_next_set(struct radiant_search *s)
 {
 	uint16_t set;
+	uint16_t named;
 	bool steered = false;
 
 	if (take_steer(s, &set)) {
@@ -379,13 +411,22 @@ static void select_next_set(struct radiant_search *s)
 		RADIANT_COUNT(s->stats.cache_steers++);
 	} else {
 		set = s->next_set;
+		named = named_set(s, set);
+		/* The cursor runs its n_sets positions either way, so a pass
+		 * is as long as before and each frequency and address keeps
+		 * its share of the air. */
 		s->next_set = (uint16_t)(s->next_set + 1u);
 		if (s->next_set >= s->n_sets) {
 			s->next_set = 0u;
 			RADIANT_COUNT(s->stats.sweeps++);
 			s->pass_done = true;
 		}
-		tick_revisits(s, set);
+		if (named != RADIANT_SEARCH_SETS_NONE) {
+			/* Every dwell is a visit: nothing to revisit. */
+			set = named;
+		} else {
+			tick_revisits(s, set);
+		}
 	}
 
 	build_set(s, set);
