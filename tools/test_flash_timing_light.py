@@ -6,6 +6,8 @@ to check that its frames are taken by a RadiANT secondary."""
 import ast
 import contextlib
 import io
+import sys
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -178,7 +180,8 @@ class TestLoss(unittest.TestCase):
     def test_a_silent_loss_counts(self):
         # 60 s are 481 periods; 400 heard, whatever the stick reported.
         self.assertEqual(fl.block_loss(400, 60.0)[:2], (481, 81))
-        self.assertEqual(fl.block_loss(482, 60.0)[1], 0)
+        # More than was sent is shown, not cut to nothing.
+        self.assertEqual(fl.block_loss(482, 60.0)[1], -1)
 
     def test_verdict(self):
         self.assertEqual(fl.verdict([15.0, 17.0], (2.0, 3.0))[0], 0)
@@ -187,7 +190,7 @@ class TestLoss(unittest.TestCase):
             self.assertEqual(fl.verdict(arms, (0.0, 0.0))[0], 2)
         self.assertEqual(fl.verdict([15.0, 17.0], None)[0], 2)
 
-    def loss(self, every, extra=()):
+    def loss(self, every, extra=(), console=None):
         """loss() on a made-up stick whose clock moves one period per frame
         and that hears every `every`-th one, reporting nothing else."""
         clock = [1000.0]
@@ -203,7 +206,8 @@ class TestLoss(unittest.TestCase):
                 return fl.MESG_BROADCAST_DATA_ID, bytes(9)
 
         out = io.StringIO()
-        with mock.patch.object(fl, "open_stick", lambda *a: (None, Reader())), \
+        with mock.patch.dict(sys.modules, {"serial": console} if console else {}), \
+                mock.patch.object(fl, "open_stick", lambda *a: (None, Reader())), \
                 mock.patch.object(fl, "open_channel", lambda *a: None), \
                 mock.patch.object(fl, "close_stick", lambda *a: None), \
                 mock.patch.object(fl.time, "monotonic", lambda: clock[0]), \
@@ -214,9 +218,64 @@ class TestLoss(unittest.TestCase):
 
     def test_loss_counts_what_was_never_heard(self):
         status, out = self.loss(lambda t: 5)
-        self.assertEqual(status, 0)
+        self.assertEqual(status, 3)                 # one arm: no verdict
+        self.assertIn("no verdict, pilot", out)
         total = [x for x in out.splitlines() if '"total"' in x][0]
         self.assertRegex(total, r'"loss_pct": (19|20)\.')
+
+    def switched(self, answers):
+        """A switched run at 20 % loss; `answers(line, n)`: what the light's
+        console says to the n-th line written."""
+
+        class Port:
+            written = []
+
+            def __init__(self, *a, **kw):
+                self.buf = b""
+
+            def write(self, data):
+                Port.written.append(data.decode().strip())
+                self.buf += answers(Port.written[-1], len(Port.written)).encode()
+
+            @property
+            def in_waiting(self):
+                return len(self.buf)
+
+            def read(self, n=1):
+                out, self.buf = self.buf[:n], self.buf[n:]
+                return out
+
+            def reset_input_buffer(self):
+                self.buf = b""
+
+            def close(self):
+                pass
+
+        status, out = self.loss(lambda t: 5, ("--switch", "h 0", "--switch", "h 2",
+                                              "--switch-port", "x"),
+                                console=types.SimpleNamespace(Serial=Port))
+        return status, out, Port.written
+
+    def test_a_confirmed_switch_is_read_back(self):
+        state = [""]
+
+        def light(line, n):
+            if line != "h":
+                state[0] = line
+            return state[0] + "\r\n"
+
+        status, out, written = self.switched(light)
+        self.assertEqual(status, 0, out)
+        self.assertEqual(written.count("h"), 4)     # once at each block's end
+
+    def test_an_unconfirmed_switch_does_not_count(self):
+        for answers in (lambda line, n: "",                      # says nothing
+                        lambda line, n: "h 2\r\n",               # never switches
+                        # takes it, and is back at 2 when read at the end
+                        lambda line, n: "h 2\r\n" if line == "h" else line + "\r\n"):
+            status, out, _ = self.switched(answers)
+            self.assertEqual(status, 2, out)
+            self.assertIn("switch not confirmed", out)
 
     def test_switch_blocks_must_pair(self):
         for blocks in ("5", "2"):
@@ -276,6 +335,57 @@ class TestLookUp(unittest.TestCase):
         main.tx_event(30.0)
         main.tx_event(30.0 + fl.PERIOD_S)
         self.assertEqual((main.missed, main.count), (0, round(20 / fl.PERIOD_S) + 2))
+
+
+class TestRun(unittest.TestCase):
+    def run_main(self, takes_the_mode):
+        """run() with one made-up secondary on a made-up stick."""
+        clock = [1000.0]
+        light = {"index": 0, "mode": 1, "n": 0}
+
+        class Dev:
+            stalls = 0
+
+            def write(self, ep, data):
+                msg, body = data[2], bytes(data[4:12])
+                if msg == fl.MESG_ACKNOWLEDGED_DATA_ID and body[0] == fl.PAGE_CONNECT:
+                    light["index"] = body[1]
+                if data[3] == fl.CH_SHARED and body[1] == fl.PAGE_SETTINGS and takes_the_mode:
+                    light["mode"] = body[6] >> 2
+
+        class Reader:
+            def next_frame(self, deadline):
+                clock[0] += fl.PERIOD_S / 3
+                light["n"] += 1
+                page1 = bytes([fl.PAGE_STATE, light["index"], 0, 0, 0xFF, 0xFF,
+                               light["mode"] << 2, 100])
+                which = light["n"] % 3
+                if which == 0:
+                    return fl.MESG_RESPONSE_EVENT_ID, bytes(
+                        [fl.CH_SHARED, fl.MESG_EVENT_ID, fl.EVENT_TX])
+                if which == 1:
+                    return fl.MESG_BROADCAST_DATA_ID, bytes([fl.CH_JOIN]) + page1
+                return fl.MESG_BROADCAST_DATA_ID, bytes([fl.CH_SHARED]) + fl.shared(page1)
+
+        out = io.StringIO()
+        with mock.patch.object(fl, "open_stick", lambda *a: (Dev(), Reader())), \
+                mock.patch.object(fl, "open_channel", lambda *a: None), \
+                mock.patch.object(fl, "close_channel", lambda *a: None), \
+                mock.patch.object(fl, "close_stick", lambda *a: None), \
+                mock.patch.object(fl.time, "monotonic", lambda: clock[0]), \
+                contextlib.redirect_stdout(out):
+            status = fl.main(["run", "--lights", "111", "--schedule", "6:6,7:6"])
+        return status, out.getvalue()
+
+    def test_a_light_that_follows_passes(self):
+        status, out = self.run_main(True)
+        self.assertEqual(status, 0, out)
+        self.assertNotIn('"stuck"', out)
+
+    def test_a_light_in_the_old_mode_at_a_steps_end_fails(self):
+        status, out = self.run_main(False)
+        self.assertEqual(status, 1, out)
+        self.assertIn('"event": "stuck", "mode": 6, "behind": [2]', out)
 
 
 class TestOrders(unittest.TestCase):

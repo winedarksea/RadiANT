@@ -24,8 +24,10 @@ mode change, a silence or a light leaving is a disturbance: the flashes from
 2 s before it until the pair has locked again are left out, counted and
 reported. It must lock within 5 s of the change, the silence's end or the
 reconnection. --resets is how many times a light was reset on purpose; any
-other light leaving outside a silence fails the run. The exit status is 0 only
-if every limit held.
+other light leaving fails the run. A light that left is left out from 2 s
+before its last answer, but never more than 20 s before it is connected again.
+Without --events, --seconds states how long the capture was meant to be. The
+exit status is 0 only if every limit held.
 """
 
 from __future__ import annotations
@@ -57,8 +59,9 @@ EVENT_LEAD_US = 2_000_000
 # Every mode under test flashes at least once in 2 s. A longer time without a
 # flash is a light that stopped, also when all stop together.
 MAX_GAP_US = 3_000_000
-# A light may still be leaving this long after a silence has ended.
-SILENCE_TAIL_US = 10_000_000
+# The most a reset may take, from the light's last answer to its reconnection.
+# The main looks a light up after 5 s without an answer, then connects it.
+LEAVE_MAX_US = 20_000_000
 HALF = 1 << 31
 
 
@@ -335,10 +338,11 @@ def slope_per_hour(points: list) -> float:
 
 def timeline(events: list, heartbeats: list, resets: int):
     """The main light's events -> (ready, end, [(label, from, reference)],
-    failures), in device time. `ready` or `end` is None if not in the events."""
+    failures, leaves), in device time. `ready` or `end` is None if not in the
+    events."""
     fail = []
     if not heartbeats:
-        return None, None, [], ["no heartbeat to place the main's events"]
+        return None, None, [], ["no heartbeat to place the main's events"], []
     # The least host minus device time is the least delayed line.
     def device_time(host):
         near = [h - d / 1e6 for h, d in heartbeats if abs(h - host) <= 60.0] \
@@ -346,9 +350,9 @@ def timeline(events: list, heartbeats: list, resets: int):
         return int((host - min(near)) * 1e6)
 
     ready = end = silent = None
-    quiet_until = None        # a light leaving before this is the silence's
     out = []
-    gone = {}
+    gone = {}                 # index -> (its last answer, silent_s)
+    leaves = []
     left = 0
     for e in events:
         t = device_time(e["t"])
@@ -364,14 +368,25 @@ def timeline(events: list, heartbeats: list, resets: int):
             silent = t
         elif kind == "silence_end" and silent is not None:
             out.append(("silence", silent - EVENT_LEAD_US, t))
-            quiet_until = t + SILENCE_TAIL_US
             silent = None
         elif kind == "left":
-            gone[e["index"]] = t - int(e.get("silent_s", 0) * 1e6) - EVENT_LEAD_US
-            if silent is None and (quiet_until is None or t > quiet_until):
-                left += 1
+            quiet_s = e.get("silent_s", 0)
+            gone[e["index"]] = (t - int(quiet_s * 1e6), quiet_s)
+            left += 1
         elif kind == "connected" and e["index"] in gone:
-            out.append((f"reconnect of light {e['index']}", gone.pop(e["index"]), t))
+            last, quiet_s = gone.pop(e["index"])
+            away = t - last
+            if away > LEAVE_MAX_US:
+                fail.append(f"light {e['index']} was away {away / 1e6:.1f} s, over "
+                            f"{LEAVE_MAX_US // 1_000_000} s")
+            begin = max(last - EVENT_LEAD_US, t - LEAVE_MAX_US)
+            out.append((f"reconnect of light {e['index']}", begin, t))
+            leaves.append({"index": e["index"], "silent_s": quiet_s,
+                           "away_s": round(away / 1e6, 1),
+                           "left_out_s": round((t - begin) / 1e6, 1)})
+        elif kind == "stuck":
+            fail.append(f"lights {e['behind']} still not in mode {e['mode']} at the "
+                        "step's end")
         elif kind == "end":
             end = t
     if ready is None:
@@ -384,11 +399,11 @@ def timeline(events: list, heartbeats: list, resets: int):
         fail.append(f"light {index} left and did not reconnect")
     if left != resets:
         fail.append(f"a light left {left} times, {resets} resets expected")
-    return ready, end, out, fail
+    return ready, end, out, fail, leaves
 
 
 def analyse(log: dict, polarity: dict | None = None, events=(), inputs_wanted=NAMES,
-            resets: int = 0) -> dict:
+            resets: int = 0, length_s: float | None = None) -> dict:
     """The whole report: {'fail': [...], 'inputs': {...}, 'pairs': {...}}."""
     selftest = log["mode"] not in (None, "r")
     pol = dict.fromkeys(NAMES, 1) if selftest else {"d2": 0, "d3": 0, "d4": 1}
@@ -426,9 +441,14 @@ def analyse(log: dict, polarity: dict | None = None, events=(), inputs_wanted=NA
         return {"fail": fail, "inputs": inputs, "pairs": {}, "seconds": 0}
     lo, hi = min(times), max(times)
 
-    ready, end, disturbances = lo, hi, []
+    ready, end, disturbances, leaves = lo, hi, [], []
+    # Heartbeats are a second apart.
+    if length_s is not None and hi - lo < length_s * 1e6 - 1_100_000:
+        fail.append(f"the capture covers {(hi - lo) / 1e6:.1f} s, under the "
+                    f"{length_s:g} s stated")
     if events:
-        ready, end, disturbances, more = timeline(list(events), log["heartbeats"], resets)
+        ready, end, disturbances, more, leaves = timeline(list(events), log["heartbeats"],
+                                                          resets)
         fail += more
         if ready is not None and ready < lo:
             fail.append("the capture started after the main's first mode command")
@@ -491,7 +511,8 @@ def analyse(log: dict, polarity: dict | None = None, events=(), inputs_wanted=NA
                    if abs(b - a - SELFTEST_PERIOD_US) > LIMIT_SELFTEST_US]
             if off:
                 fail.append(f"{name}: self-test period wrong {len(off)} times, e.g. {off[0]} us")
-    return {"fail": fail, "inputs": inputs, "pairs": pairs, "seconds": (end - ready) / 1e6}
+    return {"fail": fail, "inputs": inputs, "pairs": pairs, "seconds": (end - ready) / 1e6,
+            "leaves": leaves}
 
 
 def report(log: dict, r: dict, out=print) -> None:
@@ -525,6 +546,9 @@ def report(log: dict, r: dict, out=print) -> None:
             out(f"  drift of the fixed offset, per minute: first {ms(values[0])}, last "
                 f"{ms(values[-1])}, range {ms(min(values))}..{ms(max(values))}, "
                 f"slope {ms(slope_per_hour(points))} ms/h")
+    for x in r.get("leaves", []):
+        out(f"light {x['index']} left 1 time: silent {x['silent_s']:.1f} s, away "
+            f"{x['away_s']:.1f} s, {x['left_out_s']:.1f} s before its return left out")
     for f in r["fail"]:
         out(f"FAIL: {f}")
     out("RESULT: " + ("FAIL" if r["fail"] else "PASS"))
@@ -584,6 +608,8 @@ def main(argv=None) -> int:
                    help="the inputs that have a light (default all three)")
     a.add_argument("--resets", type=int, default=0,
                    help="light resets made on purpose during the run")
+    a.add_argument("--seconds", type=float,
+                   help="without --events: how long the capture was meant to be")
     a.add_argument("--polarity", help="active level per input, e.g. d2=low,d4=high")
     args = ap.parse_args(argv)
     if args.cmd == "capture":
@@ -603,7 +629,9 @@ def main(argv=None) -> int:
     wanted = [n for n in args.inputs.split(",") if n]
     if len(set(wanted)) < 2 or any(n not in NAMES for n in wanted):
         ap.error(f"--inputs: two or three of {','.join(NAMES)}")
-    r = analyse(log, polarity, events, wanted, args.resets)
+    r = analyse(log, polarity, events, wanted, args.resets, args.seconds)
+    if not events and log["mode"] == "r" and args.seconds is None:
+        r["fail"].append("without --events, state the capture's length with --seconds")
     report(log, r)
     return 1 if r["fail"] else 0
 

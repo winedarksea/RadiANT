@@ -78,7 +78,8 @@ per pair:
 | P99 of \|offset\| | 10 ms |
 | Maximum \|offset\| | 20 ms |
 | Relock after a mode change, a 20 s gap in the main, or a light's reconnection | 5 s |
-| A light leaving the network | only the resets asked for (`--resets`), and it comes back |
+| A light leaving the network | only the resets asked for (`--resets`), at any point of the run, and it is connected again at most 20 s after its last answer |
+| A step's mode | every light shows it by the step's end |
 | The run | the main reaches its end, and the capture covers it |
 | Board: dropped records, missed edges, line-number gaps | none |
 
@@ -93,12 +94,21 @@ per pair:
 - **What is left out:** from 2 s before a disturbance until the pair has locked
   again (5 s at most). The report gives the seconds, the flashes, the bad ones
   and the worst. Everything else is judged.
+- **A light that left** (a reset) is left out from 2 s before its last answer,
+  but never more than 20 s before it is connected again. The report prints how
+  long each was silent, away and left out.
 - A lock needs 8 flashes, about 8 s in mode 63: the last step of a schedule must
   be at least 15 s longer than the relock limit.
 - The **fixed offset** (median of second minus first) is reported per pair. It
   is not subtracted: the limits apply to the raw offsets.
 - **Drift** is reported only (the fixed offset per minute, and its slope). It
   has no limit of its own: P99 and the maximum already bound where it can go.
+
+**What the edges cannot show:** two lights shifted by exactly one period of the
+pattern give the same edges as two lights in step, so this passes. It is not
+visible to the eye either. The network count adds nothing to a result here: the
+consoles that print it (CH572, nRF52 DK) are not read at one instant, the
+PB-03F has none, and no limit uses it.
 
 ## Run A: the three lights as secondaries of the host main
 
@@ -114,7 +124,15 @@ The numbers are the lights of this bench, nRF52 DK, CH572, PB-03F. The main
 tells them to leave any old network and connects them one at a time.
 
 The mode after the silence is the mode before it, so the step measures the gap
-and not a mode change on top of it.
+and not a mode change on top of it. Run A was changed to this because of the
+pilot: pilot 3 (uncounted, 2026-12-29, `6:15,silence:20,63:15`) changed the
+mode straight after the 20 s gap and failed there. The PB-03F pairs took 4.35 s
+and the CH572 did not follow within 10 s. That case is not dropped: it is A2.
+
+**A2, a mode change straight after a gap (counted):** the same commands as run
+A, new logs, with
+`--schedule 6:60,silence:20,63:60,silence:20,6:60,silence:20,63:60`. The same
+limits, the 5 s relock included.
 
 **Drift (45 min):** the same with `--schedule 63:2700`, a new log.
 
@@ -132,8 +150,9 @@ one capture per mode:
         --do connect,mode:6,wait:420,disconnect
 
 Start the capture after `mode:6` reports `ok`, so the lights already flash, run
-it for 360 s, and analyse it without `--events`: the first lock must then come
-within 5 s of the capture's start. No mode change falls inside a capture.
+it with `--seconds 360`, and analyse it without `--events` but with
+`--seconds 360`, so that a capture cut short fails. The first lock must then
+come within 5 s of the capture's start. No mode change falls inside a capture.
 
 The `reset` is needed: a tool that exits with channels open leaves this Garmin
 stick full of events, and it takes no write until they are read.
@@ -145,20 +164,22 @@ The CH572 is the light, the Garmin stick the receiver. Set up a weak signal
 
     python tools/flash_timing_light.py loss --serial 006 --device 27782 \
         --blocks 16 --block 60 \
-        --switch "<console command for 0.3125>" --switch "<command for 0.5>" \
-        --switch-port COMy --log build/mod.jsonl
+        --switch "h 2" --switch "h 0" --switch-port COMy --log build/mod.jsonl
 
-The order is shuffled in pairs (8 blocks each). The two console commands are
-the CH572 build's modulation switch; write them in the record. The log keeps
-what the console answered; check that each switch took.
+The order is shuffled in pairs (8 blocks each). `h 2` is 0.3125 and `h 0` is
+0.5, on the CH572 light's console (a default build; `h` shows the setting). The
+light answers each command with the same line, and is asked again with `h` at
+the end of the block. A block where either answer is missing or differs makes
+the run not count. A light that resets goes back to 0.3125.
 
 Loss is the frames not received of those sent (one per 4084/32768 s), not the
 stick's `RX_FAIL` events: after it drops to search the stick reports none.
 
 **Margin, set now:** 0.5 passes if the one-sided 95 % upper bound of (loss at
 0.5 minus loss at 0.3125), paired by block pair, is **at most 3 points**. The
-run does not count if either arm's loss is outside 10-30 %. The exit status is
-0 pass, 1 fail, 2 does not count. If it is not 0, the default stays 0.3125.
+run does not count if either arm's loss is outside 10-30 % or a switch is not
+confirmed. The exit status is 0 pass, 1 fail, 2 does not count, and 3 for a run
+with one arm (a pilot: no verdict). If it is not 0, the default stays 0.3125.
 
 ## Not established by this sitting
 

@@ -3,6 +3,10 @@
 shifted flashes. The traces are built edge by edge and grouped into bursts as
 the board groups them."""
 
+import contextlib
+import io
+import os
+import tempfile
 import unittest
 
 import flash_timing as ft
@@ -291,6 +295,61 @@ class TestAnalyse(unittest.TestCase):
         t = self.three(100)
         r = session(t, {"t": 110.0, "event": "left", "index": 3}, resets=1)
         self.assert_fails(r, "did not reconnect")
+
+    def test_a_leave_just_after_a_silence_is_not_excused(self):
+        t = self.three(300)
+        events = [{"t": 110.0, "event": "silence"}, {"t": 130.0, "event": "silence_end"},
+                  {"t": 135.0, "event": "left", "index": 3, "silent_s": 0.0},
+                  {"t": 137.0, "event": "connected", "index": 3}]
+        self.assert_fails(session(t, *events), "a light left 1 times, 0 resets expected")
+
+    def test_a_long_absence_is_not_left_out(self):
+        # Dark for 60 s, and the main's silent_s says so: a reset does not
+        # take that long, so only the last 20 s before it is back are left out.
+        t = self.three(400)
+        k = (20 * SECOND - SECOND) // PERIOD
+        del t[1][k:k + 240]
+        events = [{"t": 180.0, "event": "left", "index": 3, "silent_s": 60.0},
+                  {"t": 182.0, "event": "connected", "index": 3}]
+        r = session(t, *events, resets=1)
+        self.assert_fails(r, "light 3 was away 62.0 s, over 20 s")
+        self.assert_fails(r, "without a partner")
+        self.assertLess(r["pairs"]["d2-d3"]["left_out_us"], 25 * SECOND)
+
+    def test_a_reset_is_counted_and_printed(self):
+        _, r = self.reset_case(resets=1)
+        (leave,) = r["leaves"]
+        self.assertEqual((leave["index"], leave["silent_s"], leave["away_s"]), (3, 4.0, 5.0))
+        out = []
+        ft.report({"mode": "r", "bad": [], "before_start": 0, "seq_gaps": 0, "drops": 0,
+                   "lost": 0, "max_latency": 0}, r, out.append)
+        self.assertIn("light 3 left 1 time: silent 4.0 s, away 5.0 s", "\n".join(out))
+
+    def test_a_light_stuck_in_the_old_mode_fails(self):
+        t = self.three(200)
+        r = session(t, {"t": 120.0, "event": "stuck", "mode": 6, "behind": [3]})
+        self.assert_fails(r, "lights [3] still not in mode 6 at the step's end")
+
+    def cli(self, t, *args):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "c.log")
+            with open(path, "w", encoding="ascii", newline="") as f:
+                f.writelines(capture(t))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                status = ft.main(["analyse", path, *args])
+        return status, out.getvalue()
+
+    def test_without_events_the_length_is_stated(self):
+        t = self.three(200)                          # 50 s
+        status, out = self.cli(t)
+        self.assertEqual(status, 1)
+        self.assertIn("without --events, state the capture's length with --seconds", out)
+        status, out = self.cli(t, "--seconds", "360")
+        self.assertEqual(status, 1)
+        self.assertIn("s, under the 360 s stated", out)
+        status, out = self.cli(t, "--seconds", "50")
+        self.assertEqual(status, 0, out)
 
     def test_selftest(self):
         t = {i: flashes(40) for i in range(3)}

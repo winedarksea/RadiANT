@@ -24,7 +24,7 @@ Disconnect and Connect pages, on that light's own 0x23 channel.
     # "silence:20" in a schedule closes the shared channel for 20 s
 
     # frame loss of one light's 0x23 channel in blocks (exit 0 pass, 1 fail,
-    # 2 the run does not count)
+    # 2 the run does not count, 3 one arm only: a pilot, no verdict)
     python tools/flash_timing_light.py loss --device 111 --blocks 16 --block 60
 
     # free a stick another tool left with channels open
@@ -36,7 +36,8 @@ with a slave per light open all the time, the Garmin stick loses most slots to
 collisions between channels of one period. A light that stops answering the
 polls on 0x24 for 5 s is looked up on its own channel again. It is logged as
 left, and joined again, only if its page 1 no longer shows its index; else it
-is logged as quiet and left alone. All 4084 counts, RF 57.
+is logged as quiet and left alone. A light that does not show a step's mode at
+the step's end is logged as stuck and fails the run. All 4084 counts, RF 57.
 """
 
 from __future__ import annotations
@@ -524,6 +525,7 @@ def run(args) -> int:
                 return 1
             pump(end)
 
+        stuck = False
         for kind, mode, seconds in steps:
             end = time.monotonic() + seconds
             if kind == "silence":
@@ -546,10 +548,15 @@ def run(args) -> int:
                     resent = time.monotonic()
                     main.set_mode(mode)
                     log("resend", mode=mode, behind=behind)
+            behind = [m.index for m in members
+                      if m.joined and not m.left and m.mode_seen != mode]
+            if behind:
+                stuck = True
+                log("stuck", mode=mode, behind=behind)
         log("end", missed_tx_events=main.missed, collisions=collisions,
             write_stalls=dev.stalls,
             not_connected=[m.index for m in members if not m.joined or m.left])
-        return 0 if all(m.joined and not m.left for m in members) else 1
+        return 0 if all(m.joined and not m.left for m in members) and not stuck else 1
     finally:
         try:
             # 7.16.1: the main forwards an index 0 Disconnect four times.
@@ -597,9 +604,10 @@ def block_order(arms: int, blocks: int, seed: int) -> list[int]:
 
 def block_loss(got: int, seconds: float):
     """(expected, missed, % loss) of a block: the light sends one broadcast a
-    period, so a frame the stick never reported is lost too."""
+    period, so a frame the stick never reported is lost too. More frames than
+    were sent give a negative loss, which is shown as it is."""
     expected = round(seconds / PERIOD_S)
-    missed = max(0, expected - got)
+    missed = expected - got
     return expected, missed, 100.0 * missed / expected
 
 
@@ -616,9 +624,25 @@ def verdict(arm_loss: list, difference):
     return 1, f"fail: upper bound {difference[1]:.2f} points, over {LOSS_MARGIN:g}"
 
 
+def switch_confirmed(port, said: str, switch: str, query: str) -> tuple:
+    """Whether the console answered `switch` at the block's start and, asked
+    with `query`, still answers it at the block's end: (confirmed, what it
+    said then)."""
+    port.write((query + "\r\n").encode("ascii"))
+    now = ""
+    for _ in range(10):               # the port's timeout: 1 s at most
+        now += port.read(port.in_waiting or 1).decode("ascii", "replace")
+        if switch in (x.strip() for x in now.split("\n")[:-1]):
+            break
+    lines = [x.strip() for x in now.split("\n")]
+    return switch in (x.strip() for x in said.split("\n")) and switch in lines, now.strip()
+
+
 def loss(args) -> int:
     """Count a light's 0x23 broadcasts per block against the number sent.
-    With --switch, at each block's start a line goes to a serial port."""
+    With --switch, at each block's start a line goes to a serial port. The
+    console must answer with that line, and again to --switch-query at the
+    block's end, or the run does not count."""
     switches = args.switch or [""]
     order = block_order(len(switches), args.blocks, args.seed)
     log = Log(args.log)
@@ -630,6 +654,7 @@ def loss(args) -> int:
     dev, reader = open_stick(args.serial, args.port)
     totals = [[0, 0] for _ in switches]     # got, expected
     losses = [[] for _ in switches]         # per block, in percent
+    unconfirmed = []                        # blocks whose switch is not known
     try:
         open_channel(dev, reader, 0, ASSIGN_SLAVE, args.device, TYPE_LIGHT, 0)
         end = time.monotonic() + 60.0
@@ -658,23 +683,31 @@ def loss(args) -> int:
             totals[arm][0] += got
             totals[arm][1] += expected
             losses[arm].append(pct)
-            said = port.read(port.in_waiting).decode("ascii", "replace").strip() \
-                if port else ""
+            extra = {}
+            if port:
+                said = port.read(port.in_waiting).decode("ascii", "replace").strip()
+                ok, then = switch_confirmed(port, said, switches[arm], args.switch_query)
+                extra = {"console": said, "console_end": then, "confirmed": ok}
+                if not ok:
+                    unconfirmed.append(n)
             log("block", n=n, arm=arm, switch=switches[arm], got=got, expected=expected,
                 loss_pct=round(pct, 2), rx_fail=rx_fail, went_to_search=searches,
-                **({"console": said} if port else {}))
+                **extra)
         arm_loss = []
         for arm, (got, expected) in enumerate(totals):
-            arm_loss.append(100.0 * max(0, expected - got) / expected)
+            arm_loss.append(100.0 * (expected - got) / expected)
             log("total", arm=arm, switch=switches[arm], got=got, expected=expected,
                 loss_pct=round(arm_loss[-1], 2))
         if len(switches) != 2:
-            return 0
+            log("verdict", exit=3, result="no verdict, pilot: one arm only")
+            return 3
         bound = paired_bound(*losses)
         if bound:
             log("difference", second_minus_first_points=round(bound[0], 2),
                 upper_95=round(bound[1], 2))
         status, text = verdict(arm_loss, bound)
+        if unconfirmed:
+            status, text = 2, f"does not count: switch not confirmed in blocks {unconfirmed}"
         log("verdict", exit=status, result=text)
         return status
     finally:
@@ -706,6 +739,8 @@ def main(argv=None) -> int:
             p.add_argument("--switch", action="append", help="text sent at a block's start; "
                                                             "give one per arm")
             p.add_argument("--switch-port")
+            p.add_argument("--switch-query", default="h",
+                           help="what makes the console answer with the switch it has")
             p.add_argument("--seed", type=int, default=1)
     args = ap.parse_args(argv)
     if args.cmd == "loss" and args.switch and not args.switch_port:
