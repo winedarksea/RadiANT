@@ -719,7 +719,8 @@ static int begin_common(struct radiant_search *s, uint8_t channel,
 	/* The steer queue is read only by radiant_search_window(), in thread
 	 * context like this call, so it needs no critical section. */
 	if (steer != RADIANT_SEARCH_SETS_NONE) {
-		push_steer(s, steer, rf_plus1, WANT_ADDR(s, want));
+		/* A full queue drops it: the sweep still reaches the set. */
+		(void)push_steer(s, steer, rf_plus1, WANT_ADDR(s, want));
 	}
 
 	return RADIANT_SEARCH_OK;
