@@ -110,9 +110,9 @@ bool ble_radio_answer(const uint8_t *pdu)
 	return true;
 }
 
-static void listen_now(uint32_t us)
+/* The mode is set. */
+static void listen_go(uint32_t us)
 {
-	ll_hw_set_srx();
 	/* The radio's timeout has 16 bits, and stops at the access address. */
 	us = us < 0xFFFFu ? us : 0xFFFFu;
 	ll_hw_set_rx_timeout(us);
@@ -121,6 +121,12 @@ static void listen_now(uint32_t us)
 	ll_hw_clr_irq();
 	doing = LISTENS;
 	ll_hw_trigger();
+}
+
+static void listen_now(uint32_t us)
+{
+	ll_hw_set_srx();
+	listen_go(us);
 }
 
 void ble_radio_listen(uint32_t us)
@@ -142,6 +148,24 @@ void ble_radio_listen_at(uint32_t open, uint32_t close)
 	alarm(left > 0 ? (uint32_t)left : 0u);
 	radiant_port_irq_unlock(key);
 }
+
+#ifdef BLE_RADIO_BENCH
+void ble_radio_listen_auto(uint32_t us, const uint8_t *answer, uint32_t interval_us)
+{
+	unsigned int key = radiant_port_irq_lock();
+
+	load(answer);
+	ll_hw_set_rtx(); /* one receive, one send; no sequence numbers */
+	ll_hw_set_rx_tx_interval(interval_us);
+	listen_go(us);
+	radiant_port_irq_unlock(key);
+}
+
+uint32_t ble_radio_anchor(void)
+{
+	return ll_hw_get_anchor();
+}
+#endif
 
 void ble_radio_stop(void)
 {

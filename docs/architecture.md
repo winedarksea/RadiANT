@@ -145,7 +145,7 @@ Kconfig picks the chip's own radio; in `radiant/port/`, CMake does
 | nRF52, nRF54L, nRF5340 network core | `radiant_radio_nrf.c` | The *direct gate* owns the radio. The *MPSL gate* (nRF52840, nRF54L) asks MPSL for time slots, beside Bluetooth, Thread or Matter. It needs the nRF Connect SDK |
 | TI CC13x2/CC26x2 | `radiant_radio_cc26xx.c` | 802.15.4 through TI's RF driver; built, never run against a live peer |
 | CH572 | `radiant_radio_ch572.c`, on the shared `radiant_radio_simple.c` | A small Bluetooth peripheral of our own (`radiant/port/ble`): a demonstrator, not a product |
-| PHY6222/PHY6252 | `radiant_radio_phy62xx.c` | None |
+| PHY6222/PHY6252 | `radiant_radio_phy62xx.c` | None. A Bluetooth trainer without RadiANT builds, and has not run |
 | None (`native_sim`) | `radiant_radio_null.c`, or the tests' `fake_radio.c` | None |
 
 The dongle has a second choice above this one: `-DANT_RADIO=core` is RadiANT and

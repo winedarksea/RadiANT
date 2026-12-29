@@ -1,5 +1,8 @@
 # RAM loader for PHY62xx images
 
+The two [trainers](../README.md#the-trainers) have this loader too: read "trainer"
+for "light" below. Loading from a trainer has not been tried yet.
+
 The light in flash can load another image into RAM and run it, from its
 serial console and without a button. The loader writes nothing to flash, so a
 reset brings back the light. (A light it loads still stores its last mode,

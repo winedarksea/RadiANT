@@ -1,6 +1,6 @@
 # RadiANT on the PHY62xx
 
-**Status:** light preview, no trainer ([what is ready](../../../docs/status.md)).
+**Status:** light preview; two trainer images that build but have never run ([what is ready](../../../docs/status.md)).
 
 RadiANT runs on Phyplus's PHY6222 and PHY6252 BLE chips, with no operating
 system and without the vendor's BLE stack. The radio sends and receives ANT
@@ -13,13 +13,16 @@ frames directly. This folder holds:
 - **a complete bike light**, which a maker can build for their own module by
   changing a few settings. `light/` is this chip's side of it; the light itself is
   shared with other chips ([`port/light`](../light/));
-- a **RAM loader** (`loader/`): from the light's console, another image is loaded
+- **two trainers**, one over ANT+ and one over Bluetooth, [neither run yet](#the-trainers);
+- a **RAM loader** (`loader/`): from the light's or a trainer's console, another image is loaded
   into RAM and run, with no button and nothing written to flash;
 - **spectrum_tx** (`spectrum_tx/`): back-to-back ANT frames for a spectrum
   analyser, or a BLE reference frame, at 0 or +5 dBm, loaded into RAM through
   that loader;
 - **rx_bench** (`rx_bench/`): a bench image that logs every receive window and
-  sends numbered frames, loaded the same way.
+  sends numbered frames, loaded the same way;
+- **ble_bench** ([`ble_bench/`](ble_bench/)): a bench image that shows when the chip
+  answers a Bluetooth packet.
 
 It was built and tested on the **Ai-Thinker PB-03F** module (QFN32 package; the
 chip reports itself as a PHY6222). That module has a US grant,
@@ -198,7 +201,55 @@ The image lands in flash at 0x5000, where the vendor's application would be, wit
 its header at 0x2000. Do not erase the whole chip (`ea`): that also removes the
 chip's MAC address and calibration.
 
+## The trainers
+
+**Both build. Neither has run on a chip.** They are the simulated smart trainer
+of [`port/trainer`](../trainer/), the same one the CH572 runs, with its physics in
+integers because this chip has no FPU. An image has one radio protocol, never
+both:
+
+| | `trainer/` | `trainer_ble/` |
+|---|---|---|
+| Radio | ANT+ FE-C, through RadiANT | Bluetooth FTMS, with this repository's small link layer ([`port/ble`](../ble/)) and no RadiANT |
+| Who may control it | As on ANT+: anyone near | Any app that connects. **There is no pairing and no encryption** |
+| RAM used, of 59,336 B | 49,148 B | 25,356 B |
+| Left for the stack (the link refuses less than 2,048 B) | 10,188 B | 33,980 B |
+
+Sizes are from GCC 14.3, 2026-12-29. How much stack each needs is not measured;
+the console's `C` shows it. Build them as the light, with the folder
+`trainer` or `trainer_ble`, or with `scripts/build_all.ps1 -Only "pb03f_trainer*"`.
+Settings go in `-DTRAINER_DEFINES="TRAINER_DEVICE_NUMBER=1234"`
+([`trainer_main.c`](../trainer/trainer_main.c) lists them).
+
+**What the Bluetooth image waits for.** A Bluetooth answer must start 150 µs
+after a packet ends, give or take 2 µs. Here the radio's interrupt makes the
+answer and starts the radio at a set time. Nothing in that path runs from flash.
+The SDK's own sources give the times, and the tests check our sums with them,
+but only a second radio can show that the answer really starts then.
+[`ble_bench/`](ble_bench/) measures it; do that before trying a phone.
+
+**Why it does not pair.** Memory is not the reason: the three pairing files
+compile to 6.5 KB for this chip. But pairing keys
+need random numbers, and no noise source on this chip has been measured. The
+keys would also need their own place in flash. Neither is built.
+
+Both images have the RAM loader, so with either in flash every later image loads
+from the console. Beside `R`, `q`, `L` and `J`, which work as on the light, the
+consoles take:
+
+| Command | Does |
+|---|---|
+| `s` | The trainer's status |
+| `C` | Why the chip started, the longest pass of the main loop, unused stack |
+| `B` | Bluetooth image: the link's counters. `late` counts answers not ready in time; `think` is the longest time one took to make, in quarter µs |
+| `Z` | Bluetooth image: clear those counters |
+| `A 0` / `A 1` | Bluetooth image: stop or start advertising |
+| `I <n>` | Bluetooth image: move every answer by n quarter µs, for the bench |
+
 ## Tested
+
+This is the light's record. The trainers have none yet.
+
 
 On the bench, 2026-12-17, a PB-03F running this light against a Garmin USB-m
 stick playing controller and other light (RF 57, period 4084, device number 23199):

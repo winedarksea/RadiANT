@@ -103,6 +103,14 @@ bool ble_radio_answer(const uint8_t *pdu);
  * from now, or by `close`. */
 void ble_radio_listen(uint32_t us);
 void ble_radio_listen_at(uint32_t open, uint32_t close);
+#ifdef BLE_RADIO_BENCH
+/* ble_bench only. Listens now, and the radio answers any good packet by itself,
+ * with `answer`: `interval_us` goes into its receive-to-send register. Then
+ * ble_link_heard() comes after the answer, with a start that is not true. */
+void ble_radio_listen_auto(uint32_t us, const uint8_t *answer, uint32_t interval_us);
+/* CPU cycles, from the trigger to the last packet heard, by the radio's count. */
+uint32_t ble_radio_anchor(void);
+#endif
 /* What runs or waits is forgotten: no call comes for it. */
 void ble_radio_stop(void);
 
