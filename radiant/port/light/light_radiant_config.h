@@ -20,6 +20,10 @@
  * channel's transfers and close may owe. The default 32 costs 768 B more. */
 #define RADIANT_EVENT_QUEUE_DEPTH 16u
 #define RADIANT_EVENT_TERMINAL_RESERVE 6u
+/* What it owes a full queue, for the channels there are. */
+#define RADIANT_EVENT_CHANNEL_MAX (CONFIG_RADIANT_MAX_CHANNELS - 1u)
+/* These radios match one address at a time: a window never has a second. */
+#define RADIANT_SCHED_MAX_FILTERS 1u
 
 /* The search (radiant_search.h) is only ever for one light, by its full
  * channel id on one frequency: no crowd to remember. These radios match one
