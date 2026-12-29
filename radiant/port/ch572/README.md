@@ -4,6 +4,8 @@ WCH's CH572 is a small RISC-V chip (RV32IMBC, 100 MHz, 240 KB flash, 12 KB SRAM)
 with a 2.4 GHz radio and USB. The board used here is the CH572D-EVT-R0, whose
 only connection to the PC is its USB-C socket.
 
+**Status:** light preview, trainer demo ([what is ready](../../../docs/status.md)).
+
 **State, 2026-12-25: RadiANT runs on it.** A heart-rate sensor and a bike light
 work with a Garmin Edge 1040 and with a RadiANT dongle on an nRF5340. The light
 runs a light network or joins one, also with the Zephyr light

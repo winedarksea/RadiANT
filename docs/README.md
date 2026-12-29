@@ -6,8 +6,9 @@ job in `.github/workflows/ci.yml` for rule 4 below.
 
 **New here?** To use a dongle, read the [project README](../README.md). To
 understand how RadiANT works, read [Architecture](architecture.md): the parts,
-how a message travels, and the design principles. For anything else, find what
-you want to do below.
+how a message travels, and the design principles. **Before you build on a part,
+see [what is ready](status.md).** For anything else, find what you want to do
+below.
 
 ## Use RadiANT in your own firmware or host tool
 

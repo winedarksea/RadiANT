@@ -39,7 +39,7 @@ assessment's requirements table.
 | 2 | I(2)(b) | Take a new unit from its packaging and pair it with an unmodified ANT+ display | It appears and works with no set-up step. The behaviour matches the disclosure text | |
 | 3 | I(2)(b), (m) | Perform the factory reset in the user information, then repeat test 2 | The unit returns to its as-shipped state. Any stored setting is gone | |
 | 4 | I(2)(c) | Install a firmware update by the method in the user information | The update installs. The new version can be read back | |
-| 5 | I(2)(c), (f) | Wireless update only: offer the unit an unsigned image and an image signed with the wrong key | Both are refused. The unit keeps running the old firmware | |
+| 5 | I(2)(c), (f) | Wireless update only: offer the unit an unsigned image, an image signed with the wrong key and one signed with [MCUboot's public default key](README.md#use-your-own-signing-key) | Both are refused. The unit keeps running the old firmware | |
 | 6 | I(2)(d), (j) | Connect a debug probe to the production unit | The debug port is locked. Reading flash fails | |
 | 7 | I(2)(d), (j) | Try to enter the bootloader without the physical action | It cannot be entered by radio or by a USB command | |
 | 8 | I(2)(j) | Connect every physical port and list what it exposes | No shell or log output. Only the interfaces in the risk assessment are present | |

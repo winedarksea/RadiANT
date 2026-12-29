@@ -11,9 +11,17 @@ so than to imply a response time nobody is on call to meet.
 
 ## What is and is not protected
 
-**Firmware images are published with SHA-256 sums and are not signed.** That is
-a deliberate position rather than an omission, and it is worth stating exactly
-why, because "unsigned" reads as carelessness when here it is a constraint:
+**Firmware images are published with SHA-256 sums, and no signature in them
+shows who built them.** That is a deliberate position rather than an omission,
+and it is worth stating exactly why, because "unsigned" reads as carelessness
+when here it is a constraint:
+
+- **The Matter image for the XIAO nRF54LM20A (from 1.4.0) is signed with a
+  public key.** It uses MCUboot's default ed25519 key, `root-ed25519.pem`,
+  whose private half anyone can download. Installing an image still needs
+  administrator rights on the board's Matter fabric or its debug port
+  ([ADR 0027](docs/decisions.md#adr-0027)). **A product must use its own key**
+  (`SB_CONFIG_BOOT_SIGNATURE_KEY_FILE`).
 
 - **UF2 updates depend on who can enter the bootloader and write to its drive.**
   The stock bootloader accepts an unsigned UF2 image copied to its mass-storage
@@ -71,7 +79,7 @@ So the honest guarantee is integrity-on-download, not authenticity-at-flash:
   the release.
 - Compare the sum before flashing (`sha256sum -c <artifact>.sha256` beside the
   downloaded file). If it does not match, do not flash it.
-- Releases made after 2026-12-18 also carry `radiant_sbom.spdx.json`,
+- Releases from 1.4.0 on also carry `radiant_sbom.spdx.json`,
   an SPDX 2.3 bill of materials with the same sidecar and attestation as the
   images. It lists this repository, every project of the commit-pinned west
   workspace, the toolchain and the vendored third-party code. It is a list of

@@ -139,7 +139,17 @@ published images do and do not protect.
 
 A commercial product needs a way to ship security fixes for its support
 period. If that path is wireless, sign it. The Matter bridge build for the
-XIAO nRF54LM20A uses MCUboot with a signed image and is the reference. Keep
+XIAO nRF54LM20A uses MCUboot with a signed image and is the reference for the
+mechanism.
+
+**Its key is public. A product must use its own.** That build signs with
+MCUboot's default ed25519 key, `root-ed25519.pem`, whose private half anyone
+can download ([ADR 0027](decisions.md#adr-0027)). Its signature does not show
+who built an image. Make your own key, keep it private, name it with
+`SB_CONFIG_BOOT_SIGNATURE_KEY_FILE`, and do it before the first unit ships: a
+board accepts updates only for the key its MCUboot was built with.
+
+Keep
 `CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST` off in commercial builds, because it
 lets software enter the bootloader without anyone touching the board.
 
@@ -154,7 +164,7 @@ lists them all and what RadiANT supplies towards each.
 - **Vulnerability handling.** [`SECURITY.md`](../SECURITY.md) covers RadiANT.
   The manufacturer publishes its own contact and policy for the product,
   from the [templates](eu/vulnerability-handling.md).
-- **Component inventory.** Each release carries an SPDX SBOM,
+- **Component inventory.** Releases from 1.4.0 carry an SPDX SBOM,
   `radiant_sbom.spdx.json`. The [SBOM note](eu/sbom.md) says what it covers
   and how to produce the SBOM of a product build.
 - **User information, declaration and test record.** Templates for
@@ -316,8 +326,8 @@ Done on 2026-12-18:
   page 81 and `0xFFFF` in every page 2, and Bluetooth Device Information had
   no Serial Number. The ANT device number and the Bluetooth identity address
   are still sent, as expected.
-- Each release carries an SPDX SBOM, written by
-  [`scripts/gen_sbom.py`](../scripts/gen_sbom.py).
+- [`scripts/gen_sbom.py`](../scripts/gen_sbom.py) writes an SPDX SBOM for
+  releases from 1.4.0.
 - The [EU document set](eu/README.md) covers the risk assessment, including
   a strap template, user information, vulnerability handling, the test
   record, the declaration of conformity and the technical file index.
