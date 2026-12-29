@@ -321,6 +321,40 @@ ZTEST(radiant_search_multi, test_each_address_resumes_its_own_pass)
 	zassert_true(next_x > 5u, "X never got a window");
 }
 
+/* A named device on X beside a wildcard on the primary: X's turns all go to
+ * its set, and the primary still walks every set in order. */
+ZTEST(radiant_search_multi, test_a_named_only_address_visits_only_its_set)
+{
+	struct radiant_search_id_filter want;
+	uint16_t next_p = 0u;
+	uint16_t on_x = 0u;
+	uint16_t set;
+
+	up();
+	memset(&want, 0, sizeof(want));
+	want.device_number = 0x05A1u;
+	want.has_addr = true;
+	memcpy(want.net_addr, addr_x, 2u);
+	set = radiant_search_set_for_devnum(&g_s, want.device_number);
+	zassert_ok(radiant_search_begin(&g_s, 0u, RADIANT_SEARCH_MODE_ACQUIRE, &want,
+					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	begin_on(1u, RADIANT_SEARCH_MODE_SCAN, NULL);
+
+	for (uint16_t k = 0u; k < 24u; k++) {
+		zassert_equal(RADIANT_SEARCH_OK, win_open());
+		if (win_on(addr_x)) {
+			zassert_equal(set, g_w.set_index, "X on set %u", g_w.set_index);
+			on_x++;
+		} else {
+			zassert_equal(next_p, g_w.set_index, "primary window %u", k);
+			next_p++;
+		}
+		win_run();
+	}
+	zassert_equal(12u, on_x);
+	zassert_equal(12u, next_p);
+}
+
 /* A device seen on X steers only a channel on X, never one on the primary. */
 ZTEST(radiant_search_multi, test_the_seen_cache_is_per_address)
 {

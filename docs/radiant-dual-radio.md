@@ -403,6 +403,10 @@ What the bench adds for such a link:
   [bench](evidence/bench/2026-12-16-act-forward.md#scanning-more-slowly-for-a-closed-link)
   P95 was 0.5 s with a scan every 0.5 s, and 2 s with one every 2 s, which costs
   about as much as a 4 Hz RadiANT beacon.
+- **The scan window is longer than the longest time between two of the remote's
+  advertisements.** Else a window can pass between them, and the press waits for the next
+  one. Bluetooth adds up to 10 ms to each interval. This project's lever advertises every
+  20 ms, and its gear changer listens for 31.25 ms in every 500.
 - **Scan sparsely beside a fast RadiANT beacon.** A scan takes slots from the
   component's own RadiANT channel. How often it scans in a pairing window is in
   section 5.5.

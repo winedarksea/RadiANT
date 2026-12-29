@@ -1475,6 +1475,9 @@ ZTEST(radiant_search, test_a_full_steer_queue_drops_the_next_steer)
 				    radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
 	zassert_ok(radiant_search_begin(&g_s, 1u, RADIANT_SEARCH_MODE_ACQUIRE, &second,
 				    radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	/* A wildcard, so that there is a round robin of every set. */
+	zassert_ok(radiant_search_begin(&g_s, 2u, RADIANT_SEARCH_MODE_SCAN, &want_any,
+				    radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
 	zassert_equal(1u, g_s.n_steer);
 
 	zassert_equal(RADIANT_SEARCH_OK, win_open());
@@ -1491,6 +1494,7 @@ ZTEST(radiant_search, test_a_full_steer_queue_drops_the_next_steer)
 
 	zassert_ok(radiant_search_end(&g_s, 0u));
 	zassert_ok(radiant_search_end(&g_s, 1u));
+	zassert_ok(radiant_search_end(&g_s, 2u));
 	end_of_test();
 }
 
@@ -1510,6 +1514,9 @@ ZTEST(radiant_search, test_a_dropped_revisit_is_retried_at_the_next_set)
 				    radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
 	zassert_ok(radiant_search_begin(&g_s, 1u, RADIANT_SEARCH_MODE_ACQUIRE, &second,
 				    radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	/* A wildcard: without one nothing is revisited. */
+	zassert_ok(radiant_search_begin(&g_s, 2u, RADIANT_SEARCH_MODE_SCAN, &want_any,
+				    radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
 
 	for (uint32_t i = 0u; i < ARRAY_SIZE(set); i++) {
 		zassert_equal(RADIANT_SEARCH_OK, win_open());
@@ -1520,6 +1527,7 @@ ZTEST(radiant_search, test_a_dropped_revisit_is_retried_at_the_next_set)
 
 	zassert_ok(radiant_search_end(&g_s, 0u));
 	zassert_ok(radiant_search_end(&g_s, 1u));
+	zassert_ok(radiant_search_end(&g_s, 2u));
 	end_of_test();
 }
 #endif
@@ -1578,6 +1586,9 @@ ZTEST(radiant_search, test_a_named_search_revisits_its_set_with_backoff)
 	n_sets = radiant_search_sets(&g_s);
 	zassert_ok(radiant_search_begin(&g_s, 0u, RADIANT_SEARCH_MODE_ACQUIRE, &want_one,
 					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	/* A wildcard beside it: without one there is no full sweep to share. */
+	zassert_ok(radiant_search_begin(&g_s, 1u, RADIANT_SEARCH_MODE_SCAN, &want_any,
+					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
 
 	zassert_equal(RADIANT_SEARCH_OK, win_open());
 	zassert_equal(target, g_w.set_index);
@@ -1600,6 +1611,120 @@ ZTEST(radiant_search, test_a_named_search_revisits_its_set_with_backoff)
 			      i, gaps[i], expect[i]);
 	}
 
+	zassert_ok(radiant_search_end(&g_s, 0u));
+	zassert_ok(radiant_search_end(&g_s, 1u));
+	end_of_test();
+}
+
+/* Run n windows on an empty air; every one must be on set a or set b. Returns
+ * how many were on a. */
+static uint32_t windows_on(uint16_t a, uint16_t b, uint32_t n)
+{
+	uint32_t on_a = 0u;
+
+	for (uint32_t i = 0u; i < n; i++) {
+		zassert_equal(RADIANT_SEARCH_OK, win_open(), "window %u", i);
+		zassert_true(g_w.set_index == a || g_w.set_index == b,
+			     "window %u on set %u, which nobody wants", i, g_w.set_index);
+		on_a += (g_w.set_index == a) ? 1u : 0u;
+		win_run();
+	}
+	return on_a;
+}
+
+/*
+ * Nobody searches for "any device", so a dwell on another set cannot hear a
+ * wanted one. Bench 2026-12-29: a CH572 light (256 sets) took 8-11 s to find
+ * its main light again, and up to 51 s, with the revisits backing off.
+ */
+ZTEST(radiant_search, test_a_named_only_search_stays_on_its_set)
+{
+	struct radiant_search_id_filter want_one = { 0x09A1u, 0u, 0u };
+	uint16_t target;
+
+	bring_up(false);
+	target = radiant_search_set_for_devnum(&g_s, want_one.device_number);
+	zassert_ok(radiant_search_begin(&g_s, 0u, RADIANT_SEARCH_MODE_ACQUIRE, &want_one,
+					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	(void)windows_on(target, target, radiant_search_sets(&g_s) + 2u);
+	/* A pass still lasts n_sets dwells: the first window was the steer. */
+	zassert_equal(1u, radiant_search_get_stats(&g_s)->sweeps);
+	zassert_ok(radiant_search_end(&g_s, 0u));
+
+	/* The same for a background scan that names its device. */
+	zassert_ok(radiant_search_begin(&g_s, 0u, RADIANT_SEARCH_MODE_SCAN, &want_one,
+					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	(void)windows_on(target, target, 8u);
+	zassert_ok(radiant_search_end(&g_s, 0u));
+	end_of_test();
+}
+
+ZTEST(radiant_search, test_named_only_channels_take_turns)
+{
+	struct radiant_search_id_filter a = { 0x09A1u, 0u, 0u };
+	struct radiant_search_id_filter b = { 0x0951u, 0u, 0u };
+	struct radiant_search_id_filter a2 = { 0x33A1u, 0u, 0u };
+	uint16_t sa;
+	uint16_t sb;
+
+	bring_up(false);
+	sa = radiant_search_set_for_devnum(&g_s, a.device_number);
+	sb = radiant_search_set_for_devnum(&g_s, b.device_number);
+	zassert_not_equal(sa, sb);
+	zassert_ok(radiant_search_begin(&g_s, 0u, RADIANT_SEARCH_MODE_ACQUIRE, &a,
+					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	zassert_ok(radiant_search_begin(&g_s, 3u, RADIANT_SEARCH_MODE_ACQUIRE, &b,
+					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	(void)windows_on(sa, sb, 2u); /* the steers */
+	zassert_equal(5u, windows_on(sa, sb, 10u));
+
+	/* The first one leaves: every dwell is the other's. */
+	zassert_ok(radiant_search_end(&g_s, 0u));
+	(void)windows_on(sb, sb, 6u);
+
+	/* Two devices of one set share every dwell. */
+	zassert_ok(radiant_search_end(&g_s, 3u));
+	zassert_ok(radiant_search_begin(&g_s, 0u, RADIANT_SEARCH_MODE_ACQUIRE, &a,
+					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	zassert_ok(radiant_search_begin(&g_s, 1u, RADIANT_SEARCH_MODE_ACQUIRE, &a2,
+					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	(void)windows_on(sa, sa, 6u);
+
+	zassert_ok(radiant_search_end(&g_s, 0u));
+	zassert_ok(radiant_search_end(&g_s, 1u));
+	end_of_test();
+}
+
+/* A wildcard joining gets every set within one pass, and the named channel's
+ * revisits start from the first gap; when it leaves, the sweep narrows. */
+ZTEST(radiant_search, test_a_wildcard_joining_a_named_search_restores_the_sweep)
+{
+	struct radiant_search_id_filter want_one = { 0x09A1u, 0u, 0u };
+	bool seen[RADIANT_SEARCH_LO_VALUES];
+	uint32_t gaps[2];
+	uint16_t target;
+	uint16_t n_sets;
+
+	bring_up(false);
+	target = radiant_search_set_for_devnum(&g_s, want_one.device_number);
+	n_sets = radiant_search_sets(&g_s);
+	zassert_ok(radiant_search_begin(&g_s, 0u, RADIANT_SEARCH_MODE_ACQUIRE, &want_one,
+					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	(void)windows_on(target, target, 12u);
+
+	zassert_ok(radiant_search_begin(&g_s, 1u, RADIANT_SEARCH_MODE_SCAN, &want_any,
+					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	memset(seen, 0, sizeof(seen));
+	zassert_true(revisit_gaps(target, (uint32_t)n_sets + 6u, gaps, ARRAY_SIZE(gaps),
+				  seen) >= 2u);
+	zassert_equal(1u, gaps[0]);
+	zassert_equal(2u, gaps[1]);
+	for (uint16_t k = 0u; k < n_sets; k++) {
+		zassert_true(seen[k], "set %u uncovered", k);
+	}
+
+	zassert_ok(radiant_search_end(&g_s, 1u));
+	(void)windows_on(target, target, 6u);
 	zassert_ok(radiant_search_end(&g_s, 0u));
 	end_of_test();
 }
@@ -1741,30 +1866,6 @@ ZTEST(radiant_search, test_named_scans_keep_the_sweep_on_their_set)
 	zassert_ok(radiant_search_end(&g_s, 0u));
 	zassert_ok(radiant_search_end(&g_s, 1u));
 	zassert_ok(radiant_search_end(&g_s, 2u));
-	end_of_test();
-}
-
-/* Two scans that name devices in two sets share the sweep as before. */
-ZTEST(radiant_search, test_named_scans_of_two_sets_sweep)
-{
-	struct radiant_search_id_filter want_a = { 0x09A1u, 0u, 0u };
-	struct radiant_search_id_filter want_b = { 0x0901u, 0u, 0u };
-	uint32_t visited = 0u;
-
-	bring_up(false);
-	zassert_ok(radiant_search_begin(&g_s, 0u, RADIANT_SEARCH_MODE_SCAN, &want_a,
-					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
-	zassert_ok(radiant_search_begin(&g_s, 1u, RADIANT_SEARCH_MODE_SCAN, &want_b,
-					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
-	for (uint32_t i = 0u; i < 34u; i++) {
-		zassert_equal(RADIANT_SEARCH_OK, win_open());
-		visited |= 1u << g_w.set_index;
-		win_run();
-	}
-	zassert_equal(UINT32_MAX, visited, "sets visited 0x%08x", visited);
-
-	zassert_ok(radiant_search_end(&g_s, 0u));
-	zassert_ok(radiant_search_end(&g_s, 1u));
 	end_of_test();
 }
 

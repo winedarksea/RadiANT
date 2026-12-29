@@ -2554,6 +2554,18 @@ photometry literature. No study measured annoyance directly, which is an open
 point. Lights that do not run RadiANT (the Varias) blink in step only by
 chance.
 
+Page `0xF8` on `0x24`, byte by byte (shared layout, as on air):
+
+| Byte | Contents |
+|---|---|
+| 0 | shared address `0x00` (every secondary) |
+| 1 | page number `0xF8` |
+| 2 | signature `0x52` |
+| 3 | version `0x01` |
+| 4 | bits 0-5 the main's mode, bit 6 reserved 0, bit 7 group sync off |
+| 5-6 | network count, little endian |
+| 7 | sub-message offset, 1/256 of a message |
+
 Limits of the network clock:
 - **Foreign main.** When the main is not a RadiANT light (a Varia, or
   whichever light an Edge made main), nobody sends `0xF8`, and RadiANT

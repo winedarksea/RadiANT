@@ -1090,7 +1090,8 @@ stick following the primary's channel and without it. The median was about
 
 **Simulation (2026-12-23)** of both gear changers and a real lever's firmware,
 with a 30 ms Bluetooth scan window twice a second at the primary, an advertiser
-at the member and random loss. 312 presses each: front shifts run, and the median
+at the member and random loss. It is older than the lever's 20 ms advertising and
+the 31.25 ms window (2026-12-29), and was not run again with them. 312 presses each: front shifts run, and the median
 time from the press to the front's shift.
 
 | | 5 % loss | 10 % loss |

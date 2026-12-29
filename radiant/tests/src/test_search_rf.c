@@ -430,6 +430,61 @@ ZTEST(radiant_search_rf, test_a_steer_for_the_other_frequency_waits_for_it)
 	assert_no_viol();
 }
 
+/*
+ * A named device on 66 beside a wildcard on 57: 57 keeps its full pass, and 66
+ * keeps a pass as long, all of it on the named set. With a named device on
+ * each, both passes are on the wanted set alone.
+ */
+ZTEST(radiant_search_rf, test_a_named_only_frequency_visits_only_its_sets)
+{
+	const struct radiant_search_id_filter want_b = { 0x0A79u, 0u, 0u };
+	const struct radiant_search_id_filter want_a = { 0x0A31u, 0u, 0u };
+	uint16_t n;
+	uint16_t set_a;
+	uint16_t set_b;
+
+	bring_up();
+	zassert_ok(radiant_search_begin_rf(&g_s, 0u, RADIANT_SEARCH_MODE_SCAN,
+					   &want_b, radiant_radio_now(),
+					   RADIANT_SEARCH_TIMEOUT_NONE, RF_B));
+	begin(1u, RF_A);
+	n = radiant_search_sets(&g_s);
+	set_a = radiant_search_set_for_devnum(&g_s, want_a.device_number);
+	set_b = radiant_search_set_for_devnum(&g_s, want_b.device_number);
+	zassert_not_equal(set_a, set_b);
+
+	for (uint16_t i = 0u; i < n; i++) {
+		zassert_equal(RADIANT_SEARCH_OK, win_open());
+		zassert_equal(RF_A, g_w.rf_index);
+		zassert_equal(i, g_w.set_index);
+		win_run();
+	}
+	/* The steer comes on top of the pass. */
+	for (uint16_t i = 0u; i < n + 1u; i++) {
+		zassert_equal(RADIANT_SEARCH_OK, win_open());
+		zassert_equal(RF_B, g_w.rf_index, "window %u", i);
+		zassert_equal(set_b, g_w.set_index, "66 window %u on set %u", i,
+			      g_w.set_index);
+		win_run();
+	}
+
+	/* The wildcard on 57 gives way to a named device there. */
+	zassert_ok(radiant_search_end(&g_s, 1u));
+	zassert_ok(radiant_search_begin_rf(&g_s, 1u, RADIANT_SEARCH_MODE_SCAN,
+					   &want_a, radiant_radio_now(),
+					   RADIANT_SEARCH_TIMEOUT_NONE, RF_A));
+	for (uint16_t i = 0u; i < 2u * n + 1u; i++) {
+		zassert_equal(RADIANT_SEARCH_OK, win_open());
+		zassert_equal(i <= n ? RF_A : RF_B, g_w.rf_index, "window %u", i);
+		zassert_equal(i <= n ? set_a : set_b, g_w.set_index, "window %u", i);
+		win_run();
+	}
+
+	zassert_ok(radiant_search_end(&g_s, 0u));
+	zassert_ok(radiant_search_end(&g_s, 1u));
+	assert_no_viol();
+}
+
 /* A steer for a frequency nobody declares any more is dropped at the next
  * boundary, so the queue is bounded by what is still wanted. */
 ZTEST(radiant_search_rf, test_a_steer_for_an_abandoned_frequency_is_dropped)
@@ -643,31 +698,6 @@ ZTEST(radiant_search_rf, test_a_pass_that_ended_undeclared_does_not_leak)
 	zassert_ok(radiant_search_end(&g_s, 0u));
 
 	expect_mixed_session_stays_for(n - 1u);
-
-	assert_no_viol();
-}
-
-/* Scans that name one device on two frequencies stay on its set, one dwell on
- * each frequency in turn. */
-ZTEST(radiant_search_rf, test_named_scans_on_two_frequencies_take_turns)
-{
-	struct radiant_search_id_filter want_one = { 0x09A1u, 0u, 0u };
-
-	bring_up();
-	zassert_ok(radiant_search_begin_rf(&g_s, 0u, RADIANT_SEARCH_MODE_SCAN, &want_one,
-					   radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE,
-					   RF_A));
-	zassert_ok(radiant_search_begin_rf(&g_s, 1u, RADIANT_SEARCH_MODE_SCAN, &want_one,
-					   radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE,
-					   RF_B));
-	for (uint32_t i = 0u; i < 8u; i++) {
-		zassert_equal(RADIANT_SEARCH_OK, win_open());
-		zassert_equal(20u, g_w.set_index);
-		zassert_equal((i % 2u) == 0u ? RF_A : RF_B, g_w.rf_index, "window %u", i);
-		win_run();
-	}
-	zassert_ok(radiant_search_end(&g_s, 0u));
-	zassert_ok(radiant_search_end(&g_s, 1u));
 
 	assert_no_viol();
 }
