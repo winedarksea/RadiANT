@@ -5,7 +5,7 @@ INCLUDE phy62xx_loader.ld
 
 MEMORY
 {
-	win (rwx) : ORIGIN = 0x1ffffa00, LENGTH = 0x200
+	win (rwx) : ORIGIN = 0x1ffff980, LENGTH = 0x280
 }
 
 ENTRY(s2_entry)

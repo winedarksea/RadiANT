@@ -103,7 +103,7 @@ void phy62xx_uart_flush(void);
  * first made the image quiet (no radio work, no channel open):
  *
  * phy62xx_loader_take() says "ready", then reads `len` bytes from UART0 into
- * the loader window (a multiple of 4, at most its 512 bytes) and checks their
+ * the loader window (a multiple of 4, at most its 640 bytes) and checks their
  * byte sum. phy62xx_loader_jump() starts what was taken, with interrupts off,
  * if it is still intact and starts [stack, entry] as stage2.c does; it
  * returns only if it refuses. Nothing is written to flash.

@@ -71,8 +71,7 @@ much of the RAM they use.
 **The whole image runs from RAM.** The boot ROM copies it from flash at reset.
 That keeps the flash cache out of the radio's timing, but the RAM is only about
 58 KB. With link-time optimisation, which the build turns on, the light uses
-57,152 B and leaves 2,160 B for the stack; without the console 54,520 B and
-4,816 B (GCC 14.3, 2026-12-24). The link refuses less than 2 KB of stack; the
+55,204 B and leaves 4,132 B for the stack (GCC 14.3, 2026-12-29). The link refuses less than 2 KB of stack; the
 2026-12-18 light used about 1.7 KB of it on the bench. To fit, the light has two
 channels, a 16-entry event queue, one search filter and no noise log
 (`../light/light_radiant_config.h`, `light/CMakeLists.txt`). A bigger product would need
@@ -213,8 +212,8 @@ both:
 |---|---|---|
 | Radio | ANT+ FE-C, through RadiANT | Bluetooth FTMS, with this repository's small link layer ([`port/ble`](../ble/)) and no RadiANT |
 | Who may control it | As on ANT+: anyone near | Any app that connects. **There is no pairing and no encryption** |
-| RAM used, of 59,336 B | 49,332 B | 25,888 B |
-| Left for the stack (the link refuses less than 2,048 B) | 10,004 B | 33,448 B |
+| RAM used, of 59,336 B | 49,332 B | 25,916 B |
+| Left for the stack (the link refuses less than 2,048 B) | 10,004 B | 33,420 B |
 
 Sizes are from GCC 14.3, 2026-12-29. How much stack each needs is not measured;
 the console's `C` shows it. Build them as the light, with the folder
@@ -227,7 +226,8 @@ own number:** without one every unit is #40278, and `s` says so.
 console before they start the radio, and `q` in that time stops them there with
 the loader ready. So a radio start that hangs, which the watchdog answers with a
 reset, or one that is refused, does not lock you out: `ramload.py` asks again
-until it is heard. An image so broken that even this fails is replaced through
+until it is heard. That also holds for an image it loaded into RAM
+([every state, and the two that need a hand](loader/README.md#getting-in-again)). An image so broken that even this fails is replaced through
 the chip's boot ROM, with one press of RST while the flasher waits.
 
 **What the Bluetooth image waits for.** A Bluetooth answer must start 150 µs

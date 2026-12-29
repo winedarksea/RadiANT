@@ -213,10 +213,12 @@ static uint32_t byte_sum(const uint8_t *p, uint32_t n)
 	return s;
 }
 
-/* A byte, or -1 after about half a second without one. */
+/* A byte, or -1 after a time without one: a third to half a second, by the loop's
+ * instructions. Well under the second between two of ramload.py's questions, or
+ * these would keep it alive. */
 static int getc_wait(void)
 {
-	for (uint32_t n = 0u; n < 4000000u; n++) {
+	for (uint32_t n = 0u; n < 1000000u; n++) {
 		int c;
 
 		phy62xx_wdt_feed();
