@@ -24,7 +24,7 @@
  *   - Otherwise: the bonded remotes (a BLE slot with the rider role and a
  *     bond) on the filter accept list, and an automatic connection to the
  *     first of them that advertises, while any is not connected. The scan
- *     runs every 500 ms for 30 ms (dual-radio 5.4: P95 0.5 s to a press).
+ *     runs every 500 ms for 31.25 ms (dual-radio 5.4: P95 0.5 s to a press).
  *     Reconnecting is not pairing: only bonded remotes, no call needed.
  *
  * Connection parameters: 7.5 ms, latency 0, a 4 s supervision timeout; the
@@ -42,11 +42,15 @@
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/hci.h>
+#if defined(CONFIG_EQUIPMENT_BLE_REMOTE_TIMES)
+#include <zephyr/shell/shell.h>
+#endif
 
 #include <radiant/radiant_ble_ecomp.h>
 
 #include "eq_app.h"
 #include "eq_ble_call.h"
+#include "eq_ble_scan.h"
 
 LOG_MODULE_DECLARE(equipment, CONFIG_EQUIPMENT_LOG_LEVEL);
 
@@ -57,8 +61,6 @@ BUILD_ASSERT(EQ_AGAIN_REASON == BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 /* A bonded remote encrypts in well under a second. Something else with its address
  * ignores the request, and would hold the link until the controller's 40 s run out. */
 #define SECURE_MS      3000u
-#define SCAN_INTERVAL  800u   /* 500 ms, in 0.625 ms */
-#define SCAN_WINDOW    48u    /* 30 ms */
 
 static struct eq_glue *glue;
 static struct eq_call call;
@@ -76,6 +78,66 @@ static uint8_t n_listed;
 /* Reconnected remotes that have not encrypted yet, by connection index, and since when */
 static atomic_t waiting;
 static uint32_t since[CONFIG_BT_MAX_CONN];
+
+/* CONFIG_EQUIPMENT_BLE_REMOTE_TIMES, `eq times`: uptime, ms. Words, as the Bluetooth
+ * host's thread writes some and the shell reads them all. */
+#if defined(CONFIG_EQUIPMENT_BLE_REMOTE_TIMES)
+static struct {
+	atomic_t scan;           /* the newest scan for bonded remotes began */
+	atomic_t link;           /* the newest link with a bonded remote */
+	atomic_t link_scan;      /* the scan that found it */
+	atomic_t secured;        /* 0: not yet */
+	atomic_t links;
+	atomic_t not_made;       /* links that the remote never answered on */
+} times;
+
+static void stamp(atomic_t *t)
+{
+	atomic_set(t, (atomic_val_t)k_uptime_get_32());
+}
+
+static void stamp_scan(void)
+{
+	stamp(&times.scan);
+}
+
+static void stamp_link(void)
+{
+	atomic_set(&times.link_scan, atomic_get(&times.scan));
+	atomic_clear(&times.secured);
+	stamp(&times.link);
+	atomic_inc(&times.links);
+}
+
+static void stamp_secured(void)
+{
+	stamp(&times.secured);
+}
+
+static void stamp_ended(uint8_t reason)
+{
+	if (reason == BT_HCI_ERR_CONN_FAIL_TO_ESTAB) {
+		atomic_inc(&times.not_made);
+	}
+}
+#else
+static inline void stamp_scan(void)
+{
+}
+
+static inline void stamp_link(void)
+{
+}
+
+static inline void stamp_secured(void)
+{
+}
+
+static inline void stamp_ended(uint8_t reason)
+{
+	ARG_UNUSED(reason);
+}
+#endif
 
 static const struct bt_le_conn_param *conn_param(void)
 {
@@ -279,6 +341,9 @@ static void reconnect_step(void)
 	}
 	rc = bt_conn_le_create_auto(&cp, conn_param());
 	auto_on = rc == 0;
+	if (rc == 0) {
+		stamp_scan();
+	}
 	if (rc != 0 && rc != -EALREADY) {
 		LOG_WRN("BLE remote: auto connect %d", rc);
 	}
@@ -363,6 +428,7 @@ static void on_connected(struct bt_conn *c, uint8_t err)
 		eq_unlock();
 	}
 	if (!by_call) { /* a new pairing has the host's own time limit, 30 s */
+		stamp_link();
 		since[bt_conn_index(c)] = k_uptime_get_32();
 		atomic_set_bit(&waiting, bt_conn_index(c));
 	}
@@ -375,6 +441,7 @@ static void on_connected(struct bt_conn *c, uint8_t err)
 static void on_disconnected(struct bt_conn *c, uint8_t reason)
 {
 	atomic_clear_bit(&waiting, bt_conn_index(c));
+	stamp_ended(reason);
 	(void)eq_lock();
 	eq_again_ended(&again, k_uptime_get(), bt_conn_index(c), reason);
 	eq_unlock();
@@ -389,7 +456,9 @@ static void on_security(struct bt_conn *c, bt_security_t level, enum bt_security
 	struct bt_conn_info info;
 
 	if (err == BT_SECURITY_ERR_SUCCESS && level >= BT_SECURITY_L2) {
-		atomic_clear_bit(&waiting, bt_conn_index(c));
+		if (atomic_test_and_clear_bit(&waiting, bt_conn_index(c))) {
+			stamp_secured();
+		}
 		(void)eq_lock();
 		eq_again_secured(&again, k_uptime_get(), bt_conn_index(c));
 		eq_unlock();
@@ -413,6 +482,24 @@ BT_CONN_CB_DEFINE(eq_ble_remote_cb) = {
 	.disconnected = on_disconnected,
 	.security_changed = on_security,
 };
+
+#if defined(CONFIG_EQUIPMENT_BLE_REMOTE_TIMES)
+/* One line, that a script reads (tools/first_press_bench.py). */
+static int cmd_times(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	shell_print(sh, "remote link %u at %u of the scan at %u, secured %u; not made %u "
+		    "now %u ms", (uint32_t)atomic_get(&times.links),
+		    (uint32_t)atomic_get(&times.link), (uint32_t)atomic_get(&times.link_scan),
+		    (uint32_t)atomic_get(&times.secured), (uint32_t)atomic_get(&times.not_made),
+		    k_uptime_get_32());
+	return 0;
+}
+
+SHELL_SUBCMD_ADD((eq), times, NULL, "when the newest link of a paired remote was made",
+		 cmd_times, 1, 0);
+#endif
 
 int eq_ble_remote_start(struct eq_glue *g)
 {

@@ -20,6 +20,7 @@
 
 #include "app_restart.h"
 #include "restart_record.h"
+#include "../../../../equipment/src/eq_ble_scan.h"
 #include "rm_buttons.h"
 #include "rm_wait.h"
 
@@ -104,21 +105,53 @@ static struct {
 	int adv_starts;
 	bool up;
 	bool bonded;
+	bool scans;             /* it hears the lever only in its scan windows (heard_ms()) */
+	int join_ms;            /* from the link to its encryption and all after it */
 	int pressed;            /* INPUT writes by action */
 	int held;
 	int released;
 } air;
 
 static void link_up_fn(struct k_work *w);
+static void secured_fn(struct k_work *w);
 static void link_down_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(link_up, link_up_fn);
+static K_WORK_DELAYABLE_DEFINE(secured, secured_fn);
+
+/* eq_ble_remote.c's scan, which this build does not have. A packet, the time between two
+ * and the answer take 0.65 ms, and have to lie in the window. */
+#define PACKETS_US 650u
+#define SCAN_US    (SCAN_INTERVAL * 625u)
+#define WINDOW_US  (SCAN_WINDOW * 625u - PACKETS_US)
+
+static uint32_t rng = 0x2D5A1F37u;
+
+static uint32_t rnd(uint32_t below)
+{
+	rng ^= rng << 13;
+	rng ^= rng >> 17;
+	rng ^= rng << 5;
+	return rng % below;
+}
+
+/* From the start of the advertising to the first packet in a window, with the windows
+ * anywhere. The link layer adds 0 to 10 ms to each interval. No packet is ever lost here,
+ * there are no channels, and every window is whole: not a radio. */
+static uint32_t heard_ms(uint32_t interval_us)
+{
+	uint32_t at = SCAN_US - rnd(SCAN_US);   /* now, in the scan interval before */
+	uint32_t t = 0u;
+
+	while (at + t < SCAN_US || (at + t) % SCAN_US > WINDOW_US) {
+		t += interval_us + rnd(10001u);
+	}
+	return t / 1000u;
+}
 static K_WORK_DELAYABLE_DEFINE(link_down, link_down_fn);
 
 /* The link, the bond or the known key: what the host's thread would report. */
 static void link_up_fn(struct k_work *w)
 {
-	static const struct bt_conn_pairing_feat feat;
-
 	(void)w;
 	if (!air.advertising || !air.near) {
 		return;
@@ -128,6 +161,18 @@ static void link_up_fn(struct k_work *w)
 	STRUCT_SECTION_FOREACH(bt_conn_cb, cb) {
 		cb->connected(&the_conn, 0u);
 	}
+	if (air.join_ms != 0) {
+		(void)k_work_schedule(&secured, K_MSEC(air.join_ms));
+	} else {
+		secured_fn(NULL);
+	}
+}
+
+static void secured_fn(struct k_work *w)
+{
+	static const struct bt_conn_pairing_feat feat;
+
+	(void)w;
 	if (!air.bonded) {
 		zassert_equal(auth->pairing_accept(&the_conn, &feat), BT_SECURITY_ERR_SUCCESS);
 		air.bonded = true;
@@ -209,7 +254,16 @@ int bt_le_adv_start(const struct bt_le_adv_param *param, const struct bt_data *a
 	air.adv_starts++;
 	/* outside the call only its component may connect */
 	zassert_equal((param->options & BT_LE_ADV_OPT_FILTER_CONN) != 0u, !air.call);
-	(void)k_work_reschedule(&link_up, K_MSEC(CONNECT_MS));
+	/* a press: the longest time between two advertisements, and one, fit the window
+	 * of the gear changer, so none passes without one */
+	if (!air.call) {
+		zassert_true(param->interval_max * 625u + 10000u <= WINDOW_US,
+			     "advertising every %u us: a scan window can pass",
+			     param->interval_max * 625u);
+	}
+	/* the longest it may take: which one of the range the controller takes is its own */
+	(void)k_work_reschedule(&link_up, K_MSEC(air.scans ? heard_ms(param->interval_max * 625u)
+							   : CONNECT_MS));
 	return 0;
 }
 
@@ -439,4 +493,35 @@ ZTEST(rm_ble_thread, test_a_button_held_in_a_bag)
 	zassert_false(air.advertising || air.up, "nothing goes");
 	tap_out_of_a_sleep("let go");
 	until_the_link_ends();
+}
+
+/* The first press after the link has ended, 200 times, with the gear changer's scan windows
+ * anywhere. From the link to the first write 300 ms (assumed). It tests the lever's thread:
+ * every press arrives once, and its release after it, never one without the other.
+ *
+ * It is no evidence about lost presses on the air. heard_ms() loses no packet, so with
+ * advertisements closer together than a window is long, every press arrives by
+ * construction. The bench has to tell (tools/first_press_bench.py). */
+ZTEST(rm_ble_thread, test_two_hundred_first_presses)
+{
+	air.scans = true;
+	air.join_ms = 300;
+	for (int i = 0; i < 200; i++) {
+		int pressed = air.pressed;
+		int released = air.released;
+
+		zassert_false(air.up || air.advertising);
+		rm_post_input(0u, true);
+		k_sleep(K_MSEC(80));
+		rm_post_input(0u, false);
+		k_sleep(K_MSEC(1500)); /* the slowest takes about 0.8 s */
+		zassert_true(air.up);
+		zassert_equal(air.pressed, pressed + 1, "press %d: written %d times", i,
+			      air.pressed - pressed);
+		zassert_equal(air.released, released + 1, "press %d", i);
+		(void)k_work_schedule(&link_down, K_NO_WAIT); /* the component ends it */
+		k_sleep(K_MSEC(100));
+	}
+	air.scans = false;
+	air.join_ms = 0;
 }

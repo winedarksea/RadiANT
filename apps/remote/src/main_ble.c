@@ -71,6 +71,15 @@ LOG_MODULE_REGISTER(remote, CONFIG_REMOTE_LOG_LEVEL);
 #endif
 #define RM_TIMEOUT   400u    /* 4 s */
 
+/* A press with no link: 20 ms, the shortest there is for undirected advertising. The link
+ * layer adds 0 to 10 ms each time, so 30 ms at most lie between two, and one falls into
+ * each of the component's scan windows (31.25 ms in every 500, eq_ble_remote.c). One window
+ * missed is 500 ms, and an input lives 1 s. The same value twice, or the controller picks
+ * one between them. Not only for the first second: a change means stopping, which can break
+ * a link being made. Estimated, not measured: 1 to 2.5 mC more for a press that nobody
+ * answers (400 advertisements in place of about 150 to 290). */
+#define RM_ADV_INTERVAL 0x0020u
+
 static const struct rm_control controls[] = {
 	{ 0u, CONFIG_REMOTE_FN_SW0 },
 	{ 1u, CONFIG_REMOTE_FN_SW1 },
@@ -138,12 +147,121 @@ static void post_type(uint8_t type, uint8_t a)
 	post(&e);
 }
 
-/* ── The Bluetooth glue ─────────────────────────────────────────────────── */
-
 /* Set by on_connected (the host's thread), cleared and unreferenced by the
  * rm thread at EV_DISCONNECTED: no callback takes rm_mutex, so a host call
  * the rm thread makes under it cannot wait on one that does. */
 static struct bt_conn *volatile conn;
+
+/* ── The steps of a first press (CONFIG_REMOTE_BLE_TIMES) ───────────────── */
+
+enum step {
+	ST_ADVERTISED = 0,
+	ST_CONNECTED,           /* these three: of the newest link */
+	ST_SECURED,
+	ST_FOUND,               /* the Control Point, and subscribed to it */
+	ST_JOINED,
+	ST_WRITTEN,             /* the first input */
+	ST_ANSWERED,
+	ST_N,
+};
+
+#if defined(CONFIG_REMOTE_BLE_TIMES)
+/* Written on the Bluetooth host's threads and the rm thread, read by the shell: always
+ * under times_lock. */
+static struct {
+	atomic_t n;             /* presses made with no link */
+	atomic_t pressed;       /* uptime, ms */
+	atomic_t at[ST_N];      /* uptime, ms; 0: not yet */
+	atomic_t links;
+} times;
+
+static struct k_spinlock times_lock;
+
+static void stamp(enum step s)
+{
+	atomic_set(&times.at[s], (atomic_val_t)k_uptime_get_32());
+}
+
+/* A step of the link `c`. Late, from a link that is no longer the lever's, it is not
+ * stamped: it would stand in the record of the next one. (`c` is not used again for a new
+ * link while a callback still has it.) */
+static void step_done(struct bt_conn *c, enum step s)
+{
+	k_spinlock_key_t key = k_spin_lock(&times_lock);
+
+	if (c == conn) {
+		stamp(s);
+	}
+	k_spin_unlock(&times_lock, key);
+}
+
+/* The rm thread, which alone lets `conn` go. But for the advertising, a step without a
+ * link is an old one's, too. */
+static void step_first(enum step s)
+{
+	k_spinlock_key_t key = k_spin_lock(&times_lock);
+
+	if (atomic_get(&times.at[s]) == 0 && (s == ST_ADVERTISED || conn != NULL)) {
+		stamp(s);
+	}
+	k_spin_unlock(&times_lock, key);
+}
+
+static void step_link(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&times_lock);
+
+	atomic_inc(&times.links);
+	for (int s = ST_CONNECTED; s < ST_N; s++) {
+		atomic_clear(&times.at[s]);
+	}
+	stamp(ST_CONNECTED);
+	k_spin_unlock(&times_lock, key);
+}
+
+/* The rm thread, before the press goes to rm_ble. A link can come meanwhile (the host's
+ * thread sets `conn`, then calls step_link()): `conn` is looked at again under the lock,
+ * so that a link's stamps are never cleared. Such a press is not a first one. */
+static void step_press(int64_t now)
+{
+	k_spinlock_key_t key = k_spin_lock(&times_lock);
+
+	if (conn != NULL) {
+		k_spin_unlock(&times_lock, key);
+		return;
+	}
+	for (int s = 0; s < ST_N; s++) {
+		atomic_clear(&times.at[s]);
+	}
+	atomic_clear(&times.links);
+	atomic_set(&times.pressed, (atomic_val_t)(uint32_t)now);
+	atomic_inc(&times.n);
+	k_spin_unlock(&times_lock, key);
+}
+#else
+static inline void step_done(struct bt_conn *c, enum step s)
+{
+	ARG_UNUSED(c);
+	ARG_UNUSED(s);
+}
+
+static inline void step_first(enum step s)
+{
+	ARG_UNUSED(s);
+}
+
+static inline void step_link(void)
+{
+}
+
+static inline void step_press(int64_t now)
+{
+	ARG_UNUSED(now);
+}
+#endif
+
+/* ── The Bluetooth glue ─────────────────────────────────────────────────── */
+
 static uint16_t cp_handle;
 static struct bt_gatt_discover_params disc;
 static struct bt_gatt_discover_params ccc_disc;
@@ -179,12 +297,12 @@ static uint8_t on_indicate(struct bt_conn *c, struct bt_gatt_subscribe_params *p
 
 static void on_subscribed(struct bt_conn *c, uint8_t err, struct bt_gatt_subscribe_params *p)
 {
-	ARG_UNUSED(c);
 	ARG_UNUSED(p);
 	if (err != 0u) {
 		LOG_WRN("BLE: subscribe %u", err);
 		return;
 	}
+	step_done(c, ST_FOUND);
 	post_type(EV_READY, (uint8_t)atomic_get(&paired_now));
 }
 
@@ -392,6 +510,7 @@ static void on_connected(struct bt_conn *c, uint8_t err)
 	}
 	cp_handle = 0u;
 	conn = bt_conn_ref(c);
+	step_link();
 	atomic_set(&paired_now, 0);
 	atomic_set(&write_pending, 0);
 	post_type(EV_CONNECTED, 0u);
@@ -427,6 +546,7 @@ static void on_security(struct bt_conn *c, bt_security_t level, enum bt_security
 		(void)bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 		return;
 	}
+	step_done(c, ST_SECURED);
 	/* encrypted: the remote may now sleep through events */
 	(void)bt_conn_le_param_update(c, BT_LE_CONN_PARAM(6, 12, RM_LATENCY, RM_TIMEOUT));
 	discover(c);
@@ -567,12 +687,17 @@ static int io_advertise(void *user, bool pairing)
 	if (!pairing && only_component()) {
 		opt |= BT_LE_ADV_OPT_FILTER_CONN;
 	}
-	rc = bt_le_adv_start(BT_LE_ADV_PARAM(opt, BT_GAP_ADV_FAST_INT_MIN_1,
-					     BT_GAP_ADV_FAST_INT_MAX_1, NULL),
+	/* the call: the component listens for it far more often (eq_ble_call.h) */
+	rc = bt_le_adv_start(BT_LE_ADV_PARAM(opt,
+					     pairing ? BT_GAP_ADV_FAST_INT_MIN_1 : RM_ADV_INTERVAL,
+					     pairing ? BT_GAP_ADV_FAST_INT_MAX_1 : RM_ADV_INTERVAL,
+					     NULL),
 			     pairing ? ad_call : ad_bonded,
 			     pairing ? ARRAY_SIZE(ad_call) : ARRAY_SIZE(ad_bonded), NULL, 0);
 	if (rc != 0) {
 		LOG_WRN("BLE: advertising %d", rc);
+	} else {
+		step_first(ST_ADVERTISED);
 	}
 	return rc;
 }
@@ -612,6 +737,8 @@ static int io_write_cp(void *user, const uint8_t *body, size_t len)
 	rc = bt_gatt_write(conn, &wp);
 	if (rc != 0) {
 		atomic_set(&write_pending, 0);
+	} else if (body[0] == RADIANT_ACT_OP_INPUT) {
+		step_first(ST_WRITTEN);
 	}
 	return rc;
 }
@@ -791,6 +918,9 @@ static void rm_thread_fn(void *a, void *b, void *c)
 		}
 		switch (e.type) {
 		case EV_INPUT:
+			if (e.b != 0u && conn == NULL && ble.state == RM_BLE_IDLE) {
+				step_press(now);
+			}
 			rc = rm_ble_input(&ble, now, e.a, e.b != 0u);
 			if (rc != 0) {
 				LOG_WRN("input %u: %d", e.a, rc);
@@ -824,6 +954,12 @@ static void rm_thread_fn(void *a, void *b, void *c)
 			break;
 		case EV_CP:
 			rm_ble_cp_response(&ble, now, e.data, e.b);
+			if (e.b >= 2u && e.data[1] == RADIANT_ACT_OP_INPUT) {
+				step_first(ST_ANSWERED);
+			}
+			if (ble.state == RM_BLE_READY) {
+				step_first(ST_JOINED);
+			}
 			break;
 		case EV_STATUS:
 			rm_ble_status(&ble, e.data, e.b);
@@ -928,6 +1064,62 @@ static int cmd_forget(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+#if defined(CONFIG_REMOTE_BLE_TIMES)
+/* One line, that a script reads (tools/first_press_bench.py): "-" for what did not happen. */
+static int cmd_times(const struct shell *sh, size_t argc, char **argv)
+{
+	static const char *const names[ST_N] = {
+		"advertised", "connected", "secured", "found", "joined", "written", "answered",
+	};
+	uint32_t at[ST_N];
+	uint32_t n, t0, links, expired;
+	k_spinlock_key_t key;
+	char line[160];
+	int len = 0;
+
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	(void)k_mutex_lock(&rm_mutex, K_FOREVER);
+	expired = ble.n.expired;
+	k_mutex_unlock(&rm_mutex);
+	key = k_spin_lock(&times_lock); /* one press's, and one link's */
+	n = (uint32_t)atomic_get(&times.n);
+	t0 = (uint32_t)atomic_get(&times.pressed);
+	links = (uint32_t)atomic_get(&times.links);
+	for (int s = 0; s < ST_N; s++) {
+		at[s] = (uint32_t)atomic_get(&times.at[s]);
+	}
+	k_spin_unlock(&times_lock, key);
+	for (int s = 0; s < ST_N; s++) {
+		if (at[s] != 0u) {
+			len += snprintk(&line[len], sizeof(line) - len, " %s %u", names[s],
+					at[s] - t0);
+		} else {
+			len += snprintk(&line[len], sizeof(line) - len, " %s -", names[s]);
+		}
+	}
+	shell_print(sh, "first %u at %u:%s; links %u expired %u now %u ms",
+		    n, t0, line, links, expired, k_uptime_get_32());
+	return 0;
+}
+
+static int cmd_idle(const struct shell *sh, size_t argc, char **argv)
+{
+	uint32_t s = strtoul(argv[1], NULL, 0);
+
+	ARG_UNUSED(argc);
+	if (s < 1u || s > 86400u) {
+		shell_error(sh, "1-86400 s");
+		return -EINVAL;
+	}
+	(void)k_mutex_lock(&rm_mutex, K_FOREVER);
+	ble.idle_ms = s * 1000u;
+	k_mutex_unlock(&rm_mutex);
+	shell_print(sh, "idle end %u s until the next restart", s);
+	return 0;
+}
+#endif
+
 static struct k_work_delayable release_work[ARRAY_SIZE(controls)];
 
 static void release_fn(struct k_work *w)
@@ -967,6 +1159,12 @@ SHELL_STATIC_SUBCMD_SET_CREATE(rm_cmds,
 #endif
 	SHELL_CMD_ARG(pair, NULL, "call for a component's remote window (30 s)", cmd_pair, 1, 0),
 	SHELL_CMD_ARG(forget, NULL, "forget the pairing and the bond", cmd_forget, 1, 0),
+#if defined(CONFIG_REMOTE_BLE_TIMES)
+	SHELL_CMD_ARG(times, NULL, "the steps of the newest press made with no link",
+		      cmd_times, 1, 0),
+	SHELL_CMD_ARG(idle, NULL, "<s>: end the link after this long without an input",
+		      cmd_idle, 2, 0),
+#endif
 	SHELL_CMD_ARG(press, NULL, "<control> [ms]: press a control (default 80 ms)", cmd_press,
 		      2, 1),
 	SHELL_SUBCMD_SET_END);

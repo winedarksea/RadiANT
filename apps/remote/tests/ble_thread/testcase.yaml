@@ -4,6 +4,8 @@
 # `-T app/apps/remote/tests`.
 tests:
   remote.ble_thread:
+    # Minutes of simulated time; the default of 60 s is too short on a busy host.
+    timeout: 300
     platform_allow:
       - native_sim
     integration_platforms:
