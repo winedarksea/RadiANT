@@ -10,6 +10,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* The transmit modulation index, as WCH's library counts it: 0 is 0.5 (BLE's),
+ * 1 0.375, 2 0.3125, 3 0.25. A build sets it with -DCH572_MOD_INDEX=0
+ * (ch572.cmake). Every image of the port uses it, not only the light. */
+#ifndef CH572_MOD_INDEX
+#define CH572_MOD_INDEX 2
+#endif
+_Static_assert(CH572_MOD_INDEX >= 0 && CH572_MOD_INDEX <= 3, "CH572_MOD_INDEX: 0 to 3");
+
 struct ch572_radio_knobs {
 	uint32_t mod_index; /* transmit: 0 0.5, 1 0.375, 2 0.3125, 3 0.25 */
 	uint32_t freq_khz;  /* 1: kHz to WCH's library, 0: the bare index */

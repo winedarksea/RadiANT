@@ -812,24 +812,6 @@ jobs:
           fi
           echo "CH572_SDK_DIR=${sdk}/EVT" >> "${GITHUB_ENV}"
 
-      # LIGHT_STEADY_ONLY: a button list with a flash mode is refused, with its
-      # own message.
-      - name: A steady-only light refuses a flash mode on the button
-        run: |
-          set -euxo pipefail
-          light() {  # <build dir> <LIGHT_DEFINES>
-            local out="${RUNNER_TEMP}/build/$1"
-            cmake -S radiant/port/ch572/light -B "${out}" "-DLIGHT_DEFINES=$2" \
-              -DCMAKE_TOOLCHAIN_FILE="${PWD}/radiant/port/ch572/riscv-gcc.cmake" &&
-              cmake --build "${out}" -j "$(nproc)"
-          }
-          light steady LIGHT_STEADY_ONLY=1
-          if light steady_button 'LIGHT_STEADY_ONLY=1;LIGHT_BUTTON_MODES=1,3,6' >"${RUNNER_TEMP}/refused.log" 2>&1; then
-            echo "::error::a steady-only light built with a flash mode on its button"
-            exit 1
-          fi
-          grep -F 'LIGHT_BUTTON_MODES: a mode the light does not advertise' "${RUNNER_TEMP}/refused.log"
-
       # The trainer with and without Bluetooth encryption, and with a pairing
       # button and its light, and `ble_smp_rx` or `ble_pair_button` read back from each: a misspelt CMake option changes nothing and says so
       # only in a warning.
@@ -859,3 +841,42 @@ jobs:
             exit 1
           fi
           "${RISCV_GCC_PREFIX}nm" "${RUNNER_TEMP}/build/trainer_button/ch572_trainer.elf" | grep ' ble_pair_button$'
+
+      # LIGHT_CERTIFIED_MODULE and LIGHT_STEADY_ONLY (a flash mode on its
+      # button): the settings that build, and those that must be refused. A refusal counts only with its own message in the log. The
+      # PB-03F's light cannot be built here (its SDK), so its rule is compiled
+      # from the two config headers alone.
+      - name: A certified or steady-only light refuses other settings
+        run: |
+          set -euxo pipefail
+          light() {  # <build dir> <LIGHT_DEFINES> [cmake options]
+            local out="${RUNNER_TEMP}/build/$1" defs="$2"
+            shift 2
+            cmake -S radiant/port/ch572/light -B "${out}" "-DLIGHT_DEFINES=${defs}" "$@" \
+              -DCMAKE_TOOLCHAIN_FILE="${PWD}/radiant/port/ch572/riscv-gcc.cmake" &&
+              cmake --build "${out}" -j "$(nproc)"
+          }
+          pb03f() {  # [compiler options]
+            echo '#include "light_config.h"' | "${RISCV_GCC_PREFIX}gcc" -fsyntax-only -std=gnu11 \
+              -DLIGHT_CERTIFIED_MODULE=1 -Iradiant/port/phy62xx/light -Iradiant/port/light \
+              -Iradiant/include "$@" -x c -
+          }
+          refused() {  # <message> <command...>
+            local why="$1" log="${RUNNER_TEMP}/refused.log"
+            shift
+            if "$@" >"${log}" 2>&1; then
+              echo "::error::built, but must be refused: ${why}"
+              exit 1
+            fi
+            grep -F "${why}" "${log}"
+          }
+          light cert LIGHT_CERTIFIED_MODULE=1 -DCH572_MOD_INDEX=0
+          refused 'needs modulation index 0.5' light cert_mod LIGHT_CERTIFIED_MODULE=1
+          refused 'above +4 dBm' light cert_power \
+            'LIGHT_CERTIFIED_MODULE=1;LIGHT_TX_POWER_LEVEL=5' -DCH572_MOD_INDEX=0
+          pb03f
+          pb03f -DLIGHT_TX_POWER_LEVEL=4 -DRADIANT_PHY62XX_POWER_TSOP16
+          refused 'above +4 dBm' pb03f -DLIGHT_TX_POWER_LEVEL=4
+          light steady LIGHT_STEADY_ONLY=1
+          refused 'LIGHT_BUTTON_MODES: a mode the light does not advertise' \
+            light steady_button 'LIGHT_STEADY_ONLY=1;LIGHT_BUTTON_MODES=1,3,6'

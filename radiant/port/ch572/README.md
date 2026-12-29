@@ -131,6 +131,13 @@ CRC is ours, in software.
 
 - **Frequency** is given in kHz: `2457000` is 2457 MHz. A bare channel number is
   not.
+- **Transmit modulation index:** 0.3125 unless a build says otherwise.
+  `-DCH572_MOD_INDEX=0` sends 0.5, BLE's (1 is 0.375, 3 is 0.25), in every image
+  of the port. On the bench, `h 0` (0.5) and `h 2` (0.3125) on the light's
+  console and `k 0 0` and `k 0 2` on `rf_bench`'s change it while running. One
+  short test showed no difference in reception between them, at a range that
+  would not show one
+  ([record](../../../docs/evidence/bench/2026-12-25-ch572.md)).
 - **Receiving works with ANT's own modulation**, with the library's defaults and
   the synchronisation delay WCH gives for its register `PKT_DET_CFG3`.
   `PKT_DET_CFG4 = 0x3F`, which most of WCH's examples write, heard nothing.
@@ -264,6 +271,11 @@ It is `port/light/`, as on the PB-03F, with these differences:
   ([maker guide](../../../docs/radiant-light-maker-guide.md#europe)).
 - The last mode is kept in flash. The CPU stops while the flash is written, so
   that waits for a gap between two radio slots.
+- **For a certified module:** `-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1
+  -DCH572_MOD_INDEX=0`. The build stops if the modulation index is not 0.5 or
+  `LIGHT_TX_POWER_LEVEL` is above 4 (+4 dBm). The console's `h` is left out. No
+  CH572 module's grant has been checked, so this does not say that any grant
+  covers the light.
 
 ## What we learned about the chip
 
