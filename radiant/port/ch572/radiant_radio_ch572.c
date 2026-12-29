@@ -85,7 +85,7 @@ const struct radiant_radio_caps rs_chip_caps = {
 	.tx_power_max_dbm = 6,
 };
 
-struct ch572_radio_knobs ch572_radio_knobs = {.mod_index = 2u, .freq_khz = 1u, .preamble = 1u};
+struct ch572_radio_knobs ch572_radio_knobs = {.mod_index = CH572_MOD_INDEX, .freq_khz = 1u, .preamble = 1u};
 struct ch572_radio_seen ch572_radio_seen;
 
 static rfipTx_t tx;

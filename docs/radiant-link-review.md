@@ -174,8 +174,11 @@ that is meant to send the narrow mode must say `=n`. Receiving stays in
 The starter light's [`module.conf`](../apps/bike_light/module.conf) sets them, and **that
 build fails** if it leaves BLE's modulation, includes the coded mode, moves off 2457 MHz or
 asks for more than +4 dBm. It does not know the module's grant: a maker whose
-grant is for less power must set less. **The RadiANT library itself enforces nothing**, and
-the PB-03F and CH572 lights have no such check.
+grant is for less power must set less. The PB-03F and CH572 lights have the same check as a
+build setting, `LIGHT_CERTIFIED_MODULE`
+([PB-03F](../radiant/port/phy62xx/README.md), [CH572](../radiant/port/ch572/README.md));
+passing it does not show that a module's grant covers these frames.
+**The RadiANT library itself enforces nothing.**
 
 The proposed fast beacons use BLE channel centres. RF 57 is inside the
 band, halfway between two of them. Keep it there for compatibility and

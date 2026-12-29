@@ -83,6 +83,11 @@ function(ch572_radio target)
 		${CH572_PORT_DIR}/ch572_profile.c
 		${CH572_PORT_DIR}/radiant_radio_ch572.c
 		${CH572_PORT_DIR}/../baremetal/radiant_radio_simple.c)
+	# The transmit modulation index (radiant_ch572.h): 0 is 0.5, 2 is 0.3125.
+	set(CH572_MOD_INDEX "" CACHE STRING "Transmit modulation index code, 0-3")
+	if(NOT CH572_MOD_INDEX STREQUAL "")
+		target_compile_definitions(${target} PRIVATE CH572_MOD_INDEX=${CH572_MOD_INDEX})
+	endif()
 	target_include_directories(${target} SYSTEM PRIVATE ${CH572_SDK_DIR}/EXAM/RF/LIB)
 	target_link_libraries(${target} PRIVATE ${CH572_SDK_DIR}/EXAM/RF/LIB/libCH57xRF.a)
 endfunction()
