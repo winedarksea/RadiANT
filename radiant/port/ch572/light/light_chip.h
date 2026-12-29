@@ -12,7 +12,12 @@
 
 #define LB_NAME "CH572"
 #define LB_HW_PWM 1
+/* light_config.h comes first. */
+#if LIGHT_CERTIFIED_MODULE
 #define LB_CONSOLE_HELP ""
+#else
+#define LB_CONSOLE_HELP " h"
+#endif
 /* `O <n>`: the wake settings to try (light_chip.c). */
 #define LB_WAKE_SETTINGS 3u
 

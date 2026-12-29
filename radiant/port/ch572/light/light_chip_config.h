@@ -27,4 +27,7 @@
 #define LIGHT_BUTTON_ACTIVE_LOW 1
 #endif
 
+/* LIGHT_CERTIFIED_MODULE: the highest level that is +4 dBm or less here. */
+#define LIGHT_CERTIFIED_LEVEL_MAX 4
+
 #endif /* LIGHT_CHIP_CONFIG_H_ */

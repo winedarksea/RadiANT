@@ -1228,6 +1228,10 @@ static int cmd_mode(const struct shell *sh, size_t argc, char **argv)
 	}
 	k_spin_unlock(&lock, key);
 	kick();
+	/* A main light accepts, and passes on, a mode it lacks itself. */
+	if (rc == 0 && !BIKE_LIGHT_MODE_ADVERTISED(v)) {
+		rc = -ENOTSUP;
+	}
 	if (rc != 0) {
 		shell_error(sh, "refused: %d", rc);
 	}
@@ -1418,7 +1422,8 @@ SHELL_CMD_REGISTER(light, &light_cmds, "bike light", NULL);
 BUILD_ASSERT(BIKE_LIGHT_MODE_ADVERTISED(CONFIG_BIKE_LIGHT_INITIAL_MODE),
 	     "CONFIG_BIKE_LIGHT_INITIAL_MODE must be a mode the light advertises: 0, 1, 6, 7, "
 	     "62 or 63, 2-5 with CONFIG_BIKE_LIGHT_PWM, and 61 with "
-	     "CONFIG_BIKE_LIGHT_BRAKE_ONLY_MODE (light_glue.h)");
+	     "CONFIG_BIKE_LIGHT_BRAKE_ONLY_MODE; not 6, 7, 62 or 63 with "
+	     "CONFIG_BIKE_LIGHT_STEADY_ONLY (light_glue.h)");
 
 /* Called by the light with `lock` held (every caller of the master's entry
  * points holds it). */
@@ -1437,7 +1442,7 @@ static uint8_t start_mode(void)
 #if defined(CONFIG_BIKE_LIGHT_LAST_MODE)
 	last_load();
 	/* A stored mode this build no longer has is not kept. */
-	if (last.mode != 0u && BIKE_LIGHT_MODE_ADVERTISED(last.mode)) {
+	if (light_mode_kept(last.mode)) {
 		return last.mode;
 	}
 	light_last_init(&last, 0u);

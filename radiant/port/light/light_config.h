@@ -36,6 +36,13 @@
 #define LIGHT_MANUFACTURER_ID 255
 #endif
 
+/* 1: a steady light only, with no flash mode (6, 7) and no Beacon mode (62,
+ * 63), for a market that forbids a flashing bicycle light
+ * (CONFIG_BIKE_LIGHT_STEADY_ONLY). */
+#ifndef LIGHT_STEADY_ONLY
+#define LIGHT_STEADY_ONLY 0
+#endif
+
 /* The mode at power-up, with LIGHT_LAST_MODE only until one was stored: 0 off
  * until a head unit asks, or 1 steady, 6 slow flash, 7 fast flash, 2-5 steady
  * dimmed, 62/63 RadiANT Beacon. A light without a console starts lit. */
@@ -43,10 +50,16 @@
 #define LIGHT_INITIAL_MODE (LIGHT_CONSOLE ? 0 : 1)
 #endif
 
-/* The button, on LIGHT_BUTTON_GPIO (-1 for none, which also removes off). A press is the next mode of
- * this list, a 2 s hold is off, the next press wakes the light. */
+/* The button, on LIGHT_BUTTON_GPIO (-1 for none, which also removes off). A
+ * press is the next mode of this list, a 2 s hold is off, the next press wakes
+ * the light. The build refuses a mode the light does not advertise, or 0, and
+ * more than 12. */
 #ifndef LIGHT_BUTTON_MODES
+#if LIGHT_STEADY_ONLY
+#define LIGHT_BUTTON_MODES 1, 3, 5
+#else
 #define LIGHT_BUTTON_MODES 1, 3, 5, 6, 7
+#endif
 #endif
 
 /* Start in the last lit mode, kept in one flash sector (lb_store_*):
@@ -71,6 +84,23 @@
  * what was tested"). */
 #ifndef LIGHT_TX_POWER_LEVEL
 #define LIGHT_TX_POWER_LEVEL 3
+#endif
+
+/* 1 for a light on a certified BLE module, as apps/bike_light's module.conf:
+ * the build fails unless it stays at 2457 MHz and at most +4 dBm, after the
+ * chip has rounded the level, with BLE's modulation. The PB-03F always sends
+ * that; a CH572 must be built with -DCH572_MOD_INDEX=0. It checks this image's
+ * settings, not the module's grant. */
+#ifndef LIGHT_CERTIFIED_MODULE
+#define LIGHT_CERTIFIED_MODULE 0
+#endif
+#if LIGHT_CERTIFIED_MODULE
+#include <radiant/radiant_profile_light.h>
+_Static_assert(RADIANT_PROFILE_LIGHT_RF_FREQ == 57,
+	       "LIGHT_CERTIFIED_MODULE: the light only uses 2457 MHz");
+/* LIGHT_CERTIFIED_LEVEL_MAX: light_chip_config.h. */
+_Static_assert(LIGHT_TX_POWER_LEVEL >= 0 && LIGHT_TX_POWER_LEVEL <= LIGHT_CERTIFIED_LEVEL_MAX,
+	       "LIGHT_CERTIFIED_MODULE: LIGHT_TX_POWER_LEVEL is above +4 dBm on this chip");
 #endif
 
 /* A serial console (status, mode, brake, counts, press): 1 on, 0 off. */

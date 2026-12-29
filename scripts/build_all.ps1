@@ -675,7 +675,8 @@ $lightAsserts = @('CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_BIKE_LIGHT_PRODUCT=y',
 #
 # radiant/port/ch572 and radiant/port/phy62xx: CMake alone, no west and no
 # Zephyr. Both need a vendor's SDK, which is never in this repository.
-# `pairing`: whether BLE_SECURITY's code must be in the image.
+# `pairing`: whether BLE_SECURITY's code must be in the image. `expect_fail`:
+# the build must be refused and the log must say this.
 $bareTargets = @(
     @{ dir='ch572_light';        port='ch572';   app='light';   elf='ch572_light' }
     @{ dir='ch572_hr';           port='ch572';   app='hr';      elf='ch572_hr' }
@@ -684,6 +685,17 @@ $bareTargets = @(
     # As a product: a pairing button and its light, here on PA5 and PA4.
     @{ dir='ch572_trainer_button'; port='ch572'; app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_PAIR_BUTTON=5', '-DBLE_PAIR_LIGHT=4'); pairing=$true; button=$true }
     @{ dir='pb03f_light';        port='phy62xx'; app='light';   elf='radiant_light' }
+    # LIGHT_CERTIFIED_MODULE (port/light/light_config.h): what builds and what is refused.
+    @{ dir='ch572_light_cert';   port='ch572';   app='light';   elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1', '-DCH572_MOD_INDEX=0') }
+    @{ dir='ch572_light_cert_mod_fail'; port='ch572'; app='light'; elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1'); expect_fail='needs modulation index 0.5' }
+    @{ dir='ch572_light_cert_power_fail'; port='ch572'; app='light'; elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1;LIGHT_TX_POWER_LEVEL=5', '-DCH572_MOD_INDEX=0'); expect_fail='LIGHT_TX_POWER_LEVEL is above +4 dBm' }
+    @{ dir='pb03f_light_cert';   port='phy62xx'; app='light';   elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1') }
+    @{ dir='pb03f_light_cert_power_fail'; port='phy62xx'; app='light'; elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1;LIGHT_TX_POWER_LEVEL=4'); expect_fail='LIGHT_TX_POWER_LEVEL is above +4 dBm' }
+    # LIGHT_STEADY_ONLY: a button list with a flash mode is refused.
+    @{ dir='ch572_light_steady';  port='ch572';   app='light';   elf='ch572_light';   extra=@('-DLIGHT_DEFINES=LIGHT_STEADY_ONLY=1') }
+    @{ dir='ch572_light_steady_button_fail'; port='ch572'; app='light'; elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_STEADY_ONLY=1;LIGHT_BUTTON_MODES=1,3,6'); expect_fail='LIGHT_BUTTON_MODES: a mode the light does not advertise' }
+    @{ dir='pb03f_light_steady';  port='phy62xx'; app='light';   elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_STEADY_ONLY=1') }
+    @{ dir='pb03f_light_steady_button_fail'; port='phy62xx'; app='light'; elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_STEADY_ONLY=1;LIGHT_BUTTON_MODES=7'); expect_fail='LIGHT_BUTTON_MODES: a mode the light does not advertise' }
 )
 
 # ---- The Matter release images ---------------------------------------------
@@ -935,7 +947,8 @@ $ecBench = @(
     # deflate-only rear (device 7, the vent).
     @{ name='feather_tire_wheel_pump';   board=$feather;  dev='tire_wheel_pump' }
     @{ name='promicro_tire_deflate_vent'; board=$promicro; dev='tire_deflate_vent' }
-    @{ name='feather_strength_lpt';      board=$feather;  dev='strength_lpt' }
+    # B6: with the sustained acceptance run (`eq strength accept`).
+    @{ name='feather_strength_lpt';      board=$feather;  dev='strength_lpt'; extra=@('-Dequipment_CONFIG_EQUIPMENT_STRENGTH_ACCEPT=y'); assert=@('CONFIG_EQUIPMENT_STRENGTH_ACCEPT=y', 'CONFIG_RADIANT_ANT_TX_SENT_HOOK=y') }
     @{ name='feather_dropper_powered';   board=$feather;  dev='dropper_powered' }
     @{ name='promicro_suspension_fork';  board=$promicro; dev='suspension_fork' }
     @{ name='l15_suspension_shock';      board='nrf54l15dk/nrf54l15/cpuapp'; dev='suspension_shock' }
@@ -1934,6 +1947,17 @@ try {
                 $rc = $LASTEXITCODE
             }
             $ErrorActionPreference = $prev
+            if ($t.expect_fail) {
+                if ($rc -eq 0) { throw "$($t.dir): built, but must be refused ('$($t.expect_fail)')" }
+                if (-not (Select-String -Path $log -SimpleMatch $t.expect_fail -Quiet)) {
+                    Get-Content $log -Tail 30
+                    throw "$($t.dir): failed, but not with '$($t.expect_fail)'; full log at $log"
+                }
+                Write-Host "  ok: refused as expected ('$($t.expect_fail)')"
+                # Or the refused build's exit code becomes the script's.
+                $global:LASTEXITCODE = 0
+                continue
+            }
             if ($rc -ne 0) {
                 Get-Content $log -Tail 30
                 throw "build failed for $($t.dir); full log at $log"

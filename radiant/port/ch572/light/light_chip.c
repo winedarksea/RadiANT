@@ -17,6 +17,11 @@
 #include "ch572_usb.h"
 #include "radiant_ch572.h"
 
+#if LIGHT_CERTIFIED_MODULE
+_Static_assert(CH572_MOD_INDEX == 0,
+	       "LIGHT_CERTIFIED_MODULE: needs modulation index 0.5, -DCH572_MOD_INDEX=0");
+#endif
+
 /* Without lb_wdt_feed() for this long the light resets. The chip's own
  * watchdog, 0.33 s, is fed by every ch572_board_poll(). */
 #define FEED_MS 2000u
@@ -153,7 +158,7 @@ FLASH_FN void SetSysClock(SYS_CLKTypeDef sc)
  * edge alone). Only a board can settle which works, so the console's `O <n>`
  * picks one for that run; without a console it is always 1.
  *   1  any edge: the press, or the release. No polarity to get wrong.
- *   2  level, the pin's interrupt set to the press level. WCH's PM example.
+ *   2  level, the pin's interrupt set to the press's edge, as WCH's PM example.
  *      The datasheet gives no polarity; CH572SFR.h's note reads as "high".
  *   3  rising edge: with the button to ground, the release.
  */
@@ -317,7 +322,19 @@ void lb_print_radio(void)
 
 bool lb_console(const char *line, bool quiet)
 {
-	(void)line;
 	(void)quiet;
+#if !LIGHT_CERTIFIED_MODULE
+	/* `h 0` to `h 3`: the modulation index, from the next frame on, until a
+	 * reset. `h`: show it. For comparing them on a bench. */
+	if (line[0] == 'h') {
+		if (line[1] == ' ' && line[2] >= '0' && line[2] <= '3' && line[3] == '\0') {
+			ch572_radio_knobs.mod_index = (uint32_t)(line[2] - '0');
+		}
+		ch572_printf("h %u\r\n", (unsigned int)ch572_radio_knobs.mod_index);
+		return true;
+	}
+#else
+	(void)line;
+#endif
 	return false;
 }

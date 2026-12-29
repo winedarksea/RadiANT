@@ -143,6 +143,13 @@ way; `light sync off|on` acts as a controller's page `0xFA` would. `light brake 
 drives the light's own brake source, as an IMU would (`light brake` alone
 shows the page 34 and local brake state).
 
+**Steady only.** `CONFIG_BIKE_LIGHT_STEADY_ONLY` (default off) is for a market
+that forbids a flashing bicycle light (the [maker guide](../../docs/radiant-light-maker-guide.md#europe)).
+The light does not advertise modes 6, 7, 62 or 63. A command for one is not
+obeyed, a mode kept in flash is not restored, the button's default list is
+`1,3,5` (`1` without dimming), and a connect that asks for flashing keeps the
+current mode. A main light still passes commands on to its secondaries.
+
 **Brake and auto intensity.** `CONFIG_BIKE_LIGHT_SYNC_BRAKE` (default on for
 a taillight) advertises Synchronous Brake Light and takes page 34's Brake
 Override: full level until a cancel or `CONFIG_BIKE_LIGHT_BRAKE_TIMEOUT_MS`

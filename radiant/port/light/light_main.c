@@ -44,6 +44,9 @@
 /* apps/bike_light's pure helpers. The LED is dimmed on every chip, so the
  * light advertises the dimmed steady modes 2-5 as a PWM light does. */
 #define CONFIG_BIKE_LIGHT_PWM 1
+#if LIGHT_STEADY_ONLY
+#define CONFIG_BIKE_LIGHT_STEADY_ONLY 1
+#endif
 #include "light_button.h"
 #include "light_clock.h"
 #include "light_devnum.h"
@@ -85,7 +88,32 @@
 #define LB_WAKE_SETTINGS 1u
 #endif
 _Static_assert(BIKE_LIGHT_MODE_ADVERTISED(LIGHT_INITIAL_MODE),
-	       "LIGHT_INITIAL_MODE must be a mode the light advertises: 0-7, 62 or 63");
+	       "LIGHT_INITIAL_MODE must be a mode the light advertises: 0-7, 62 or 63 "
+	       "(0-5 with LIGHT_STEADY_ONLY)");
+
+/* Every mode of the button's list is one the light advertises, as
+ * apps/bike_light's build checks (BUTTON_MODE_OK in its src/main.c). */
+#define BUTTON_MODE_OK(m)                                                                      \
+	_Static_assert((m) != 0 && BIKE_LIGHT_MODE_ADVERTISED(m),                              \
+		       "LIGHT_BUTTON_MODES: a mode the light does not advertise, or 0")
+#define OK_1(m) BUTTON_MODE_OK(m)
+#define OK_2(m, ...) BUTTON_MODE_OK(m); OK_1(__VA_ARGS__)
+#define OK_3(m, ...) BUTTON_MODE_OK(m); OK_2(__VA_ARGS__)
+#define OK_4(m, ...) BUTTON_MODE_OK(m); OK_3(__VA_ARGS__)
+#define OK_5(m, ...) BUTTON_MODE_OK(m); OK_4(__VA_ARGS__)
+#define OK_6(m, ...) BUTTON_MODE_OK(m); OK_5(__VA_ARGS__)
+#define OK_7(m, ...) BUTTON_MODE_OK(m); OK_6(__VA_ARGS__)
+#define OK_8(m, ...) BUTTON_MODE_OK(m); OK_7(__VA_ARGS__)
+#define OK_9(m, ...) BUTTON_MODE_OK(m); OK_8(__VA_ARGS__)
+#define OK_10(m, ...) BUTTON_MODE_OK(m); OK_9(__VA_ARGS__)
+#define OK_11(m, ...) BUTTON_MODE_OK(m); OK_10(__VA_ARGS__)
+#define OK_12(m, ...) BUTTON_MODE_OK(m); OK_11(__VA_ARGS__)
+#define OK_PICK(_1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, ok, ...) ok
+#define ALL_BUTTON_MODES_OK(...)                                                               \
+	OK_PICK(__VA_ARGS__, OK_12, OK_11, OK_10, OK_9, OK_8, OK_7, OK_6, OK_5, OK_4, OK_3,    \
+		OK_2, OK_1)(__VA_ARGS__)
+ALL_BUTTON_MODES_OK(LIGHT_BUTTON_MODES);
+_Static_assert(sizeof((uint8_t[]){LIGHT_BUTTON_MODES}) <= 12, "LIGHT_BUTTON_MODES: 12 at most");
 
 static const uint8_t ant_plus_key[8] = {0xB9, 0xA5, 0x21, 0xFB, 0xBD, 0x72, 0xC3, 0x45};
 
@@ -588,7 +616,7 @@ static uint8_t start_mode(void)
 	(void)lb_store_begin(&stored);
 	light_last_init(&last, stored);
 	/* A stored mode this build no longer has is not kept. */
-	if (last.mode != 0u && BIKE_LIGHT_MODE_ADVERTISED(last.mode)) {
+	if (light_mode_kept(last.mode)) {
 		return last.mode;
 	}
 	light_last_init(&last, 0u);
@@ -621,17 +649,9 @@ static bool button_down(uint32_t ms)
 static void button_press(void)
 {
 	static const uint8_t modes[] = {LIGHT_BUTTON_MODES};
-	uint8_t mode = lm.mode;
-	uint8_t back = last_mode();
 
-	/* A mode of the list that the light does not have is passed over. */
-	for (uint8_t i = 0u; i < sizeof(modes); i++) {
-		mode = light_button_next(modes, sizeof(modes), mode, back);
-		if (radiant_light_master_set_local_mode(&lm, mode) == 0) {
-			break;
-		}
-		back = 0u;
-	}
+	(void)radiant_light_master_set_local_mode(
+		&lm, light_button_next(modes, sizeof(modes), lm.mode, last_mode()));
 	take_action();
 	kick();
 }
@@ -822,8 +842,10 @@ static void console_mode(uint32_t v)
 	s.beam = v == 0u ? RADIANT_PROFILE_LIGHT_BEAM_OFF : RADIANT_PROFILE_LIGHT_BEAM_LOW;
 	s.mode = (uint8_t)v;
 	s.seq = (uint8_t)((lm.seq + 1u) % RADIANT_PROFILE_LIGHT_SEQ_UNINIT);
-	if (radiant_profile_light_encode_settings(&s, body) != 0 ||
-	    radiant_light_master_rx(&lm, body) != 0) {
+	if (v > 63u || radiant_profile_light_encode_settings(&s, body) != 0 ||
+	    radiant_light_master_rx(&lm, body) != 0 ||
+	    /* A main light accepts, and passes on, a mode it lacks itself. */
+	    !BIKE_LIGHT_MODE_ADVERTISED(v)) {
 		lb_puts("refused\r\n");
 	}
 	take_action();

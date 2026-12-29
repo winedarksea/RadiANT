@@ -135,6 +135,13 @@ CRC is ours, in software.
 
 - **Frequency** is given in kHz: `2457000` is 2457 MHz. A bare channel number is
   not.
+- **Transmit modulation index:** 0.3125 unless a build says otherwise.
+  `-DCH572_MOD_INDEX=0` sends 0.5, BLE's (1 is 0.375, 3 is 0.25), in every image
+  of the port. On the bench, `h 0` (0.5) and `h 2` (0.3125) on the light's
+  console and `k 0 0` and `k 0 2` on `rf_bench`'s change it while running. One
+  short test showed no difference in reception between them, at a range that
+  would not show one
+  ([record](../../../docs/evidence/bench/2026-12-25-ch572.md)).
 - **Receiving works with ANT's own modulation**, with the library's defaults and
   the synchronisation delay WCH gives for its register `PKT_DET_CFG3`.
   `PKT_DET_CFG4 = 0x3F`, which most of WCH's examples write, heard nothing.
@@ -270,6 +277,14 @@ It is `port/light/`, as on the PB-03F, with these differences:
   that waits for a gap between two radio slots.
 - The battery level is reported as unknown: there is no sense circuit
   ([how to add one](../README.md#a-lights-battery-level)).
+- For a market that forbids a flashing bicycle light, build with
+  `-DLIGHT_DEFINES="LIGHT_STEADY_ONLY=1"`
+  ([maker guide](../../../docs/radiant-light-maker-guide.md#europe)).
+- **For a certified module:** `-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1
+  -DCH572_MOD_INDEX=0`. The build stops if the modulation index is not 0.5 or
+  `LIGHT_TX_POWER_LEVEL` is above 4 (+4 dBm). The console's `h` is left out. No
+  CH572 module's grant has been checked, so this does not say that any grant
+  covers the light.
 
 ### Off and wake
 
@@ -286,7 +301,7 @@ starts the light again.
   | `O <n>` | Wake on | Why it is there |
   |---|---|---|
   | 1 | any edge (the default) | No polarity to get wrong |
-  | 2 | level, the pin's interrupt set to "low" | What WCH's sleep example does, on PA5 |
+  | 2 | level, the pin's interrupt set to the falling edge | What WCH's sleep example does, on PA5. The header hints that the level is "high": then the light comes straight back on |
   | 3 | rising edge: the button's release | If any edge does not work |
 
 - A wake is a reset. The console's `s` shows why the chip started: `start 5`
@@ -296,6 +311,7 @@ starts the light again.
   last code before the sleep looks at the pin's interrupt flag and level. A press
   in the few microseconds after that look is left to the chip, and has not been
   measured.
+  A tap that is over within about 20 ms of the button coming up is lost.
 - While off there is no USB, so `flash.py` cannot reach the board. Press the
   button, or unplug it and plug it in.
 - A wrong wake setting leaves the light dark until the power is cycled. The

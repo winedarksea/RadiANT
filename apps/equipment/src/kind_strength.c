@@ -20,6 +20,8 @@
  *   eq strength end                 the set ends at the device
  *   eq strength phase <0-6>         the movement phase (3.5)
  *   eq strength sim <on|off>        the timed pattern
+ *   eq strength accept [stop]       the sustained run of bench block B6
+ *                                   (CONFIG_EQUIPMENT_STRENGTH_ACCEPT)
  *
  * With CONFIG_EQUIPMENT_BLE the GATT service carries Strength Data and the
  * Attempt and Set Data characteristics (CONFIG_RADIANT_BLE_ECOMP_KIND 6:
@@ -37,6 +39,17 @@
 #include <radiant/radiant_act_strength.h>
 
 #include "eq_kind.h"
+
+#if defined(CONFIG_EQUIPMENT_STRENGTH_ACCEPT)
+#include <zephyr/logging/log.h>
+
+#include <radiant/radiant_ant.h>
+
+#include "eq_app.h"
+#include "eq_strength_accept.h"
+
+LOG_MODULE_DECLARE(equipment, CONFIG_EQUIPMENT_LOG_LEVEL);
+#endif
 
 /* Section 1.2, as tools/ec_reference.py builds them. */
 #define FEATURES_1 0x10820044u   /* rep counter */
@@ -116,6 +129,88 @@ static void attempt_hold(struct radiant_act_core *c, radiant_act_ms_t now,
 	(void)radiant_act_strength_attempt(c, now, &in);
 }
 
+#if defined(CONFIG_EQUIPMENT_STRENGTH_ACCEPT)
+static struct eq_sacc acc;
+static uint32_t acc_session;
+static uint32_t acc_dropped;
+static uint32_t acc_log_cyc;   /* the longest log call in the radio callback */
+
+/* The callback below logs from the radio's interrupt. Deferred logging only
+ * copies the arguments there; the log thread formats them later. */
+BUILD_ASSERT(IS_ENABLED(CONFIG_LOG_MODE_DEFERRED),
+	     "the acceptance run logs from the radio callback");
+
+/* From the radio callback: what a slot really carried. */
+void radiant_ant_on_broadcast_sent(uint8_t channel, const uint8_t *payload)
+{
+	int32_t id;
+
+	if (channel != EQ_CH) {
+		return;
+	}
+	id = eq_sacc_sent(&acc, payload);
+	if (id >= 0) {
+		uint32_t t0 = k_cycle_get_32();
+
+		LOG_INF("accept: page2 sent id=%d set=%u n=%u", (int)id,
+			payload[3] | (payload[4] << 8), acc.sends);
+		t0 = k_cycle_get_32() - t0;
+		if (t0 > acc_log_cyc) {
+			acc_log_cyc = t0;
+		}
+	}
+}
+
+static void accept_abort(const char *why)
+{
+	acc.run = false;
+	LOG_ERR("accept: aborted: %s, after %u attempts", why, acc.made);
+}
+
+static void accept_tick(struct radiant_act_core *c)
+{
+	if (c->session_id != acc_session) {
+		accept_abort("the session changed");
+		return;
+	}
+	if (eq_sacc_due(&acc, c->now)) {
+		struct radiant_strength_attempt_in in;
+		int ends;
+
+		radiant_act_strength_attempt_init(&in);
+		in.mcv = 500;
+		ends = eq_sacc_made(&acc, radiant_act_strength_attempt(c, c->now, &in),
+				    c->now);
+		if (ends < 0) {
+			accept_abort("another attempt came between");
+		} else if (ends > 0) {
+			(void)radiant_act_strength_end_set(c, c->now,
+							   RADIANT_STRENGTH_END_LOCAL);
+		}
+		return;
+	}
+	if (eq_sacc_over(&acc, c->now)) {
+		unsigned int listed = 0;
+
+		acc.run = false;        /* the radio stops counting */
+		for (uint16_t k = 0; k < acc.made && listed < 10u; k++) {
+			if (!eq_sacc_seen(&acc, k)) {
+				LOG_INF("accept: missing id=%u", (uint16_t)(acc.first + k));
+				listed++;
+			}
+		}
+		LOG_INF("accept: done attempts=%u first=%u last=%u span_ms=%u "
+			"sends=%u unique=%u missing=%u dropped=%u "
+			"max_gap_ms=%u late=%u log_us=%u",
+			acc.made, acc.first, (uint16_t)(acc.first + acc.made - 1u),
+			(uint32_t)(acc.last_ms - acc.first_ms), acc.sends, acc.unique,
+			acc.made - acc.unique, st.dropped - acc_dropped,
+			acc.max_gap_ms, acc.late,
+			(uint32_t)k_cyc_to_us_ceil32(acc_log_cyc));
+	}
+}
+#endif /* CONFIG_EQUIPMENT_STRENGTH_ACCEPT */
+
 /* The reference model's patterns (ec_reference _strength_reps and
  * _strength_holds), from the core's tick under its lock. */
 static void hw_tick(struct radiant_act_core *c, void *user)
@@ -126,6 +221,12 @@ static void hw_tick(struct radiant_act_core *c, void *user)
 	int64_t cycle;
 
 	ARG_UNUSED(user);
+#if defined(CONFIG_EQUIPMENT_STRENGTH_ACCEPT)
+	if (acc.run) {
+		accept_tick(c);
+		return;
+	}
+#endif
 	if (!sim_on) {
 		return;
 	}
@@ -389,6 +490,46 @@ static int cmd_sim(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+#if defined(CONFIG_EQUIPMENT_STRENGTH_ACCEPT)
+static int cmd_accept(const struct shell *sh, size_t argc, char **argv)
+{
+	struct eq_glue *g;
+	uint16_t first;
+
+	if (argc > 1) {
+		if (strcmp(argv[1], "stop") != 0) {
+			shell_error(sh, "accept [stop]");
+			return -EINVAL;
+		}
+		(void)eq_lock();
+		if (acc.run) {
+			accept_abort("stopped");
+		}
+		eq_unlock();
+		return 0;
+	}
+	g = eq_lock();
+	if (acc.run || st.next_attempt + EQ_SACC_TOTAL > 0x10000u) {
+		eq_unlock();
+		shell_error(sh, "a run is on, or too few attempt IDs are left (reboot)");
+		return -EBUSY;
+	}
+	sim_on = false;
+	(void)radiant_act_strength_end_set(&g->core, eq_now(),
+					   RADIANT_STRENGTH_END_LOCAL);
+	first = (uint16_t)st.next_attempt;
+	acc_session = g->core.session_id;
+	acc_dropped = st.dropped;
+	acc_log_cyc = 0u;
+	LOG_INF("accept: start total=%u first=%u period_ms=%u set=%u", EQ_SACC_TOTAL,
+		first, EQ_SACC_PERIOD_MS, EQ_SACC_SET);
+	eq_sacc_start(&acc, first, eq_now());
+	eq_unlock();
+	eq_kick();
+	return 0;
+}
+#endif
+
 SHELL_STATIC_SUBCMD_SET_CREATE(strength_cmds,
 	SHELL_CMD_ARG(rep, NULL, "[mcv mm/s]: one counted rep", cmd_rep, 1, 1),
 	SHELL_CMD_ARG(hold, NULL, "[time 10 ms] [peak N]: one isometric hold",
@@ -398,6 +539,10 @@ SHELL_STATIC_SUBCMD_SET_CREATE(strength_cmds,
 	SHELL_CMD_ARG(end, NULL, "the set ends at the device", cmd_end, 1, 0),
 	SHELL_CMD_ARG(phase, NULL, "<0-6>: the movement phase", cmd_phase, 2, 0),
 	SHELL_CMD_ARG(sim, NULL, "<on|off>: the timed pattern", cmd_sim, 2, 0),
+#if defined(CONFIG_EQUIPMENT_STRENGTH_ACCEPT)
+	SHELL_CMD_ARG(accept, NULL, "[stop]: 600 attempts at 120 a minute (B6)",
+		      cmd_accept, 1, 1),
+#endif
 	SHELL_SUBCMD_SET_END);
 SHELL_SUBCMD_ADD((eq), strength, &strength_cmds,
 		 "strength: set, attempts, history", cmd_strength, 1, 0);
