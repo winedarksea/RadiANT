@@ -250,6 +250,82 @@ ZTEST(radiant_light_master, test_edge_settings_through_a_main_light)
 	zassert_equal(lm.seq, 0x84u);
 }
 
+/* A tail light in mode 1, with flash modes or steady only. */
+static void init_off_case(struct radiant_light_master *m, bool steady_only)
+{
+	struct radiant_light_master_cfg c = tail_cfg();
+
+	if (steady_only) {
+		c.std_modes = RADIANT_PROFILE_LIGHT_MODE_BIT(1);
+		c.beacon_modes = false;
+	}
+	c.initial_mode = 1u;
+	zassert_equal(radiant_light_master_init(m, &c), 0);
+}
+
+static void off_all(uint8_t *set, uint8_t mode)
+{
+	memcpy(set, edge_off_all, 8u);
+	set[6] = (uint8_t)((mode << 2) | RADIANT_PROFILE_LIGHT_BEAM_OFF);
+}
+
+/* 7.18.9 with beam off too: a mode the light lacks ignores the command, mode 0
+ * or a mode it has turns it off. */
+ZTEST(radiant_light_master, test_beam_off_and_the_mode_number)
+{
+	static const struct {
+		bool steady_only;
+		uint8_t mode;
+		bool has;
+	} cases[] = {
+		{false, RADIANT_PROFILE_LIGHT_MODE_HAZARD, false},
+		{false, 0u, true},
+		{false, 1u, true},
+		{true, 6u, false},
+		{true, 0u, true},
+		{true, 1u, true},
+	};
+	uint8_t set[8];
+
+	for (size_t i = 0u; i < ARRAY_SIZE(cases); i++) {
+		init_off_case(&lm, cases[i].steady_only);
+		off_all(set, cases[i].mode);
+		zassert_equal(radiant_light_master_rx(&lm, set),
+			      cases[i].has ? 0 : -ENOTSUP, "case %zu", i);
+		zassert_equal(lm.mode, cases[i].has ? 0u : 1u, "case %zu", i);
+		zassert_equal(lm.seq,
+			      cases[i].has ? 0x84u : RADIANT_PROFILE_LIGHT_SEQ_UNINIT,
+			      "case %zu", i);
+	}
+}
+
+/* The same on a steady-only secondary, from a main that forwards it. */
+ZTEST(radiant_light_master, test_beam_off_forwarded_to_a_steady_secondary)
+{
+	static const uint8_t modes[] = {6u, 0u, 1u};
+	uint8_t set[8];
+	uint8_t body[8];
+	bool    acked;
+
+	for (size_t i = 0u; i < ARRAY_SIZE(modes); i++) {
+		bool has = modes[i] != 6u;
+		uint8_t seq;
+
+		init_tail(&lm2);
+		zassert_equal(radiant_light_master_rx(&lm2, edge_connect_main), 0);
+		init_off_case(&lm, true);
+		zassert_equal(radiant_light_master_rx(&lm, edge_connect_sec), 0);
+		seq = lm.seq;
+		off_all(set, modes[i]);
+		zassert_equal(radiant_light_master_rx(&lm2, set), 0);
+		zassert_equal(radiant_light_master_next_shared(&lm2, body, &acked), 0);
+		zassert_equal(radiant_light_master_rx_shared(&lm, body),
+			      has ? 0 : -ENOTSUP, "mode %u", modes[i]);
+		zassert_equal(lm.mode, has ? 0u : 1u, "mode %u", modes[i]);
+		zassert_equal(lm.seq, has ? 0x84u : seq, "mode %u", modes[i]);
+	}
+}
+
 /* 7.18.9: an unsupported mode ignores the whole command, sequence too. */
 ZTEST(radiant_light_master, test_unsupported_mode_is_ignored)
 {
@@ -2090,8 +2166,35 @@ ZTEST(radiant_light_master, test_brake_only_mode_described)
 	zassert_equal(radiant_light_master_output(&lm, 0u), RADIANT_PROFILE_LIGHT_LEVEL_HIGH,
 		      "a maker's steady mode with no level is still lit");
 
+}
+
+/* A steady-only light has no Beacon pair: mode 61 keeps its number, and 62,
+ * 63 and their page 5 are not there. */
+ZTEST(radiant_light_master, test_brake_only_mode_without_the_beacon_modes)
+{
+	struct radiant_light_master_cfg c = tail_cfg();
+	struct radiant_profile_light_mode_desc d;
+	struct radiant_profile_light_caps caps;
+	uint8_t b[8];
+
+	c.std_modes = RADIANT_PROFILE_LIGHT_MODE_BIT(1);
 	c.beacon_modes = false;
-	zassert_equal(radiant_light_master_init(&lm, &c), -EINVAL);
+	c.brake_only_mode = true;
+	c.sync_brake = true;
+	zassert_equal(radiant_light_master_init(&lm, &c), 0);
+	while (next_page(&lm, b) != RADIANT_PROFILE_LIGHT_PAGE_CAPS) {
+	}
+	zassert_equal(radiant_profile_light_decode_caps(b, &caps), 0);
+	zassert_equal(caps.n_modes, 2u);
+	zassert_equal(radiant_light_master_mode_desc(&lm, 62u, &d), -ENOTSUP);
+	zassert_equal(radiant_light_master_mode_desc(&lm, 63u, &d), -ENOTSUP);
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 63u), -ENOTSUP);
+	settings(b, 0u, 0u, B5(0u, 0u), RADIANT_LIGHT_MODE_BRAKE_ONLY, 0xFFu);
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(lm.mode, RADIANT_LIGHT_MODE_BRAKE_ONLY);
+	zassert_equal(radiant_light_master_output(&lm, 0u), RADIANT_PROFILE_LIGHT_LEVEL_OFF);
+	send34(&lm, B5(1u, 0u), 0u, 0xFFu);
+	zassert_equal(radiant_light_master_output(&lm, 0u), RADIANT_PROFILE_LIGHT_LEVEL_HIGH);
 }
 
 /* The LED's 32-bit sample from the pattern copy gives what the descriptor

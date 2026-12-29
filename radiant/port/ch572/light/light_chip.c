@@ -15,6 +15,11 @@
 #include "light_duty.h"
 #include "radiant_ch572.h"
 
+#if LIGHT_CERTIFIED_MODULE
+_Static_assert(CH572_MOD_INDEX == 0,
+	       "LIGHT_CERTIFIED_MODULE: needs modulation index 0.5, -DCH572_MOD_INDEX=0");
+#endif
+
 /* Without lb_wdt_feed() for this long the light resets. The chip's own
  * watchdog, 0.33 s, is fed by every ch572_board_poll(). */
 #define FEED_MS 2000u
@@ -150,7 +155,19 @@ void lb_print_radio(void)
 
 bool lb_console(const char *line, bool quiet)
 {
-	(void)line;
 	(void)quiet;
+#if !LIGHT_CERTIFIED_MODULE
+	/* `h 0` to `h 3`: the modulation index, from the next frame on, until a
+	 * reset. `h`: show it. For comparing them on a bench. */
+	if (line[0] == 'h') {
+		if (line[1] == ' ' && line[2] >= '0' && line[2] <= '3' && line[3] == '\0') {
+			ch572_radio_knobs.mod_index = (uint32_t)(line[2] - '0');
+		}
+		ch572_printf("h %u\r\n", (unsigned int)ch572_radio_knobs.mod_index);
+		return true;
+	}
+#else
+	(void)line;
+#endif
 	return false;
 }
