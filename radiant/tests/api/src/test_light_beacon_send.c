@@ -15,6 +15,7 @@
 
 #include <radiant/radiant_ant.h>
 #include <radiant/radiant_event.h>
+#include <radiant/radiant_profile_light.h>
 #include <radiant/radiant_sched.h>
 
 #include "light_beacon_radio.h"
@@ -25,6 +26,8 @@
 static uint32_t bs_n;
 static uint32_t bs_at;
 static uint8_t bs_page[8];
+static uint32_t bs_light_at;  /* the last 0x23 frame */
+static uint32_t bs_shared_at; /* the last 0x24 frame */
 
 /* On to `at` (32 bits of the radio's clock, which wrap in this case), noting
  * each beacon that goes out. */
@@ -51,6 +54,10 @@ static void bs_run_to(uint32_t at)
 				bs_n++;
 				bs_at = (uint32_t)e->t_sync;
 				memcpy(bs_page, &a->body[2], 8u);
+			} else if (a->addr[4] == RADIANT_PROFILE_LIGHT_DEVICE_TYPE) {
+				bs_light_at = (uint32_t)e->t_sync;
+			} else if (a->addr[4] == RADIANT_PROFILE_LIGHT_SHARED_DEVICE_TYPE) {
+				bs_shared_at = (uint32_t)e->t_sync;
 			}
 		}
 		k_sched_unlock();
@@ -59,11 +66,9 @@ static void bs_run_to(uint32_t at)
 	}
 }
 
-ZTEST(api, test_light_beacon_send)
+static void bs_start(void)
 {
 	static const uint8_t key[8] = {0xB9u, 0xA5u, 0x21u, 0xFBu, 0xBDu, 0x72u, 0xC3u, 0x45u};
-	struct light_beacon b = {0};
-	uint8_t page[8];
 
 	(void)radiant_ant_stack_reset();
 	k_sched_lock();
@@ -73,6 +78,24 @@ ZTEST(api, test_light_beacon_send)
 	(void)radiant_radio_enable();
 	k_sched_unlock();
 	zassert_ok(radiant_ant_network_address_set(0u, key));
+}
+
+static void bs_end(void)
+{
+	(void)radiant_ant_stack_reset();
+	k_sched_lock();
+	fake_radio_advance(400000u);
+	(void)radiant_sched_tick();
+	k_sched_unlock();
+	(void)radiant_event_drain(0u);
+}
+
+ZTEST(api, test_light_beacon_send)
+{
+	struct light_beacon b = {0};
+	uint8_t page[8];
+
+	bs_start();
 	zassert_true(light_beacon_channels(BEACON, SCAN, 0u, 3u));
 
 	for (uint8_t i = 1u; i <= 4u; i++) {
@@ -100,10 +123,52 @@ ZTEST(api, test_light_beacon_send)
 	zassert_equal(bs_n, 0u);
 	zassert_ok(radiant_ant_channel_open(BEACON));
 
-	(void)radiant_ant_stack_reset();
-	k_sched_lock();
-	fake_radio_advance(400000u);
-	(void)radiant_sched_tick();
-	k_sched_unlock();
-	(void)radiant_event_drain(0u);
+	bs_end();
+}
+
+static void bs_open_master(uint8_t ch, uint8_t type, uint8_t dev_type)
+{
+	zassert_ok(radiant_ant_channel_assign(ch, type, 0u, 0u));
+	zassert_ok(radiant_ant_channel_id_set(ch, 23199u, dev_type, 1u));
+	zassert_ok(radiant_ant_channel_period_set(ch, RADIANT_PROFILE_LIGHT_PERIOD));
+	zassert_ok(radiant_ant_channel_radio_freq_set(ch, RADIANT_PROFILE_LIGHT_RF_FREQ));
+	zassert_ok(radiant_ant_channel_open(ch));
+}
+
+/* How far from half a period a main's 0x24 slot is from its 0x23 one, when it
+ * opens while a beacon is booked; `end`: the beacon is ended just before. */
+static uint32_t bs_shared_off_half(bool end)
+{
+	static const uint8_t page[8];
+	uint32_t slot;
+
+	bs_start();
+	zassert_true(light_beacon_channels(BEACON, SCAN, 0u, 3u));
+	bs_open_master(0u, RADIANT_WIRE_CHANNEL_TYPE_MASTER, RADIANT_PROFILE_LIGHT_DEVICE_TYPE);
+	bs_run_to((uint32_t)radiant_radio_now() + 3u * LIGHT_CLOCK_PERIOD_US);
+	/* A quarter of a period after a 0x23 slot, as light_beacon_plan() may choose. */
+	slot = bs_light_at + 4u * LIGHT_CLOCK_PERIOD_US + LIGHT_CLOCK_PERIOD_US / 4u;
+	zassert_true(light_beacon_send(BEACON, slot, page));
+	if (end) {
+		zassert_ok(radiant_ant_channel_close(BEACON));
+	}
+	bs_open_master(1u, RADIANT_WIRE_CHANNEL_TYPE_SHARED_MASTER,
+		       RADIANT_PROFILE_LIGHT_SHARED_DEVICE_TYPE);
+	bs_shared_at = 0u;
+	bs_run_to((uint32_t)radiant_radio_now() + 4u * LIGHT_CLOCK_PERIOD_US);
+	zassert_not_equal(bs_shared_at, 0u, "no 0x24 frame");
+	bs_end();
+	return LIGHT_CLOCK_PERIOD_US / 2u - light_slot_gap_us(bs_shared_at, bs_light_at);
+}
+
+/* What apps/bike_light's shared_open() counts on: a main's 0x24 slot is half a
+ * period from its 0x23 one, where light_slot.h takes it to be, if a booked beacon
+ * is closed just before the channel opens. Left open, it moves that slot. */
+ZTEST(api, test_light_shared_half_a_period_away)
+{
+	uint32_t off = bs_shared_off_half(true);
+
+	zassert_true(off <= 2000u, "%u us from half a period", off);
+	off = bs_shared_off_half(false);
+	zassert_true(off > LIGHT_SLOT_MAIN_GUARD_US, "with a beacon: %u us", off);
 }

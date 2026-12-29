@@ -220,6 +220,22 @@ static int shared_open(enum shared_kind kind, const struct radiant_light_action_
 		(void)radiant_ant_channel_unassign(SHARED_CH);
 		return -EIO;
 	}
+	/* radiant opens a master as far as it can from every other one. With only
+	 * the 0x23 channel open that is half a period from it, where the
+	 * secondaries take the main's 0x23 to be (light_slot.h). So a beacon that
+	 * is booked ends here; beacon_step(), on this same work queue, books the
+	 * next one. */
+	if (IS_ENABLED(CONFIG_RADIANT_LIGHT_GROUP_SYNC) && kind == SH_MASTER) {
+		bool beacon;
+
+		key = k_spin_lock(&lock);
+		beacon = bcn.open;
+		bcn.open = false;
+		k_spin_unlock(&lock, key);
+		if (beacon) {
+			(void)radiant_ant_channel_close(BEACON_CH);
+		}
+	}
 	if (radiant_ant_channel_open(SHARED_CH) != 0) {
 		LOG_ERR("shared channel open refused");
 		(void)radiant_ant_channel_unassign(SHARED_CH);
