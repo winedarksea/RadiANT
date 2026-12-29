@@ -22,15 +22,15 @@ No status here means that a product is certified, qualified or legal to sell.
 | Bike light on nRF52 and nRF54 ([`apps/bike_light`](../apps/bike_light/README.md)) | **Preview** | Runs light networks on boards. [Not proven](radiant-light-maker-guide.md): radio grant coverage, finished hardware, battery life |
 | Bike light on CH572 | **Preview** | [Networks, and a Garmin Edge](evidence/bench/2026-12-25-ch572.md), on USB power only. Flash timing and range not measured |
 | Button and off mode on the CH572 light | **Not ready** | Not built |
-| Bike light on PB-03F | **Preview** | [Networks, and a Garmin Edge](../radiant/port/phy62xx/README.md#tested). Off mode, button and flash timing not tried; receives less well than a Garmin stick |
-| Flash sync between riders on CH572 and PB-03F | **Not ready** | Not built. Lights of one network do sync |
+| Bike light on PB-03F | **Preview** | [Networks, and a Garmin Edge](../radiant/port/phy62xx/README.md#tested). Going off passed from the console, up to the chip's last step. The chip's off mode itself, a wired button and flash timing are not tried. It receives less well than a Garmin stick |
+| Flash sync between riders, on the cheap chips (CH572, PB-03F) | **Not ready** | Not built. Lights in one network do flash in step. The [nRF light](../apps/bike_light/README.md) has sync between riders, with no bench record |
 | Trainer on CH572, ANT+ and Bluetooth at once | **Demo** | [Simulated brake and rider](../radiant/port/ch572/README.md#the-trainer). Not a qualified Bluetooth stack; anyone near can take control |
 | Trainer on PB-03F | **Not ready** | Not built |
 | Sensor, trainer and treadmill examples in [`apps/`](../apps/) | **Demo** | Readings are simulated. A product adds its own sensor |
 | Heart-rate strap, Private mode | **Not ready** | [Not built](radiant-eu-review.md#private-mode-must-hold-when-it-is-on): RadiANT straps broadcast openly |
-| Controlled shifting, `0x67` v1 (provisional) | **Preview** | [Tested peers](#tested-peers-of-0x66-and-0x67) below. The gear changers are simulated |
-| Bluetooth shift lever | **Preview** | The [first press after its link ended](evidence/bench/2026-12-27-side-work.md#5-bluetooth-lever-the-first-press-after-its-link-has-ended) was lost 2 times in 12 |
-| Strength, `0x66` v1 (provisional) | **Demo** | Simulated sensing. [No bench record yet](#tested-peers-of-0x66-and-0x67) |
+| Controlled shifting, `0x67` v1 (provisional) | **Preview** | Tested only with this repository's [own levers and gear changer](#tested-peers-of-0x66-and-0x67). The gear changers are simulated |
+| Bluetooth shift lever | **Preview** | The [first press after its link ended](evidence/bench/2026-12-27-side-work.md#5-bluetooth-lever-the-first-press-after-its-link-has-ended) did not shift in 2 of 12 presses. For one, the link was not back within the 1 s age limit, and an older input is dropped on purpose. The other was the last press of its run, and nobody asked the lever after it |
+| Strength, `0x66` v1 (provisional) | **Demo** | Simulated sensing. [Checked by host tests only](#tested-peers-of-0x66-and-0x67), with no bench record |
 | Other equipment parts ([`apps/equipment`](../apps/equipment/README.md): seat post, suspension, brake and more) | **Demo** | Simulated devices. Most bench blocks [have no record yet](../TODO.md) |
 
 ## One chip for both radios
@@ -51,8 +51,9 @@ claims, so they may still change. No product of another maker speaks either.
   (`apps/remote`) on nRF52840 and nRF54L15 boards
   ([two levers](evidence/bench/2026-12-26-two-levers.md),
   [forwarded front shifts](evidence/bench/2026-12-23-ecomp-forwarding.md)).
-  Two levers pressed within 10 ms of each other lose about one press in ten,
-  and the lever shows it.
+  With two levers pressed within 10 ms of each other, every lost press was on
+  one of the two levers: about one in five of its presses in a pair. The lever
+  showed each of them.
 - **Strength:** the host tests check the bytes against
   [reference vectors](../tests/vectors/ecomp/strength.json). There is no bench
   record in this repository.

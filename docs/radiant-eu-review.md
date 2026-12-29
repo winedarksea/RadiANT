@@ -164,8 +164,8 @@ lists them all and what RadiANT supplies towards each.
 - **Vulnerability handling.** [`SECURITY.md`](../SECURITY.md) covers RadiANT.
   The manufacturer publishes its own contact and policy for the product,
   from the [templates](eu/vulnerability-handling.md).
-- **Component inventory.** Releases from 1.4.0 carry an SPDX SBOM,
-  `radiant_sbom.spdx.json`. The [SBOM note](eu/sbom.md) says what it covers
+- **Component inventory.** The release SBOM, SPDX, starts with
+  1.4.0: `radiant_sbom.spdx.json`. The [SBOM note](eu/sbom.md) says what it covers
   and how to produce the SBOM of a product build.
 - **User information, declaration and test record.** Templates for
   [each](eu/README.md#what-is-here).
@@ -327,7 +327,7 @@ Done on 2026-12-18:
   no Serial Number. The ANT device number and the Bluetooth identity address
   are still sent, as expected.
 - [`scripts/gen_sbom.py`](../scripts/gen_sbom.py) writes an SPDX SBOM for
-  releases from 1.4.0.
+  releases, starting with 1.4.0.
 - The [EU document set](eu/README.md) covers the risk assessment, including
   a strap template, user information, vulnerability handling, the test
   record, the declaration of conformity and the technical file index.

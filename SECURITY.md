@@ -79,7 +79,7 @@ So the honest guarantee is integrity-on-download, not authenticity-at-flash:
   the release.
 - Compare the sum before flashing (`sha256sum -c <artifact>.sha256` beside the
   downloaded file). If it does not match, do not flash it.
-- Releases from 1.4.0 on also carry `radiant_sbom.spdx.json`,
+- The bill of materials starts with 1.4.0: `radiant_sbom.spdx.json`,
   an SPDX 2.3 bill of materials with the same sidecar and attestation as the
   images. It lists this repository, every project of the commit-pinned west
   workspace, the toolchain and the vendored third-party code. It is a list of
