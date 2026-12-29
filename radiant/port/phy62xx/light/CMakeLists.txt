@@ -24,7 +24,12 @@ include(${RADIANT_ROOT}/port/phy62xx/phy62xx.cmake)
 add_executable(radiant_light
 	${RADIANT_ROOT}/port/light/light_main.c
 	light_chip.c
+	${RADIANT_ROOT}/port/phy62xx/phy62xx_mem.c
 	${RADIANT_ROOT}/port/phy62xx/phy62xx_store.c)
+# As in ../trainer/trainer_app.cmake: link-time optimisation would turn its loop
+# into a call of itself.
+set_source_files_properties(${RADIANT_ROOT}/port/phy62xx/phy62xx_mem.c PROPERTIES
+	COMPILE_OPTIONS "-fno-lto;-fno-builtin;-fno-tree-loop-distribute-patterns")
 target_include_directories(radiant_light PRIVATE
 	${CMAKE_CURRENT_LIST_DIR}
 	${RADIANT_ROOT}/port/light

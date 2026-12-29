@@ -196,7 +196,10 @@ static void wdt_init(void)
 
 /* The console's longest burst (`c`, `k` and `s` at once) is about 450 bytes;
  * 512 leaves the stack the RAM the loader's window needs (phy62xx.ld). */
-#define RING 512u
+#ifndef PHY62XX_UART_TX_RING
+#define PHY62XX_UART_TX_RING 512u /* a power of two */
+#endif
+#define RING PHY62XX_UART_TX_RING
 static char ring[RING];
 static volatile uint32_t ring_head;
 static uint32_t ring_tail;
@@ -263,10 +266,12 @@ static uint32_t byte_sum(const uint8_t *p, uint32_t n)
 	return s;
 }
 
-/* A byte, or -1 after about half a second without one. */
+/* A byte, or -1 after a time without one: a third to half a second, by the loop's
+ * instructions. Well under the second between two of ramload.py's questions, or
+ * these would keep it alive. */
 static int getc_wait(void)
 {
-	for (uint32_t n = 0u; n < 4000000u; n++) {
+	for (uint32_t n = 0u; n < 1000000u; n++) {
 		int c;
 
 		phy62xx_wdt_feed();
@@ -400,7 +405,7 @@ static void put_num(uint32_t v, bool neg, unsigned int base, bool upper, int wid
 	}
 }
 
-static void vprint(const char *fmt, va_list ap)
+void phy62xx_uart_vprintf(const char *fmt, va_list ap)
 {
 	for (; *fmt != '\0'; fmt++) {
 		int width = 0;
@@ -462,7 +467,7 @@ void phy62xx_uart_printf(const char *fmt, ...)
 	va_list ap;
 
 	va_start(ap, fmt);
-	vprint(fmt, ap);
+	phy62xx_uart_vprintf(fmt, ap);
 	va_end(ap);
 }
 
@@ -625,7 +630,7 @@ void radiant_port_vlog(int level, const char *fmt, va_list ap)
 
 	uart_putc(lv[(level >= 0 && level <= 4) ? level : 0]);
 	uart_putc(' ');
-	vprint(fmt, ap);
+	phy62xx_uart_vprintf(fmt, ap);
 	phy62xx_uart_puts("\r\n");
 }
 
@@ -640,22 +645,4 @@ void radiant_port_fatal(const char *what)
 		}
 	}
 	phy62xx_reset();
-}
-
-/* The ROM has none, and radiant_light_sync.c moves its list with it. */
-void *memmove(void *d, const void *s, size_t n)
-{
-	uint8_t *a = d;
-	const uint8_t *b = s;
-
-	if (a <= b) {
-		while (n-- != 0u) {
-			*a++ = *b++;
-		}
-	} else {
-		while (n-- != 0u) {
-			a[n] = b[n];
-		}
-	}
-	return d;
 }

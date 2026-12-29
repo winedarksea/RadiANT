@@ -18,7 +18,7 @@
  *             layout uses SRAM to its top the same way). Interrupts share
  *             it; phy62xx_stack_unused() reports what was never touched.
  *
- * The RAM loader's window (loader/phy62xx_loader.ld) is 512 bytes inside
+ * The RAM loader's window (loader/phy62xx_loader.ld) is 640 bytes inside
  * the stack's guaranteed 2 KB, used only while the image is quiet (`L`).
  *
  * The ROM's functions are named in a second, generated linker script from

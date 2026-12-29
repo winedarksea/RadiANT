@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The PB-03F's Bluetooth link, its state machine and its times.
+tests:
+  radiant.phy62xx_ble:
+    tags:
+      - radiant
+      - radiant_ble
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim

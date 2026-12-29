@@ -15,8 +15,14 @@
  * (trainer_source.h).
  *
  * TRAINER_BLE: the same trainer over Bluetooth too (trainer_ble.c). One state;
- * the arbiter decides which side's commands count.
+ * the arbiter decides which side's commands count. With TRAINER_ANT 0 it is over
+ * Bluetooth only, for a chip that runs one radio or the other: no RadiANT call is
+ * made.
  */
+
+#ifndef TRAINER_ANT
+#define TRAINER_ANT 1
+#endif
 
 #include <errno.h>
 #include <stdbool.h>
@@ -43,8 +49,20 @@
 #include "trainer_node.h"
 #endif
 
+#if !TRAINER_ANT && !defined(TRAINER_BLE)
+#error "a trainer with no radio"
+#endif
+
+/* A build that gives no number: every unit has this one. */
+#define TRAINER_DEFAULT_NUMBER 40278u
 #ifndef TRAINER_DEVICE_NUMBER
-#define TRAINER_DEVICE_NUMBER 40278u
+#define TRAINER_DEVICE_NUMBER TRAINER_DEFAULT_NUMBER
+#endif
+/* Before the radio is started the console is read this long, so that `q` and
+ * the RAM loader are reached even if starting the radio hangs: the watchdog
+ * resets the chip and the wait comes again. 0: no wait. */
+#ifndef TRAINER_CONSOLE_WAIT_MS
+#define TRAINER_CONSOLE_WAIT_MS 0u
 #endif
 #ifndef TRAINER_TRANS_TYPE
 #define TRAINER_TRANS_TYPE 5u
@@ -72,17 +90,20 @@
 #define TRAINER_CTRL_ANT_TIMEOUT_MS 30000u
 #endif
 
+#define TICK_MS 250u
+
+#if TRAINER_ANT
 #define FEC_CHANNEL 0u
 #define FEC_NETWORK 0u
 #define FEC_RF_FREQ 57u
-#define TICK_MS 250u
 
 /* The ANT+ network key, as published by thisisant.com for ANT+ products. */
 static const uint8_t ant_plus_key[8] = {0xB9, 0xA5, 0x21, 0xFB, 0xBD, 0x72, 0xC3, 0x45};
 
-static struct trainer_equip equip;
 static struct radiant_profile_fec_tx fec;
 static struct radiant_profile_fec_inbox commands;
+#endif
+static struct trainer_equip equip;
 static struct trainer_inbox reports;
 static struct trainer_sim_model sim;
 static radiant_time_t tick_due;
@@ -144,6 +165,7 @@ static const struct trainer_source_ops brake = {
 
 /* ── The equipment ────────────────────────────────────────────────────── */
 
+#if TRAINER_ANT
 static void publish(void)
 {
 	struct radiant_profile_fec_general g;
@@ -162,6 +184,11 @@ static void publish(void)
 	radiant_profile_fec_tx_set_track(&fec, &tr);
 	radiant_profile_fec_tx_set_user(&fec, &u);
 }
+#else
+static void publish(void)
+{
+}
+#endif
 
 #if defined(TRAINER_BLE)
 /* trainer_node.h, for trainer_ble.c. */
@@ -199,7 +226,6 @@ static void on_status(const uint8_t *msg, size_t len, void *ctx)
 /* One command, and what the brake reported. True if there was something. */
 static bool work(uint32_t ms)
 {
-	struct radiant_profile_fec_inbox_entry in;
 	struct trainer_report r;
 	enum trainer_source_event e;
 	enum trainer_inbox_item item = trainer_inbox_pop(&reports, &r, &e);
@@ -208,11 +234,19 @@ static bool work(uint32_t ms)
 		(void)trainer_logic_event(e);
 	} else if (item == TRAINER_INBOX_REPORT) {
 		trainer_logic_report(&r);
-	} else if (radiant_profile_fec_inbox_pop(&commands, &in) ==
-		   RADIANT_PROFILE_FEC_INBOX_PAGE) {
-		trainer_logic_fec_page(in.body, in.epoch, in.sequence, ms);
 	} else {
+#if TRAINER_ANT
+		struct radiant_profile_fec_inbox_entry in;
+
+		if (radiant_profile_fec_inbox_pop(&commands, &in) !=
+		    RADIANT_PROFILE_FEC_INBOX_PAGE) {
+			return false;
+		}
+		trainer_logic_fec_page(in.body, in.epoch, in.sequence, ms);
+#else
+		(void)ms;
 		return false;
+#endif
 	}
 	return true;
 }
@@ -227,7 +261,7 @@ static void __attribute__((noinline)) equipment(radiant_time_t now)
 #endif
 
 	if (now >= tick_due) {
-		if (rs_quiet_us() >= TRAINER_MODEL_US) {
+		if (TRAINER_MODEL_US == 0u || rs_quiet_us() >= TRAINER_MODEL_US) {
 			radiant_time_t t = radiant_radio_now();
 			struct trainer_report r;
 
@@ -255,6 +289,7 @@ static void __attribute__((noinline)) equipment(radiant_time_t now)
 
 /* ── The radio ────────────────────────────────────────────────────────── */
 
+#if TRAINER_ANT
 static void next_page(void)
 {
 	uint8_t body[8];
@@ -303,6 +338,26 @@ static bool radio_open(void)
 	       radiant_ant_channel_open(FEC_CHANNEL) == 0u;
 }
 
+static void radio_poll(void)
+{
+	(void)radiant_ant_poll();
+}
+#else
+/* trainer_ble_start() opened it, and trainer_ble_tick() polls it. */
+static bool radio_open(void)
+{
+	return true;
+}
+
+static void next_page(void)
+{
+}
+
+static void radio_poll(void)
+{
+}
+#endif
+
 /* ── The console ──────────────────────────────────────────────────────── */
 
 static void status(void)
@@ -310,9 +365,13 @@ static void status(void)
 	static const char *const mode[] = {"free", "resistance", "power", "road"};
 	static const char *const run[] = {"idle", "running", "paused", "stopped"};
 
-	app_board_printf("trainer #%u: %s, mode %s, power %u W cadence %u speed %u mm/s, target "
+	app_board_printf("trainer #%u%s: %s, mode %s, power %u W cadence %u speed %u mm/s, target "
 			 "%u W, resistance %u/1000, grade %d/10000, epoch %u\r\n",
-			 TRAINER_DEVICE_NUMBER, run[equip.run], mode[equip.mode],
+			 TRAINER_DEVICE_NUMBER,
+			 TRAINER_DEVICE_NUMBER == TRAINER_DEFAULT_NUMBER
+				 ? " (the default number: give each unit its own)"
+				 : "",
+			 run[equip.run], mode[equip.mode],
 			 equip.rep.power_w, equip.rep.cadence_rpm,
 			 (unsigned int)equip.rep.speed_mm_s, equip.target_power_w,
 			 equip.resistance_permille, (int)equip.sim.grade_centi_pct,
@@ -387,13 +446,17 @@ static bool __attribute__((noinline)) trainer_init(void)
 	};
 	const struct trainer_logic_cfg logic = {
 		.equip = &equip,
+#if TRAINER_ANT
 		.fec = &fec,
+#endif
 #if defined(TRAINER_BLE)
 		.session_changed = on_session,
 		.ftms_status = on_status,
 #endif
 	};
+#if TRAINER_ANT
 	struct radiant_profile_fec_tx_cfg cfg;
+#endif
 
 	trainer_sim_model_init(&sim);
 	trainer_inbox_init(&reports);
@@ -403,6 +466,7 @@ static bool __attribute__((noinline)) trainer_init(void)
 #if defined(TRAINER_BLE)
 	radiant_ctrl_init(TRAINER_CTRL_ANT_TIMEOUT_MS, trainer_cmd_ctrl_gates());
 #endif
+#if TRAINER_ANT
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.id.hw_revision = 1u;
 	cfg.id.manufacturer_id = 255u; /* development */
@@ -418,6 +482,7 @@ static bool __attribute__((noinline)) trainer_init(void)
 	if (radiant_profile_fec_tx_init(&fec, &cfg) != 0) {
 		return false;
 	}
+#endif
 	publish();
 #if defined(TRAINER_BLE)
 	{
@@ -437,9 +502,21 @@ int main(void)
 	radiant_time_t last;
 
 	app_board_init();
+	if (TRAINER_CONSOLE_WAIT_MS != 0u) {
+		/* R, C and q are the board's; L and J are taken after q. */
+		radiant_time_t end = radiant_radio_now() + TRAINER_CONSOLE_WAIT_MS * 1000u;
+
+		app_board_printf("trainer: radio in %u ms, q stops first\r\n",
+				 (unsigned int)TRAINER_CONSOLE_WAIT_MS);
+		while (radiant_radio_now() < end) {
+			(void)app_console_line();
+			app_board_poll();
+		}
+	}
 	if (!trainer_init() || !radio_open()) {
 		app_board_printf("trainer: start refused\r\n");
 		for (;;) {
+			(void)app_console_line();
 			app_board_poll();
 		}
 	}
@@ -456,7 +533,7 @@ int main(void)
 			counts.loop_max_us = (uint32_t)(t - last);
 		}
 		last = t;
-		(void)radiant_ant_poll();
+		radio_poll();
 		after = radiant_radio_now();
 		if (after - t > counts.poll_max_us) {
 			counts.poll_max_us = (uint32_t)(after - t);

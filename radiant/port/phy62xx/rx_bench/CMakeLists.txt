@@ -23,3 +23,4 @@ target_compile_definitions(rx_bench PRIVATE RADIANT_PHY62XX_BENCH=1)
 radiant_baremetal_add(rx_bench
 	CONFIG_HEADER ${CMAKE_CURRENT_LIST_DIR}/radiant_config.h)
 phy62xx_image(rx_bench)
+phy62xx_stage2()

@@ -18,6 +18,9 @@ extern "C" {
  * calls it at init; a board calls it earlier when it wants
  * radiant_radio_now() (and so radiant_port_uptime_ms()) before that. */
 void radiant_phy62xx_timebase_start(void);
+/* That clock, extended to 64 bits (phy62xx_clock.c). */
+#define PHY62XX_TICKS_PER_US 4u
+uint64_t phy62xx_ticks(void);
 
 /* What the backend counted since start. */
 struct radiant_phy62xx_stats {
@@ -39,6 +42,10 @@ struct radiant_phy62xx_stats {
 };
 
 const struct radiant_phy62xx_stats *radiant_phy62xx_stats_get(void);
+
+/* For work that must not delay the radio: the time until its next operation's
+ * alarm. 0 while one runs, UINT32_MAX with nothing armed. */
+uint32_t radiant_phy62xx_quiet_us(void);
 
 #if defined(RADIANT_PHY62XX_BENCH)
 /*

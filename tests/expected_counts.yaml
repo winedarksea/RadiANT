@@ -222,7 +222,9 @@
 # 2026-12-26 (wip/sp-usb): 135, dongle_thread.usb_next (the class for Zephyr's new USB stack).
 # 2026-12-27 (wip/sp-late): 134, equipment.slots.bluetooth.
 # 2026-12-29 (wip/rr-t2): 138, radiant.unit.steer_one (a one-entry steer queue).
-min_scenarios: 138
+# 2026-12-29 (wip/rr-t1): 139, radiant.phy62xx_ble (the PB-03F's Bluetooth link).
+# 2026-12-29 (wip/rr-t1): 140, radiant.phy62xx_loader (the PB-03F's RAM loader).
+min_scenarios: 140
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -1037,11 +1039,16 @@ min_scenarios: 138
 # 2026-12-29 (cassandra, wip/rr-t2): +1857, radiant.unit.steer_one.
 # 2026-12-29 (wip/rr-c2): equipment.glue and .l4_all +4 (the strength acceptance
 # run's count), radiant.api.bcast_replace +1 (CONFIG_RADIANT_ANT_TX_SENT_HOOK).
+# 2026-12-29 (cassandra t1b, wip/rr-t1): +15, radiant.phy62xx_ble (new).
+# 2026-12-29 (cassandra t1full2 + t1apps, wip/rr-t1, review fixes): +8,
+# radiant.phy62xx_ble +5 and each of the three radiant.port_ble +1.
 # 2026-12-29 (wip/rr-l3): +1 unknown-battery case in each of 18 radiant.unit scenarios.
+# 2026-12-29 (cassandra, wip/rr-t1, second review): +17, radiant.phy62xx_loader 12 (new),
+# radiant.phy62xx_ble +2 and each of the three radiant.port_ble +1.
 # 2026-12-29 (wip/rr-s1, a search in which every channel names its device): +4 in each radiant.unit
 # scenario (test_search.c 3, test_search_rf.c 1), +1 more in multi_addr and steer_one.
 # 2026-12-29 (wip/rr-c1): +1, first presses against the gear changer's scan windows: remote.ble_thread.
-min_testcases: 41772
+min_testcases: 41812
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2884,6 +2891,12 @@ min_cases.dongle_thread.self_rows: 26
 # bench image's logic (9), and corrupted heart-rate frames through CRC repair and the payload
 # check, with the rate of wrong values accepted (4).
 min_cases.radiant.phy62xx_rx_bench: 13
+# radiant.phy62xx_ble (2026-12-29, cassandra t1b, wip/rr-t1): radiant/tests/phy62xx_ble - the
+# PB-03F's Bluetooth link and its answer times, with the radio and a phone played by the test.
+min_cases.radiant.phy62xx_ble: 22
+# radiant.phy62xx_loader (2026-12-29, cassandra t1q2, wip/rr-t1): radiant/tests/phy62xx_loader -
+# the PB-03F's RAM loader, with its line, clock and RAM played by the test.
+min_cases.radiant.phy62xx_loader: 12
 # radiant.radio_simple (2026-12-25, cassandra rssimple, wip/ch572): radiant/tests/radio_simple -
 # port/baremetal/radiant_radio_simple.c against the radio HAL contract, on a fake chip.
 min_cases.radiant.radio_simple: 45
@@ -2892,14 +2905,14 @@ min_cases.radiant.radio_simple: 45
 min_cases.radiant.ch572_store: 9
 # radiant.port_ble (2026-12-25, cassandra ch572ble3, wip/ch572): radiant/tests/port_ble - port/ble's
 # connection, attribute server and Fitness Machine Service, with a phone played by the test.
-min_cases.radiant.port_ble: 52
+min_cases.radiant.port_ble: 54
 # radiant.port_ble.security (2026-12-25, cassandra enc4, wip/ch572-enc): the same with BLE_SECURITY,
 # and pairing, link encryption, their cryptography and random numbers (41 more).
-min_cases.radiant.port_ble.security: 93
+min_cases.radiant.port_ble.security: 95
 # radiant.port_ble.button (2026-12-26, cassandra, wip/ch572-pair-button): the same with a pairing
 # button held before each pairing, and the button's own cases (9 more). wip/ch572-forget-all: 9 more
 # for its light and for the hold that erases every pairing.
-min_cases.radiant.port_ble.button: 111
+min_cases.radiant.port_ble.button: 113
 # radiant.ch572_bond (2026-12-25, cassandra enc4, wip/ch572-enc): radiant/tests/ch572_bond - the
 # CH572's bond store against a model of the flash, with the power cut at every write.
 # radiant.act.sec_lock (2026-12-26, cassandra sec1a, wip/lr-sec-fixes): radiant.act.production_queues

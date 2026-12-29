@@ -662,14 +662,18 @@ if ($Backend -eq 'core' -and $halTiModule) {
 #
 # apps/bike_light with light.conf;module.conf, what a maker is told to build;
 # the boards of bike_light.light in its sample.yaml. ci.yml's bike-light job
-# builds the same three and reads back the same lines.
+# builds the same four and reads back the same lines.
 $lightTargets = @(
     @{ dir='light_feather'; board='adafruit_feather_nrf52840/nrf52840/uf2' }
     @{ dir='light_nrf52dk'; board='nrf52dk/nrf52832' }
     @{ dir='light_l15';     board='nrf54l15dk/nrf54l15/cpuapp' }
+    # Without group sync across riders: two channels, no beacon and no scan.
+    @{ dir='light_nrf52dk_nosync'; board='nrf52dk/nrf52832'; nosync=$true }
 )
 $lightAsserts = @('CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_BIKE_LIGHT_PRODUCT=y', 'CONFIG_BIKE_LIGHT_CERTIFIED_MODULE=y',
     'CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y', '# CONFIG_SHELL is not set', '# CONFIG_SERIAL is not set')
+$lightSyncAsserts = @('CONFIG_RADIANT_LIGHT_GROUP_SYNC=y', 'CONFIG_RADIANT_MAX_CHANNELS=4')
+$lightNoSyncAsserts = @('# CONFIG_RADIANT_LIGHT_GROUP_SYNC is not set', 'CONFIG_RADIANT_MAX_CHANNELS=2')
 
 # ---- The bare-metal ports ----------------------------------------------------
 #
@@ -690,6 +694,11 @@ $bareTargets = @(
     @{ dir='ch572_light_sync';   port='ch572';   app='light';   elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1') }
     @{ dir='pb03f_light_sync';   port='phy62xx'; app='light';   elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1;LIGHT_CONSOLE=0;LIGHT_DEVICE_NUMBER=23199') }
     @{ dir='pb03f_light_sync_con'; port='phy62xx'; app='light'; elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1', '-DPHY62XX_ROM_RAM=ON') }
+    # ANT+ only. The link refuses less than 2 KB of stack.
+    @{ dir='pb03f_trainer';      port='phy62xx'; app='trainer'; elf='phy62xx_trainer'; radio='ant' }
+    # Bluetooth only, and the bench image that times its answers. Not run yet.
+    @{ dir='pb03f_trainer_ble';  port='phy62xx'; app='trainer_ble'; elf='phy62xx_trainer_ble'; pairing=$false; radio='ble' }
+    @{ dir='pb03f_ble_bench';    port='phy62xx'; app='ble_bench'; elf='ble_bench' }
     # LIGHT_CERTIFIED_MODULE (port/light/light_config.h): what builds and what is refused.
     @{ dir='ch572_light_cert';   port='ch572';   app='light';   elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1', '-DCH572_MOD_INDEX=0') }
     @{ dir='ch572_light_cert_mod_fail'; port='ch572'; app='light'; elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1'); expect_fail='needs modulation index 0.5' }
@@ -1874,6 +1883,7 @@ try {
             $out = Join-Path $repo "build\$($t.dir)"
             Write-Host "`n=== bike_light $($t.dir)  [$($t.board)]" -ForegroundColor Cyan
             $extra = @('--', '-DRADIANT_BACKEND=nrf', '-Dbike_light_EXTRA_CONF_FILE=light.conf;module.conf')
+            if ($t.nosync) { $extra += '-DCONFIG_RADIANT_LIGHT_GROUP_SYNC=n' }
             $log = Join-Path $env:TEMP "build_$($t.dir).log"
             $rc = Invoke-West @('-z', $zephyr, 'build', '-s', (Join-Path $repo 'apps\bike_light'), '--sysbuild',
                                 '-d', $out, '-b', $t.board, '-p', 'always') $extra $log
@@ -1882,12 +1892,12 @@ try {
                 throw "build failed for bike_light $($t.dir); full log at $log"
             }
             $cfg = Get-Content (Join-Path $out 'bike_light\zephyr\.config')
-            foreach ($line in $lightAsserts) {
+            foreach ($line in $lightAsserts + $(if ($t.nosync) { $lightNoSyncAsserts } else { $lightSyncAsserts })) {
                 if ($cfg -cnotcontains $line) {
                     throw "bike_light $($t.dir): expected '$line' in .config"
                 }
             }
-            Write-Host "  ok: light.conf;module.conf"
+            Write-Host "  ok: light.conf;module.conf$(if ($t.nosync) { ', no group sync' })"
         }
     }
 
@@ -1976,6 +1986,16 @@ try {
             if ($t.app -eq 'trainer') {
                 $has = [bool](& "${prefix}nm.exe" $elf | Where-Object { $_ -cmatch ' ble_pair_button$' })
                 if ($has -ne [bool]$t.button) { throw "$($t.dir): the pairing button in the image is $has, expected $([bool]$t.button)" }
+            }
+            if ($t.ContainsKey('radio')) {
+                # One radio an image. The link optimiser inlines the start
+                # functions, but leaves a symbol for each source file it took.
+                $syms = & "${prefix}nm.exe" $elf
+                $ant = [bool]($syms | Where-Object { $_ -cmatch ' (radiant_radio_phy62xx\.c\.|radiant_radio_init$|radiant_ant_init$)' })
+                $ble = [bool]($syms | Where-Object { $_ -cmatch ' (ble_radio\.c\.|ble_radio_start$|ble_link_init$)' })
+                if ($ant -ne ($t.radio -eq 'ant') -or $ble -ne ($t.radio -eq 'ble')) {
+                    throw "$($t.dir): in the image, ANT radio $ant and Bluetooth radio $ble; wanted $($t.radio) only"
+                }
             }
             Select-String -Path $log -Pattern '^\s*(FLASH|RAM|ram):' | ForEach-Object { Write-Host "  $($_.Line.Trim())" }
             Write-Host "  ok: $($t.elf).elf"

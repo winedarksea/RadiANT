@@ -152,6 +152,44 @@ ZTEST(ble_conn, test_requests_it_must_refuse)
 	zassert_true(ble_conn_open(lldata, 0u, 0u));
 }
 
+/* 4.5.2: the timeout outlasts (1 + latency) x 2 intervals; 4.5.3: a window of
+ * 1.25 to 10 ms. */
+ZTEST(ble_conn, test_latency_and_window)
+{
+	const uint8_t no_window[12] = {0x00, 0, 0, 0, 40, 0, 0, 0, 144, 1, 3, 0};
+	/* 50 ms and 4 s: a latency of 39 is exactly 4 s, 38 is inside it. */
+	const uint8_t too_long[12] = {0x00, 1, 0, 0, 40, 0, 39, 0, 144, 1, 3, 0};
+	const uint8_t fits[12] = {0x00, 1, 0, 0, 40, 0, 38, 0, 144, 1, 5, 0};
+
+	lldata[7] = 0u;
+	zassert_false(ble_conn_open(lldata, 0u, 0u), "no window");
+	lldata[7] = 2u;
+	/* 30 ms and 2 s: 33 events are 2.04 s, 32 are 1.98 s. */
+	lldata[12] = 33u;
+	zassert_false(ble_conn_open(lldata, 0u, 0u));
+	lldata[12] = 32u;
+	zassert_true(ble_conn_open(lldata, 0u, 0u));
+	zassert_equal(ble_conn.latency, 32u);
+	lldata[12] = 0xF4u; /* 500, with a timeout that would outlast it */
+	lldata[13] = 1u;
+	lldata[10] = 6u;
+	lldata[14] = 0x80u;
+	lldata[15] = 0x0Cu;
+	zassert_false(ble_conn_open(lldata, 0u, 0u));
+	lldata[12] = 0xF3u;
+	zassert_true(ble_conn_open(lldata, 0u, 0u));
+	before(NULL);
+	control(no_window, sizeof(no_window));
+	control(too_long, sizeof(too_long));
+	control(fits, sizeof(fits));
+	while (ble_conn.event < 5u) {
+		zassert_equal(ble_conn.interval_us, INTERVAL_US);
+		idle();
+	}
+	zassert_equal(ble_conn.latency, 38u);
+	zassert_equal(ble_conn.updates, 1u);
+}
+
 ZTEST(ble_conn, test_channels_all_used)
 {
 	/* Selection algorithm 1: on by the hop, and round. */
@@ -599,6 +637,8 @@ ZTEST(ble_conn, test_random_packets)
 			lldata[9] = 0u;
 			lldata[10] = 6u + lldata[10] % 40u;
 			lldata[11] = 0u;
+			lldata[12] %= 3u; /* latency */
+			lldata[13] = 0u;
 			lldata[15] = 1u + lldata[15] % 12u;
 			lldata[21] = 5u + lldata[21] % 12u;
 			(void)ble_conn_open(lldata, peer_random(), now_ms);
