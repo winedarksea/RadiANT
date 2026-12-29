@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Flash a CH572 over its own USB cable, with no button (README.md, "No button").
 
-    python flash.py app.bin [--expect TEXT]
+    python flash.py app.bin [--expect TEXT | --no-console]
     python flash.py --install ch572_loader.hex --wchisp <wchisp>
 
 The first form talks to our resident loader over the USB serial port. An app
-that is running is asked to make way for it with a 1200 baud touch.
+that is running is asked to make way for it with a 1200 baud touch, whether it
+answers on the console or not. --no-console is for a new app built without one:
+it cannot say what it is, so it is watched instead, until it has stayed on USB
+for 7 s or the loader is back. The exit code is 0 when done, 1 when it failed,
+and 3 when a --no-console app could not be confirmed to run.
 
 --install puts the resident loader itself on a board, through the chip's ROM
 bootloader: start it, then hold DOWNLOAD while plugging the board in. It only
@@ -29,7 +33,18 @@ LOADER = "ok ch572 loader"
 FLASH_SIZE, SECTOR, PAGE = 0x3B000, 4096, 256
 
 
+# --no-console: how long the new app is watched, and how long its port must stay
+# to count. A bad start lasts under 5 s (CH572_HEALTHY_MS), so none stays 7 s.
+# Three bad starts, some 15 s, bring the loader back.
+WATCH_S, STAYS_S = 19.0, 7.0
+UNCONFIRMED = 3
+
+
 class Failed(Exception):
+    pass
+
+
+class Unconfirmed(Exception):
     pass
 
 
@@ -97,8 +112,59 @@ def touch(port):
         pass  # it left before the port was closed
 
 
+def silent_status(timeout=15):
+    """status(), or (port, "") for an app that answers nothing."""
+    try:
+        return status(timeout)
+    except Failed:
+        port = find_console()
+        if not port:
+            raise
+        return port, ""
+
+
+def says_loader(port):
+    """True or False by what the port answers to `s`; None if it could not be
+    asked."""
+    try:
+        with open_console(port, 0.5) as s:
+            return ask(s, "s", [LOADER], timeout=0.5).startswith(LOADER)
+    except Failed:
+        return False  # it answers nothing, as an app without a console
+    except (serial.SerialException, OSError):
+        return None
+
+
+def watch_silent():
+    """The port of a new app without a console once it has stayed, or Failed if
+    the loader came back, or Unconfirmed."""
+    end = time.monotonic() + WATCH_S
+    since = None
+    while time.monotonic() < end:
+        port = find_console()
+        new = port and since is None
+        if new:
+            since = time.monotonic()
+        elif not port:
+            since = None
+        stayed = bool(port) and time.monotonic() - since >= STAYS_S
+        if new or stayed:
+            loader = says_loader(port)
+            if loader:
+                raise Failed(f"{port}: the loader is back: the new app does not run")
+            if stayed:
+                if loader is False:
+                    return port
+                since = None
+        time.sleep(0.05)
+    raise Unconfirmed(
+        f"the new app never stayed on USB for {STAYS_S:.0f} s: it is written, "
+        "but it may not be running"
+    )
+
+
 def to_loader():
-    port, got = status()
+    port, got = silent_status()
     if not got.startswith(LOADER):
         touch(port)
         if not wait_console(False, 5):
@@ -133,7 +199,7 @@ def write_app(s, app):
     ok("G")
 
 
-def flash(path, expect=None):
+def flash(path, expect=None, no_console=False):
     with open(path, "rb") as f:
         app = f.read()
     if app[4:8] != APP_MAGIC:
@@ -146,6 +212,9 @@ def flash(path, expect=None):
     with open_console(port) as s:
         write_app(s, app)
     wait_console(False, 5)
+    if no_console:
+        print(f"{watch_silent()}: the new app answers nothing, as built", flush=True)
+        return
     port, got = status()
     if got.startswith(LOADER) or (expect and expect not in got):
         raise Failed(f"{port}: not the new app: {got}")
@@ -166,18 +235,24 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("app", nargs="?", help="the app's .bin")
     ap.add_argument("--expect", help="text the new app's `s` must hold")
+    ap.add_argument("--no-console", action="store_true", help="the new app has no console")
     ap.add_argument("--install", metavar="HEX", help="put the resident loader on the board")
     ap.add_argument("--wchisp", default="wchisp", help="the wchisp program, for --install")
     ap.add_argument("--wait", type=int, default=120, help="seconds --install waits for the board")
     a = ap.parse_args()
     if bool(a.app) == bool(a.install):
         ap.error("give an app, or --install")
+    if a.expect and a.no_console:
+        ap.error("an app without a console cannot be asked for --expect")
     t0 = time.monotonic()
     try:
         if a.install:
             install(a.install, a.wchisp, a.wait)
         else:
-            flash(a.app, a.expect)
+            flash(a.app, a.expect, a.no_console)
+    except Unconfirmed as e:
+        print(f"NOT CONFIRMED: {e}", file=sys.stderr)
+        sys.exit(UNCONFIRMED)
     except (Failed, serial.SerialException) as e:
         sys.exit(f"FAILED: {e}")
     print(f"done in {time.monotonic() - t0:.1f} s")

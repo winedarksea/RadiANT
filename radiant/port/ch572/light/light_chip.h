@@ -18,8 +18,15 @@
 #else
 #define LB_CONSOLE_HELP " h"
 #endif
+/* `O <n>`: the wake settings to try (light_chip.c). */
+#define LB_WAKE_SETTINGS 3u
 
-_Static_assert(LIGHT_BUTTON_GPIO < 0, "no button on the CH572 yet (light_chip_config.h)");
+/* A pin of port A that is not the USB's (0, 1) or the reset's (7, 8). */
+_Static_assert(LIGHT_BUTTON_GPIO < 0 ||
+		       (((LIGHT_BUTTON_GPIO >= 2 && LIGHT_BUTTON_GPIO <= 6) ||
+			 (LIGHT_BUTTON_GPIO >= 9 && LIGHT_BUTTON_GPIO <= 11)) &&
+			LIGHT_BUTTON_GPIO != LIGHT_LED_GPIO),
+	       "LIGHT_BUTTON_GPIO: -1, or PA2 to PA6 or PA9 to PA11, not the LED's");
 
 #define lb_reset        ch572_reset
 #define lb_start_cause  ch572_start_cause
@@ -36,6 +43,12 @@ _Static_assert(LIGHT_BUTTON_GPIO < 0, "no button on the CH572 yet (light_chip_co
 
 /* light_chip.c */
 void lb_init(void);
+#if LIGHT_BUTTON_GPIO >= 0
+bool lb_button_down(void);
+void lb_power_off(void);
+void lb_wake_select(uint8_t n);
+#endif
+uint8_t lb_battery(void);
 void lb_led_duty(uint8_t duty);
 void lb_wdt_feed(void);
 void lb_drain(void);

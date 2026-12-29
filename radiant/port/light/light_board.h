@@ -21,6 +21,10 @@
  *   bool lb_button_down(void)        only called with a button
  *   void lb_power_off(void)          off until the button; may return only by
  *                                    a reset. Only called with a button
+ *   uint8_t lb_battery(void)         RADIANT_PROFILE_LIGHT_BATTERY_*, or
+ *                                    _INVALID if unknown: the default.
+ *                                    Read at start and every minute, so it
+ *                                    must not wait long (port/README.md)
  *   void lb_wdt_feed(void)           not calling it for a few seconds resets
  *                                    the chip
  *   void lb_reset(void), uint32_t lb_start_cause(void)
