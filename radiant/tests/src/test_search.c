@@ -1643,6 +1643,65 @@ ZTEST(radiant_search, test_revisits_stop_when_the_search_ends)
 	end_of_test();
 }
 
+/* A SCAN never ends, so one steered dwell and then the round robin would leave
+ * it deaf to the device it names for all but one dwell of a sweep. */
+ZTEST(radiant_search, test_named_scans_keep_the_sweep_on_their_set)
+{
+	struct radiant_search_id_filter want_one = { 0x09A1u, 0u, 0u };
+	struct radiant_search_id_filter want_near = { 0x0AA2u, 0u, 0u }; /* the same set */
+	uint32_t other = 0u;
+
+	bring_up(false);
+	zassert_ok(radiant_search_begin(&g_s, 0u, RADIANT_SEARCH_MODE_SCAN, &want_one,
+					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	zassert_ok(radiant_search_begin(&g_s, 1u, RADIANT_SEARCH_MODE_SCAN, &want_near,
+					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	for (uint32_t i = 0u; i < 6u; i++) {
+		zassert_equal(RADIANT_SEARCH_OK, win_open());
+		zassert_equal(20u, g_w.set_index, "window %u on set %u", i, g_w.set_index);
+		win_run();
+	}
+
+	/* A search beside them needs the sweep: every set has its turn again. */
+	zassert_ok(radiant_search_begin(&g_s, 2u, RADIANT_SEARCH_MODE_ACQUIRE, &want_any,
+					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	for (uint32_t i = 0u; i < 33u; i++) {
+		zassert_equal(RADIANT_SEARCH_OK, win_open());
+		other |= 1u << g_w.set_index;
+		win_run();
+	}
+	zassert_equal(UINT32_MAX, other, "sets visited 0x%08x", other);
+
+	zassert_ok(radiant_search_end(&g_s, 0u));
+	zassert_ok(radiant_search_end(&g_s, 1u));
+	zassert_ok(radiant_search_end(&g_s, 2u));
+	end_of_test();
+}
+
+/* Two scans that name devices in two sets share the sweep as before. */
+ZTEST(radiant_search, test_named_scans_of_two_sets_sweep)
+{
+	struct radiant_search_id_filter want_a = { 0x09A1u, 0u, 0u };
+	struct radiant_search_id_filter want_b = { 0x0901u, 0u, 0u };
+	uint32_t visited = 0u;
+
+	bring_up(false);
+	zassert_ok(radiant_search_begin(&g_s, 0u, RADIANT_SEARCH_MODE_SCAN, &want_a,
+					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	zassert_ok(radiant_search_begin(&g_s, 1u, RADIANT_SEARCH_MODE_SCAN, &want_b,
+					radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	for (uint32_t i = 0u; i < 34u; i++) {
+		zassert_equal(RADIANT_SEARCH_OK, win_open());
+		visited |= 1u << g_w.set_index;
+		win_run();
+	}
+	zassert_equal(UINT32_MAX, visited, "sets visited 0x%08x", visited);
+
+	zassert_ok(radiant_search_end(&g_s, 0u));
+	zassert_ok(radiant_search_end(&g_s, 1u));
+	end_of_test();
+}
+
 ZTEST(radiant_search, test_seen_cache_expires_at_sixty_seconds)
 {
 	struct radiant_search_id_filter want_pwr = { 0u, 0x0Bu, 0u };

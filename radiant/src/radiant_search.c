@@ -361,13 +361,44 @@ static bool take_steer(struct radiant_search *s, uint16_t *set)
 	return true;
 }
 
+/* The one set worth a dwell when every searching channel is a SCAN that names a
+ * device in it, else none. A SCAN never ends, so without this it would get
+ * one steered dwell and then one in n_sets. */
+static uint16_t named_scan_set(const struct radiant_search *s)
+{
+	uint16_t set = RADIANT_SEARCH_SETS_NONE;
+
+	for (uint8_t c = 0; c < (uint8_t)RADIANT_SEARCH_MAX_CHANNELS; c++) {
+		const struct radiant_search_chan *ch = &s->chans[c];
+		uint16_t k;
+
+		if (!ch->active) {
+			continue;
+		}
+		if (ch->mode != RADIANT_SEARCH_MODE_SCAN || ch->want.device_number == 0u) {
+			return RADIANT_SEARCH_SETS_NONE;
+		}
+		k = radiant_search_set_for_devnum(s, ch->want.device_number);
+		if (set != RADIANT_SEARCH_SETS_NONE && set != k) {
+			return RADIANT_SEARCH_SETS_NONE;
+		}
+		set = k;
+	}
+	return set;
+}
+
 static void select_next_set(struct radiant_search *s)
 {
+	uint16_t named = named_scan_set(s);
 	uint16_t set;
-	bool steered = false;
+	bool steered = take_steer(s, &set);
 
-	if (take_steer(s, &set)) {
-		steered = true;
+	if (named != RADIANT_SEARCH_SETS_NONE) {
+		/* The steer taken above was this one, or left over. One dwell is
+		 * a whole pass: another frequency or address has its turn next. */
+		set = named;
+		s->pass_done = true;
+	} else if (steered) {
 		RADIANT_COUNT(s->stats.cache_steers++);
 	} else {
 		set = s->next_set;

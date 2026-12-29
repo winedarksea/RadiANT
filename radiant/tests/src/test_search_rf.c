@@ -646,3 +646,28 @@ ZTEST(radiant_search_rf, test_a_pass_that_ended_undeclared_does_not_leak)
 
 	assert_no_viol();
 }
+
+/* Scans that name one device on two frequencies stay on its set, one dwell on
+ * each frequency in turn. */
+ZTEST(radiant_search_rf, test_named_scans_on_two_frequencies_take_turns)
+{
+	struct radiant_search_id_filter want_one = { 0x09A1u, 0u, 0u };
+
+	bring_up();
+	zassert_ok(radiant_search_begin_rf(&g_s, 0u, RADIANT_SEARCH_MODE_SCAN, &want_one,
+					   radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE,
+					   RF_A));
+	zassert_ok(radiant_search_begin_rf(&g_s, 1u, RADIANT_SEARCH_MODE_SCAN, &want_one,
+					   radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE,
+					   RF_B));
+	for (uint32_t i = 0u; i < 8u; i++) {
+		zassert_equal(RADIANT_SEARCH_OK, win_open());
+		zassert_equal(20u, g_w.set_index);
+		zassert_equal((i % 2u) == 0u ? RF_A : RF_B, g_w.rf_index, "window %u", i);
+		win_run();
+	}
+	zassert_ok(radiant_search_end(&g_s, 0u));
+	zassert_ok(radiant_search_end(&g_s, 1u));
+
+	assert_no_viol();
+}
