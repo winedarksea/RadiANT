@@ -73,6 +73,23 @@
 #define LIGHT_TX_POWER_LEVEL 3
 #endif
 
+/* 1 for a light on a certified BLE module, as apps/bike_light's module.conf:
+ * the build fails unless it stays at 2457 MHz and at most +4 dBm, after the
+ * chip has rounded the level, with BLE's modulation. The PB-03F always sends
+ * that; a CH572 must be built with -DCH572_MOD_INDEX=0. It checks this image's
+ * settings, not the module's grant. */
+#ifndef LIGHT_CERTIFIED_MODULE
+#define LIGHT_CERTIFIED_MODULE 0
+#endif
+#if LIGHT_CERTIFIED_MODULE
+#include <radiant/radiant_profile_light.h>
+_Static_assert(RADIANT_PROFILE_LIGHT_RF_FREQ == 57,
+	       "LIGHT_CERTIFIED_MODULE: the light only uses 2457 MHz");
+/* LIGHT_CERTIFIED_LEVEL_MAX: light_chip_config.h. */
+_Static_assert(LIGHT_TX_POWER_LEVEL >= 0 && LIGHT_TX_POWER_LEVEL <= LIGHT_CERTIFIED_LEVEL_MAX,
+	       "LIGHT_CERTIFIED_MODULE: LIGHT_TX_POWER_LEVEL is above +4 dBm on this chip");
+#endif
+
 /* A serial console (status, mode, brake, counts, press): 1 on, 0 off. */
 #ifndef LIGHT_CONSOLE
 #define LIGHT_CONSOLE 1

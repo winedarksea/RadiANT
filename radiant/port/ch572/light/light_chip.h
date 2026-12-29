@@ -12,7 +12,12 @@
 
 #define LB_NAME "CH572"
 #define LB_HW_PWM 1
+/* light_config.h comes first. */
+#if LIGHT_CERTIFIED_MODULE
 #define LB_CONSOLE_HELP ""
+#else
+#define LB_CONSOLE_HELP " h"
+#endif
 
 _Static_assert(LIGHT_BUTTON_GPIO < 0, "no button on the CH572 yet (light_chip_config.h)");
 

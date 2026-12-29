@@ -123,6 +123,7 @@ with `-DLIGHT_DEFINES="LIGHT_DEVICE_NUMBER=1234;LIGHT_TYPE=0"` at configure time
 | `LIGHT_LED_GPIO` | 4 | The LED's GPIO number, in the SDK's numbering (on the PB-03F kit, 4 is the red LED on pin P7) |
 | `LIGHT_TX_POWER_LEVEL` | 3 (0 dBm) | ANT power level 0-4: -20, -12, -4, 0, +4 dBm (+5 on this chip). Stay at or below what the module was tested at |
 | `LIGHT_CONSOLE` | 1 | A serial console on UART0 (pins P9 TX, P10 RX at 115200) |
+| `LIGHT_CERTIFIED_MODULE` | 0 | 1 stops the build unless the light stays at 2457 MHz and at most +4 dBm: `LIGHT_TX_POWER_LEVEL` 3 or less here (4 on a TSOP16 part). The chip always sends BLE's modulation. It checks the image's settings; whether the module's grant covers these frames is not established |
 
 The pins for the UART are in [`phy62xx_board.h`](phy62xx_board.h).
 
