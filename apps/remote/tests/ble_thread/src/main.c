@@ -514,7 +514,7 @@ ZTEST(rm_ble_thread, test_two_hundred_first_presses)
 		rm_post_input(0u, true);
 		k_sleep(K_MSEC(80));
 		rm_post_input(0u, false);
-		k_sleep(K_MSEC(3000));
+		k_sleep(K_MSEC(1500)); /* the slowest takes about 0.8 s */
 		zassert_true(air.up);
 		zassert_equal(air.pressed, pressed + 1, "press %d: written %d times", i,
 			      air.pressed - pressed);

@@ -132,7 +132,8 @@ on the first advertisement it hears and counts none, and it is not told of a win
 | `new`, `long`: no press with an unknown end | It could hide a loss. Unknown: a board did not say, the lever did not count the press, a time stamp of the link or of the write is missing, the shift seems to begin before its link, the gear does not fit between two looks, or the step stopped in the middle of the press. The step ends there, as not measured |
 
 **What counts as a first press.** The lever numbers a press only when it has no link, and clears its time stamps then.
-So a new number with a link and a write stamped after it is a first press. A press without a number may have had a link.
+So a new number with a link and a write stamped after it is a first press. A press without a number may have had a
+link, or came while the lever still advertised for an earlier one.
 One that shifted without those stamps cannot be shown to be a first press either: both are unknown. A press that has a
 number and did not shift is lost, with or without a link.
 
