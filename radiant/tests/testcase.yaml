@@ -366,3 +366,22 @@ tests:
       - native_sim
     extra_configs:
       - CONFIG_RADIANT_MAX_CHANNELS=4
+
+  # The same with a ONE-ENTRY steer queue, which the CH572 heart-rate image has
+  # (port/ch572/hr sizes the seen ring at 1, and the queue follows it): push_steer()
+  # on a full queue, and steer_drop() from take_steer(), the retune and, with the
+  # multi-address sweep compiled in, the lane rotation. twister builds with
+  # warnings as errors, so this is also the check that the core builds cleanly at
+  # that size. Cases that need two queued steers skip themselves here.
+  radiant.unit.steer_one:
+    timeout: 300
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args:
+      - EXTRA_CFLAGS=-DRADIANT_SEARCH_STEER_ENTRIES=1
+    extra_configs:
+      - CONFIG_RADIANT_SEARCH_MULTI_ADDR=y
