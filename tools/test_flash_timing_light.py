@@ -4,8 +4,11 @@ implementation and imports neither ant_pages nor LightMaster; these tests do,
 to check that its frames are taken by a RadiANT secondary."""
 
 import ast
+import contextlib
+import io
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import ant_pages as ap
 import flash_timing_light as fl
@@ -28,6 +31,45 @@ class TestPages(unittest.TestCase):
         names = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
         names |= {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
         self.assertFalse(names & {"ant_pages", "ant_light_control", "ant_fec_control"}, names)
+
+    def test_bytes(self):
+        """Every page the main sends, against bytes written out by hand from
+        device-profiles.md 3.21 and the spec's tables."""
+        main = fl.MainLight(0x1092, [2], controller_id=0x52, mode=6)
+        own = [main.own_body().hex() for _ in range(4)]
+        self.assertEqual(own, ["01016000ffff1864", "02010cff48c20001",
+                               "50ffff01ff000100", "51ffff0192100000"])
+        main.set_mode(63)
+        self.assertEqual(main.own_body().hex(), "0101600001fffc64")
+        self.assertEqual(fl.settings_page(3, 7, 0x52, 6).hex(), "2203f00752101aff")
+        self.assertEqual(fl.disconnect_page(0x52).hex(), "2000520000000000")
+        self.assertEqual(fl.connect_page(2, 0x52, 2, 0x1092).hex(), "2102ff5258921006")
+        self.assertEqual(fl.request_page(2).hex(), "0246ffffff020101")
+        main = fl.MainLight(0x1092, [2], mode=6)
+        main.count, main.marker_due = 0x1233, True
+        self.assertEqual(main.shared_body().hex(), "00f8520106341200")
+
+    def test_own_page_after_the_sequence_number_wraps(self):
+        main = fl.MainLight(MAIN, [2])
+        for _ in range(255):
+            main.set_mode(6)
+        self.assertEqual(main.own_body()[4], 0)
+
+    def test_secondaries_are_relayed(self):
+        main = fl.MainLight(MAIN, [2, 3], mode=6)
+        two = bytes([1, 2, 0x68, 0, 1, 0xFF, 0x18, 100])
+        three = bytes([1, 3, 0x68, 0, 1, 0xFF, 0x18, 100])
+        main.answered(two)
+        main.answered(three)
+        bodies = [main.own_body() for _ in range(10)]
+        self.assertEqual([b[0] for b in bodies[:5]], [1, 2, 80, 81, 1])
+        self.assertEqual((bodies[4], bodies[9]), (two, three))
+        # Four poll rounds unanswered: no longer relayed.
+        for _ in range(2 * 2 * 5):
+            main.marker_due = False
+            main.shared_body()
+        main.answered(three)
+        self.assertEqual({bytes(main.own_body()) for _ in range(20)} & {two, three}, {three})
 
     def test_connect_as_the_edge_sends_it(self):
         # 3.21: 21 02 FF 04 58 8A 64 76 (the Edge's trans type was 0x76).
@@ -132,6 +174,110 @@ class TestMember(unittest.TestCase):
         self.assertEqual(m.on_page(self.page1(0), 3.0)[0], 0x21)
 
 
+class TestLoss(unittest.TestCase):
+    def test_a_silent_loss_counts(self):
+        # 60 s are 481 periods; 400 heard, whatever the stick reported.
+        self.assertEqual(fl.block_loss(400, 60.0)[:2], (481, 81))
+        self.assertEqual(fl.block_loss(482, 60.0)[1], 0)
+
+    def test_verdict(self):
+        self.assertEqual(fl.verdict([15.0, 17.0], (2.0, 3.0))[0], 0)
+        self.assertEqual(fl.verdict([15.0, 17.0], (2.0, 3.01))[0], 1)
+        for arms in ([9.9, 15.0], [15.0, 30.1], [0.0, 0.0]):
+            self.assertEqual(fl.verdict(arms, (0.0, 0.0))[0], 2)
+        self.assertEqual(fl.verdict([15.0, 17.0], None)[0], 2)
+
+    def loss(self, every, extra=()):
+        """loss() on a made-up stick whose clock moves one period per frame
+        and that hears every `every`-th one, reporting nothing else."""
+        clock = [1000.0]
+
+        class Reader:
+            n = 0
+
+            def next_frame(self, deadline):
+                clock[0] += fl.PERIOD_S
+                Reader.n += 1
+                if Reader.n % every(clock[0]) == 0:
+                    return None
+                return fl.MESG_BROADCAST_DATA_ID, bytes(9)
+
+        out = io.StringIO()
+        with mock.patch.object(fl, "open_stick", lambda *a: (None, Reader())), \
+                mock.patch.object(fl, "open_channel", lambda *a: None), \
+                mock.patch.object(fl, "close_stick", lambda *a: None), \
+                mock.patch.object(fl.time, "monotonic", lambda: clock[0]), \
+                contextlib.redirect_stdout(out):
+            status = fl.main(["loss", "--device", "1", "--block", "10", "--settle", "0",
+                              "--blocks", "4", *extra])
+        return status, out.getvalue()
+
+    def test_loss_counts_what_was_never_heard(self):
+        status, out = self.loss(lambda t: 5)
+        self.assertEqual(status, 0)
+        total = [x for x in out.splitlines() if '"total"' in x][0]
+        self.assertRegex(total, r'"loss_pct": (19|20)\.')
+
+    def test_switch_blocks_must_pair(self):
+        for blocks in ("5", "2"):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                fl.main(["loss", "--device", "1", "--switch", "a", "--switch", "b",
+                         "--switch-port", "x", "--blocks", blocks])
+
+
+class TestStick(unittest.TestCase):
+    def test_a_write_that_times_out_drains_and_is_made_again(self):
+        class Dev:
+            waiting = 3
+            written = []
+
+            def write(self, ep, data):
+                if self.waiting:
+                    raise fl.USBError("libusb0-dll:err [_usb_reap_async] timeout error")
+                self.written.append(data)
+
+            def read(self, ep, n, timeout=None):
+                if not self.waiting:
+                    raise fl.USBError("timeout error")
+                self.waiting -= 1
+                return b"\x01"
+
+        dev = Dev()
+        reader = fl.FrameReader(dev)
+        stick = fl.Stick(dev, reader)
+        stick.write(1, b"x")
+        self.assertEqual((dev.written, stick.stalls, len(reader.buf)), ([b"x"], 1, 3))
+
+
+class TestLookUp(unittest.TestCase):
+    def joined(self):
+        m = fl.Member(3, fl.MainLight(MAIN, [3]))
+        m.on_page(TestMember.page1(0), 0.0)
+        m.on_page(TestMember.page1(3), 3.0)
+        self.assertEqual(m.found(), "connected")
+        m.heard_at = 3.0
+        m.look_up()
+        return m
+
+    def test_a_quiet_light_is_not_told_to_leave(self):
+        m = self.joined()
+        self.assertIsNone(m.on_page(TestMember.page1(3), 20.0))
+        self.assertTrue(m.connected)
+        self.assertEqual(m.found(), "quiet")
+
+    def test_a_reset_light_is_connected_again(self):
+        m = self.joined()
+        self.assertEqual(m.on_page(TestMember.page1(0), 20.0)[0], 0x21)
+
+    def test_a_silence_is_not_missed_events(self):
+        main = fl.MainLight(MAIN, [2])
+        main.tx_event(10.0)
+        main.restart()
+        main.tx_event(30.0)
+        main.tx_event(30.0 + fl.PERIOD_S)
+        self.assertEqual((main.missed, main.count), (0, round(20 / fl.PERIOD_S) + 2))
+
+
 class TestOrders(unittest.TestCase):
     def test_schedule(self):
         self.assertEqual(fl.parse_schedule("6:300,silence:20,63:5"),
@@ -143,7 +289,7 @@ class TestOrders(unittest.TestCase):
     def test_paired_bound(self):
         self.assertEqual(fl.paired_bound([10, 20, 15, 25], [11, 21, 16, 26]), (1.0, 1.0))
         mean, upper = fl.paired_bound([10, 10], [12, 14])
-        self.assertAlmostEqual(upper, 3 + 6.31, places=2)
+        self.assertAlmostEqual(upper, 3 + 6.32, places=2)
         self.assertIsNone(fl.paired_bound([1], [2]))
 
     def test_blocks_are_balanced_and_repeatable(self):

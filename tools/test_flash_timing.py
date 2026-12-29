@@ -73,6 +73,20 @@ def run(traces, events=(), **kw):
     return ft.analyse(ft.parse(capture(traces, **kw)), None, events)
 
 
+def mode(t, m=7):
+    """A main light's mode event at device second `t`."""
+    return {"t": 100.0 + t, "event": "mode", "mode": m}
+
+
+def session(traces, *between, resets=0, ready=1.0, end=None):
+    """A run with the main's events: its first mode command at `ready`, then
+    `between`, then its end."""
+    if end is None:
+        end = max(e for lit in traces.values() for _, e in lit) / SECOND + 0.5
+    events = [mode(ready, 6), *between, {"t": 100.0 + end, "event": "end"}]
+    return ft.analyse(ft.parse(capture(traces)), None, events, resets=resets)
+
+
 class TestAnalyse(unittest.TestCase):
     def three(self, n=200, shift=(0, 0, 0)):
         return {i: flashes(n, SECOND + shift[i]) for i in range(3)}
@@ -188,38 +202,95 @@ class TestAnalyse(unittest.TestCase):
         r = ft.analyse(ft.parse(lines[:8] + ["101.0 B x\n"] + lines[8:]))
         self.assert_fails(r, "unreadable")
 
-    def event_case(self, settle):
-        """A mode change at 20 s; the second light is 40 ms off for `settle`
-        flashes after it."""
+    def off_after_change(self, first, count, extra=()):
+        """A mode change at 20 s; the second light is 40 ms off for `count`
+        flashes, `first` flashes after it."""
         t = self.three(200)
-        k = (20 * SECOND - SECOND) // PERIOD
-        for j in range(k, k + settle):
+        k = (20 * SECOND - SECOND) // PERIOD + first
+        for j in range(k, k + count):
             t[1][j] = [x + 40_000 for x in t[1][j]]
-        events = [{"t": 120.0, "event": "mode", "mode": 7}]
-        return run(t, events=events)
+        return session(t, mode(20.0), *extra)
 
     def test_relock_within_limit(self):
-        r = self.event_case(8)          # 2 s
+        r = self.off_after_change(0, 8)          # 2 s
         self.assertEqual(r["fail"], [])
-        label, took = r["pairs"]["d2-d3"]["relocks"][0]
+        p = r["pairs"]["d2-d3"]
+        label, took = p["relocks"][0]
         self.assertEqual(label, "mode 7")
         self.assertAlmostEqual(took / 1e6, 2.0, delta=0.05)
-        self.assertEqual(r["pairs"]["d2-d3"]["window_bad"], 8)
+        self.assertEqual(p["left_out_bad"], 8)
+        # 2 s lead and 2 s to the lock, and the second before the first mode.
+        self.assertAlmostEqual(p["left_out_us"] / 1e6, 4.0, delta=0.05)
 
     def test_relock_too_slow(self):
-        r = self.event_case(32)         # 8 s
+        r = self.off_after_change(0, 32)         # 8 s
         self.assert_fails(r, "after mode 7, not locked within 5 s")
 
-    def test_a_reset_light_reconnecting_is_left_out(self):
+    def test_bad_flash_after_relock_is_judged(self):
+        # Locked again 2 s after the change, then one flash off at 4 s: inside
+        # the old fixed window of 7 s, and judged now.
+        t = self.three(200)
+        k = (20 * SECOND - SECOND) // PERIOD
+        for j in [*range(k, k + 8), k + 17]:
+            t[1][j] = [x + 40_000 for x in t[1][j]]
+        r = session(t, mode(20.0))
+        self.assert_fails(r, "max 40000")
+
+    def test_first_lock_has_a_limit(self):
+        t = self.three(200)
+        t[1][:32] = [[s + 60_000, e + 60_000] for s, e in t[1][:32]]
+        self.assert_fails(run(t), "first lock after 9.00 s")
+        self.assert_fails(session(t), "first lock after 8.00 s")
+        t = self.three(200)
+        t[1][:8] = [[s + 60_000, e + 60_000] for s, e in t[1][:8]]
+        self.assertEqual(session(t)["fail"], [])
+
+    def test_every_expected_input_must_flash(self):
+        t = {i: flashes(100) for i in range(2)}
+        self.assert_fails(run(t), "d4: never flashed")
+        r = ft.analyse(ft.parse(capture(t)), None, (), ("d2", "d3"))
+        self.assertEqual(r["fail"], [])
+        self.assertEqual(list(r["pairs"]), ["d2-d3"])
+
+    def test_all_lights_stopping_together_fails(self):
+        t = self.three(200)
+        for i in t:
+            del t[i][80:120]             # 10 s dark, on all three
+        self.assert_fails(run(t), "did not flash for 10")
+        self.assert_fails(session(t), "did not flash for 10")
+
+    def test_the_run_must_be_complete(self):
+        t = self.three(100)
+        self.assert_fails(ft.analyse(ft.parse(capture(t)), None, [mode(1.0)]), "did not finish")
+        self.assert_fails(session(t, end=60.0), "capture ended before")
+        self.assert_fails(session(t, {"t": 110.0, "event": "failed", "reason": "x"}), "gave up")
+        self.assert_fails(ft.analyse(ft.parse(capture(t)), None,
+                                     [{"t": 110.0, "event": "end"}]), "no mode command")
+
+    def test_after_the_main_ends_is_not_judged(self):
+        t = self.three(200)
+        t[1][150:] = [[s + 60_000, e + 60_000] for s, e in t[1][150:]]
+        self.assertEqual(session(t, end=30.0)["fail"], [])
+
+    def reset_case(self, **kw):
         t = self.three(200)
         k = (20 * SECOND - SECOND) // PERIOD
         del t[1][k:k + 20]              # dark for 5 s
-        events = [{"t": 121.0, "event": "left", "index": 3},
+        events = [{"t": 124.0, "event": "left", "index": 3, "silent_s": 4.0},
                   {"t": 125.0, "event": "connected", "index": 3}]
-        r = run(t, events=events)
+        return t, session(t, *events, **kw)
+
+    def test_a_reset_light_reconnecting_is_left_out(self):
+        t, r = self.reset_case(resets=1)
         self.assertEqual(r["fail"], [])
-        self.assertEqual(r["pairs"]["d2-d3"]["window_bad"], 20)
+        self.assertEqual(r["pairs"]["d2-d3"]["left_out_bad"], 20)
         self.assert_fails(run(t), "without a partner")
+
+    def test_a_light_leaving_unasked_fails(self):
+        self.assert_fails(self.reset_case()[1], "a light left 1 times, 0 resets expected")
+        t = self.three(100)
+        r = session(t, {"t": 110.0, "event": "left", "index": 3}, resets=1)
+        self.assert_fails(r, "did not reconnect")
 
     def test_selftest(self):
         t = {i: flashes(40) for i in range(3)}
@@ -231,7 +302,7 @@ class TestAnalyse(unittest.TestCase):
 
     def test_selftest_needs_all_three(self):
         r = run({0: flashes(20), 1: flashes(20)}, mode="t")
-        self.assert_fails(r, "an input saw nothing")
+        self.assert_fails(r, "d4: never flashed")
 
 
 if __name__ == "__main__":
