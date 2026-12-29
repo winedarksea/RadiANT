@@ -67,7 +67,15 @@ function(phy62xx_image target)
 	elseif(PHY62XX_ROM_RAM)
 		set(_rom_ld "${PHY62XX_ROM_FEW_LD}")
 		# Each variable in a section of its own, to be placed in the parts.
-		target_link_options(${target} PRIVATE -fdata-sections -Wl,--defsym=PHY62XX_ROM_RAM=1)
+		target_link_options(${target} PRIVATE -fdata-sections -Wl,--defsym=PHY62XX_ROM_RAM=1
+			-Wl,--enable-non-contiguous-regions)
+	endif()
+	set(_frag "${CMAKE_BINARY_DIR}/phy62xx_ld/phy62xx_rom_ram.ld")
+	if(PHY62XX_ROM_RAM STREQUAL "ON")
+		configure_file(${PHY62XX_PORT_DIR}/phy62xx_rom_ram.ld.in "${_frag}" COPYONLY)
+	else()
+		file(CONFIGURE OUTPUT "${_frag}" CONTENT
+			"_sbss_rom1 = 0; _ebss_rom1 = 0; _sbss_rom2 = 0; _ebss_rom2 = 0;\n")
 	endif()
 	target_sources(${target} PRIVATE
 		${PHY62XX_PORT_DIR}/radiant_radio_phy62xx.c
@@ -104,8 +112,7 @@ function(phy62xx_image target)
 	target_link_options(${target} PRIVATE
 		-mcpu=cortex-m0 -mthumb -Os -flto -flto-partition=one
 		-nostartfiles -nostdlib -Wl,--gc-sections
-		-Wl,--enable-non-contiguous-regions
-		-L${PHY62XX_PORT_DIR}/loader
+		-L${PHY62XX_PORT_DIR}/loader -L${CMAKE_BINARY_DIR}/phy62xx_ld
 		-T${PHY62XX_PORT_DIR}/phy62xx.ld -Wl,-Map=$<TARGET_FILE:${target}>.map
 		-Wl,--print-memory-usage ${_rom_ld})
 	target_link_libraries(${target} PRIVATE gcc)

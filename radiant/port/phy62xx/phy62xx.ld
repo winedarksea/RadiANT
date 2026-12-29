@@ -57,21 +57,8 @@ SECTIONS
 		. = ALIGN(4);
 	} > ram
 
-	/* With --enable-non-contiguous-regions a variable that does not fit one
-	 * of these goes on to the next. The largest are named first, so that the
-	 * small ones fill what is left (a name that is not there costs nothing). */
-	.bss_rom1 (NOLOAD) : {
-		_sbss_rom1 = .;
-		*(.bss.g.lto_priv.* .bss.api_search)
-		*(.bss .bss.* COMMON)
-	} > rom1
-	_ebss_rom1 = ALIGN(4);
-	.bss_rom2 (NOLOAD) : {
-		_sbss_rom2 = .;
-		*(.bss.api_xfer .bss.s .bss.channels .bss.ring)
-		*(.bss .bss.* COMMON)
-	} > rom2
-	_ebss_rom2 = ALIGN(4);
+	/* The two ROM RAM parts, or nothing (phy62xx.cmake, PHY62XX_ROM_RAM). */
+	INCLUDE phy62xx_rom_ram.ld
 
 	.bss (NOLOAD) : {
 		_sbss = .;
