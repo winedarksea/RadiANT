@@ -372,7 +372,8 @@ tests:
   # on a full queue, and steer_drop() from take_steer(), the retune and, with the
   # multi-address sweep compiled in, the lane rotation. twister builds with
   # warnings as errors, so this is also the check that the core builds cleanly at
-  # that size. Cases that need two queued steers skip themselves here.
+  # that size. test_a_full_steer_queue_drops_the_next_steer (test_search.c)
+  # exists only here.
   radiant.unit.steer_one:
     timeout: 300
     tags:
