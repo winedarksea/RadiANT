@@ -166,6 +166,20 @@ A US grant does not count in the EU, and neither does the exemption.
   [report exploited vulnerabilities and severe incidents](eu/vulnerability-handling.md#reporting-to-authorities-article-14), also
   for lights already sold. The rest applies from 11 December 2027. [`docs/eu/`](eu/README.md) has forms and a bike light risk assessment.
 
+**Flashing.** Some markets forbid a flashing light on a bicycle. One example is Germany:
+[StVZO §67](https://www.gesetze-im-internet.de/stvzo_2012/__67.html) says flashing headlights and tail lights are not permitted.
+For such a market add this line to `my_light.conf` (on a CH572 or PB-03F, `LIGHT_STEADY_ONLY=1` in `LIGHT_DEFINES`):
+
+```
+CONFIG_BIKE_LIGHT_STEADY_ONLY=y
+```
+
+The light then offers no flash mode and no Beacon mode, and neither a bike computer nor the button can make it flash. A
+brake still shows, as a steady light. Leave flash modes (6, 7, 62, 63) out of `CONFIG_BIKE_LIGHT_BUTTON_MODES`, or the
+build stops. The option covers only your light: as the main light of a group it still passes a bike computer's commands on
+to the other lights. It is not an approval: §67 also requires lights of an approved type, which this does not give. Check
+the rules of each market you sell in; we checked no other.
+
 **If your product has Bluetooth**, unlike this light, give it a pairing button. A new phone should be able to pair only for a
 short time after the button is held. The button decides who can pair, not who can connect: an app that never pairs
 can still control a product that does not require encryption. Our CH572 trainer accepts new phones at any time only because its

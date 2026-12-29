@@ -257,6 +257,9 @@ It is `port/light/`, as on the PB-03F, with these differences:
 - **It runs only while a PC is connected**, until it is built with
   `-DLIGHT_DEFINES="CH572_RESCUE_USB_MS=0"`: a bench image goes to the loader
   after 20 s without USB.
+- For a market that forbids a flashing bicycle light, build with
+  `-DLIGHT_DEFINES="LIGHT_STEADY_ONLY=1"`
+  ([maker guide](../../../docs/radiant-light-maker-guide.md#europe)).
 - The last mode is kept in flash. The CPU stops while the flash is written, so
   that waits for a gap between two radio slots.
 

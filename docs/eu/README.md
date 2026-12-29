@@ -37,6 +37,17 @@ document here and what RadiANT already supplies for each.
 - **11 December 2027.** Everything else applies to products placed on the
   market from that day.
 
+## Bike lights: flashing
+
+This is road law, not the CRA. Some markets forbid a flashing light on a
+bicycle. One example is Germany:
+[StVZO §67](https://www.gesetze-im-internet.de/stvzo_2012/__67.html) says flashing
+headlights and tail lights are not permitted, and requires lights of an
+approved type. For such a market build the light with
+`CONFIG_BIKE_LIGHT_STEADY_ONLY=y` (`LIGHT_STEADY_ONLY=1` on a CH572 or
+PB-03F): see the [maker guide](../radiant-light-maker-guide.md#europe). The
+option removes flashing. It does not give the approval.
+
 ## What this set assumes
 
 - A default-category product: it matches no entry in Annex III or IV. The
