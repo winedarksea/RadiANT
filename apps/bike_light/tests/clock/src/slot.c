@@ -8,8 +8,10 @@
  * stamps, a move inside the guard and none at it; the reopen offset lands
  * the first 0x23 frame on the light's own place, a period or more
  * from now, and with no fresh shared frame it opens at once; the offset in
- * 1/32768 s; and two grids drifting 40 ppm apart for two hours, checked once
- * a second, never come closer than the guard less one second's drift.
+ * 1/32768 s; from every starting phase, eight secondaries end clear of both of
+ * the main's slots after at most one move, and those that move together land
+ * apart; and grids drifting 40 ppm apart for two hours, checked once
+ * a second, never come closer than either guard less one second's drift.
  */
 
 #include <zephyr/ztest.h>
@@ -217,9 +219,9 @@ static void drift(uint8_t index, int32_t per_period)
 	}
 	zassert_true(moves >= 2u, "light %u: %u moves", index, moves);
 	zassert_true(min_apart_s >= apart, "light %u: moves %u s apart", index, min_apart_s);
-	/* One second's drift: 8 periods of 5 us. */
-	zassert_true(min_gap + 8u * 5u >= GUARD, "light %u: gap %u", index, min_gap);
-	zassert_true(min_main + 8u * 5u >= MAIN_GUARD, "light %u: %u from the main's 0x23",
+	/* One second's drift: 8 or 9 periods of 5 us. */
+	zassert_true(min_gap + 9u * 5u >= GUARD, "light %u: gap %u", index, min_gap);
+	zassert_true(min_main + 9u * 5u >= MAIN_GUARD, "light %u: %u from the main's 0x23",
 		     index, min_main);
 }
 
