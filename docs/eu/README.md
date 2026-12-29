@@ -47,6 +47,19 @@ a board accepts updates only for the key its MCUboot was built with.
 - **11 December 2027.** Everything else applies to products placed on the
   market from that day.
 
+## Bike lights: flashing
+
+This is road law, not the CRA. Some markets forbid a flashing light on a
+bicycle. One example is Germany:
+[StVZO §67](https://www.gesetze-im-internet.de/stvzo_2012/__67.html) says flashing
+headlights and tail lights are not permitted, and requires lights of an
+approved type. For such a market build the light with
+`CONFIG_BIKE_LIGHT_STEADY_ONLY=y` (`LIGHT_STEADY_ONLY=1` on a CH572 or
+PB-03F): see the [maker guide](../radiant-light-maker-guide.md#europe). The
+option governs this light only: another light in the network that has flash
+modes can still be told to flash through it. Patterns a maker adds in code are not
+checked. It does not give the approval.
+
 ## What this set assumes
 
 - A default-category product: it matches no entry in Annex III or IV. The
