@@ -65,6 +65,17 @@ config EQUIPMENT_BLE_REMOTE
 	  bonded rider remotes from the filter accept list (scan every 500
 	  ms for 30 ms) while any is not connected. ble_remote.conf.
 
+config EQUIPMENT_BLE_REMOTE_TIMES
+	bool "FOR THE BENCH: when a remote's link was made (`eq times`)"
+	depends on EQUIPMENT_BLE_REMOTE && EQUIPMENT_SHELL
+	help
+	  `eq times`: when the component last began to scan for its bonded
+	  remotes, and when the newest link came up and was encrypted, by its
+	  own clock. The scan windows come at a fixed interval from that
+	  begin, so the two say where in a window the lever was heard. Changes
+	  nothing in how the component works
+	  (docs/evidence/bench/2026-12-29-first-press-runbook.md).
+
 config EQUIPMENT_BLE_FAST_LINK
 	bool
 	default y if EQUIPMENT_KIND_SHIFTING || EQUIPMENT_KIND_DROPPER || \

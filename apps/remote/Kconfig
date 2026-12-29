@@ -192,6 +192,18 @@ config REMOTE_BLE_IDLE_S
 	  round (tens to hundreds of ms) that a shift should not pay each
 	  time. 20 minutes covers a ride's pauses between shifts.
 
+config REMOTE_BLE_TIMES
+	bool "FOR THE BENCH: when each step of a first press happened"
+	depends on REMOTE_BLE && REMOTE_SHELL
+	help
+	  `rm times`: for the newest press made with no link, the time it was
+	  made and, counted from it, the ms until the lever advertised, was
+	  connected, encrypted, had found the Control Point, had joined, wrote
+	  the input and was answered. `rm idle <s>` sets the time without an
+	  input that ends the link until the next restart, in place of
+	  CONFIG_REMOTE_BLE_IDLE_S. Changes nothing in how the lever works
+	  (docs/evidence/bench/2026-12-29-first-press-runbook.md).
+
 config REMOTE_BATTERY
 	bool "battery preset: the crystal is released between slots and presses"
 	imply RADIANT_NRF_LOW_POWER
