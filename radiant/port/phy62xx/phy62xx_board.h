@@ -9,6 +9,7 @@
 #ifndef PHY62XX_BOARD_H_
 #define PHY62XX_BOARD_H_
 
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -90,6 +91,7 @@ uint32_t phy62xx_start_cause(void);
  * comes round), so printing never moves the radio's timing. */
 void phy62xx_uart_puts(const char *s);
 void phy62xx_uart_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void phy62xx_uart_vprintf(const char *fmt, va_list ap);
 void phy62xx_uart_drain(void);
 /* One received character, or -1. */
 int phy62xx_uart_getc(void);
@@ -101,7 +103,7 @@ void phy62xx_uart_flush(void);
  * first made the image quiet (no radio work, no channel open):
  *
  * phy62xx_loader_take() says "ready", then reads `len` bytes from UART0 into
- * the loader window (a multiple of 4, at most its 512 bytes) and checks their
+ * the loader window (a multiple of 4, at most its 640 bytes) and checks their
  * byte sum. phy62xx_loader_jump() starts what was taken, with interrupts off,
  * if it is still intact and starts [stack, entry] as stage2.c does; it
  * returns only if it refuses. Nothing is written to flash.

@@ -31,6 +31,7 @@ struct ble_conn {
 	/* The plan. */
 	uint32_t access, crc_init;
 	uint32_t interval_us, timeout_us;
+	uint16_t latency;   /* events we may leave out; we listen to all */
 	uint32_t anchor;    /* planned start of the peer's packet, */
 	uint32_t window_us; /* and how much later it may be */
 	uint16_t event;

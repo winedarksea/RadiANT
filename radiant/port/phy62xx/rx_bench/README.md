@@ -16,12 +16,12 @@ CRC repair is in this image only. The light does not have it.
 ## Build and load
 
 ```sh
-cmake -G Ninja -B build/pb_rx_bench -DPHY62XX_SDK_DIR=<SDK> \
+cmake -G Ninja -B build/pb03f_rx_bench -DPHY62XX_SDK_DIR=<SDK> \
       -DCMAKE_TOOLCHAIN_FILE=radiant/port/phy62xx/arm-gcc.cmake \
       radiant/port/phy62xx/rx_bench
-cmake --build build/pb_rx_bench
-python radiant/port/phy62xx/loader/ramload.py COM18 build/pb_rx_bench/rx_bench.elf \
-      --stage2 <phy62xx_stage2.bin of the light in flash> --watch 3 --cmd regs
+cmake --build build/pb03f_rx_bench
+python radiant/port/phy62xx/loader/ramload.py COM18 build/pb03f_rx_bench/rx_bench.elf \
+      --stage2 build/pb03f_rx_bench/phy62xx_stage2.bin --watch 3 --cmd regs
 ```
 
 It prints `rx_bench on PHY62xx: init 0x00`, then the registers. It stays in

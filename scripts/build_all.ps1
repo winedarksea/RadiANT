@@ -685,6 +685,11 @@ $bareTargets = @(
     # As a product: a pairing button and its light, here on PA5 and PA4.
     @{ dir='ch572_trainer_button'; port='ch572'; app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_PAIR_BUTTON=5', '-DBLE_PAIR_LIGHT=4'); pairing=$true; button=$true }
     @{ dir='pb03f_light';        port='phy62xx'; app='light';   elf='radiant_light' }
+    # ANT+ only. The link refuses less than 2 KB of stack.
+    @{ dir='pb03f_trainer';      port='phy62xx'; app='trainer'; elf='phy62xx_trainer'; radio='ant' }
+    # Bluetooth only, and the bench image that times its answers. Not run yet.
+    @{ dir='pb03f_trainer_ble';  port='phy62xx'; app='trainer_ble'; elf='phy62xx_trainer_ble'; pairing=$false; radio='ble' }
+    @{ dir='pb03f_ble_bench';    port='phy62xx'; app='ble_bench'; elf='ble_bench' }
     # LIGHT_CERTIFIED_MODULE (port/light/light_config.h): what builds and what is refused.
     @{ dir='ch572_light_cert';   port='ch572';   app='light';   elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1', '-DCH572_MOD_INDEX=0') }
     @{ dir='ch572_light_cert_mod_fail'; port='ch572'; app='light'; elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1'); expect_fail='needs modulation index 0.5' }
@@ -1971,6 +1976,16 @@ try {
             if ($t.app -eq 'trainer') {
                 $has = [bool](& "${prefix}nm.exe" $elf | Where-Object { $_ -cmatch ' ble_pair_button$' })
                 if ($has -ne [bool]$t.button) { throw "$($t.dir): the pairing button in the image is $has, expected $([bool]$t.button)" }
+            }
+            if ($t.ContainsKey('radio')) {
+                # One radio an image. The link optimiser inlines the start
+                # functions, but leaves a symbol for each source file it took.
+                $syms = & "${prefix}nm.exe" $elf
+                $ant = [bool]($syms | Where-Object { $_ -cmatch ' (radiant_radio_phy62xx\.c\.|radiant_radio_init$|radiant_ant_init$)' })
+                $ble = [bool]($syms | Where-Object { $_ -cmatch ' (ble_radio\.c\.|ble_radio_start$|ble_link_init$)' })
+                if ($ant -ne ($t.radio -eq 'ant') -or $ble -ne ($t.radio -eq 'ble')) {
+                    throw "$($t.dir): in the image, ANT radio $ant and Bluetooth radio $ble; wanted $($t.radio) only"
+                }
             }
             Select-String -Path $log -Pattern '^\s*(FLASH|RAM|ram):' | ForEach-Object { Write-Host "  $($_.Line.Trim())" }
             Write-Host "  ok: $($t.elf).elf"

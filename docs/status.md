@@ -25,7 +25,7 @@ No status here means that a product is certified, qualified or legal to sell.
 | Bike light on PB-03F | **Preview** | [Networks, and a Garmin Edge](../radiant/port/phy62xx/README.md#tested). Going off passed from the console, up to the chip's last step. The chip's off mode itself, a wired button and flash timing are not tried. It receives less well than a Garmin stick |
 | Flash sync between riders, on the cheap chips (CH572, PB-03F) | **Not ready** | Not built. Lights in one network share a clock (page `0xF8`), but how closely their flashes match is not measured yet. The [nRF light](../apps/bike_light/README.md) has sync between riders, with no bench record |
 | Trainer on CH572, ANT+ and Bluetooth at once | **Demo** | [Simulated brake and rider](../radiant/port/ch572/README.md#the-trainer). Not a qualified Bluetooth stack; anyone near can take control |
-| Trainer on PB-03F | **Not ready** | Not built |
+| Trainer on PB-03F, ANT+ or Bluetooth, never both | **Not ready** | [Both images build](../radiant/port/phy62xx/README.md#the-trainers); neither has run. Simulated brake and rider. The Bluetooth one has no pairing, and its answer time is not measured |
 | Sensor, trainer and treadmill examples in [`apps/`](../apps/) | **Demo** | Readings are simulated. A product adds its own sensor |
 | Heart-rate strap, Private mode | **Not ready** | [Not built](radiant-eu-review.md#private-mode-must-hold-when-it-is-on): RadiANT straps broadcast openly |
 | Controlled shifting, `0x67` v1 (provisional) | **Preview** | Tested only with this repository's [own levers and gear changer](#tested-peers-of-0x66-and-0x67). The gear changers are simulated |
@@ -37,8 +37,8 @@ No status here means that a product is certified, qualified or legal to sell.
 
 Of the two cheap chips, use the **CH572** when a machine needs ANT+ and
 Bluetooth at once: it has run both together, as a demo
-([record](evidence/bench/2026-12-25-ch572.md)). The PB-03F port runs RadiANT
-only.
+([record](evidence/bench/2026-12-25-ch572.md)). The PB-03F has one or
+the other in an image, and its Bluetooth has not run.
 
 ## Tested peers of 0x66 and 0x67
 

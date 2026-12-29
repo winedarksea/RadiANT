@@ -5,7 +5,9 @@
 # and the link (port/phy62xx/README.md).
 #
 #   include(<radiant>/port/phy62xx/phy62xx.cmake)
-#   phy62xx_image(my_image)
+#   phy62xx_image(my_image [NO_RADIANT])
+#
+# NO_RADIANT: another radio, so without RadiANT's backend.
 #
 # The SDK is not in this repository and is never copied into it: the
 # PHY62xx SDK is the vendor's, under its own licence. Point at a copy:
@@ -34,9 +36,14 @@ endforeach()
 file(WRITE "${PHY62XX_ROM_LD}" "${_rom_out}")
 
 function(phy62xx_image target)
+	cmake_parse_arguments(PI "NO_RADIANT" "" "" ${ARGN})
+	if(NOT PI_NO_RADIANT)
+		target_sources(${target} PRIVATE ${PHY62XX_PORT_DIR}/radiant_radio_phy62xx.c)
+	endif()
 	target_sources(${target} PRIVATE
-		${PHY62XX_PORT_DIR}/radiant_radio_phy62xx.c
 		${PHY62XX_PORT_DIR}/phy62xx_board.c
+		${PHY62XX_PORT_DIR}/phy62xx_clock.c
+		${PHY62XX_PORT_DIR}/phy62xx_rf.c
 		# The vendor's radio set-up, compiled from the SDK, not copied.
 		${PHY62XX_SDK_DIR}/lib/ble_controller/rf_phy_driver.c)
 	set_source_files_properties(${PHY62XX_SDK_DIR}/lib/ble_controller/rf_phy_driver.c

@@ -8,7 +8,7 @@ that core in a plain main loop, for chips whose vendor offers no Zephyr port.
 | Folder | What it is |
 |---|---|
 | [`baremetal/`](baremetal/) | What any bare-metal build needs: header shims for the few Zephyr calls the core makes, the configuration defaults Kconfig would give, the port hooks, and a CMake file that adds the core and the chosen profiles to an image |
-| [`phy62xx/`](phy62xx/) | The first port: the PHY6222/PHY6252 BLE chip (Ai-Thinker PB-03F module), with a complete bike light image. [Its README](phy62xx/README.md) covers building, loading and what was tested |
+| [`phy62xx/`](phy62xx/) | The first port: the PHY6222/PHY6252 BLE chip (Ai-Thinker PB-03F module), with a complete bike light image, and two trainer images that have not run yet. [Its README](phy62xx/README.md) covers building, loading and what was tested |
 | [`ch572/`](ch572/) | WCH's CH572, a RISC-V chip with 12 KB of SRAM: a heart-rate sensor, a smart trainer and a bike light, a USB console, and flashing with no button. [Its README](ch572/README.md) |
 | [`light/`](light/) | The bike light itself, for every chip here. A chip's own `light/` folder supplies the board (`light_board.h`) |
 | [`hr/`](hr/) | A heart-rate sensor with simulated beats, the same way |

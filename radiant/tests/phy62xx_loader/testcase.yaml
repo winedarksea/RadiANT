@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The PB-03F's RAM loader: it takes an image, and never waits for ever.
+tests:
+  radiant.phy62xx_loader:
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
