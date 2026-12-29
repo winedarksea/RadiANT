@@ -37,7 +37,7 @@
  *
  * TIME
  *   TIM3 runs free at 4 MHz (24 bits, wraps every 4.19 s), extended to 64
- *   bits here; every read extends it, and an idle keep-alive alarm makes
+ *   bits in phy62xx_clock.c; every read extends it, and an idle keep-alive alarm makes
  *   sure a read happens at least once a second. TIM2 is the alarm: it fires
  *   ISR_LEAD_US before an operation's trigger, and the handler spins the
  *   rest so the trigger lands to a tick. The engine's "done" interrupt
@@ -62,6 +62,7 @@
 #include <radiant/radiant_port.h>
 #include <radiant/radiant_radio_hal.h>
 
+#include "phy62xx_rf.h"
 #include "radiant_phy62xx.h"
 
 /* The vendor SDK, from PHY62XX_SDK_DIR: declarations and register maps. */
@@ -71,15 +72,12 @@
 #include "ll_hw_drv.h"
 #include "rf_phy_driver.h"
 
-/* rf_phy_driver.c's TP calibration, which its header does not declare. */
-void rf_tpCal_cfg_avg(uint8_t rfChn, uint8_t cnt);
-extern volatile uint32_t g_rfPhyRxDcIQ;
 /* The ROM's CPU clock in MHz, which the anchor counts in. */
 extern uint32_t hclk_per_us;
 
 /* ── Constants ──────────────────────────────────────────────────────────── */
 
-#define TICKS_PER_US 4u
+#define TICKS_PER_US PHY62XX_TICKS_PER_US
 /* Trigger to the end of a 4-byte sync word on the air (TX). */
 #define TXLAT_US 100u
 /* Trigger to a receiver ready to correlate (RX). */
@@ -182,12 +180,6 @@ static struct {
 	bool ended_engine;      /* an abandoned operation still running in hardware */
 	uint64_t ended_tick;    /* when it was abandoned */
 
-	/* Transmit calibration codes: RF 57 averaged, and the two points the
-	 * vendor interpolates between for any other frequency. */
-	uint8_t tp57;
-	uint8_t tp2;
-	uint8_t tp66;
-
 	/* Engine settings in force, so an op only writes what changed. */
 	uint8_t cur_rf;
 	int16_t cur_power;      /* raw code, -1 = unknown */
@@ -229,41 +221,8 @@ static uint16_t crc16(uint16_t c, const uint8_t *p, uint32_t n)
 
 /* ── Time ───────────────────────────────────────────────────────────────── */
 
-static uint32_t t3_last;
-static uint64_t t3_high;
-
-static uint64_t ticks_now(void)
-{
-	unsigned int key = radiant_port_irq_lock();
-	uint32_t t = (0u - AP_TIM3->CurrentCount) & 0xFFFFFFu;
-	uint64_t v;
-
-	if (t < t3_last) {
-		t3_high += 0x1000000u;
-	}
-	t3_last = t;
-	v = t3_high | t;
-	radiant_port_irq_unlock(key);
-	return v;
-}
-
-radiant_time_t radiant_radio_now(void)
-{
-	return (radiant_time_t)(ticks_now() / TICKS_PER_US);
-}
-
-void radiant_phy62xx_timebase_start(void)
-{
-	/* TIM3 free-running from 0xFFFFFF at 4 MHz, its interrupt masked. Left
-	 * alone if already running, so time never goes backwards. */
-	AP_PCR->SW_CLK1 |= BIT(MOD_TIMER3 - MOD_CP_CPU);
-	if (AP_TIM3->ControlReg != 7u) {
-		AP_TIM3->ControlReg = 0u;
-		AP_TIM3->ControlReg = 2u;
-		AP_TIM3->LoadCount = 0xFFFFFFu;
-		AP_TIM3->ControlReg = 7u;
-	}
-}
+/* phy62xx_clock.c has the clock. */
+#define ticks_now() phy62xx_ticks()
 
 /* TIM2 one-shot at an absolute tick (clamped to what 24 bits hold). */
 static void alarm_at(uint64_t tick)
@@ -332,20 +291,7 @@ static void set_rf(uint8_t rf)
 	if (rf == g.cur_rf) {
 		return;
 	}
-	/* The transmit calibration code for this frequency, then the frequency:
-	 * RF 57's own (averaged) code, else interpolated between the two points
-	 * measured at enable, as the vendor's BLE channel change does. Only
-	 * RF 57 has been checked on the air. RF 2..80 stay inside the module's
-	 * grant; RadiANT does not enforce that (link review). */
-	{
-		uint8_t tp = (rf == RADIANT_RF_INDEX_ANT_PLUS)
-				     ? g.tp57
-				     : (uint8_t)RF_PHY_TPCAL_CALC(g.tp2, g.tp66,
-								  (uint32_t)(rf < 2u ? 0u : rf - 2u) >> 1);
-
-		subWriteReg(0x40030094, 7, 0, tp);
-	}
-	*(volatile uint32_t *)0x400300b4 = rf;
+	phy62xx_rf_tune(rf);
 	g.cur_rf = rf;
 }
 
@@ -748,32 +694,9 @@ int radiant_radio_enable(void)
 	if (g.enabled) {
 		return RADIANT_RADIO_OK_RC;
 	}
-	/* The BLE 1 Mbit/s mode, as the vendor's test mode sets it up, then
-	 * ANT's packet: no whitening, the "diff demod" receiver. */
-	rf_phy_set_txPower(0x0Du);
-	g_rfPhyTxPower = 0x0Du;
-	g_rfPhyPktFmt = PKT_FMT_BLE1M;
-	g_rfPhyFreqOffSet = 0;
-	g_rfPhyClkSel = RF_PHY_CLK_SEL_16M_XTAL;
-	g_rxAdcClkSel = RX_ADC_CLK_SEL_32M_DBL;
-	XTAL16M_CAP_SETTING(0x09);
-	XTAL16M_CURRENT_SETTING(0x01);
-	*(volatile uint32_t *)0x40030040 = 0x00030000u;
-	*(volatile uint32_t *)0x400300a0 = 0xEu;
-	*(volatile uint32_t *)0x400300a4 = 0x100u;
-	*(volatile uint32_t *)0x400300a0 = 0u;
-	*(volatile uint32_t *)0x4003008c = 0x00104040u;
-	rf_phy_ana_cfg();
-	/* Two points for interpolation, then RF 57 averaged, which leaves
-	 * g_rfPhyTpCal0 at RF 57's code for rf_phy_ini() (the bench set-up). */
-	rf_tpCal_gen_cap_arrary();
-	g.tp2 = g_rfPhyTpCal0;
-	g.tp66 = g_rfPhyTpCal1;
-	rf_tpCal_cfg_avg(RADIANT_RF_INDEX_ANT_PLUS, 4u);
-	g.tp57 = g_rfPhyTpCal0;
-	rf_rxDcoc_cfg(2, 1, &g_rfPhyRxDcIQ);
-	rf_phy_ini();
-	ll_hw_set_timing(PKT_FMT_BLE1M);
+	/* The BLE 1 Mbit/s mode, then ANT's packet: no whitening, the "diff demod"
+	 * receiver. */
+	phy62xx_rf_start();
 	ll_hw_set_trx_settle(100, 8, 90);
 	*(volatile uint32_t *)0x400300b4 = RADIANT_RF_INDEX_ANT_PLUS;
 	*(volatile uint32_t *)0x40030048 = 0u;         /* whitening seed 0: off */

@@ -222,7 +222,8 @@
 # 2026-12-26 (wip/sp-usb): 135, dongle_thread.usb_next (the class for Zephyr's new USB stack).
 # 2026-12-27 (wip/sp-late): 134, equipment.slots.bluetooth.
 # 2026-12-29 (wip/rr-t2): 138, radiant.unit.steer_one (a one-entry steer queue).
-min_scenarios: 138
+# 2026-12-29 (wip/rr-t1): 139, radiant.phy62xx_ble (the PB-03F's Bluetooth link).
+min_scenarios: 139
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -1035,7 +1036,8 @@ min_scenarios: 138
 # 2026-12-27 (wip/sp-teach): +1, a LOCK in teach moves nothing: radiant.act_aero.
 # 2026-12-27 (wip/sp-teach): +3, a tire's stop keeps the pressure at rest: radiant.act_tire.
 # 2026-12-29 (cassandra, wip/rr-t2): +1857, radiant.unit.steer_one.
-min_testcases: 39549
+# 2026-12-29 (cassandra t1b, wip/rr-t1): +15, radiant.phy62xx_ble (new).
+min_testcases: 39564
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2878,6 +2880,9 @@ min_cases.dongle_thread.self_rows: 26
 # bench image's logic (9), and corrupted heart-rate frames through CRC repair and the payload
 # check, with the rate of wrong values accepted (4).
 min_cases.radiant.phy62xx_rx_bench: 13
+# radiant.phy62xx_ble (2026-12-29, cassandra t1b, wip/rr-t1): radiant/tests/phy62xx_ble - the
+# PB-03F's Bluetooth link and its answer times, with the radio and a phone played by the test.
+min_cases.radiant.phy62xx_ble: 15
 # radiant.radio_simple (2026-12-25, cassandra rssimple, wip/ch572): radiant/tests/radio_simple -
 # port/baremetal/radiant_radio_simple.c against the radio HAL contract, on a fake chip.
 min_cases.radiant.radio_simple: 45

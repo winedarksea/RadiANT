@@ -1,0 +1,117 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * ble_radio.h - BLE packets on the PHY62xx's radio, for ble_link.c and rf timing
+ * tests: one operation at a time, and the times that a packet's end gives.
+ *
+ * NOT RUN ON A CHIP YET. The times below come from the vendor's SDK source, and
+ * the first bench run is to correct them (../ble_bench/README.md).
+ *
+ * How an answer meets 150 us (Bluetooth Core, Vol 6, Part B, 4.1). The radio
+ * raises its interrupt a fixed time after a packet's end, and begins to send a
+ * fixed time after it is triggered. In between, the handler makes the answer,
+ * waits for the tick and triggers. So the CPU's speed does not move the answer:
+ * it can only miss it (ble_radio_stats.late).
+ */
+
+#ifndef BLE_RADIO_H_
+#define BLE_RADIO_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "ble_chip.h"
+
+/* A packet's end to the interrupt: "Tx tail -> Rx done time: about 32us"
+ * (ll_hwItf.c, where a scan request is answered). */
+#define BLE_DONE_US 32u
+/* The trigger to the first bit on the air: the radio's BB settle time, which we
+ * set to what the vendor uses in connections (LL_HW_BB_DELAY, patch.c). */
+#define BLE_SETTLE_US 54u
+/* The vendor's set-up sends one more preamble byte than BLE has, and starts this
+ * much earlier for it: the access address comes at its time. */
+#define BLE_EXTRA_US 8u
+#define BLE_IFS_US 150u
+/* The trigger to a receiver that listens: PLL and front end, and a margin. */
+#define BLE_LISTEN_US 70u
+#define BLE_ACCESS_US 40u /* preamble and access address */
+
+#define BLE_T(us) ((us) * BLE_TICKS_PER_US)
+#define BLE_PDU_MAX 37u /* the data of the longest packet we take */
+
+/* The start of the preamble of a packet with `len` bytes of data, whose interrupt
+ * came at `done`: preamble, access address, header, data, CRC. */
+static inline uint32_t ble_packet_start(uint32_t done, uint8_t len)
+{
+	return done - BLE_T(BLE_DONE_US + 8u * (1u + 4u + 2u + len + 3u));
+}
+
+/* When to trigger the answer to it. */
+static inline uint32_t ble_answer_trigger(uint32_t done)
+{
+	return done + BLE_T(BLE_IFS_US - BLE_DONE_US - BLE_EXTRA_US - BLE_SETTLE_US);
+}
+
+/* The whitening register's value for a channel (Vol 6, Part B, 3.2): position 0
+ * is 1, positions 1 to 6 the channel's number, highest bit first. */
+static inline uint8_t ble_whitening(uint8_t channel)
+{
+	uint8_t v = 1u;
+
+	for (uint8_t i = 0u; i < 6u; i++) {
+		v |= (uint8_t)(((channel >> i) & 1u) << (6u - i));
+	}
+	return v;
+}
+
+/* A channel's frequency, 2400 + this MHz (Vol 6, Part B, 1.4.1). */
+static inline uint8_t ble_rf(uint8_t channel)
+{
+	switch (channel) {
+	case 37u:
+		return 2u;
+	case 38u:
+		return 26u;
+	case 39u:
+		return 80u;
+	default:
+		return (uint8_t)(2u * channel + (channel < 11u ? 4u : 6u));
+	}
+}
+
+struct ble_radio_stats {
+	uint32_t late;      /* answers not sent: made too late */
+	uint32_t think_max; /* ticks, from a packet's interrupt to a ready answer */
+	uint32_t unasked;   /* interrupts with nothing of ours on */
+	uint32_t empty;     /* a packet that was not in the FIFO, or too long */
+};
+extern struct ble_radio_stats ble_radio_stats;
+/* Added to each answer's trigger, in ticks: for the bench (console I). */
+extern int32_t ble_radio_trim;
+
+/* ── The radio, ble_radio.c. Nothing may be running, but for ble_radio_stop(). ── */
+
+/* Calibration and interrupts, some ms. */
+void ble_radio_start(void);
+/* phy62xx_ticks(), the lower 32 bits. */
+uint32_t ble_radio_ticks(void);
+void ble_radio_tune(uint8_t channel, uint32_t access, uint32_t crc_init);
+/* Sends a packet now: header and data, 4-byte aligned. */
+void ble_radio_send(const uint8_t *pdu);
+/* From ble_link_heard() only, at 150 us. False: too late, nothing is sent. */
+bool ble_radio_answer(const uint8_t *pdu);
+/* Listens now, or from `open`, for a packet whose access address ends by `us`
+ * from now, or by `close`. */
+void ble_radio_listen(uint32_t us);
+void ble_radio_listen_at(uint32_t open, uint32_t close);
+/* What runs or waits is forgotten: no call comes for it. */
+void ble_radio_stop(void);
+
+/* ── ble_link.c's, in the radio's interrupt. One for each operation. ───────── */
+
+void ble_link_sent(void);
+/* A packet, good or with a wrong CRC (then nothing in it is true); start is
+ * where its preamble began. pdu holds until the next operation. */
+void ble_link_heard(const uint8_t *pdu, bool good, uint32_t start);
+void ble_link_silent(void);
+
+#endif /* BLE_RADIO_H_ */
