@@ -2117,7 +2117,7 @@ ZTEST(radiant_light_master, test_brake_only_mode_without_the_beacon_modes)
 	zassert_equal(radiant_light_master_rx(&lm, b), 0);
 	zassert_equal(lm.mode, RADIANT_LIGHT_MODE_BRAKE_ONLY);
 	zassert_equal(radiant_light_master_output(&lm, 0u), RADIANT_PROFILE_LIGHT_LEVEL_OFF);
-	send34(&lm, B5(0u, 1u), 0u, 0xFFu);
+	send34(&lm, B5(1u, 0u), 0u, 0xFFu);
 	zassert_equal(radiant_light_master_output(&lm, 0u), RADIANT_PROFILE_LIGHT_LEVEL_HIGH);
 }
 

@@ -174,8 +174,8 @@ For such a market add this line to `my_light.conf` (on a CH572 or PB-03F, `LIGHT
 CONFIG_BIKE_LIGHT_STEADY_ONLY=y
 ```
 
-The light then offers no flash mode and no Beacon mode, and neither a bike computer nor the button can make it flash. A
-brake still shows, as a steady light. Leave flash modes (6, 7, 62, 63) out of `CONFIG_BIKE_LIGHT_BUTTON_MODES`, or the
+The light then offers no flash mode and no Beacon mode, and neither a bike computer nor the button can select a flashing
+mode. A brake still shows, as a steady light. Leave flash modes (6, 7, 62, 63) out of `CONFIG_BIKE_LIGHT_BUTTON_MODES`, or the
 build stops. The option covers only your light: as the main light of a group it still passes a bike computer's commands on
 to the other lights. It is not an approval: §67 also requires lights of an approved type, which this does not give. Check
 the rules of each market you sell in; we checked no other.
