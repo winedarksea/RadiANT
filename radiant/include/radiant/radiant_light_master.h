@@ -263,7 +263,9 @@ struct radiant_light_secondary {
 	bool    heard;   /* page 1 received since connect */
 	uint8_t missed;  /* poll rounds since its last page 1 */
 	uint8_t repeats; /* of `again` this light may still get; 0: none owed */
-	bool    behind;  /* a page 1 since the last copy did not show it */
+	bool    behind;  /* a page 1 since the last copy showed an older number */
+	uint8_t before;  /* sequence number last sent to it before `again` */
+	uint8_t last;    /* and last sent to it, a brake alone included */
 	uint8_t page1[8]; /* latest page 1, broadcast layout */
 };
 
@@ -414,13 +416,16 @@ int radiant_light_master_rx(struct radiant_light_master *m, const uint8_t *body)
  * slot: a second one before the first went out replaces it.
  *
  * A Light Settings for every light is also repeated to each secondary whose
- * page 1 does not show its sequence number (5.4.1), RADIANT_LIGHT_REPEAT_TRIES
- * at most, one copy before that light's polls: markers and new commands go
- * first. The next command for the light ends it, and so does a press on the
- * light (page 1 then shows a new RADIANT_LIGHT_LOCAL_SEQ number). Not
- * repeated: a brake setting, which would come too late to be true, and a
- * command for one light, which goes acknowledged and whose controller sees that
- * light's page 1 and retries (5.4.1). */
+ * page 1 still shows a sequence number from before it (5.4.1),
+ * RADIANT_LIGHT_REPEAT_TRIES at most, one copy before that light's polls:
+ * markers and new commands go first. From before it are: the number the light
+ * showed last, the last one this main sent it before the command or since, and
+ * the Connect's. Any other number ends the repeats, so a press on the light holds
+ * once the main has heard it. A light that shows a still older number, with two
+ * commands lost since, gets no repeat. The next command for that light ends them
+ * too. Not repeated: a brake setting, which would come too late to be true, and
+ * a command for one light, which goes acknowledged and whose controller sees
+ * that light's page 1 and retries (5.4.1). */
 int radiant_light_master_next_shared(struct radiant_light_master *m, uint8_t *body,
 				     bool *acked);
 

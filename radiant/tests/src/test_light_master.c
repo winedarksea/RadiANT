@@ -2732,6 +2732,7 @@ static struct radiant_light_master *const rep_sec[2] = {&lm2, &lm3};
 static uint8_t rep_reply[2][8];
 static bool rep_deaf[2];         /* hears nothing, so answers nothing */
 static bool rep_no_settings[2];  /* loses every Light Settings only */
+static bool rep_mute[2];         /* hears, but the main loses its answers */
 static bool rep_reply_first;     /* the reply before the main's EVENT_TX */
 static int rep_copies[2];        /* Light Settings addressed to each */
 static uint8_t rep_last[8];      /* the last of them */
@@ -2754,7 +2755,7 @@ static void rep_msg(void)
 			continue;
 		}
 		if (mine) {
-			from = i;
+			from = rep_mute[i] ? -1 : i;
 			memcpy(reply, rep_reply[i], 8u);
 		}
 		if (!(set && rep_no_settings[i])) {
@@ -2800,6 +2801,7 @@ static void rep_start(uint8_t cid, bool settled)
 		zassert_equal(radiant_light_master_next_shared(rep_sec[i], rep_reply[i], &acked), 0);
 		rep_deaf[i] = false;
 		rep_no_settings[i] = false;
+		rep_mute[i] = false;
 	}
 	rep_reply_first = false;
 	net_open(&lm);
@@ -3019,6 +3021,129 @@ ZTEST(radiant_light_master, test_press_ends_the_repeats)
 	rep_no_settings[1] = false;
 	rep_run(20);
 	zassert_equal(lm3.mode, 6u);
+}
+
+/* Every number a press can have, 1 to 32 below a command the light missed, with
+ * the light heard throughout and after a gap that ends its relay. The command
+ * before was shown; its number is never the press's. */
+ZTEST(radiant_light_master, test_press_holds_at_every_number)
+{
+	for (unsigned int k = 0u; k < 2u * 32u * 32u; k++) {
+		bool gap = (k & 1u) != 0u;
+		uint8_t press = (uint8_t)(RADIANT_LIGHT_LOCAL_SEQ + (k >> 1) % 32u);
+		uint8_t below = (uint8_t)(1u + (k >> 6));
+		uint8_t cmd = (uint8_t)(press + below);
+
+		rep_start(4u, true);
+		rep_cmd(0u, (uint8_t)(cmd - (below == 1u ? 2u : 1u)), 0x10u, 7u);
+		rep_run(14);
+		rep_no_settings[1] = true;
+		rep_cmd(0u, cmd, 0x10u, 6u);
+		rep_run(3);
+		if (gap) {
+			rep_deaf[1] = true;
+			rep_run(40);
+			zassert_false(lm.sec[1].heard, "setup: gone");
+			rep_deaf[1] = false;
+		}
+		lm3.local_seq = (uint8_t)((press - 1u) & RADIANT_LIGHT_LOCAL_SEQ_MASK);
+		zassert_equal(radiant_light_master_set_local_mode(&lm3, 4u), 0);
+		zassert_equal(lm3.seq, press, "setup");
+		rep_run(12);
+		zassert_true(lm.sec[1].heard);
+		rep_no_settings[1] = false;
+		rep_copies[1] = 0;
+		rep_run(60);
+		zassert_equal(lm3.mode, 4u, "press 0x%02x, command 0x%02x, gap %d", press, cmd, gap);
+		zassert_equal(rep_copies[1], 0);
+	}
+}
+
+/* Which older numbers still mean "missed": all in the range of the presses. */
+ZTEST(radiant_light_master, test_numbers_from_before_the_command)
+{
+	/* The light got 0x71, the main has not heard that, 0x72 was lost. Once with
+	 * the light heard before, once never. */
+	for (int settled = 0; settled < 2; settled++) {
+		rep_start(4u, settled != 0);
+		rep_mute[1] = true;
+		rep_cmd(0u, 0x71u, 0x10u, 7u);
+		rep_run(3);
+		rep_no_settings[1] = true;
+		/* One for light 2 alone does not count for light 3. */
+		rep_cmd(2u, 0x79u, 0x10u, 1u);
+		rep_run(2);
+		rep_cmd(0u, 0x72u, 0x10u, 6u);
+		rep_run(12);
+		zassert_equal(lm3.seq, 0x71u);
+		rep_mute[1] = rep_no_settings[1] = false;
+		rep_run(20);
+		zassert_equal(lm3.mode, 6u, "settled %d", settled);
+
+		/* The same, but pressed before the main heard it. */
+		rep_start(4u, settled != 0);
+		rep_mute[1] = rep_no_settings[1] = true;
+		rep_cmd(0u, 0x72u, 0x10u, 6u);
+		rep_run(12);
+		zassert_equal(radiant_light_master_set_local_mode(&lm3, 4u), 0);
+		rep_run(12);
+		rep_mute[1] = rep_no_settings[1] = false;
+		rep_run(60);
+		zassert_equal(lm3.mode, 4u, "settled %d", settled);
+		zassert_equal(rep_copies[1], 0);
+	}
+
+	/* Three in quick succession, the main hearing the light only after them;
+	 * bit i of `got`: the light received number i. */
+	for (unsigned int got = 0u; got < 8u; got++) {
+		static const uint8_t mode[3] = {7u, 1u, 6u};
+
+		rep_start(4u, true);
+		rep_mute[1] = true;
+		for (unsigned int i = 0u; i < 3u; i++) {
+			rep_no_settings[1] = (got & (1u << i)) == 0u;
+			rep_cmd(0u, (uint8_t)(0x71u + i), 0x10u, mode[i]);
+			rep_run(3);
+		}
+		rep_mute[1] = rep_no_settings[1] = false;
+		rep_copies[1] = 0;
+		rep_run(60);
+		/* The first alone came: older than the main can tell from a
+		 * press, so no repeat. */
+		zassert_equal(lm3.mode, got == 1u ? 7u : 6u, "got %u", got);
+		zassert_equal(rep_copies[1], got == 1u || got >= 4u ? 0 : 1, "got %u", got);
+	}
+
+	/* A brake for every light came after the mode that was lost: still behind. */
+	rep_start(4u, true);
+	rep_no_settings[1] = true;
+	rep_cmd(0u, 0x71u, 0x10u, 6u);
+	rep_run(3);
+	rep_no_settings[1] = false;
+	rep_cmd(0u, 0x72u, B5(1u, 0u), 0u);
+	rep_run(2);
+	zassert_equal(lm3.seq, 0x72u, "setup: the brake came");
+	rep_run(30);
+	zassert_equal(lm3.mode, 6u);
+}
+
+/* A brake for one light ends the repeats for it: its page 1 goes on showing the
+ * number the controller waits for. The other light still gets the mode. */
+ZTEST(radiant_light_master, test_brake_for_one_light_keeps_its_number)
+{
+	rep_start(4u, true);
+	rep_no_settings[0] = rep_no_settings[1] = true;
+	rep_cmd(0u, 10u, 0x10u, 6u);
+	rep_run(3);
+	rep_no_settings[0] = rep_no_settings[1] = false;
+	zassert_equal(lm3.seq, 4u, "setup: missed");
+	rep_cmd(3u, 11u, B5(1u, 0u), 0u);
+	for (int i = 0; i < 60; i++) {
+		rep_msg();
+		zassert_not_equal(lm3.seq, 10u, "message %d", i);
+	}
+	zassert_equal(lm3.seq, 11u);
+	zassert_equal(lm2.mode, 6u);
 }
 
 ZTEST_SUITE(radiant_light_master, NULL, NULL, NULL, NULL, NULL);

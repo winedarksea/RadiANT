@@ -4516,39 +4516,120 @@ class TestLightMaster(unittest.TestCase):
         self.assertIsNotNone(ap.decode_lgt_phase(m.next_shared()[0]))
         self.assertEqual(m.next_shared()[0][1], ap.PAGE_COMMON_REQUEST)
 
+    class RepeatNet:
+        """A main and its secondary on the shared channel, message by message."""
+
+        def __init__(self, test, settled=True):
+            self.main, self.sec = test.tail(), test.tail()
+            test.connect_main(self.main, 1)
+            self.main.action()
+            self.sec.rx(test.CONNECT_SEC)
+            self.reply, self.body = self.sec.next_shared()[0], self.main.next_shared()[0]
+            # The light loses: everything, Light Settings only. The main: its answers.
+            self.deaf = self.lose = self.mute = False
+            self.copies = 0              # Light Settings under the light's own index
+            self.run(8 if settled else 0)
+
+        def run(self, msgs):
+            for _ in range(msgs):
+                body, got = self.body, None
+                settings = body[1] == ap.PAGE_LGT_SETTINGS
+                self.copies += settings and body[0] == 2
+                if body[0] in (0, 2) and not self.deaf:
+                    if body[0] == 2 and not self.mute:
+                        got = self.reply
+                    if not (settings and self.lose):
+                        self.sec.rx_shared(body)
+                    self.reply = self.sec.next_shared()[0]
+                self.body = self.main.next_shared()[0]
+                if got is not None:
+                    self.main.rx_shared(got)
+
+        def cmd(self, seq, mode, index=0, brake=0):
+            assert self.main.rx(ap.encode_lgt_settings(index, 4, seq, mode=mode, keep_focus=True,
+                                                       brake_setting=brake))
+
+        def press(self, seq, mode=4):
+            self.sec.seq, self.sec.mode = seq, mode
+
     def test_lost_forward_is_repeated(self):
-        """As test_light_master.c's repeat cases: shown, bounded, pressed."""
-        for case in ("shown", "bounded", "pressed", "brake"):
+        """As test_light_master.c's repeat cases."""
+        for case in ("shown", "bounded", "pressed", "brake", "never heard"):
             with self.subTest(case=case):
-                main, sec = self.tail(), self.tail()
-                self.connect_main(main, 1)
-                main.action()
-                sec.rx(self.CONNECT_SEC)
-                reply, body, copies = sec.next_shared()[0], main.next_shared()[0], 0
-                for i in range(80):
-                    if i == 6:
-                        s = ap.encode_lgt_settings(0, 4, 10, mode=0 if case == "brake" else 6,
-                                                   brake_setting=1, keep_focus=True)
-                        main.rx(s)
-                    if i == 10 and case == "pressed":
-                        sec.seq = 0x61
-                    got = None
-                    settings = body[1] == ap.PAGE_LGT_SETTINGS
-                    if body[0] == 2:
-                        got = reply
-                        copies += settings
-                    if body[0] in (0, 2):
-                        if not settings or (case == "shown" and i > 9):
-                            sec.rx_shared(body)
-                        reply = sec.next_shared()[0]
-                    body = main.next_shared()[0]
-                    if got is not None:
-                        main.rx_shared(got)
-                self.assertEqual(copies, {"shown": 1, "bounded": ap.LGT_REPEAT_TRIES,
-                                          "pressed": copies, "brake": 0}[case])
-                self.assertEqual(sec.mode, 6 if case == "shown" else 1)
+                net = self.RepeatNet(self, settled=case != "never heard")
+                net.lose = True
+                net.cmd(10, 0 if case == "brake" else 6, brake=1)
+                net.run(3)
                 if case == "pressed":
-                    self.assertLess(copies, ap.LGT_REPEAT_TRIES)
+                    net.press(0x61)
+                    net.run(8)
+                    net.copies = 0
+                net.lose = case in ("bounded", "brake")
+                net.run(80)
+                self.assertEqual(net.copies, {"bounded": ap.LGT_REPEAT_TRIES, "pressed": 0,
+                                              "brake": 0}.get(case, 1))
+                self.assertEqual((net.sec.mode, net.sec.seq), {
+                    "pressed": (4, 0x61), "bounded": (1, 4), "brake": (1, 4)}.get(case, (6, 10)))
+
+    def test_press_holds_at_every_number(self):
+        for gap in (False, True):
+            for press in range(0x60, 0x80):
+                for below in range(1, 33):
+                    net, cmd = self.RepeatNet(self), press + below
+                    net.cmd(cmd - (2 if below == 1 else 1), 7)
+                    net.run(8)
+                    net.lose = True
+                    net.cmd(cmd, 6)
+                    net.run(3)
+                    if gap:
+                        net.deaf = True
+                        net.run(20)
+                        self.assertIsNone(net.main.secondaries[0][1], "setup: gone")
+                        net.deaf = False
+                    net.press(press)
+                    net.run(8)
+                    net.lose, net.copies = False, 0
+                    net.run(20)
+                    self.assertEqual((net.copies, net.sec.mode, net.sec.seq), (0, 4, press),
+                                     f"press {press:#x}, command {cmd:#x}, gap {gap}")
+
+    def test_numbers_from_before_the_command(self):
+        for settled in (False, True):
+            net = self.RepeatNet(self, settled)
+            net.lose = net.mute = True
+            net.cmd(0x72, 6)
+            net.run(8)
+            net.press(0x61)              # before the main heard the light
+            net.run(8)
+            net.lose = net.mute = False
+            net.run(60)
+            self.assertEqual((net.copies, net.sec.mode), (0, 4), settled)
+            # Three in quick succession; bit i of got: the light received number i.
+            for got in range(8):
+                net = self.RepeatNet(self, settled)
+                net.mute = True
+                for i, mode in enumerate((7, 1, 6)):
+                    net.lose = not got >> i & 1
+                    net.cmd(0x71 + i, mode)
+                    net.run(3)
+                net.lose = net.mute = False
+                net.copies = 0
+                net.run(60)
+                self.assertEqual((net.copies, net.sec.mode),
+                                 (0, 7) if got == 1 else (int(got < 4), 6), (settled, got))
+        # A brake after the lost mode: for every light it is still owed the mode, for
+        # the light alone page 1 keeps the brake's number.
+        for index, want in ((0, (1, 6, 0x71)), (2, (0, 1, 0x72))):
+            net = self.RepeatNet(self)
+            net.lose = True
+            net.cmd(0x71, 6)
+            net.run(3)
+            net.lose = False
+            net.cmd(0x72, 0, index=index, brake=1)
+            net.run(2)
+            net.copies = 0
+            net.run(60)
+            self.assertEqual((net.copies, net.sec.mode, net.sec.seq), want)
 
     def test_silent_secondary_is_no_longer_relayed(self):
         main, sec = self.tail(), self.tail()

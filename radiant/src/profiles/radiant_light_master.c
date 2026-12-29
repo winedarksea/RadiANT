@@ -813,49 +813,58 @@ static void forward(struct radiant_light_master *m, const uint8_t *body, bool ac
 }
 
 /* A Light Settings the main has just forwarded, in m->fwd: one for every light is
- * kept for the secondaries that miss it, one for `sec` replaces what is kept for
- * it. The brake setting is neither kept nor a reason to drop a kept mode. */
+ * kept for the secondaries that miss it, one for `sec` ends the repeats for it,
+ * also a brake alone: the controller waits for that number on the light's page 1,
+ * and a repeat would put the older one back. A brake alone for every light is
+ * neither kept nor a reason to drop a kept mode. */
 static void keep_settings(struct radiant_light_master *m,
 			  const struct radiant_profile_light_settings *s,
 			  struct radiant_light_secondary *sec)
 {
-	if (s->mode == 0u && s->beam == RADIANT_PROFILE_LIGHT_BEAM_KEEP &&
-	    !s->adjust_intensity && s->auto_setting == 0u) {
-		return;
-	}
+	bool keep = s->mode != 0u || s->beam != RADIANT_PROFILE_LIGHT_BEAM_KEEP ||
+		    s->adjust_intensity || s->auto_setting != 0u;
+
 	if (sec != NULL) {
 		sec->repeats = 0u;
+		sec->last = s->seq;
 		return;
 	}
-	memcpy(m->again, m->fwd, 8u);
-	m->again[5] &= (uint8_t)~0x0Cu; /* 7.18.7: brake setting, no change */
-	m->again_sm = m->sm;
+	if (keep) {
+		memcpy(m->again, m->fwd, 8u);
+		m->again[5] &= (uint8_t)~0x0Cu; /* 7.18.7: brake setting, no change */
+		m->again_sm = m->sm;
+	}
 	for (uint8_t i = 0u; i < m->n_secondaries; i++) {
-		m->sec[i].repeats = RADIANT_LIGHT_REPEAT_TRIES;
-		m->sec[i].behind = false;
+		sec = &m->sec[i];
+		if (keep) {
+			sec->repeats = RADIANT_LIGHT_REPEAT_TRIES;
+			sec->behind = false;
+			if (sec->last != s->seq) {
+				sec->before = sec->last;
+			}
+		}
+		sec->last = s->seq;
 	}
 }
 
 /* Page 1 `b` from `sec`, before it is stored: does the light still miss the
- * command kept for it? */
+ * command kept for it? Only when it shows a number it can have from before that
+ * command: the one it showed last, the last one sent to it before the command or
+ * since (a brake), or its Connect's. Any other number is news from the light, such
+ * as a press on it, and a repeat would undo it: the repeats end. */
 static void check_repeat(const struct radiant_light_master *m,
 			 struct radiant_light_secondary *sec, const uint8_t *b)
 {
 	uint8_t seq = b[4];
 
-	if (sec->repeats == 0u || m->fwd_left > 0u) {
-		return; /* nothing kept, or its first copies are not out yet */
+	if (sec->repeats == 0u) {
+		return;
 	}
-	/* A press on the light since: a new number from its own range. A
-	 * controller's numbers pass through that range too: not a press are the
-	 * Connect's and the ones just before this command's. */
-	if (seq == m->again[3] ||
-	    (sec->heard && seq != sec->page1[4] && seq != m->controller_id &&
-	     (seq & (uint8_t)~RADIANT_LIGHT_LOCAL_SEQ_MASK) == RADIANT_LIGHT_LOCAL_SEQ &&
-	     (uint8_t)(m->again[3] - seq) > 8u)) {
+	if (seq == m->again[3] || (seq != sec->page1[4] && seq != sec->before &&
+				   seq != sec->last && seq != m->controller_id)) {
 		sec->repeats = 0u;
-	} else {
-		sec->behind = true;
+	} else if (m->fwd_left == 0u) {
+		sec->behind = true; /* and its first copies are out */
 	}
 }
 
@@ -939,6 +948,10 @@ static int rx_connect(struct radiant_light_master *m, const uint8_t *body)
 			for (uint8_t i = m->n_secondaries; i < n; i++) {
 				memset(&m->sec[i], 0, sizeof(m->sec[i]));
 				m->sec[i].index = (uint8_t)(i + 2u);
+				/* Nothing shown or sent yet: 7.4.7. */
+				m->sec[i].page1[4] = c.controller_id;
+				m->sec[i].before = c.controller_id;
+				m->sec[i].last = c.controller_id;
 			}
 			m->n_secondaries = n;
 		}

@@ -207,8 +207,10 @@ Each light index from 2 to 9 has its own place between the main's two slots, abo
 other. That is more than the 3 ms or so within which
 a searching Garmin stick was disturbed on the bench (an estimate, 2026-12-29);
 wider would put the last lights on the guards, where drift moves them all the time. A
-move costs one silent period. At 40 ppm it comes at most about every 6
-minutes for lights 2 and 3, 4 minutes for 4 to 7, and 2 minutes for 8 and 9. Two
+move costs one silent period. At 40 ppm it comes at most about every 6.5
+minutes for lights 2 and 3, 4.3 minutes for 4 to 7, and 2.2 minutes for 8 and 9. The
+places are distinct for indices 2 to 9 only: another maker's main may give out higher
+ones, and index 10 then shares index 2's place. Two
 secondaries can still drift through each other, or one can move onto another that
 stayed, which neither can tell: a
 controller then hears those two lights' own channels badly for a while, and the
@@ -220,8 +222,8 @@ all ANT masters do, so now and then two overlap and a controller takes 15-30 s
 to find one of them.
 
 **Commands for every light.** A main light sends them on twice, unacknowledged
-(the profile's 5.4). A secondary whose page 1 then shows another sequence number
-gets the command again, up to four times ([device-profiles.md](../../docs/device-profiles.md)
+(the profile's 5.4). A secondary whose page 1 then still shows a sequence number
+from before the command gets it again, up to four times ([device-profiles.md](../../docs/device-profiles.md)
 section 3.21).
 
 **Group sync across riders** (`CONFIG_RADIANT_LIGHT_GROUP_SYNC=y` in

@@ -25,8 +25,8 @@
  * one. Within LIGHT_SLOT_GUARD_US of the shared slot, or
  * LIGHT_SLOT_MAIN_GUARD_US of the main's 0x23, it closes the 0x23 channel and
  * reopens it at the place of its light index, between the two. That costs one
- * silent period: at 40 ppm at most about every 6 min for lights 2 and 3, 4 min for
- * 4 to 7 and 2 min for 8 and 9.
+ * silent period: at 40 ppm at most about every 6.5 min for lights 2 and 3, 4.3 min
+ * for 4 to 7 and 2.2 min for 8 and 9.
  *
  * Two secondaries that move never land on each other, as their indices
  * differ. One that moves can land on one that did not need to, and any two can
