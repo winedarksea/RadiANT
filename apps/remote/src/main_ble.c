@@ -166,7 +166,8 @@ enum step {
 };
 
 #if defined(CONFIG_REMOTE_BLE_TIMES)
-/* Words, as the Bluetooth host's threads write some and the shell reads them all. */
+/* Written on the Bluetooth host's threads and the rm thread, read by the shell: always
+ * under times_lock. */
 static struct {
 	atomic_t n;             /* presses made with no link */
 	atomic_t pressed;       /* uptime, ms */
@@ -174,19 +175,36 @@ static struct {
 	atomic_t links;
 } times;
 
-/* step_press() and step_link() are on two threads. */
 static struct k_spinlock times_lock;
 
-static void step_done(enum step s)
+static void stamp(enum step s)
 {
 	atomic_set(&times.at[s], (atomic_val_t)k_uptime_get_32());
 }
 
+/* A step of the link `c`. Late, from a link that is no longer the lever's, it is not
+ * stamped: it would stand in the record of the next one. (`c` is not used again for a new
+ * link while a callback still has it.) */
+static void step_done(struct bt_conn *c, enum step s)
+{
+	k_spinlock_key_t key = k_spin_lock(&times_lock);
+
+	if (c == conn) {
+		stamp(s);
+	}
+	k_spin_unlock(&times_lock, key);
+}
+
+/* The rm thread, which alone lets `conn` go. But for the advertising, a step without a
+ * link is an old one's, too. */
 static void step_first(enum step s)
 {
-	if (atomic_get(&times.at[s]) == 0) {
-		step_done(s);
+	k_spinlock_key_t key = k_spin_lock(&times_lock);
+
+	if (atomic_get(&times.at[s]) == 0 && (s == ST_ADVERTISED || conn != NULL)) {
+		stamp(s);
 	}
+	k_spin_unlock(&times_lock, key);
 }
 
 static void step_link(void)
@@ -197,7 +215,7 @@ static void step_link(void)
 	for (int s = ST_CONNECTED; s < ST_N; s++) {
 		atomic_clear(&times.at[s]);
 	}
-	step_done(ST_CONNECTED);
+	stamp(ST_CONNECTED);
 	k_spin_unlock(&times_lock, key);
 }
 
@@ -221,8 +239,9 @@ static void step_press(int64_t now)
 	k_spin_unlock(&times_lock, key);
 }
 #else
-static inline void step_done(enum step s)
+static inline void step_done(struct bt_conn *c, enum step s)
 {
+	ARG_UNUSED(c);
 	ARG_UNUSED(s);
 }
 
@@ -278,13 +297,12 @@ static uint8_t on_indicate(struct bt_conn *c, struct bt_gatt_subscribe_params *p
 
 static void on_subscribed(struct bt_conn *c, uint8_t err, struct bt_gatt_subscribe_params *p)
 {
-	ARG_UNUSED(c);
 	ARG_UNUSED(p);
 	if (err != 0u) {
 		LOG_WRN("BLE: subscribe %u", err);
 		return;
 	}
-	step_done(ST_FOUND);
+	step_done(c, ST_FOUND);
 	post_type(EV_READY, (uint8_t)atomic_get(&paired_now));
 }
 
@@ -528,7 +546,7 @@ static void on_security(struct bt_conn *c, bt_security_t level, enum bt_security
 		(void)bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 		return;
 	}
-	step_done(ST_SECURED);
+	step_done(c, ST_SECURED);
 	/* encrypted: the remote may now sleep through events */
 	(void)bt_conn_le_param_update(c, BT_LE_CONN_PARAM(6, 12, RM_LATENCY, RM_TIMEOUT));
 	discover(c);
@@ -1053,8 +1071,9 @@ static int cmd_times(const struct shell *sh, size_t argc, char **argv)
 	static const char *const names[ST_N] = {
 		"advertised", "connected", "secured", "found", "joined", "written", "answered",
 	};
-	uint32_t t0 = (uint32_t)atomic_get(&times.pressed);
-	uint32_t expired;
+	uint32_t at[ST_N];
+	uint32_t n, t0, links, expired;
+	k_spinlock_key_t key;
 	char line[160];
 	int len = 0;
 
@@ -1063,19 +1082,24 @@ static int cmd_times(const struct shell *sh, size_t argc, char **argv)
 	(void)k_mutex_lock(&rm_mutex, K_FOREVER);
 	expired = ble.n.expired;
 	k_mutex_unlock(&rm_mutex);
+	key = k_spin_lock(&times_lock); /* one press's, and one link's */
+	n = (uint32_t)atomic_get(&times.n);
+	t0 = (uint32_t)atomic_get(&times.pressed);
+	links = (uint32_t)atomic_get(&times.links);
 	for (int s = 0; s < ST_N; s++) {
-		uint32_t at = (uint32_t)atomic_get(&times.at[s]);
-
-		if (at != 0u) {
+		at[s] = (uint32_t)atomic_get(&times.at[s]);
+	}
+	k_spin_unlock(&times_lock, key);
+	for (int s = 0; s < ST_N; s++) {
+		if (at[s] != 0u) {
 			len += snprintk(&line[len], sizeof(line) - len, " %s %u", names[s],
-					at - t0);
+					at[s] - t0);
 		} else {
 			len += snprintk(&line[len], sizeof(line) - len, " %s -", names[s]);
 		}
 	}
 	shell_print(sh, "first %u at %u:%s; links %u expired %u now %u ms",
-		    (uint32_t)atomic_get(&times.n), t0, line, (uint32_t)atomic_get(&times.links),
-		    expired, k_uptime_get_32());
+		    n, t0, line, links, expired, k_uptime_get_32());
 	return 0;
 }
 

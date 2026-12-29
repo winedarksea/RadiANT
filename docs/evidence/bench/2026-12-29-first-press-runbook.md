@@ -51,8 +51,9 @@ none lost, was not met.
 - The gear changer's window is 31.25 ms, not 30. Two advertisements are at most 30 ms apart, and a packet with its
   answer takes about 0.65 ms, so one fits into every window **that the scanner gets whole**, with about 0.6 ms to
   spare. A lost packet, or a window cut short by the component's own RadiANT radio, can still make a press wait.
-  Nordic's scheduling guide (NCS v3.4.3, `nrfxlib/softdevice_controller/doc/scheduling.rst`) calls a 31.0 ms window
-  sufficient to hear and answer a 20 ms (nominal) advertiser.
+  That is arithmetic. Nordic's scheduling guide (NCS v3.4.3, `nrfxlib/softdevice_controller/doc/scheduling.rst`) has a
+  similar figure in another setting: a scanner that shares its radio with three connections at a 43.75 ms interval, for
+  which it calls a 31.0 ms window sufficient for a 20 ms (nominal) advertiser. It says nothing about ours.
 - Not changed: the accept list, the addresses, the 1 s age, and the rules for a late *released*.
 
 Estimated cost, from about 10 µC an advertisement (datasheet currents, not measured):

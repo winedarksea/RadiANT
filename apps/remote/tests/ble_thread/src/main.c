@@ -135,7 +135,8 @@ static uint32_t rnd(uint32_t below)
 }
 
 /* From the start of the advertising to the first packet in a window, with the windows
- * anywhere. The link layer adds 0 to 10 ms to each interval. */
+ * anywhere. The link layer adds 0 to 10 ms to each interval. No packet is ever lost here,
+ * there are no channels, and every window is whole: not a radio. */
 static uint32_t heard_ms(uint32_t interval_us)
 {
 	uint32_t at = SCAN_US - rnd(SCAN_US);   /* now, in the scan interval before */
@@ -495,12 +496,14 @@ ZTEST(rm_ble_thread, test_a_button_held_in_a_bag)
 }
 
 /* The first press after the link has ended, 200 times, with the gear changer's scan windows
- * anywhere (bench, 2026-12-27: 2 of 12 lost). From the link to the first write 300 ms. Every
- * press arrives once, and its release after it: never one without the other. */
+ * anywhere. From the link to the first write 300 ms (assumed). It tests the lever's thread:
+ * every press arrives once, and its release after it, never one without the other.
+ *
+ * It is no evidence about lost presses on the air. heard_ms() loses no packet, so with
+ * advertisements closer together than a window is long, every press arrives by
+ * construction. The bench has to tell (tools/first_press_bench.py). */
 ZTEST(rm_ble_thread, test_two_hundred_first_presses)
 {
-	int lost = 0;
-
 	air.scans = true;
 	air.join_ms = 300;
 	for (int i = 0; i < 200; i++) {
@@ -513,14 +516,12 @@ ZTEST(rm_ble_thread, test_two_hundred_first_presses)
 		rm_post_input(0u, false);
 		k_sleep(K_MSEC(3000));
 		zassert_true(air.up);
-		zassert_true(air.pressed - pressed <= 1, "press %d ran twice", i);
-		zassert_equal(air.released - released, air.pressed - pressed, "press %d", i);
-		lost += air.pressed == pressed;
+		zassert_equal(air.pressed, pressed + 1, "press %d: written %d times", i,
+			      air.pressed - pressed);
+		zassert_equal(air.released, released + 1, "press %d", i);
 		(void)k_work_schedule(&link_down, K_NO_WAIT); /* the component ends it */
 		k_sleep(K_MSEC(100));
 	}
 	air.scans = false;
 	air.join_ms = 0;
-	printk("  %d of 200 first presses lost\n", lost);
-	zassert_equal(lost, 0);
 }
