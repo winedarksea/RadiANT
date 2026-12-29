@@ -11,7 +11,10 @@
  * So group sync agrees on one number: the position in a shared 2 s cycle,
  * in 1/32768 s ("counts"; the cycle is 65536 counts, 16 bits).
  *
- * On air, page 0xF9 in the 0x23 broadcast rotation every 8th message:
+ * On air the fields below go in the beacon every light sends on one shared
+ * channel ID (radiant_light_beacon.h). "0xF9" in this file is the page that
+ * carried them before, in the 0x23 broadcast rotation every 8th message; no
+ * release sent it and no light does now, but its codec is still here. Its layout:
  * [0] 0xF9, [1] 'R' (0x52), [2] version 1, [3..4] pos: the sender's position
  * in the 2 s cycle at this frame's transmission (LE), [5..6] domain: the
  * founder's device number (LE, never 0), [7] bits 0-6 age: 0 under a minute,

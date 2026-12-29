@@ -2,15 +2,23 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Provenance: original work, against apps/bike_light/src/light_glue.h,
- * light_clock.h, radiant_light_master and radiant_light_sync.
+ * light_beacon.h, light_clock.h, radiant_light_master, radiant_light_sync and
+ * radiant_light_beacon.
  *
  * Covers group sync across riders (radiant_light_sync.h) through the app's
  * own glue, in model time. Every light has its own crystal (+-50 ppm), its
- * own clock offset, its own 0x23 channel (a 0xF9 every 8th message, the
- * position stamped on the EVENT_TX as main.c does, with 0-400 us of event
- * jitter) and its own scan windows (light_group_step() every 100 ms); a
- * 0xF9 reaches a scanning light in range, unless lost, with its RX
- * timestamp on the receiver's clock. A rider's network is a main and
+ * own clock offset, its own 0x23 channel, its own scan windows
+ * (light_group_step() every 100 ms) and its own beacon channel: opened and
+ * closed by light_beacon_step(), its page copied when the slot is booked,
+ * right after the last one, as radiant does. Events come 0-400 us late. A
+ * slot in 20 is refused: no event, and the next goes out with the page that
+ * was in the buffer.
+ *
+ * A beacon reaches a scanning light in range, with its RX timestamp on the
+ * receiver's clock, unless it is lost at random, another light's frame
+ * overlaps it (both are lost: no capture), or the receiver's own 0x23 and
+ * 0x24 slots (the arm lead before, the reply window after) or the end of the
+ * last frame it heard cover it. A rider's network is a main and
  * secondaries on the 0x24 shared channel, as in net.c; a secondary under a
  * foreign main gets polls and never a marker.
  *
@@ -24,10 +32,11 @@
 
 #include <string.h>
 
+#include "light_beacon.h"
 #include "light_glue.h"
 
-#define NL        12
-#define NR        8
+#define NL        24
+#define NR        24
 #define NONE      UINT64_MAX
 #define MS        1000000ull
 #define SEC       1000000000ull
@@ -35,7 +44,7 @@
 /* In step: within 4 ms. Two +-50 ppm crystals part by up to 2 ms between
  * 20 s windows, plus event jitter and the half-median step. */
 #define TOL_CNT   131
-#define QCAP      2048
+#define QCAP      8192
 
 enum kind { K_SOLO, K_MAIN, K_SEC, K_FSEC };
 
@@ -58,6 +67,17 @@ struct gl {
 	bool     scan;
 	uint8_t  f23[8];
 	uint8_t  f24[8];
+	/* The beacon channel: the page of the booked slot, the buffer. */
+	struct light_beacon bcn;
+	uint32_t bgen;      /* bumped at a close: the booked slot is gone */
+	uint8_t  fb_booked[8];
+	uint8_t  fb[8];
+	uint32_t n_bcn;     /* beacons sent; the last one, and the position then */
+	uint8_t  fb_sent[8];
+	uint16_t pos_sent;
+	uint32_t n_opens;
+	uint64_t last23, next23, last24, next24; /* its slots */
+	uint64_t last_rx;
 	/* Level runs. */
 	bool     lit;
 	uint64_t run_ns;
@@ -72,13 +92,14 @@ struct gl {
 };
 
 enum ek { E_TX23, E_EVT23, E_TX24, E_EVT24, E_RX24, E_RX23, E_TIMER, E_STEP, E_SAMPLE,
-	  E_FOREIGN };
+	  E_FOREIGN, E_BCN, E_EVTB };
 
 struct qe {
 	uint64_t t;
 	uint8_t  k;
 	uint8_t  who;
 	uint8_t  from;
+	uint64_t air;       /* E_RX23: when the frame was on the air; 0: spoofed */
 	uint16_t aux;
 	uint32_t gen;
 	uint8_t  body[8];
@@ -92,7 +113,7 @@ static uint64_t rng;
 static uint64_t now_ns;
 static struct qe q[QCAP];
 static uint32_t nq;
-/* A spoofer on rider `spoof_rider`: a 0xF9 from device 0xBAD each message
+/* A spoofer on rider `spoof_rider`: a beacon from device 0xBAD each message
  * with a new domain (or none) and a jumping phase. */
 static bool spoof_on;
 static uint8_t spoof_rider;
@@ -100,6 +121,21 @@ static bool spoof_flip_domain;
 /* A buggy member instead: in light spoof_target's domain, always claiming
  * that light is 91 ms ahead (-1: none). */
 static int spoof_target;
+
+/* Frames on the air, for overlaps, and what became of the beacons. */
+#define AIRN 1024u
+static struct { uint64_t t; uint8_t rider; uint8_t who; } air[AIRN];
+static uint32_t airw;
+/* Other ANT frames on the channel, a second (other riders' sensors). */
+static uint32_t other_fps;
+static struct { uint32_t offered, got, overlap, own_slot, dead, random; } bs;
+
+static void air_note(uint64_t t, uint8_t rider, uint8_t who)
+{
+	air[airw % AIRN].t = t;
+	air[airw % AIRN].rider = rider;
+	air[airw++ % AIRN].who = who;
+}
 
 static uint32_t rnd(void)
 {
@@ -179,6 +215,12 @@ static uint64_t local64(const struct gl *l, uint64_t t)
 static uint32_t local_us(const struct gl *l, uint64_t t)
 {
 	return (uint32_t)local64(l, t);
+}
+
+/* `us` of the light's clock, in model time. */
+static uint64_t local_ns(const struct gl *l, uint32_t us)
+{
+	return (uint64_t)us * 1000000000ull / (uint64_t)(1000000 + l->ppm);
 }
 
 /* radiant_event_rx_ticks() of that clock. */
@@ -289,6 +331,8 @@ static void power_on(uint8_t i)
 	memset(&l->clk, 0, sizeof(l->clk));
 	zassert_equal(radiant_light_master_init(&l->lm, &c), 0);
 	radiant_light_sync_init(&l->sy, l->dev, (uint32_t)(local64(l, now_ns) / 1000u));
+	memset(&l->bcn, 0, sizeof(l->bcn));
+	l->bgen++;
 	l->on = true;
 	l->scan = false;
 	if (l->kind == K_MAIN) {
@@ -316,6 +360,7 @@ static void power_off(uint8_t i)
 	G[i].on = false;
 	G[i].gen++;
 	G[i].tgen++;
+	G[i].bgen++;
 	G[i].scan = false;
 }
 
@@ -332,21 +377,97 @@ static void set_range(uint8_t a, uint8_t b, bool on)
 
 /* ── Events ─────────────────────────────────────────────────────────────── */
 
-static void deliver23(uint8_t from, uint64_t t, const uint8_t *body)
+static void deliver_beacon(uint8_t from, uint64_t t, const uint8_t *body)
 {
 	for (uint8_t r = 0u; r < n_g; r++) {
 		struct gl *l = &G[r];
 		struct qe e;
 
-		if (r == from || !l->on || !l->scan || !in_range(G[from].rider, l->rider) ||
-		    lost()) {
+		if (r == from || !l->on || !l->scan || !in_range(G[from].rider, l->rider)) {
 			continue;
 		}
-		e = (struct qe){.t = t + rnd_range(100u, 400u) * 1000u, .k = E_RX23, .who = r,
-				.from = from, .gen = l->gen,
+		e = (struct qe){.t = t + rnd_range(160u, 400u) * 1000u, .k = E_RX23, .who = r,
+				.from = from, .gen = l->gen, .air = t,
 				.aux = ticks16(local64(l, t))};
 		memcpy(e.body, body, 8u);
 		push(&e);
+	}
+}
+
+/* Did light l, scanning, receive the frame light `from` sent at `t`? */
+static bool received(struct gl *l, uint8_t from, uint64_t t)
+{
+	bool overlap = other_fps != 0u &&
+		       rnd() % 1000000u < other_fps * 300u / (1u + other_fps * 300u / 1000000u);
+
+	bs.offered++;
+	for (uint32_t k = 0u; k < AIRN && k < airw && !overlap; k++) {
+		uint32_t i = (airw - 1u - k) % AIRN;
+		int64_t d = (int64_t)(air[i].t - t);
+
+		if (d < -2000000) {
+			break;
+		}
+		overlap = d > -150000 && d < 150000 && air[i].who != from &&
+			  in_range(air[i].rider, l->rider);
+	}
+	if (overlap) {
+		bs.overlap++;
+		return false;
+	}
+	/* 1.3 ms of arm lead before a slot, 3.7 ms with the reply window. */
+#define OWN(last, next) (((last) != 0u && t - (last) < 3700000u) ||                               \
+			 ((next) > t && (next) - t < 1300000u))
+	if (OWN(l->last23, l->next23) || OWN(l->last24, l->next24)) {
+		bs.own_slot++;
+		return false;
+	}
+	if (t - l->last_rx < 500000u) {
+		bs.dead++;
+		return false;
+	}
+	l->last_rx = t;
+	if (lost()) {
+		bs.random++;
+		return false;
+	}
+	bs.got++;
+	return true;
+}
+
+static void ev_beacon(uint64_t t, uint8_t k, uint8_t who)
+{
+	struct qe e = {.t = t, .k = k, .who = who, .gen = G[who].gen,
+		       .aux = (uint16_t)G[who].bgen};
+
+	push(&e);
+}
+
+/* main.c's beacon_step(). */
+static void beacon_step(struct gl *l, uint8_t i, uint64_t t)
+{
+	uint32_t now = local_us(l, t);
+
+	switch (light_beacon_step(&l->bcn, &l->lm, now)) {
+	case LIGHT_BEACON_OPEN: {
+		uint16_t off = light_beacon_offset(&l->bcn, now);
+
+		zassert_true(off != 0u);
+		l->bcn.open = true;
+		l->bgen++;
+		l->n_opens++;
+		zassert_true(light_beacon_body(&l->bcn, &l->lm, &l->clk, now, false,
+					       l->fb_booked));
+		memcpy(l->fb, l->fb_booked, 8u);
+		ev_beacon(t + local_ns(l, LIGHT_BEACON_PERIOD_US + off * 15625u / 512u), E_BCN, i);
+		break;
+	}
+	case LIGHT_BEACON_CLOSE:
+		l->bcn.open = false;
+		l->bgen++;
+		break;
+	default:
+		break;
 	}
 }
 
@@ -373,9 +494,9 @@ static void handle(const struct qe *e)
 	}
 	switch (e->k) {
 	case E_TX23:
-		if (l->f23[0] == RADIANT_LIGHT_PAGE_GROUP) {
-			deliver23(e->who, t, l->f23);
-		}
+		air_note(t, l->rider, e->who);
+		l->last23 = t;
+		l->next23 = t + l->period_ns;
 		ev(t + 150000u + rnd_range(0u, 400u) * 1000u, E_EVT23, e->who);
 		ev(t + l->period_ns, E_TX23, e->who);
 		break;
@@ -385,10 +506,44 @@ static void handle(const struct qe *e)
 		if (l->kind == K_SOLO) {
 			light_tx_ticks(&l->lm, &l->clk, now);
 		}
-		radiant_light_master_next_at(&l->lm, l->f23, light_group_tx_us(&l->clk, now));
+		radiant_light_master_next(&l->lm, l->f23);
+		l->bcn.light_us = now;
+		if (l->bcn.open) {
+			(void)light_beacon_body(&l->bcn, &l->lm, &l->clk, now, true, l->fb);
+		}
+		break;
+	}
+	case E_BCN:
+		if (e->aux != (uint16_t)l->bgen) {
+			return;
+		}
+		ev_beacon(t + local_ns(l, LIGHT_BEACON_PERIOD_US), E_BCN, e->who);
+		if (rnd() % 20u == 0u) {
+			memcpy(l->fb_booked, l->fb, 8u);
+			break;
+		}
+		air_note(t, l->rider, e->who);
+		l->n_bcn++;
+		memcpy(l->fb_sent, l->fb_booked, 8u);
+		l->pos_sent = pos_at(l, t);
+		deliver_beacon(e->who, t, l->fb_booked);
+		ev_beacon(t + 150000u + rnd_range(0u, 400u) * 1000u, E_EVTB, e->who);
+		break;
+	case E_EVTB: {
+		uint32_t now = local_us(l, t);
+
+		if (e->aux != (uint16_t)l->bgen) {
+			return;
+		}
+		light_beacon_sent(&l->bcn, now);
+		(void)light_beacon_body(&l->bcn, &l->lm, &l->clk, now, false, l->fb);
+		memcpy(l->fb_booked, l->fb, 8u);
 		break;
 	}
 	case E_TX24:
+		air_note(t, l->rider, e->who);
+		l->last24 = t;
+		l->next24 = t + l->period_ns;
 		for (uint8_t r = 0u; r < n_g; r++) {
 			struct gl *s = &G[r];
 			struct qe x;
@@ -407,11 +562,15 @@ static void handle(const struct qe *e)
 		break;
 	case E_EVT24:
 		(void)light_main_shared_tx(&l->lm, &l->clk, local_us(l, t), l->f24, &acked);
+		l->bcn.shared_us = local_us(l, t);
 		break;
 	case E_RX24: {
 		uint8_t reply[8];
 
 		(void)light_secondary_rx(&l->lm, &l->clk, local_us(l, t), e->body);
+		l->bcn.shared_us = local_us(l, t);
+		l->last24 = t;
+		l->next24 = t + l->period_ns;
 		(void)radiant_light_master_next_shared(&l->lm, reply, &acked);
 		sec_timer_restart(l, e->who, t);
 		break;
@@ -431,14 +590,17 @@ static void handle(const struct qe *e)
 		break;
 	case E_RX23: {
 		uint64_t lt = local64(l, t);
-		uint16_t dev = e->from == 0xFFu ? 0xBADu : G[e->from].dev;
 
-		light_group_rx(&l->lm, &l->sy, &l->clk, (uint32_t)lt, ticks16(lt), dev, e->body,
+		if (e->air != 0u && !received(l, e->from, e->air)) {
+			break;
+		}
+		light_group_rx(&l->lm, &l->sy, &l->clk, (uint32_t)lt, ticks16(lt), e->body,
 			       e->aux);
 		break;
 	}
 	case E_STEP:
 		l->scan = light_group_step(&l->lm, &l->sy, (uint32_t)(local64(l, t) / 1000u));
+		beacon_step(l, e->who, t);
 		ev(t + 100u * MS, E_STEP, e->who);
 		break;
 	default:
@@ -480,7 +642,7 @@ static void foreign(uint64_t t)
 							    G[spoof_target].sy.born_ms);
 			g.pos = (uint16_t)(pos_at(&G[spoof_target], t) - 3000u);
 		}
-		(void)radiant_light_group_encode(&g, b);
+		(void)radiant_light_beacon_encode(&g, 0xBADu, b);
 		for (uint8_t r = 0u; r < n_g; r++) {
 			struct qe x;
 
@@ -597,6 +759,9 @@ static void sim_reset(uint32_t loss, uint64_t seed)
 	spoof_on = false;
 	spoof_flip_domain = false;
 	spoof_target = -1;
+	airw = 0u;
+	other_fps = 0u;
+	memset(&bs, 0, sizeof(bs));
 }
 
 static void all_in_range(void)
@@ -899,7 +1064,7 @@ ZTEST(light_group, test_separation_and_rejoin)
 		run_until(now_ns + (uint64_t)split_s[k] * SEC);
 		TC_PRINT("split %u s: %d counts apart\n", split_s[k], spread(ids, 2u));
 		set_range(0u, 1u, true);
-		from = in_step_from(ids, 2u, now_ns + 90u * SEC);
+		from = in_step_from(ids, 2u, now_ns + 180u * SEC);
 		report(k == 0u ? "split 3 min" : "split 60 min", from);
 		zassert_true(from != NONE, "split %u s: not back in step", split_s[k]);
 		if (k == 0u) {
@@ -1014,7 +1179,7 @@ ZTEST(light_group, test_secondaries_under_a_foreign_main_join)
 	check_levels("foreign main");
 }
 
-/* 0xFA off on a main: it and its secondaries stop sending 0xF9, the rest of
+/* 0xFA off on a main: it and its secondaries stop their beacons, the rest of
  * the group keeps its phase, the network keeps its own; on again, it
  * rejoins. */
 ZTEST(light_group, test_group_cmd_off_on_a_main)
@@ -1023,7 +1188,7 @@ ZTEST(light_group, test_group_cmd_off_on_a_main)
 	uint8_t ids[4];
 	uint8_t b[8];
 	uint64_t from;
-	uint32_t f9 = 0u;
+	uint32_t sent;
 
 	sim_reset(30u, 0x5Au);
 	all_in_range();
@@ -1040,12 +1205,10 @@ ZTEST(light_group, test_group_cmd_off_on_a_main)
 	(void)radiant_light_group_cmd_encode(&c, b);
 	zassert_equal(radiant_light_master_rx(&G[ids[0]].lm, b), 0);
 	run_until(now_ns + 5u * SEC);
-	for (int k = 0; k < 400; k++) {
-		run_until(now_ns + 25u * MS);
-		f9 += G[ids[0]].f23[0] == RADIANT_LIGHT_PAGE_GROUP;
-		f9 += G[ids[1]].f23[0] == RADIANT_LIGHT_PAGE_GROUP;
-	}
-	zassert_equal(f9, 0u, "0xF9 from the network after off");
+	sent = G[ids[0]].n_bcn + G[ids[1]].n_bcn;
+	zassert_true(sent > 0u);
+	run_until(now_ns + 10u * SEC);
+	zassert_equal(G[ids[0]].n_bcn + G[ids[1]].n_bcn, sent, "beacons from the network after off");
 	zassert_equal(radiant_light_master_group_role(&G[ids[1]].lm), RADIANT_LIGHT_SYNC_OFF,
 		      "the secondary follows its main's off");
 	from = in_step_from(&ids[2], 2u, now_ns + 300u * SEC);
@@ -1062,7 +1225,10 @@ ZTEST(light_group, test_group_cmd_off_on_a_main)
 	check_levels("0xFA");
 }
 
-/* A paceline longer than radio range: A hears B, B hears C, A never C. */
+/* A paceline longer than radio range: A hears B, B hears C, A never C. Within
+ * 10 min: one light's own slots can cover its only neighbour's beacon until
+ * their crystals have drifted apart (4 % of pairs; mean 4 min over 60 seeds,
+ * 1 min without that). */
 ZTEST(light_group, test_chain)
 {
 	uint8_t ids[4];
@@ -1078,7 +1244,7 @@ ZTEST(light_group, test_chain)
 		power_on(ids[i]);
 		run_until(now_ns + 1u * SEC);
 	}
-	from = in_step_from(ids, 4u, now_ns + 240u * SEC);
+	from = in_step_from(ids, 4u, now_ns + 600u * SEC);
 	report("chain", from);
 	zassert_true(from != NONE, "the end of the chain never came into step");
 	check_levels("chain");
@@ -1086,7 +1252,7 @@ ZTEST(light_group, test_chain)
 
 /* A buggy member forever claiming the light is 91 ms ahead: large
  * corrections, the breaker trips within 10 min, the light runs on its own
- * for 30 min (no scan, no 0xF9), then rejoins. */
+ * for 30 min (no scan, no beacon), then rejoins. */
 ZTEST(light_group, test_breaker_trips_on_a_flipping_peer)
 {
 	uint8_t a;
@@ -1118,7 +1284,7 @@ ZTEST(light_group, test_breaker_trips_on_a_flipping_peer)
 	check_levels("breaker");
 }
 
-/* Switch-on next to a group in step: adopted within 15 s, no hold over
+/* Switch-on next to a group in step: adopted within 30 s, no hold over
  * 250 ms. The whole group asleep, woken at different times: the first one
  * on (a minute before the rest) is the domain. */
 ZTEST(light_group, test_switch_on_and_wake)
@@ -1136,10 +1302,10 @@ ZTEST(light_group, test_switch_on_and_wake)
 	zassert_true(in_step_from(ids, 2u, now_ns + 120u * SEC) != NONE);
 	power_on(ids[2]);
 	on = now_ns;
-	while (switches(ids[2]) == 0u && now_ns < on + 15u * SEC) {
+	while (switches(ids[2]) == 0u && now_ns < on + 30u * SEC) {
 		run_until(now_ns + 100u * MS);
 	}
-	zassert_equal(switches(ids[2]), 1u, "not adopted within 15 s");
+	zassert_equal(switches(ids[2]), 1u, "not adopted within 30 s");
 	check_levels("switch-on");
 
 	/* Everyone asleep; the highest ID wakes first, the rest 70 s on. */
@@ -1158,12 +1324,12 @@ ZTEST(light_group, test_switch_on_and_wake)
 	check_levels("wake");
 }
 
-/* Mode 0 (off, still connected): no 0xF9, no scan; a lit mode again: back
+/* Mode 0 (off, still connected): no beacon, no scan; a lit mode again: back
  * in step within 15 s. */
 ZTEST(light_group, test_mode_0_then_lit)
 {
 	uint8_t ids[2];
-	uint32_t f9 = 0u;
+	uint32_t sent;
 	bool scanned = false;
 	uint64_t on;
 
@@ -1176,12 +1342,13 @@ ZTEST(light_group, test_mode_0_then_lit)
 	zassert_true(in_step_from(ids, 2u, now_ns + 120u * SEC) != NONE);
 	set_mode(&G[ids[1]], 0u);
 	run_until(now_ns + 2u * SEC);
+	sent = G[ids[1]].n_bcn;
+	zassert_true(sent > 0u);
 	for (int k = 0; k < 2000; k++) {
 		run_until(now_ns + 30u * MS);
-		f9 += G[ids[1]].f23[0] == RADIANT_LIGHT_PAGE_GROUP;
 		scanned = scanned || G[ids[1]].scan;
 	}
-	zassert_equal(f9, 0u);
+	zassert_equal(G[ids[1]].n_bcn, sent);
 	zassert_false(scanned);
 	set_mode(&G[ids[1]], RADIANT_LIGHT_MODE_BEACON);
 	on = now_ns;
@@ -1190,6 +1357,105 @@ ZTEST(light_group, test_mode_0_then_lit)
 	}
 	zassert_true(spread(ids, 2u) <= TOL_CNT, "not back in step within 15 s");
 	check_levels("mode 0");
+}
+
+/* Crowds of riders with a light each, switched on within 3 s a piece, 30 %
+ * random loss, and `other_fps` frames of their sensors on the channel: in step
+ * within 5 min of the last one, and no breaker trips. */
+ZTEST(light_group, test_crowds)
+{
+	static const uint8_t sizes[] = {2u, 5u, 10u, 20u};
+
+	for (size_t i = 0u; i < ARRAY_SIZE(sizes); i++) {
+		uint32_t worst = 0u;
+		uint32_t sum = 0u;
+		uint32_t n = sizes[i];
+
+		for (uint32_t k = 0u; k < 5u; k++) {
+			uint8_t ids[NL];
+			uint64_t last_on;
+			uint64_t from;
+
+			sim_reset(30u, 0x9001u + 7919u * k + n);
+			other_fps = n * 28u;
+			all_in_range();
+			for (uint8_t j = 0u; j < n; j++) {
+				ids[j] = add(K_SOLO, j, (uint16_t)(1000u + rnd() % 60000u),
+					     RADIANT_LIGHT_MODE_BEACON);
+			}
+			for (uint8_t j = 0u; j < n; j++) {
+				run_until(now_ns + rnd_range(0u, 3000u) * MS);
+				power_on(ids[j]);
+			}
+			last_on = now_ns;
+			from = in_step_from(ids, (uint8_t)n, now_ns + 300u * SEC);
+			zassert_true(from != NONE, "%u riders, run %u: not in step", n, k);
+			for (uint8_t j = 0u; j < n; j++) {
+				zassert_equal(G[ids[j]].sy.stats.trips, 0u);
+			}
+			check_levels("crowd");
+			sum += (uint32_t)((from - last_on) / SEC);
+			worst = MAX(worst, (uint32_t)((from - last_on) / SEC));
+		}
+		TC_PRINT("%u riders: in step after %u s (mean), %u s (worst of 5); last run: "
+			 "beacons %u, got %u, overlap %u, own slot %u, dead %u, random %u\n",
+			 n, sum / 5u, worst, bs.offered, bs.got, bs.overlap, bs.own_slot, bs.dead,
+			 bs.random);
+	}
+}
+
+/* The beacon keeps clear of the light's own slots for hours (the periods are
+ * not quite 1 : 8, and a secondary's slot drifts through its main's), and a
+ * page never says where a light was before a hold: every beacon sent carries
+ * the position the light shows then, within 20 ms (a small correction made
+ * after it was booked). */
+ZTEST(light_group, test_beacon_slot_and_page)
+{
+	uint8_t ids[3];
+	uint32_t nearest = UINT32_MAX;
+
+	sim_reset(0u, 0x5Fu);
+	all_in_range();
+	ids[0] = add(K_MAIN, 0u, 5001u, RADIANT_PROFILE_LIGHT_MODE_SLOW_FLASH);
+	ids[1] = add(K_SEC, 0u, 5002u, RADIANT_LIGHT_MODE_BEACON);
+	G[ids[1]].main = ids[0];
+	G[ids[1]].index = 2u;
+	ids[2] = add(K_SOLO, 1u, 3001u, RADIANT_LIGHT_MODE_BEACON);
+	for (uint8_t i = 0u; i < 3u; i++) {
+		power_on(ids[i]);
+		run_until(now_ns + 90u * SEC); /* a group, then a joiner that holds */
+	}
+	while (now_ns < 6u * 3600u * SEC) {
+		uint32_t before[3];
+
+		for (uint8_t i = 0u; i < 3u; i++) {
+			before[i] = G[ids[i]].n_bcn;
+		}
+		run_until(now_ns + 1u * MS);
+		for (uint8_t i = 0u; i < 3u; i++) {
+			struct gl *l = &G[ids[i]];
+			struct radiant_light_group g;
+			uint16_t from;
+
+			if (l->n_bcn == before[i]) {
+				continue;
+			}
+			zassert_equal(radiant_light_beacon_decode(l->fb_sent, &g, &from), 0);
+			zassert_equal(from, l->dev);
+			zassert_within((int16_t)(uint16_t)(l->pos_sent - g.pos), 0,
+				       RADIANT_LIGHT_SYNC_SMALL + 33, "light %u at %llu ms", i,
+				       (unsigned long long)(now_ns / MS));
+			nearest = MIN(nearest, light_slot_gap_us(l->bcn.slot_us, l->bcn.light_us));
+			if (l->bcn.shared_us != 0u) {
+				nearest = MIN(nearest, light_slot_gap_us(l->bcn.slot_us,
+									 l->bcn.shared_us));
+			}
+		}
+	}
+	TC_PRINT("nearest slot %u us; channel opened %u, %u, %u times in 6 h\n", nearest,
+		 G[ids[0]].n_opens, G[ids[1]].n_opens, G[ids[2]].n_opens);
+	zassert_true(nearest > LIGHT_BEACON_GUARD_US - 2000u, "%u us", nearest);
+	check_levels("beacon slot");
 }
 
 ZTEST_SUITE(light_group, NULL, NULL, NULL, NULL, NULL);

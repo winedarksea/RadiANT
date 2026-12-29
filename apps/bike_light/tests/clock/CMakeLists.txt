@@ -10,6 +10,7 @@ target_include_directories(app PRIVATE ../../src ../../../../radiant/include)
 target_sources(app PRIVATE
   ../../../../radiant/src/profiles/radiant_light_master.c
   ../../../../radiant/src/profiles/radiant_light_sync.c
+  ../../../../radiant/src/profiles/radiant_light_beacon.c
   ../../../../radiant/src/profiles/radiant_profile_light.c
   ../../../../radiant/src/profiles/radiant_profile_common.c
   ../../../../radiant/src/profiles/radiant_profile_bits.c

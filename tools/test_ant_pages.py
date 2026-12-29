@@ -4578,48 +4578,39 @@ class TestLightMaster(unittest.TestCase):
             self.set_mode(m, 0, mode)
         return m
 
-    @staticmethod
-    def next_f9(m, limit):
-        """Messages until the next 0xF9 (or -1): (count, decoded, body)."""
-        for i in range(1, limit + 1):
-            m.tick()
-            b = m.next_at(1000)
-            if b[0] == ap.LGT_PAGE_GROUP:
-                g = ap.decode_lgt_group(b)
-                assert g is not None
-                return i, g, b
-        return -1, None, None
-
-    def test_group_page_in_the_rotation(self):
+    def test_group_not_in_the_rotation(self):
+        """The group's phase goes out on the beacon's own channel."""
         m = self.init_group(ap.LGT_MODE_BEACON)
-        self.assertEqual(self.next_f9(m, 40)[0], -1, "no domain yet")
-        m.group_set(4242, 3)
-        n, g, b = self.next_f9(m, 8)
-        self.assertGreater(n, 0)
-        self.assertEqual(b[5] | (b[6] << 8), 4242)
-        self.assertEqual(b[7], 3)
-        self.assertFalse(g["relay"])
-        self.assertEqual(g["pos"], m.cycle_pos(1000))
-        self.assertEqual(self.next_f9(m, 9)[0], ap.LGT_GROUP_EVERY)
-        # A page 1 event takes the slot: the 0xF9 is owed, not dropped.
-        for _ in range(7):
+        m.group_set(4242, 3 | ap.LGT_GROUP_RELAY)
+        self.assertEqual((m.group_domain, m.group_age), (4242, 3 | ap.LGT_GROUP_RELAY))
+        for _ in range(40):
             m.tick()
-            m.next_at(1000)
-        self.set_mode(m, 0, 6)
-        self.assertEqual(self.next_f9(m, 9)[0], 1 + ap.LGT_EVENT_REPEATS,
-                         "after the event repeats")
+            self.assertNotEqual(m.next()[0], ap.LGT_PAGE_GROUP)
         # Mode 0. NOTE: the C case sends mode 0 with beam "keep", which
         # changes nothing (apply_settings sets a mode only when it is not
         # 0); beam off is what turns a light off.
         self.assertTrue(m.rx(self.settings(self.OFF_ALL, 0, beam=ap.LGT_BEAM_OFF, index=0)))
         self.assertEqual(m.mode, 0)
         self.assertEqual(m.group_role(), ap.LGT_SYNC_OFF)
-        self.assertEqual(self.next_f9(m, 40)[0], -1, "mode 0: nothing to sync")
         m = self.tail()                 # built without group sync
         self.set_mode(m, 0, ap.LGT_MODE_BEACON)
-        m.group_set(4242, 3)
         self.assertEqual(m.group_role(), ap.LGT_SYNC_OFF)
-        self.assertEqual(self.next_f9(m, 40)[0], -1)
+
+    def test_beacon_codec(self):
+        """radiant/tests/src/test_light_beacon.c's cases."""
+        b = ap.encode_lgt_beacon(0xBEEF, 23001, 0x1234, 5, True)
+        self.assertEqual(b, bytes([0x01, 0xEF, 0xBE, 0xD9, 0x59, 0x34, 0x12, 0x85]))
+        self.assertEqual(ap.decode(b, ap.LGT_BEACON_DEVICE_TYPE),
+                         {"page": 1, "pos": 0xBEEF, "domain": 23001, "sender": 0x1234,
+                          "age": 5, "relay": True})
+        for args in ((0, 0, 7, 0), (0, 1, 0, 0), (0, 1, 7, ap.LGT_SYNC_AGE_MAX + 1)):
+            self.assertRaises(ValueError, ap.encode_lgt_beacon, *args)
+        good = ap.encode_lgt_beacon(0, 1, 7, 0)
+        for i, v in ((0, 2), (3, 0), (5, 0), (7, 0x80 | (ap.LGT_SYNC_AGE_MAX + 1))):
+            bad = bytearray(good)
+            bad[i] = v
+            self.assertIsNone(ap.decode_lgt_beacon(bytes(bad)), i)
+        self.assertIn("raw", ap.decode(bytes(8), ap.LGT_BEACON_DEVICE_TYPE))
 
     def test_mode_0_with_beam_keep_changes_nothing(self):
         """What the C group-rotation case sends for "mode 0"."""
@@ -4675,12 +4666,6 @@ class TestLightMaster(unittest.TestCase):
         self.assertEqual(m.group_role(), ap.LGT_SYNC_LEAD, "10 s")
         self.assertTrue(m.rx_shared(ap.encode_lgt_phase(ap.LGT_MODE_BEACON, 9, True)))
         self.assertEqual(m.group_role(), ap.LGT_SYNC_OFF)
-        # A follower's 0xF9 is marked relay.
-        self.assertTrue(m.rx_shared(ap.encode_lgt_phase(ap.LGT_MODE_BEACON, 9)))
-        m.group_set(4242, 3 | ap.LGT_GROUP_RELAY)
-        n, g, _ = self.next_f9(m, 8)
-        self.assertGreater(n, 0)
-        self.assertTrue(g["relay"])
 
     def test_group_small_correction(self):
         """A small move back is held too (no dark segment grows) but is not
@@ -4691,7 +4676,7 @@ class TestLightMaster(unittest.TestCase):
         self.assertEqual(m.level(0)[0], ap.LGT_LEVEL_OFF)
         p0 = m.cycle_pos(0)
         m.group_correct(-600)
-        self.assertFalse(m.group_busy(), "small: the 0xF9 goes on")
+        self.assertFalse(m.group_busy(), "small: the beacon goes on")
         self.assertEqual(m.cycle_pos(0), p0, "dark: nothing moves yet")
         for _ in range(16):
             m.tick()

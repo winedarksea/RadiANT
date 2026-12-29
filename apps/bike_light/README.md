@@ -51,8 +51,8 @@ The fixture's console prints it at start and in `light status`.
   that [the registry's rule](../../docs/profile-registry.md#device-numbers-the-provisioning-rule)
   asks for, but lights are its exception: a new owner cannot get another one.
 
-**RAM.** `CONFIG_RADIANT_MAX_CHANNELS` is 3 here: the light's own channel, the
-shared one and the group sync scan. The stack's default of 32 is for a dongle and
+**RAM.** `CONFIG_RADIANT_MAX_CHANNELS` is 4 here: the light's own channel, the
+shared one, the group sync beacon and its scan. The stack's default of 32 is for a dongle and
 takes about 16 KB more RAM (added up from the stack's object files, not measured on
 an image). At 16 channels or fewer the event queue also drops from 64 to 32 slots.
 
@@ -189,11 +189,14 @@ minutes at 40 ppm (`src/light_slot.h`, tested in `tests/clock`, with a
 two-hour drift run). `light counts` shows the moves.
 
 **Group sync across riders** (`CONFIG_RADIANT_LIGHT_GROUP_SYNC=y` in
-`prj.conf`, `docs/device-profiles.md` §3.21). The light sends page `0xF9`
-every 8th message of its `0x23` rotation, its position stamped for the
-frame's transmission (`light_group_tx_us()`, 150 us after the event). A
-second channel, `SCAN_CH`, is a receive-only background scan for device
-type `0x23` with RX timestamps, opened for 1.1 s every 20 s (every 5 s in the
+`prj.conf`, `docs/device-profiles.md` §3.21). Channel `BEACON_CH`
+sends the sync beacon about once a second, on a channel ID that every light
+shares (device type `0x68`). `src/light_beacon.h` decides when it is open,
+where its slot lies and what the page says. radiant copies a master's page
+when it books the next slot, right after the last one, so the app writes the
+page for the slot after the booked one at every `0x23` frame. Channel
+`SCAN_CH` is a receive-only background scan for the same ID with RX
+timestamps, opened for 1.1 s every 20 s (every 5 s in the
 first minute) at the lowest search priority. `light_group_step()` runs every
 100 ms: it opens and closes the scan, and passes the sync module's
 corrections to the light master, which applies them at the next tick. The

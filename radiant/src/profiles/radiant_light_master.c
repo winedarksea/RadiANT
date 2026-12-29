@@ -536,33 +536,12 @@ static uint8_t request_count(uint8_t response)
 	return n == 0u ? RADIANT_LIGHT_REQUEST_DEFAULT : n;
 }
 
-/* The 0xF9 for a frame going out `tx_us` after the last tick. */
-static bool group_page(const struct radiant_light_master *m, uint32_t tx_us, uint8_t *body)
-{
-	struct radiant_light_group g;
-
-	g.pos = radiant_light_master_cycle_pos(m, tx_us);
-	g.domain = m->group_domain;
-	g.age = (uint8_t)(m->group_age & (uint8_t)~RADIANT_LIGHT_GROUP_RELAY);
-	g.relay = (m->group_age & RADIANT_LIGHT_GROUP_RELAY) != 0u;
-	return radiant_light_group_encode(&g, body) == 0;
-}
-
 void radiant_light_master_next(struct radiant_light_master *m, uint8_t *body)
-{
-	radiant_light_master_next_at(m, body, MSG_US);
-}
-
-void radiant_light_master_next_at(struct radiant_light_master *m, uint8_t *body,
-				  uint32_t tx_us)
 {
 	if (m == NULL || body == NULL) {
 		return;
 	}
 	m->m++;
-	if (m->m % RADIANT_LIGHT_GROUP_EVERY == 0u) {
-		m->group_due = true;
-	}
 	if (m->role == RADIANT_LIGHT_MAIN &&
 	    m->m - m->ctrl_last > m->cfg.controller_timeout_msgs) {
 		/* 5.2.5: no controller for 2 min. */
@@ -579,15 +558,6 @@ void radiant_light_master_next_at(struct radiant_light_master *m, uint8_t *body,
 			return;
 		}
 		m->req_left = 0u;
-	}
-	if (m->group_due) {
-		/* Group sync: one rotation slot every 8th message, owed (not
-		 * dropped) while page 1 events and requests go first. */
-		m->group_due = false;
-		if (radiant_light_master_group_role(m) != RADIANT_LIGHT_SYNC_OFF &&
-		    m->group_domain != 0u && group_page(m, tx_us, body)) {
-			return;
-		}
 	}
 	/* 7.3.2: 1, 2, 80, 81; a main light with secondaries relays one
 	 * secondary's page 1 after each round (7.3.3). */
@@ -1418,7 +1388,7 @@ void radiant_light_master_tick(struct radiant_light_master *m)
 	}
 	if (m->hold_left > 0u) {
 		/* Commit what the last message held (its level() already
-		 * showed it), so the marker and 0xF9 carry the light's phase. */
+		 * showed it), so the marker and the beacon carry the light's phase. */
 		uint32_t c = m->hold_left;
 
 		pat = pattern(m, &t);
@@ -1632,7 +1602,7 @@ void radiant_light_master_group_drift(struct radiant_light_master *m, int32_t co
 
 bool radiant_light_master_group_busy(const struct radiant_light_master *m)
 {
-	/* A small hold finishes within a flash; the 0xF9 goes on meanwhile. */
+	/* A small hold finishes within a flash; the beacon goes on meanwhile. */
 	return m != NULL &&
 	       (m->hold_left > (uint32_t)RADIANT_LIGHT_SYNC_SMALL ||
 		(m->corr_set && m->corr < -RADIANT_LIGHT_SYNC_SMALL && has_phase(m)));

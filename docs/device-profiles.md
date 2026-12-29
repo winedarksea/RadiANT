@@ -2537,7 +2537,7 @@ light is the main light, and `mode:N@I` goes through it to light index I.
 | Beacon level | High for tail and side lights, medium for a headlight, so oncoming traffic is not dazzled. Configurable. | |
 | Network clock | Page `0xF8` on the shared channel, address 0, about once a second (every 8th shared message; a forwarded command delays it by a message, never drops it). Bytes 5-6 carry the **network count**: the main's message count, modulo 65 536, of the message that carries the marker. Every RadiANT secondary takes its pattern phase from it, whatever mode either light runs. Byte 4 bits 0-5 carry the main's mode, for sniffers only; bit 7 is "group sync off" (a rider's `0xFA` said off: the secondaries stop too). Byte 7 is the main's sub-message offset in 1/256 of a message, non-zero once group sync has moved its phase by part of a message. | The spec shares a clock but no phase origin. Lights in the same mode flash at the same instant, one strong flash instead of scattered blinks, even when a controller sets their modes one light at a time (an Edge does). Lights in different modes still flash on shared edges: every standard and Beacon period divides 2 s. Recognised by page, signature `0x52` and version 1. Other lights ignore an unknown page. |
 
-| Group sync across riders | Page `0xF9` in each light's own `0x23` rotation, every 8th message: `[F9][52][01][pos lo][pos hi][domain lo][domain hi][age, bit 7 relay]`. `pos` is the light's place in the 2 s cycle at the frame's transmission, in 1/32768 s. A background scan hears the other riders' lights. Page `0xFA` (`[FA][index][52][01][seq][bit 0 on][FF][FF]`, bytes 0 and 1 swapped on `0x24`) turns it off or on for a rider; page 1 echoes `seq`. Details below. | Riders in a group blink together, whoever made the lights, without a leader and without a controller. Sync is strictly below lighting: it never darkens a light for longer than its mode does. |
+| Group sync across riders | A beacon about once a second on a channel ID every light shares (device type `0x68`), page `0x01`: `[01][pos lo][pos hi][domain lo][domain hi][sender lo][sender hi][age, bit 7 relay]`. `pos` is the light's place in the 2 s cycle at the frame's transmission, in 1/32768 s. A background scan hears the other riders' lights. Page `0xFA` on `0x23` (`[FA][index][52][01][seq][bit 0 on][FF][FF]`, bytes 0 and 1 swapped on `0x24`) turns it off or on for a rider; page 1 echoes `seq`. Details below. | Riders in a group blink together, whoever made the lights, without a leader and without a controller. Sync is strictly below lighting: it never darkens a light for longer than its mode does. |
 | Brake light and overrides | Page 34's Brake Override (byte 5 bits 2-3: 1 force, 2 cancel) lights a light that advertises Synchronous Brake Light (page 2 byte 6 bit 7) at HIGH until a cancel, or 5 s after the last force (`brake_timeout_ms`); page 1 reports intensity `0xFD` meanwhile. Auto Intensity (bits 0-1: 1 off, 2 on; 0 and 3 no change) is reported as `0xFE` and handed to the maker's `apply()`; a chosen percentage ends it. A light in mode 0 is truly off and stays dark; one in mode 61 is dark until the brake. A maker adds its own sources (an IMU brake, a find-my-light flash) through `radiant_light_master_override()`. | 7.18.7 has a heading and no text, so the spec gives a force no length: the cap means a lost cancel (index-0 commands are broadcast, unacknowledged) cannot leave a brake light on. An override is a layer on the output, never a mode: it moves neither the phase, the mode page 1 reports, the turn-signal timer nor sync, so the pattern runs on beneath it and is still in step when it ends. |
 
 Modes 62 and 63 are plain custom modes to any controller, and page 5
@@ -2603,13 +2603,26 @@ what the Edge's "auto deceleration" option sends is still to be captured:
 steps to compare against it.
 
 **Group sync across riders** (`CONFIG_RADIANT_LIGHT_GROUP_SYNC`,
-`radiant_light_sync.h`). Each light that runs it sends `0xF9` with its
+`radiant_light_sync.h`). Each light that runs it sends a beacon with its
 cycle position, its **domain** (the device number of the light that founded
 its phase) and the domain's age code (0 under a minute, else 1 + 8 x log2
 of the minutes rounded down, so eight steps per doubling, at most 72, about
 7.8 h). Every 20 s, every 5 s in the first minute, the light
-scans for 1.1 s at the lowest radio priority and places each `0xF9` it hears
+scans for 1.1 s at the lowest radio priority and places each beacon it hears
 by the radio's RX timestamp.
+- **The beacon.** A second master channel, transmit only: device type
+  `0x68`, device number `0x5247` and transmission type 5 on every light, RF
+  57, the ANT+ key, period 32672 counts (0.997 s, eight messages of `0x23`).
+  The sender's own device number is in the page. One ID for all, because
+  some radios (PHY62xx, CH572) match one full address at a time and could not
+  search for every light's own number. Other ANT receivers do not see these
+  frames unless they search for this type.
+- **Its slot** lies in the middle of the larger gap between the light's own
+  `0x23` and `0x24` slots. The slots drift; when the beacon comes nearer than
+  an eighth of a message period (16 ms) to one of them, the light closes and
+  reopens the channel. The channel is open only while the light has a
+  position to share. Two lights whose beacons land on each other hear neither
+  until their crystals have drifted apart, or one of them has moved.
 - **Roles.** A light on its own and a main light lead. A secondary under a
   RadiANT main follows: it relays its main's domain with the relay bit and
   never moves on its own, since the marker sets its phase. A secondary
@@ -2626,7 +2639,7 @@ by the radio's RX timestamp.
   current one, keeps short chains of switches from coming round to a domain
   left; a rare longer one costs a flip-back each time, minutes apart, and
   the breaker bounds it. A light in a hold neither sends
-  `0xF9` nor uses a window that was open during the hold. It keeps the best few candidates of each
+  a beacon nor uses a window that was open during the hold. It keeps the best few candidates of each
   window, so a spoofer minting a new domain each frame never blocks a
   steady one. The joiner moves; the group does not. A founder that
   restarts founds again under the same ID: the group ignores the founder
@@ -2644,7 +2657,7 @@ by the radio's RX timestamp.
   per flash, and the budget comes back only in a dark segment, so no dark
   run ever grows and no flash is held twice. Forward (only ever under
   20 ms) at once. Corrections apply at the next message. A light still
-  holding more than 20 ms sends no `0xF9` and acts on no window, since its
+  holding more than 20 ms sends no beacon and acts on no window, since its
   position is not yet the one it chose.
 - **Lease.** A light that has heard no member of its domain for 5 min
   founds its own, at the same phase. A rider back from a long ride alone
@@ -2660,7 +2673,24 @@ tell apart. The simulation in `apps/bike_light/tests/clock/src/group.c` covers r
 joining, leaving and splitting, two groups merging, a chain longer than
 radio range, a lone and an oncoming rider, secondaries under a foreign
 main, `0xFA`, a flipping spoofer, a buggy member and 0-90 % loss. It checks
-every light's flashes every millisecond throughout.
+every light's flashes every millisecond throughout. With groups of 2, 5, 10
+and 20 riders at 30 % loss and 28 other frames a second from each rider, all
+lights were in step after 25, 32, 43 and 80 s on average (five runs each; the
+slowest took 42, 39, 57 and 227 s). That is a model: no beacon has been sent on
+the air yet.
+
+The beacon's page map:
+
+<!-- radiant-registry: pagemap-0x68 -->
+
+| Page | Name | Summary |
+|---|---|---|
+| `0x00` | Reserved | Unassigned |
+| `0x01` | Group sync position | `[0]` `0x01`; `[1..2]` position in the 2 s cycle, 1/32768 s; `[3..4]` domain; `[5..6]` the sender's device number; `[7]` bits 0-6 age code, bit 7 relay. Little-endian |
+| `0x02-0x1F` | Reserved | Unassigned; a receiver ignores these |
+| `0x20-0x2F` | Reserved for the security envelope | Not used: a beacon has no authentication |
+| `0x30-0xEF` | Reserved | Unassigned; a receiver ignores these |
+| `0xF0-0xFF` | Vendor-private | Never registered, never bridged |
 
 **Code.** `radiant/include/radiant/radiant_profile_light.h`,
 `radiant/src/profiles/radiant_profile_light.c`,
@@ -2668,6 +2698,8 @@ every light's flashes every millisecond throughout.
 `radiant/src/profiles/radiant_light_master.c`,
 `radiant/include/radiant/radiant_light_sync.h`,
 `radiant/src/profiles/radiant_light_sync.c`,
+`radiant/include/radiant/radiant_light_beacon.h`,
+`radiant/src/profiles/radiant_light_beacon.c`,
 `radiant/include/radiant/radiant_light_controller.h`,
 `radiant/src/profiles/radiant_light_controller.c`,
 `apps/dongle_thread/src/light_ctrl.c`, `tools/ant_light_control.py`,
@@ -2676,7 +2708,7 @@ every light's flashes every millisecond throughout.
 `LightMaster` and `encode_lgt_page()`, and `tools/ant_sim.py --profile
 bike-light` (the broadcast channel only). Tests:
 `radiant/tests/src/test_profile_light.c`, `test_light_master.c`,
-`test_light_sync.c`, `test_light_controller.c`, `apps/dongle_thread/tests/light_ctrl_cmd`,
+`test_light_sync.c`, `test_light_beacon.c`, `test_light_controller.c`, `apps/dongle_thread/tests/light_ctrl_cmd`,
 `apps/dongle_thread/tests/light_ctrl`,
 `apps/bike_light/tests/clock`,
 `test_light_adapter.c`, and `TestLightPages` / `TestVariaGolden` /
@@ -3623,7 +3655,7 @@ to the fan kind of the Equipment Component Service (section 3.27).
 | `radiant/src/profiles/radiant_profile_lev.c` | ANT+ light electric vehicle `0x14` (§3.6) |
 | `radiant/src/profiles/radiant_profile_bsc.c`, `radiant_profile_bsc_tx.c` | ANT+ bike speed and cadence `0x79`/`0x7A`/`0x7B`: codec and calculator, and the master (§3.3) |
 | `radiant/src/profiles/radiant_profile_shift.c` | ANT+ shifting `0x22` (§3.20) |
-| `radiant/src/profiles/radiant_profile_light.c`, `radiant_light_controller.c`, `radiant_light_master.c`, `radiant_light_sync.c` | ANT+ bike lights `0x23`/`0x24`: codecs, the controller, the light and the group sync (§3.21) |
+| `radiant/src/profiles/radiant_profile_light.c`, `radiant_light_controller.c`, `radiant_light_master.c`, `radiant_light_sync.c`, `radiant_light_beacon.c` | ANT+ bike lights `0x23`/`0x24`: codecs, the controller, the light and the group sync with its beacon `0x68` (§3.21) |
 | `radiant/src/profiles/radiant_profile_actuator.c`, `radiant_act_auth.c`, `radiant_act_core.c`, `radiant_act_controller.c` | The Equipment Component Service's common pages, keys and tags, component core and controller side |
 | `radiant/src/profiles/radiant_act_<kind>.c` | One file for each kind of component: `dropper`, `suspension`, `brake`, `aero`, `tire`, `fan`, `strength`, `shifting` (§3.22-3.29) |
 | `radiant/src/profiles/radiant_profile_provenance.c`, `radiant_profile_provenance_scale.c` | Device provenance, for power and for a weight scale ([specification](radiant-provenance-spec.md)) |
