@@ -688,7 +688,7 @@ $bareTargets = @(
     # LIGHT_GROUP_SYNC: the PB-03F has room for it without the console, or with the
     # ROM's RAM (not proven on a chip yet: radiant/port/phy62xx/README.md, "RAM").
     @{ dir='ch572_light_sync';   port='ch572';   app='light';   elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1') }
-    @{ dir='pb03f_light_sync';   port='phy62xx'; app='light';   elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1;LIGHT_CONSOLE=0') }
+    @{ dir='pb03f_light_sync';   port='phy62xx'; app='light';   elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1;LIGHT_CONSOLE=0;LIGHT_DEVICE_NUMBER=23199') }
     @{ dir='pb03f_light_sync_con'; port='phy62xx'; app='light'; elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1', '-DPHY62XX_ROM_RAM=ON') }
     # LIGHT_CERTIFIED_MODULE (port/light/light_config.h): what builds and what is refused.
     @{ dir='ch572_light_cert';   port='ch572';   app='light';   elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1', '-DCH572_MOD_INDEX=0') }
