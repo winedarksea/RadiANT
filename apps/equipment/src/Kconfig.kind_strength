@@ -45,4 +45,14 @@ config EQUIPMENT_STRENGTH_SIM
 	  every 6 s for 12 s, then the set ends. `eq strength sim on|off`
 	  switches it at run time.
 
+config EQUIPMENT_STRENGTH_ACCEPT
+	bool "the sustained acceptance run (bench block B6)"
+	depends on EQUIPMENT_ANT && EQUIPMENT_SHELL
+	select RADIANT_ANT_TX_SENT_HOOK
+	help
+	  `eq strength accept` makes 600 attempts at 120 a minute, in sets
+	  of 10 with no rest, and logs every attempt head (page 2) the radio
+	  transmitted, then the totals. tools/ant_strength_accept.py runs it
+	  and judges it.
+
 endif

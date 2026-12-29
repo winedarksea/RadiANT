@@ -17,6 +17,7 @@
 #include <radiant/radiant_act_tire.h>
 
 #include "eq_glue.h"
+#include "eq_strength_accept.h"
 #include "kind_stub.h"
 
 static const uint8_t K_SLOT[16] = {
@@ -1960,3 +1961,101 @@ ZTEST(eq_glue, test_a_removal_leaves_another_controller_its_time)
 		zassert_equal(radio_slot(), was + 1, "it joins");
 	}
 }
+
+/* ── The strength acceptance run (src/eq_strength_accept.c) ─────────────── */
+
+static void head_page(uint8_t page[8], uint16_t id, bool stored)
+{
+	const uint8_t p[8] = { 2u, (uint8_t)id, (uint8_t)(id >> 8), 0u, 0u,
+			       stored ? 0x70u : 0x30u, 0xF4u, 1u };
+
+	memcpy(page, p, sizeof(p));
+}
+
+ZTEST(strength_accept, test_600_attempts_at_120_a_minute)
+{
+	static struct eq_sacc a;
+	int64_t now = 1000;
+	uint32_t sets = 0;
+
+	eq_sacc_start(&a, 7u, now);
+	/* a tick every 130 ms: late, never slower */
+	while (a.made < EQ_SACC_TOTAL) {
+		if (eq_sacc_due(&a, now)) {
+			int ends = eq_sacc_made(&a, 7 + a.made, now);
+
+			zassert_true(ends >= 0);
+			sets += (uint32_t)ends;
+		}
+		now += 130;
+	}
+	zassert_equal(sets, 60u);
+	zassert_within(a.last_ms - a.first_ms, 599 * EQ_SACC_PERIOD_MS, 130);
+	zassert_false(eq_sacc_due(&a, now + 10000));
+	zassert_false(eq_sacc_over(&a, a.last_ms + EQ_SACC_DRAIN_MS - 1));
+	zassert_true(eq_sacc_over(&a, a.last_ms + EQ_SACC_DRAIN_MS));
+}
+
+ZTEST(strength_accept, test_a_stall_is_counted_and_not_caught_up)
+{
+	static struct eq_sacc a;
+	int64_t now = 1000, last = 0, shortest = INT64_MAX;
+
+	eq_sacc_start(&a, 0u, now);
+	while (a.made < 40u) {
+		if (eq_sacc_due(&a, now)) {
+			(void)eq_sacc_made(&a, a.made, now);
+			if (a.made > 1u && now - last < shortest) {
+				shortest = now - last;
+			}
+			last = now;
+			if (a.made == 10u) {
+				now += 5000;    /* the tick stalls */
+				continue;
+			}
+		}
+		now += 20;
+	}
+	zassert_true(shortest >= EQ_SACC_PERIOD_MS - EQ_SACC_LATE_MS,
+		     "a burst: two attempts %lld ms apart", (long long)shortest);
+	zassert_equal(a.late, 1u);
+	zassert_equal(a.max_gap_ms, 5000u);
+}
+
+ZTEST(strength_accept, test_only_this_runs_live_head_pages_count)
+{
+	static struct eq_sacc a;
+	uint8_t page[8];
+
+	eq_sacc_start(&a, 100u, 0);
+	head_page(page, 100u, false);
+	zassert_equal(eq_sacc_sent(&a, page), 100);
+	zassert_equal(eq_sacc_sent(&a, page), 100);        /* the second copy */
+	head_page(page, 101u, true);                       /* a history reply */
+	zassert_equal(eq_sacc_sent(&a, page), -1);
+	head_page(page, 99u, false);                       /* before the run */
+	zassert_equal(eq_sacc_sent(&a, page), -1);
+	head_page(page, 700u, false);                      /* after it */
+	zassert_equal(eq_sacc_sent(&a, page), -1);
+	page[0] = 3u;
+	zassert_equal(eq_sacc_sent(&a, page), -1);
+	zassert_equal(a.sends, 2u);
+	zassert_equal(a.unique, 1u);
+	zassert_true(eq_sacc_seen(&a, 0u));
+	zassert_false(eq_sacc_seen(&a, 1u));
+
+	a.run = false;
+	head_page(page, 102u, false);
+	zassert_equal(eq_sacc_sent(&a, page), -1);
+}
+
+ZTEST(strength_accept, test_a_foreign_attempt_is_refused)
+{
+	static struct eq_sacc a;
+
+	eq_sacc_start(&a, 3u, 0);
+	zassert_equal(eq_sacc_made(&a, 3, 0), 0);
+	zassert_equal(eq_sacc_made(&a, 5, 500), -1);
+}
+
+ZTEST_SUITE(strength_accept, NULL, NULL, NULL, NULL, NULL);
