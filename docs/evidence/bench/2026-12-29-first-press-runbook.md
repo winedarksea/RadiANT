@@ -100,7 +100,8 @@ $a = '--images','build\first_press','--out','build\first_press_run','--lock',$lo
 
 `$lock` and `$name` are as in the [side work runbook](2026-12-27-side-work-runbook.md). The script looks at the lock
 again before every press, and every 60 s of the long wait. When it is gone, the script stops. A step that stops goes on
-where it was when started again by its name.
+where it was when started again by its name. If it stopped in the middle of a press, that press is unknown: the step
+then ends as not measured, which uses up one of its runs (section 5).
 
 Every row says its run, its arm and the checksums of its two images, and is numbered. `judge` passes nothing when a row
 is missing, double, of another run or of another build, and names the line that is cut short or blank.
@@ -141,7 +142,9 @@ number and did not shift is lost, with or without a link.
 or late) is *not measured*. Started again by its name, it begins at press 1: at most **3 runs in all**. If the third has
 an unknown press too, the result is *not measured* and the reason for the unknown ones is looked for first. A run with a
 press lost, twice or late is a FAIL: it stays in the rows, the verdict stays FAIL, and the step is not run again to get a
-pass. It is reported, and a new run needs a new change or a new reason written here, and another `--out`. `old` goes on
+pass. It is reported. Only changed firmware, and so new images, may be tried after it, with another `--out`. The script knows
+only its own folder: the same images with a new `--out` after a FAIL are against this rule. Keep every folder, and name
+each one in the record. `old` goes on
 past up to 4 unknown presses, which others replace. With more it ends as not measured, and the same 3 runs hold for it.
 A step that passed is not run again either.
 
