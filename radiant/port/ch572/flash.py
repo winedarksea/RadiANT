@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Flash a CH572 over its own USB cable, with no button (README.md, "No button").
 
-    python flash.py app.bin [--expect TEXT]
+    python flash.py app.bin [--expect TEXT | --no-console]
     python flash.py --install ch572_loader.hex --wchisp <wchisp>
 
 The first form talks to our resident loader over the USB serial port. An app
-that is running is asked to make way for it with a 1200 baud touch.
+that is running is asked to make way for it with a 1200 baud touch, whether it
+answers on the console or not. --no-console is for a new app built without one:
+it cannot say what it is, so only the flash's checksum is checked.
 
 --install puts the resident loader itself on a board, through the chip's ROM
 bootloader: start it, then hold DOWNLOAD while plugging the board in. It only
@@ -97,8 +99,19 @@ def touch(port):
         pass  # it left before the port was closed
 
 
+def silent_status(timeout=15):
+    """status(), or (port, "") for an app that answers nothing."""
+    try:
+        return status(timeout)
+    except Failed:
+        port = find_console()
+        if not port:
+            raise
+        return port, ""
+
+
 def to_loader():
-    port, got = status()
+    port, got = silent_status()
     if not got.startswith(LOADER):
         touch(port)
         if not wait_console(False, 5):
@@ -133,7 +146,7 @@ def write_app(s, app):
     ok("G")
 
 
-def flash(path, expect=None):
+def flash(path, expect=None, no_console=False):
     with open(path, "rb") as f:
         app = f.read()
     if app[4:8] != APP_MAGIC:
@@ -146,10 +159,10 @@ def flash(path, expect=None):
     with open_console(port) as s:
         write_app(s, app)
     wait_console(False, 5)
-    port, got = status()
+    port, got = silent_status() if no_console else status()
     if got.startswith(LOADER) or (expect and expect not in got):
         raise Failed(f"{port}: not the new app: {got}")
-    print(f"{port}: {got}", flush=True)
+    print(f"{port}: {got or 'the new app answers nothing, as built'}", flush=True)
 
 
 def install(path, wchisp, wait):
@@ -166,18 +179,21 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("app", nargs="?", help="the app's .bin")
     ap.add_argument("--expect", help="text the new app's `s` must hold")
+    ap.add_argument("--no-console", action="store_true", help="the new app has no console")
     ap.add_argument("--install", metavar="HEX", help="put the resident loader on the board")
     ap.add_argument("--wchisp", default="wchisp", help="the wchisp program, for --install")
     ap.add_argument("--wait", type=int, default=120, help="seconds --install waits for the board")
     a = ap.parse_args()
     if bool(a.app) == bool(a.install):
         ap.error("give an app, or --install")
+    if a.expect and a.no_console:
+        ap.error("an app without a console cannot be asked for --expect")
     t0 = time.monotonic()
     try:
         if a.install:
             install(a.install, a.wchisp, a.wait)
         else:
-            flash(a.app, a.expect)
+            flash(a.app, a.expect, a.no_console)
     except (Failed, serial.SerialException) as e:
         sys.exit(f"FAILED: {e}")
     print(f"done in {time.monotonic() - t0:.1f} s")

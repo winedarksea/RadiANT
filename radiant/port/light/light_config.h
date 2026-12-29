@@ -43,7 +43,7 @@
 #define LIGHT_INITIAL_MODE (LIGHT_CONSOLE ? 0 : 1)
 #endif
 
-/* The button, on LIGHT_BUTTON_GPIO (-1 for none). A press is the next mode of
+/* The button, on LIGHT_BUTTON_GPIO (-1 for none, which also removes off). A press is the next mode of
  * this list, a 2 s hold is off, the next press wakes the light. */
 #ifndef LIGHT_BUTTON_MODES
 #define LIGHT_BUTTON_MODES 1, 3, 5, 6, 7

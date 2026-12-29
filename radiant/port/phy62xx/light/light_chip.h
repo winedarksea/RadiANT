@@ -16,6 +16,9 @@
 
 _Static_assert(LIGHT_DEVICE_NUMBER != 0,
 	       "LIGHT_DEVICE_NUMBER: 1-65535. The PB-03F has no chip id to make one from");
+/* Without a console it is a product's build, and every unit would be 23171. */
+_Static_assert(LIGHT_CONSOLE || LIGHT_DEVICE_NUMBER != 23171,
+	       "LIGHT_CONSOLE=0 needs a LIGHT_DEVICE_NUMBER of your own, not the default 23171");
 
 _Static_assert(LIGHT_BUTTON_GPIO < 0 ||
 		       (LIGHT_BUTTON_GPIO <= 22 && LIGHT_BUTTON_GPIO != 2 &&
@@ -68,6 +71,7 @@ static inline void lb_power_off(void)
 #define LB_STORE_FAILED PHY62XX_STORE_FAILED
 
 /* light_chip.c */
+uint8_t lb_battery(void);
 void lb_print_radio(void);
 bool lb_console(const char *line, bool quiet);
 

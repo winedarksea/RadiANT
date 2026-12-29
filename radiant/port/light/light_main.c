@@ -69,6 +69,8 @@
 #endif
 /* How often the button and the store are looked at. */
 #define HOUSE_LOOK_US 5000u
+/* How often the battery is. */
+#define BATTERY_LOOK_MS 60000u
 /* The most the light waits, already dark, for its network and its channels
  * to close. */
 #define OFF_CLOSE_MS 3000u
@@ -737,6 +739,7 @@ static bool last_step(uint32_t ms)
 static void house(radiant_time_t now)
 {
 	static radiant_time_t due;
+	static uint32_t battery_at;
 	enum light_button_event e;
 	bool stored;
 	uint32_t ms;
@@ -748,6 +751,10 @@ static void house(radiant_time_t now)
 	ms = (uint32_t)(now / 1000u);
 	e = light_button_look(&button, ms, button_down(ms));
 	stored = last_step(ms);
+	if (off == OFF_NO && (uint32_t)(ms - battery_at) >= BATTERY_LOOK_MS) {
+		battery_at = ms;
+		radiant_light_master_set_battery(&lm, lb_battery());
+	}
 	if (off != OFF_NO) {
 		off_wake = off_wake || light_wake_pressed(&button, e);
 		off_step(ms, stored);
@@ -958,7 +965,7 @@ int main(void)
 	cfg.std_modes = BIKE_LIGHT_STD_MODES;
 	cfg.beacon_modes = BIKE_LIGHT_BEACON_MODES;
 	cfg.battery_capacity = 0xFFu;
-	cfg.battery = RADIANT_PROFILE_LIGHT_BATTERY_GOOD;
+	cfg.battery = lb_battery();
 	cfg.initial_mode = start_mode();
 	cfg.id.hw_revision = 1u;
 	cfg.id.manufacturer_id = LIGHT_MANUFACTURER_ID;

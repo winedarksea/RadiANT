@@ -8,8 +8,9 @@ only connection to the PC is its USB-C socket.
 work with a Garmin Edge 1040 and with a RadiANT dongle on an nRF5340. The light
 runs a light network or joins one, also with the Zephyr light
 ([bench record](../../../docs/evidence/bench/2026-12-25-ch572.md)). Not yet
-tried: a Garmin stick or watch, range, a wired button, the off mode, and
-running from anything but USB power. A smart trainer runs over ANT+ and Bluetooth
+tried: a Garmin stick or watch, range, a wired button, the light's off mode and
+its wake (built 2026-12-29, not run on a board), and running from anything but
+USB power. A smart trainer runs over ANT+ and Bluetooth
 at once, on the [same radio](#bluetooth-beside-radiant).
 
 | File | What it is |
@@ -249,16 +250,50 @@ It is `port/light/`, as on the PB-03F, with these differences:
 
 - The LED is on PA4, on the chip's hardware PWM, and lit when low. On WCH's board
   that takes a jumper from the `LED0` header pin to `PA4`.
-- **No button, and so no off mode.** The console's `p` counts as a press, and
-  `p 2100` as a hold.
+- **The button is from PA5 to ground**, with the chip's pull-up
+  (`LIGHT_BUTTON_GPIO`, -1 for none). The console's `p` also counts as a press,
+  and `p 2100` as a hold. [Off and wake](#off-and-wake) below.
 - **A main light can stay unheard.** While it searches, the light is deaf for about
   4 ms of every 125, around its own frame. A main light at the same period that
   comes back inside those 4 ms stays there.
-- **It runs only while a PC is connected**, until it is built with
-  `-DLIGHT_DEFINES="CH572_RESCUE_USB_MS=0"`: a bench image goes to the loader
-  after 20 s without USB.
+- **A bench image runs only while a PC is connected.** [A product](#a-product)
+  turns that off.
 - The last mode is kept in flash. The CPU stops while the flash is written, so
   that waits for a gap between two radio slots.
+- The battery level is reported as unknown: there is no sense circuit
+  ([how to add one](../README.md#a-lights-battery-level)).
+
+### Off and wake
+
+**Built, not yet run on a board.** Off is the chip's Shutdown mode, entered by
+WCH's `LowPower_Shutdown()`, and the button wakes it through the GPIO wake of
+the datasheet ("Low-power modes": about 0.3 uA for the chip, not measured here).
+Hold the button 2 s; the next press starts the light again. The console's `O 1`
+does the same without a button.
+
+- A wake is a reset. The console's `s` shows why the chip started: `start 5`
+  after a wake from off, `start 1` after power-on, `start 0` after a software
+  reset (which includes a press that came before the chip slept).
+- While off there is no USB, so `flash.py` cannot reach the board. Press the
+  button, or unplug it and plug it in.
+- A wrong wake setting leaves the light dark until the power is cycled. The
+  power-on start is the same as ever, so it does not lock the board. The last
+  resort is still DOWNLOAD and `wchisp`.
+
+### A product
+
+A bench image goes to the loader after 20 s without a USB host, so that one
+that cannot be reached needs no button. A product has no host:
+
+```
+-DLIGHT_DEFINES="CH572_RESCUE_USB_MS=0"
+```
+
+`flash.py` still updates it over USB: the 1200 baud touch does not depend on
+that timer. The timer is then no longer a way back from an image that is broken
+but keeps running, so turn it off only in an image that was tried. With
+`LIGHT_CONSOLE=0` as well, add `--no-console` to `flash.py`. Wake from off by a
+button has to work on the board before this is shipped.
 
 ## What we learned about the chip
 

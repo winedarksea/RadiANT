@@ -19,10 +19,10 @@
 #define LIGHT_LED_ACTIVE_LOW 1
 #endif
 
-/* No button yet: light_chip.h has no code for one, nor for the off mode that
- * only a button could end. */
+/* The button, from PA5 to ground: the chip's pull-up is on. With no button
+ * fitted the pin reads up. -1 for none. */
 #ifndef LIGHT_BUTTON_GPIO
-#define LIGHT_BUTTON_GPIO (-1)
+#define LIGHT_BUTTON_GPIO 5
 #endif
 #ifndef LIGHT_BUTTON_ACTIVE_LOW
 #define LIGHT_BUTTON_ACTIVE_LOW 1

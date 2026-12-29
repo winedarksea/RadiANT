@@ -115,6 +115,36 @@ ZTEST(radiant_light_master, test_init_refuses_bad_config)
 	zassert_equal(lm.battery, 4u);
 }
 
+static uint8_t page1_battery(struct radiant_light_master *m)
+{
+	struct radiant_profile_light_state s;
+	uint8_t body[8];
+
+	for (size_t i = 0u; i < 8u; i++) {
+		if (next_page(m, body) == 1u) {
+			zassert_equal(radiant_profile_light_decode_state(body, &s), 0);
+			return s.battery;
+		}
+	}
+	zassert_unreachable("no page 1");
+	return 0u;
+}
+
+/* A board without a battery reading: unknown, from the start and set again
+ * after a level (port/light's lb_battery()). */
+ZTEST(radiant_light_master, test_battery_unknown)
+{
+	struct radiant_light_master_cfg c = tail_cfg();
+
+	c.battery = RADIANT_PROFILE_LIGHT_BATTERY_INVALID;
+	zassert_equal(radiant_light_master_init(&lm, &c), 0);
+	zassert_equal(page1_battery(&lm), RADIANT_PROFILE_LIGHT_BATTERY_INVALID);
+	radiant_light_master_set_battery(&lm, RADIANT_PROFILE_LIGHT_BATTERY_LOW);
+	zassert_equal(page1_battery(&lm), RADIANT_PROFILE_LIGHT_BATTERY_LOW);
+	radiant_light_master_set_battery(&lm, RADIANT_PROFILE_LIGHT_BATTERY_INVALID);
+	zassert_equal(page1_battery(&lm), RADIANT_PROFILE_LIGHT_BATTERY_INVALID);
+}
+
 /* 7.3.2: an unconnected light repeats 1, 2, 80, 81 with index 0. */
 ZTEST(radiant_light_master, test_unconnected_pattern)
 {
