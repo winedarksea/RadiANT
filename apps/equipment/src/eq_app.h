@@ -17,6 +17,9 @@
 
 #include "eq_glue.h"
 
+/* The component's own RadiANT channel. */
+#define EQ_CH 0u
+
 /* The glue, its core under the lock. */
 struct eq_glue *eq_lock(void);
 void eq_unlock(void);
