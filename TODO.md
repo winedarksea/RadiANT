@@ -283,13 +283,14 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
     2026-12-29 from the raw files. Those are untracked, in
     `C:\wt_ecimg\archive\benchmarks\2026-12-20-ecomp\`: **do not delete that
     worktree**. To run again, on one image
-    with its hash recorded: B1 steps 2, 3, 6 and 7 (dongle and phone pairing, two
-    radios, a removed bond); B2 step 2 (show the light braking); B3 steps 1, 2 and 3
+    with its hash recorded: B1 steps 2, 3, 4, 6 and 7 (dongle and phone pairing, a
+    repeat answered and not run again, two radios, a removed bond); B2 step 2 (show the light braking); B3 steps 1, 2 and 3
     (the automation's last deploy; the check at 36 and 15 km/h; an `unlock` after
     the power cycle); B5 steps 1, 2 and 3 (following heart rate, seen in one run of
     nine; a refusal during the override; time the 30 s); B6 steps 1 and 3 (missed
     attempts; the phone); B7 steps 1 and 3 (the shock off with the other two
-    present; latency while a phone writes). The third 12-23 record has one part of
+    present; latency while a phone writes). Also check that
+    stored strength history over BLE (RACP) is refused without a bond: one log leaves it open. The third 12-23 record has one part of
     the kinds' behaviour: a dropper and a shock whose controller falls silent or is
     removed.
   - **B9, open.** Only a 60 s baseline with one component was taken, also without a record.

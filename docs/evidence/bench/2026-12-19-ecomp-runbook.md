@@ -248,8 +248,10 @@ first double-tap of RESET).
    interface in a short script kept with the raw data: a
    `ComponentSession` on a `StickLink` sends one command (it completes),
    then `link.send()` sends the same 24 burst bytes again. The component
-   must drop the copy (its counter is not above the last accepted,
-   actuator 14.1): no second run in `eq status`, no answer.
+   must not run the copy (its counter is not above the last accepted,
+   actuator 14.1): no second run in `eq status`. While the counter is among the
+   last four it accepted, it answers with the first result (actuator 6); after
+   four more commands, no answer. (Corrected 2026-12-29: this step said "no answer".)
 5. **Bad-tag flood, no lockout.** The same script sends 1000 page 32
    bursts with a wrong tag as fast as the stick takes them, then one good
    command: the good one completes (no lockout; verification is capped at
