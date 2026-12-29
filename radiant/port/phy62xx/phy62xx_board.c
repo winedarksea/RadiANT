@@ -31,6 +31,7 @@
 #include "rf_phy_driver.h"
 
 extern uint32_t _sbss, _ebss, _stack_top;
+extern uint32_t _sbss_rom1, _ebss_rom1, _sbss_rom2, _ebss_rom2;
 extern uint32_t hclk_per_us, hclk_per_us_shift;
 int main(void);
 void phy62xx_start(void);
@@ -52,18 +53,48 @@ __attribute__((section(".vectors"), used)) const uint32_t phy62xx_vectors[2] = {
 
 #define STACK_PAINT 0x5354434bu /* "STCK" */
 
+static void fill(uint32_t *p, const uint32_t *end, uint32_t v)
+{
+	while (p < end) {
+		*p++ = v;
+	}
+}
+
+#if PHY62XX_ROM_RAM_CHECK
+/* The two parts of the ROM's data that phy62xx.ld can give an image. */
+static uint32_t *const rom_ram[] = {(uint32_t *)0x1fff0b88, (uint32_t *)0x1fff0ffc,
+				    (uint32_t *)0x1fff1088, (uint32_t *)0x1fff1838};
+
+uint32_t phy62xx_rom_ram_touched(uint32_t *first)
+{
+	uint32_t n = 0u;
+
+	*first = 0u;
+	for (unsigned int i = 0u; i < 4u; i += 2u) {
+		for (const uint32_t *p = rom_ram[i]; p < rom_ram[i + 1u]; p++) {
+			if (*p != STACK_PAINT && n++ == 0u) {
+				*first = (uint32_t)(uintptr_t)p;
+			}
+		}
+	}
+	return n;
+}
+#endif
+
 __attribute__((used)) static void c_start(void)
 {
 	uint32_t *sp;
 
-	for (uint32_t *p = &_sbss; p < &_ebss; p++) {
-		*p = 0u;
-	}
+	fill(&_sbss, &_ebss, 0u);
+	fill(&_sbss_rom1, &_ebss_rom1, 0u);
+	fill(&_sbss_rom2, &_ebss_rom2, 0u);
+#if PHY62XX_ROM_RAM_CHECK
+	fill(rom_ram[0], rom_ram[1], STACK_PAINT);
+	fill(rom_ram[2], rom_ram[3], STACK_PAINT);
+#endif
 	/* Paint the stack below this frame, for phy62xx_stack_unused(). */
 	__asm volatile("mov %0, sp" : "=r"(sp));
-	for (uint32_t *p = &_ebss; p < sp - 16; p++) {
-		*p = STACK_PAINT;
-	}
+	fill(&_ebss, sp - 16, STACK_PAINT);
 	(void)main();
 	phy62xx_reset();
 }

@@ -29,6 +29,15 @@ void lb_print_radio(void)
 			    (unsigned int)st->aborts, (unsigned int)st->spurious,
 			    (unsigned int)st->arm_busy, (unsigned int)st->arm_late,
 			    (unsigned int)st->rx_empty);
+#if PHY62XX_ROM_RAM_CHECK
+	{
+		uint32_t first;
+		uint32_t n = phy62xx_rom_ram_touched(&first);
+
+		phy62xx_uart_printf("ROM RAM touched %u words, first 0x%08x, ", (unsigned int)n,
+				    (unsigned int)first);
+	}
+#endif
 }
 
 /* `L <len> <sum>` (hex, as the bench's s2load.py sends them) and `J`. */

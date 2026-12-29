@@ -60,6 +60,11 @@ void phy62xx_reset_wait(void);
 /* Bytes of stack never used since start: the stack is all SRAM the image
  * leaves (phy62xx.ld), and interrupts share it. */
 uint32_t phy62xx_stack_unused(void);
+#if PHY62XX_ROM_RAM_CHECK
+/* A check build (phy62xx.cmake): words of the ROM's data the light would use
+ * that something changed since the start, and the first one's address. */
+uint32_t phy62xx_rom_ram_touched(uint32_t *first);
+#endif
 
 /* GPIO number `gpio` as an output, driven high when on. */
 void phy62xx_gpio_out_init(uint8_t gpio);
