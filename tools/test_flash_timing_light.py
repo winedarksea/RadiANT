@@ -277,6 +277,28 @@ class TestLoss(unittest.TestCase):
             self.assertEqual(status, 2, out)
             self.assertIn("switch not confirmed", out)
 
+    def test_a_reply_without_its_line_end_does_not_confirm(self):
+        class Port:
+            def __init__(self, chunks):
+                self.chunks = list(chunks)
+
+            def write(self, data):
+                pass
+
+            def read(self, n=1):
+                return self.chunks.pop(0).encode() if self.chunks else b""
+
+            @property
+            def in_waiting(self):
+                return len(self.chunks[0]) if self.chunks else 0
+
+        def ok(said, *chunks):
+            return fl.switch_confirmed(Port(chunks), said, "h 2", "h")[0]
+
+        self.assertTrue(ok("h 2\r\n", "h 2\r\n"))
+        self.assertFalse(ok("h 2\r\n", "h 2"))
+        self.assertFalse(ok("h 2", "h 2\r\n"))
+
     def test_switch_blocks_must_pair(self):
         for blocks in ("5", "2"):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):

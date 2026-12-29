@@ -634,8 +634,11 @@ def switch_confirmed(port, said: str, switch: str, query: str) -> tuple:
         now += port.read(port.in_waiting or 1).decode("ascii", "replace")
         if switch in (x.strip() for x in now.split("\n")[:-1]):
             break
-    lines = [x.strip() for x in now.split("\n")]
-    return switch in (x.strip() for x in said.split("\n")) and switch in lines, now.strip()
+    # Only a line that ended counts: "h 2" may be the start of "h 20".
+    def ended(text):
+        return [x.strip() for x in text.split("\n")[:-1]]
+
+    return switch in ended(said) and switch in ended(now), now.strip()
 
 
 def loss(args) -> int:
@@ -685,9 +688,9 @@ def loss(args) -> int:
             losses[arm].append(pct)
             extra = {}
             if port:
-                said = port.read(port.in_waiting).decode("ascii", "replace").strip()
+                said = port.read(port.in_waiting).decode("ascii", "replace")
                 ok, then = switch_confirmed(port, said, switches[arm], args.switch_query)
-                extra = {"console": said, "console_end": then, "confirmed": ok}
+                extra = {"console": said.strip(), "console_end": then, "confirmed": ok}
                 if not ok:
                     unconfirmed.append(n)
             log("block", n=n, arm=arm, switch=switches[arm], got=got, expected=expected,

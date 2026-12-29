@@ -7,8 +7,8 @@ dated record next to this file, failures included.
 
 Flash edges of three lights (nRF52 DK, CH572, PB-03F), as secondaries and each
 as the main light; mode changes; a gap in the main; a light reset; 45 minutes
-of drift; and the CH572 modulation A/B. Not covered here: steady-only, rider
-sync.
+of drift; the CH572 modulation A/B; and the steady-only images. Not covered here:
+rider sync. A step for it is added if that image is built.
 
 The host main light (`tools/flash_timing_light.py`) is a second implementation,
 written from [device-profiles.md](../../device-profiles.md) §3.21 and the light
@@ -72,15 +72,16 @@ per pair:
 | Figure | Limit |
 |---|---|
 | Every light in `--inputs` (default all three) | flashes, and every pair locks |
+| Each light's pattern | the mode asked for: see below |
 | First lock | 5 s after the main's first mode command |
 | Flashes without a partner, glitches (lit under 5 ms) | none |
-| A light's time without a flash | at most 3 s |
+| A light's time without a flash | at most 3 s, also in a gap of the main, at a mode change and at a reconnection. Only a light being reset is excepted: see below |
 | P99 of \|offset\| | 10 ms |
 | Maximum \|offset\| | 20 ms |
 | Relock after a mode change, a 20 s gap in the main, or a light's reconnection | 5 s |
 | A light leaving the network | only the resets asked for (`--resets`), at any point of the run, and it is connected again at most 20 s after its last answer |
 | A step's mode | every light shows it by the step's end |
-| The run | the main reaches its end, and the capture covers it |
+| The run | the main reaches its end with every light connected, and the capture covers it: a heartbeat of the capture board at or after the judged time's end |
 | Board: dropped records, missed edges, line-number gaps | none |
 
 - **Lock** is 8 flashes in a row with both edges within 20 ms.
@@ -90,13 +91,44 @@ per pair:
   second (every 8th shared message), and one heard clock corrects a light. At
   30 % loss the chance of losing five in a row is 0.24 %.
 - **3 s without a flash:** every mode tested flashes at least once in 2 s. Do
-  not put a steady mode in a schedule.
-- **What is left out:** from 2 s before a disturbance until the pair has locked
-  again (5 s at most). The report gives the seconds, the flashes, the bad ones
-  and the worst. Everything else is judged.
-- **A light that left** (a reset) is left out from 2 s before its last answer,
-  but never more than 20 s before it is connected again. The report prints how
-  long each was silent, away and left out.
+  not put a steady mode in a schedule. It is counted over every flash from the
+  first lock to the end, left out or not. A secondary does not go dark when the
+  main is silent: it runs its pattern on its own timer and gives the main up
+  only after 30 s of search (`SHARED_SEARCH_TIMEOUT`, `apps/bike_light/src/main.c`
+  and `radiant/port/light/light_main.c`; read from the code, and the pilots
+  showed at most 2.25 s without a flash, except one run with a real fault). So
+  keep a gap in the main under 30 s.
+- **A light being reset** may be dark while it boots: from the start of its
+  excuse (below) to its reconnection, at most 20 s; after that the 3 s count
+  starts again. The report prints the longest time without a flash around each
+  reset.
+- **Pattern:** the mode is the events' mode for each step, or `--mode` for a run
+  without events. Lit time and start-to-start time are those of the mode:
+
+  | Mode | Lit | Start to start |
+  |---|---|---|
+  | 6 slow flash | 1000 ms | 2000 ms |
+  | 7 fast flash | 250 ms | 500 ms |
+  | 63 Beacon | 100 ms | 1000 ms |
+
+  For each light, the medians of both over each window of about 20 s must be
+  within 20 % of these. Single flashes are not judged: a light that corrects its
+  phase shortens or holds one (the pilots showed such flashes, up to 0.4 s off).
+  So a wrong pattern shown for under half a window, by all three lights at once,
+  is not caught. The 20 % and the window were chosen before the counted runs.
+  Every mode asked for must be measured on every light.
+- **What is left out of the offsets:** from 2 s before a mode change, the end of
+  a gap in the main, or a light's reconnection, until the pair has locked again
+  (5 s at most). The gap itself is judged: the lights run on alone in it. The
+  report gives the seconds, the flashes, the bad ones and the worst. Everything
+  else is judged.
+- **A light that left** (a reset) excuses only the two pairs that contain it
+  (`--light` says which input it is on; without it nothing is excused and the
+  run fails). The excuse starts 2 s before its last answer, but never more than
+  20 s before it is connected again, and ends when the pair has locked again, at
+  most 5 s after the reconnection. The report prints how long each was silent,
+  away and left out. **The 20 s is a limit chosen before the counted runs, not
+  measured:** no reset of these lights has been timed.
 - A lock needs 8 flashes, about 8 s in mode 63: the last step of a schedule must
   be at least 15 s longer than the relock limit.
 - The **fixed offset** (median of second minus first) is reported per pair. It
@@ -138,7 +170,10 @@ limits, the 5 s relock included.
 
 **Reset:** `--schedule 63:240`; after a minute press reset on one light, and a
 minute later on another (ask before each press). Each reconnects on its own.
-Analyse with `--resets 2`.
+Analyse with:
+
+    python tools/flash_timing.py analyse build/reset.log --events build/reset.jsonl \
+        --resets 2 --light d2=65409 --light d3=27782 --light d4=23199
 
 ## Run B: each light as the main
 
@@ -149,13 +184,51 @@ one capture per mode:
     python tools/ant_light_control.py --serial 006 --device MAIN,SEC1,SEC2 \
         --do connect,mode:6,wait:420,disconnect
 
-Start the capture after `mode:6` reports `ok`, so the lights already flash, run
-it with `--seconds 360`, and analyse it without `--events` but with
-`--seconds 360`, so that a capture cut short fails. The first lock must then
-come within 5 s of the capture's start. No mode change falls inside a capture.
+For modes 7 and 63 put that number after `mode:`. Start the capture after
+`mode:N` reports `ok`, so the lights already flash, and analyse it without
+`--events`, with the mode and the length, so that a wrong pattern or a capture
+cut short fails:
+
+    python tools/flash_timing.py capture --port COMx --seconds 370 --out build/b_MAIN_N.log
+    python tools/flash_timing.py analyse build/b_MAIN_N.log --mode N --seconds 360
+
+The first lock must come within 5 s of the capture's start. No mode change falls
+inside a capture.
 
 The `reset` is needed: a tool that exits with channels open leaves this Garmin
 stick full of events, and it takes no write until they are read.
+
+## Steady-only images
+
+A steady-only light next to a flashing main: it must show no flash, and its own
+steady modes must work. The images are the build rows `ch572_light_steady` and
+`pb03f_light_steady` (`scripts/build_all.ps1 -Only`, with `-Ch572SdkDir` or
+`-Phy62xxSdkDir`). Flash one as its port's README says, and note its device
+number: `FOLLOWER` below. The main is the nRF52 DK (65409, D2) with its default
+image. `INPUT` is `d3` for the CH572 and `d4` for the PB-03F.
+
+Three runs for each of the two, `STEADY` and `FLASH` being 1 and 6, then 3 and
+7, then 5 and 63:
+
+    python tools/flash_timing_light.py reset --serial 006
+    python tools/ant_light_control.py --serial 006 --device 65409,FOLLOWER \
+        --do connect,mode:STEADY@2,mode:FLASH,wait:150,disconnect
+
+`mode:FLASH` goes to every light: the main takes it, and the follower refuses
+it. After it reports `ok`, in a second shell:
+
+    python tools/flash_timing.py capture --port COMx --seconds 110 --out build/s_FOLLOWER_FLASH.log
+    python tools/flash_timing.py analyse build/s_FOLLOWER_FLASH.log --inputs d2 \
+        --steady INPUT --mode FLASH --seconds 100
+
+| Figure | Limit |
+|---|---|
+| The follower's input | lit from the capture's start to its end, never dark for 5 ms or more (`--steady`) |
+| The main | flashes the mode's pattern, never 3 s without a flash |
+| The tool's lines for the `disconnect` step | channel 1 (the follower) shows mode `STEADY`, channel 0 mode `FLASH` |
+
+Not measured: the dimming level (the capture reads a dimmed light as lit) and the
+brake. Afterwards flash the default image back.
 
 ## CH572 modulation A/B
 

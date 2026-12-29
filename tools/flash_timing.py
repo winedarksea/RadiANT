@@ -6,6 +6,11 @@ tools/flash_timing_fw (nRF5340 DK) and analyse it.
 
     python tools/flash_timing.py capture --port COM6 --out build/run1.log
     python tools/flash_timing.py analyse build/run1.log --events build/main.jsonl
+    python tools/flash_timing.py analyse build/reset.log --events build/reset.jsonl \
+        --resets 2 --light d2=65409 --light d3=27782 --light d4=23199
+    python tools/flash_timing.py analyse build/b.log --mode 63 --seconds 360
+    python tools/flash_timing.py analyse build/s.log --inputs d2 --steady d3 \
+        --mode 6 --seconds 100
     python tools/flash_timing.py capture --port COM6 --mode t --seconds 30 --out build/st.log
     python tools/flash_timing.py analyse build/st.log
 
@@ -19,14 +24,27 @@ every pair of them must lock. "Lock" is 8 pairs in a row with both edges within
 with --events, else of the capture's start (start it with the lights flashing).
 The limits apply to every flash after it, up to the main's end.
 
+Each light must also show the pattern of the mode asked for (PATTERNS): the
+events name the mode of each step, and without --events --mode does. No light
+may go more than 3 s without starting a flash, whatever the main does. The one
+exception is a light being reset, from the start of its excuse to its
+reconnection, at most 20 s.
+
 --events takes the main light's JSON lines (tools/flash_timing_light.py). A
-mode change, a silence or a light leaving is a disturbance: the flashes from
-2 s before it until the pair has locked again are left out, counted and
-reported. It must lock within 5 s of the change, the silence's end or the
-reconnection. --resets is how many times a light was reset on purpose; any
-other light leaving fails the run. A light that left is left out from 2 s
-before its last answer, but never more than 20 s before it is connected again.
-Without --events, --seconds states how long the capture was meant to be. The
+mode change, the end of a silence or a light leaving is a disturbance: the
+flashes from 2 s before it until the pair has locked again are left out of the
+offsets, counted and reported. It must lock within 5 s of the change, the
+silence's end or the reconnection. The silence itself is judged. --resets is
+how many times a light was reset on purpose; any other light leaving fails the
+run. A light that left is left out from 2 s before its last answer, but never
+more than 20 s before it is connected again, and only in the pairs that
+contain it: --light says which input it is on.
+
+--steady names inputs that must be lit the whole capture and never dark.
+
+A heartbeat must come at or after the end of the judged time, or the board's
+drop counts for it are unknown. Without --events, the judged time ends at the
+last heartbeat and --seconds states how long the capture was meant to be. The
 exit status is 0 only if every limit held.
 """
 
@@ -59,9 +77,20 @@ EVENT_LEAD_US = 2_000_000
 # Every mode under test flashes at least once in 2 s. A longer time without a
 # flash is a light that stopped, also when all stop together.
 MAX_GAP_US = 3_000_000
-# The most a reset may take, from the light's last answer to its reconnection.
-# The main looks a light up after 5 s without an answer, then connects it.
+# The most a reset may take, from the light's last answer to its reconnection
+# (the main looks a light up after 5 s without an answer, then connects it),
+# and the most that is excused before the reconnection. Chosen before the
+# counted runs, not measured.
 LEAVE_MAX_US = 20_000_000
+# The lit time and the start-to-start period of each mode (Table 5-1's segment
+# times, as radiant_light_master.c sends them).
+PATTERNS = {6: (2_000_000, 1_000_000), 7: (500_000, 250_000), 63: (1_000_000, 100_000)}
+# The medians of both over each window must be this close to the mode's. Lights
+# that correct their phase shorten or hold single flashes, so single flashes
+# are not judged. Chosen before the counted runs.
+PATTERN_TOL = 0.20
+PATTERN_WINDOW_US = 20_000_000
+PATTERN_MIN = 3             # periods a window needs to be judged
 HALF = 1 << 31
 
 
@@ -336,62 +365,85 @@ def slope_per_hour(points: list) -> float:
     return 60.0 * sum((p[0] - mx) * (p[1] - my) for p in points) / d
 
 
-def timeline(events: list, heartbeats: list, resets: int):
-    """The main light's events -> (ready, end, [(label, from, reference)],
-    failures, leaves), in device time. `ready` or `end` is None if not in the
-    events."""
+def timeline(events: list, heartbeats: list, resets: int, lights: dict):
+    """The main light's events, in device time -> a dict: ready, end (None if
+    not in the events), disturbances [(label, from, reference, inputs)] where
+    inputs is None for all, modes [(from, mode)], resets [{input, from, to}],
+    leaves and fail. `lights`: device number -> input name."""
     fail = []
+    out = {"ready": None, "end": None, "disturbances": [], "modes": [], "resets": [],
+           "leaves": [], "fail": fail}
     if not heartbeats:
-        return None, None, [], ["no heartbeat to place the main's events"], []
+        fail.append("no heartbeat to place the main's events")
+        return out
     # The least host minus device time is the least delayed line.
     def device_time(host):
         near = [h - d / 1e6 for h, d in heartbeats if abs(h - host) <= 60.0] \
             or [h - d / 1e6 for h, d in heartbeats]
         return int((host - min(near)) * 1e6)
 
-    ready = end = silent = None
-    out = []
-    gone = {}                 # index -> (its last answer, silent_s)
-    leaves = []
+    silent = None
+    gone = {}                 # index -> (its last answer, silent_s, device)
     left = 0
+    for kind in ("start", "end"):
+        n = sum(e["event"] == kind for e in events)
+        if n > 1:
+            fail.append(f"the events have {n} '{kind}' lines: more than one run")
+    if not lights and (resets or any(e["event"] == "left" for e in events)):
+        fail.append("a light was reset or left: say which input each light is on "
+                    "(--light d2=NUMBER); nothing is excused for it")
     for e in events:
         t = device_time(e["t"])
         kind = e["event"]
         if kind == "failed":
             fail.append(f"the main gave up: {e.get('reason')}")
         elif kind == "mode":
-            if ready is None:
-                ready = t
+            out["modes"].append((t, e["mode"]))
+            if out["ready"] is None:
+                out["ready"] = t
             else:
-                out.append((f"mode {e['mode']}", t - EVENT_LEAD_US, t))
+                out["disturbances"].append((f"mode {e['mode']}", t - EVENT_LEAD_US, t, None))
         elif kind == "silence":
             silent = t
         elif kind == "silence_end" and silent is not None:
-            out.append(("silence", silent - EVENT_LEAD_US, t))
+            # The lights run on alone while the main is silent: that is judged.
+            out["disturbances"].append(("silence", t - EVENT_LEAD_US, t, None))
             silent = None
         elif kind == "left":
+            index = e["index"]
+            if index in gone:
+                fail.append(f"light {index} left again without reconnecting")
             quiet_s = e.get("silent_s", 0)
-            gone[e["index"]] = (t - int(quiet_s * 1e6), quiet_s)
+            gone[index] = (t - int(quiet_s * 1e6), quiet_s, e.get("device"))
             left += 1
         elif kind == "connected" and e["index"] in gone:
-            last, quiet_s = gone.pop(e["index"])
+            last, quiet_s, device = gone.pop(e["index"])
             away = t - last
             if away > LEAVE_MAX_US:
                 fail.append(f"light {e['index']} was away {away / 1e6:.1f} s, over "
                             f"{LEAVE_MAX_US // 1_000_000} s")
             begin = max(last - EVENT_LEAD_US, t - LEAVE_MAX_US)
-            out.append((f"reconnect of light {e['index']}", begin, t))
-            leaves.append({"index": e["index"], "silent_s": quiet_s,
-                           "away_s": round(away / 1e6, 1),
-                           "left_out_s": round((t - begin) / 1e6, 1)})
+            name = lights.get(device)
+            if name is None and lights:
+                fail.append(f"light {device} left and --light does not say which input "
+                            "it is on")
+            if name is not None:
+                out["resets"].append({"input": name, "from": begin, "to": t})
+            out["disturbances"].append((f"reconnect of light {e['index']}", begin, t,
+                                        {name} - {None}))
+            out["leaves"].append({"index": e["index"], "input": name, "silent_s": quiet_s,
+                                  "away_s": round(away / 1e6, 1),
+                                  "left_out_s": round((t - begin) / 1e6, 1)})
         elif kind == "stuck":
             fail.append(f"lights {e['behind']} still not in mode {e['mode']} at the "
                         "step's end")
         elif kind == "end":
-            end = t
-    if ready is None:
+            out["end"] = t
+            if e.get("not_connected"):
+                fail.append(f"the main ended with lights {e['not_connected']} not connected")
+    if out["ready"] is None:
         fail.append("the main sent no mode command")
-    if end is None:
+    if out["end"] is None:
         fail.append("the main did not finish (no end event)")
     if silent is not None:
         fail.append("a silence did not end")
@@ -399,16 +451,70 @@ def timeline(events: list, heartbeats: list, resets: int):
         fail.append(f"light {index} left and did not reconnect")
     if left != resets:
         fail.append(f"a light left {left} times, {resets} resets expected")
-    return ready, end, out, fail, leaves
+    return out
+
+
+def check_pattern(lit: list, judged: list, modes: list):
+    """(measured {mode: [(period, on)]}, wrong {mode: (period, on)}) of one
+    input. `modes`: [(from, mode)] in time order; a mode lasts to the next."""
+    spans = []
+    for t, mode in modes:
+        if spans and spans[-1][2] == mode:
+            continue
+        if spans:
+            spans[-1][1] = t
+        spans.append([t, None, mode])
+    if spans:
+        spans[0][0] = 0
+    measured, wrong = {}, {}
+    for begin, finish, mode in spans:
+        if mode not in PATTERNS:
+            continue
+        period, on = PATTERNS[mode]
+        for lo, hi in judged:
+            a, b = max(lo, begin), hi if finish is None else min(hi, finish)
+            if a >= b:
+                continue
+            flashes = [f for f in lit if a <= f[0] < b]
+            n = max(1, round((b - a) / PATTERN_WINDOW_US))
+            for k in range(n):
+                x, y = a + (b - a) * k // n, a + (b - a) * (k + 1) // n
+                steps = [(g[0] - f[0], f[1] - f[0])
+                         for f, g in zip(flashes, flashes[1:], strict=False) if x <= f[0] < y]
+                if len(steps) < PATTERN_MIN:
+                    continue
+                got = (statistics.median(s[0] for s in steps),
+                       statistics.median(s[1] for s in steps))
+                measured.setdefault(mode, []).append(got)
+                if abs(got[0] - period) > PATTERN_TOL * period \
+                        or abs(got[1] - on) > PATTERN_TOL * on:
+                    wrong.setdefault(mode, got)
+    return measured, wrong
+
+
+def check_steady(log: dict, i: int, active: int, lo: int, hi: int):
+    """None if input i was lit all of [lo, hi], else what was seen. Lit at the
+    start: by its level then, or by a burst under way (PWM). A dark time of
+    5 ms or more ends a burst with a dark level."""
+    records = [r for r in log["records"] if r["input"] == i]
+    if log["init"].get(i) != active and not (
+            records and records[0]["kind"] == "B" and records[0]["t"] <= lo + MERGE_US):
+        return "not lit at the start"
+    for r in records:
+        if r["kind"] == "E" and r["level"] != active and lo <= r["t"] <= hi:
+            return f"went dark at {(r['t'] - lo) / 1e6:.2f} s"
+    return None
 
 
 def analyse(log: dict, polarity: dict | None = None, events=(), inputs_wanted=NAMES,
-            resets: int = 0, length_s: float | None = None) -> dict:
+            resets: int = 0, length_s: float | None = None, lights: dict | None = None,
+            expect: int | None = None, steady=()) -> dict:
     """The whole report: {'fail': [...], 'inputs': {...}, 'pairs': {...}}."""
     selftest = log["mode"] not in (None, "r")
     pol = dict.fromkeys(NAMES, 1) if selftest else {"d2": 0, "d3": 0, "d4": 1}
     pol.update(polarity or {})
     wanted = list(NAMES) if selftest else [n for n in NAMES if n in inputs_wanted]
+    steady = [n for n in NAMES if n in steady]
     fail = []
     if log["mode"] is None:
         fail.append("no start line")
@@ -424,8 +530,23 @@ def analyse(log: dict, polarity: dict | None = None, events=(), inputs_wanted=NA
         fail.append(f"edge handling took {log['max_latency']} us")
     if not log["heartbeats"]:
         fail.append("no heartbeat: the board's counts are unknown")
-    if len(wanted) < 2:
+    elif log["mode"] is not None and len(log["init"]) != len(NAMES):
+        fail.append("the levels at the start are missing")
+    if len(wanted) < (1 if steady else 2):
         fail.append("fewer than two inputs asked for")
+    if set(steady) & set(wanted):
+        fail.append("an input cannot be both flashing and steady")
+    if selftest and (events or expect is not None or steady):
+        fail.append(f"this is a self-test capture (mode {log['mode']}), not one of lights")
+    if not selftest:
+        if not events and expect is None:
+            fail.append("without --events, state the lights' mode with --mode")
+        if events and expect is not None:
+            fail.append("with --events the events name the mode: leave --mode out")
+        if expect is not None and expect not in PATTERNS:
+            fail.append(f"no pattern known for mode {expect}")
+    if resets and not events:
+        fail.append("--resets needs --events")
 
     inputs = {}
     for i, name in enumerate(NAMES):
@@ -441,22 +562,34 @@ def analyse(log: dict, polarity: dict | None = None, events=(), inputs_wanted=NA
         return {"fail": fail, "inputs": inputs, "pairs": {}, "seconds": 0}
     lo, hi = min(times), max(times)
 
-    ready, end, disturbances, leaves = lo, hi, [], []
-    # Heartbeats are a second apart.
-    if length_s is not None and hi - lo < length_s * 1e6 - 1_100_000:
-        fail.append(f"the capture covers {(hi - lo) / 1e6:.1f} s, under the "
+    beats = [d for _, d in log["heartbeats"]]
+    # The board reports what it dropped in heartbeats only: nothing after the
+    # last one is judged, and the main's end must not be after it.
+    hb_lo, hb_hi = (min(beats), max(beats)) if beats else (lo, hi)
+    main_run = {"disturbances": [], "modes": [], "resets": [], "leaves": []}
+    ready, end = lo, hb_hi
+    if length_s is not None and hb_hi - hb_lo < length_s * 1e6 - 1_100_000:
+        # Heartbeats are a second apart.
+        fail.append(f"the capture covers {(hb_hi - hb_lo) / 1e6:.1f} s, under the "
                     f"{length_s:g} s stated")
     if events:
-        ready, end, disturbances, more, leaves = timeline(list(events), log["heartbeats"],
-                                                          resets)
-        fail += more
+        main_run = timeline(list(events), log["heartbeats"], resets, lights or {})
+        fail += main_run["fail"]
+        ready, end = main_run["ready"], main_run["end"]
         if ready is not None and ready < lo:
             fail.append("the capture started after the main's first mode command")
-        # Heartbeats are a second apart.
-        if end is not None and end > hi + 1_100_000:
-            fail.append("the capture ended before the main did")
+        if end is not None and end > hb_hi:
+            fail.append("the capture ended before the main did (no heartbeat at or after "
+                        "its end)")
         ready = lo if ready is None else max(ready, lo)
-        end = hi if end is None else min(end, hi)
+        end = hb_hi if end is None else min(end, hb_hi)
+        modes = main_run["modes"]
+        for _, mode in modes:
+            if mode not in PATTERNS:
+                fail.append(f"no pattern known for mode {mode}")
+                break
+    else:
+        modes = [] if expect is None else [(0, expect)]
 
     pairs = {}
     excused = {}
@@ -464,7 +597,9 @@ def analyse(log: dict, polarity: dict | None = None, events=(), inputs_wanted=NA
         for b in wanted[x + 1:]:
             name = f"{a}-{b}"
             items = pair(inputs[a]["lit"], inputs[b]["lit"], lo, hi)
-            r = analyse_pair(items, ready, end, disturbances)
+            mine = [d[:3] for d in main_run["disturbances"]
+                    if d[3] is None or d[3] & {a, b}]
+            r = analyse_pair(items, ready, end, mine)
             pairs[name] = r
             excused.setdefault(a, []).append(r["spans"])
             excused.setdefault(b, []).append(r["spans"])
@@ -489,21 +624,49 @@ def analyse(log: dict, polarity: dict | None = None, events=(), inputs_wanted=NA
                     fail.append(f"{name}: P99 {r['p99']} us over {limit_p99}")
                 if r["max"] > limit_max:
                     fail.append(f"{name}: max {r['max']} us over {limit_max}")
-            for side in (a, b):
-                gap = longest_gap(inputs[side]["lit"], r["judged"])
-                if gap > MAX_GAP_US:
-                    fail.append(f"{name}: {side} did not flash for {gap / 1e6:.1f} s")
             for label, took in r["relocks"]:
                 if took is None or took > LIMIT_RELOCK_US:
                     fail.append(f"{name}: after {label}, not locked within "
                                 f"{LIMIT_RELOCK_US // 1_000_000} s")
+    dark = {}
     for name in wanted:
+        mine = [r for k, r in pairs.items() if name in k.split("-")]
+        lit = inputs[name]["lit"]
         # A glitch is excused only where every pair of this input leaves it out.
         bad = [g for g in inputs[name]["glitches"]
                if ready <= g[0] <= end
                and not all(inside(g[0], s) for s in excused.get(name, [[]]))]
         if bad:
             fail.append(f"{name}: {len(bad)} glitches (flashes under 5 ms)")
+        if selftest:
+            continue
+        # No flash for over 3 s, whatever the main does: judged from the first
+        # lock to the end, but for this light's own resets.
+        start = min((r["lock_at"] for r in mine if r["lock_at"] is not None), default=ready)
+        booting = [(x["from"], x["to"]) for x in main_run["resets"] if x["input"] == name]
+        edges = [start] + [t for span in merge_spans(booting, start, end) for t in span] + [end]
+        gap = longest_gap(lit, [(x, y) for x, y in zip(edges[::2], edges[1::2], strict=True)
+                                if x < y])
+        dark[name] = {"longest": gap, "resets": []}
+        if gap > MAX_GAP_US:
+            fail.append(f"{name}: did not flash for {gap / 1e6:.1f} s")
+        points = [start] + [f[0] for f in lit if start <= f[0] <= end] + [end]
+        for x, y in booting:
+            dark[name]["resets"].append(max((q - p for p, q in zip(points, points[1:],
+                                                                  strict=False)
+                                             if p < y and q > x), default=0))
+        judged = merge_spans([s for r in mine for s in r["judged"]], ready, end) \
+            if mine else [(ready, end)]
+        measured, wrong = check_pattern(lit, judged, modes)
+        for mode, (period, on) in wrong.items():
+            fail.append(f"{name}: not the pattern of mode {mode}: period "
+                        f"{period / 1000:.0f} ms, lit {on / 1000:.0f} ms")
+        for mode in sorted({m for _, m in modes if m in PATTERNS} - set(measured)):
+            fail.append(f"{name}: the pattern of mode {mode} was never measured")
+    for name in steady:
+        seen = check_steady(log, NAMES.index(name), pol[name], ready, end)
+        if seen:
+            fail.append(f"{name}: not steadily lit: {seen}")
     if selftest and log["mode"] in ("t", "T"):
         for name in wanted:
             starts = [s for s, _ in inputs[name]["lit"]]
@@ -512,7 +675,8 @@ def analyse(log: dict, polarity: dict | None = None, events=(), inputs_wanted=NA
             if off:
                 fail.append(f"{name}: self-test period wrong {len(off)} times, e.g. {off[0]} us")
     return {"fail": fail, "inputs": inputs, "pairs": pairs, "seconds": (end - ready) / 1e6,
-            "leaves": leaves}
+            "leaves": main_run["leaves"], "dark": dark,
+            "steady": steady}
 
 
 def report(log: dict, r: dict, out=print) -> None:
@@ -546,8 +710,14 @@ def report(log: dict, r: dict, out=print) -> None:
             out(f"  drift of the fixed offset, per minute: first {ms(values[0])}, last "
                 f"{ms(values[-1])}, range {ms(min(values))}..{ms(max(values))}, "
                 f"slope {ms(slope_per_hour(points))} ms/h")
+    for name, d in r.get("dark", {}).items():
+        out(f"{name}: longest time without a flash {d['longest'] / 1e6:.2f} s"
+            + "".join(f"; around a reset of it {x / 1e6:.2f} s (allowed while it boots)"
+                      for x in d["resets"]))
+    for name in r.get("steady", []):
+        out(f"{name}: judged as steadily lit")
     for x in r.get("leaves", []):
-        out(f"light {x['index']} left 1 time: silent {x['silent_s']:.1f} s, away "
+        out(f"light {x['index']} ({x['input'] or 'input not stated'}) left 1 time: silent {x['silent_s']:.1f} s, away "
             f"{x['away_s']:.1f} s, {x['left_out_s']:.1f} s before its return left out")
     for f in r["fail"]:
         out(f"FAIL: {f}")
@@ -610,6 +780,12 @@ def main(argv=None) -> int:
                    help="light resets made on purpose during the run")
     a.add_argument("--seconds", type=float,
                    help="without --events: how long the capture was meant to be")
+    a.add_argument("--mode", type=int, choices=sorted(PATTERNS),
+                   help="without --events: the mode the lights are in")
+    a.add_argument("--light", action="append", default=[], metavar="INPUT=DEVICE",
+                   help="which light is on an input, e.g. d2=65409 (needed with resets)")
+    a.add_argument("--steady", default="",
+                   help="inputs that must be steadily lit and never dark")
     a.add_argument("--polarity", help="active level per input, e.g. d2=low,d4=high")
     args = ap.parse_args(argv)
     if args.cmd == "capture":
@@ -626,10 +802,23 @@ def main(argv=None) -> int:
     if args.events:
         with open(args.events, encoding="utf-8") as f:
             events = [json.loads(line) for line in f if line.strip()]
+        if not events:
+            ap.error("--events: the file is empty")
+    steady = [n for n in args.steady.split(",") if n]
+    if any(n not in NAMES for n in steady):
+        ap.error(f"--steady: of {','.join(NAMES)}")
     wanted = [n for n in args.inputs.split(",") if n]
-    if len(set(wanted)) < 2 or any(n not in NAMES for n in wanted):
+    if len(set(wanted)) < (1 if steady else 2) or any(n not in NAMES for n in wanted):
         ap.error(f"--inputs: two or three of {','.join(NAMES)}")
-    r = analyse(log, polarity, events, wanted, args.resets, args.seconds)
+    lights = {}
+    for part in args.light:
+        name, _, number = part.partition("=")
+        if name not in NAMES or not number.isdigit() or int(number) in lights \
+                or name in lights.values():
+            ap.error(f"--light: {part}: INPUT=DEVICE, each once")
+        lights[int(number)] = name
+    r = analyse(log, polarity, events, wanted, args.resets, args.seconds, lights,
+                args.mode, steady)
     if not events and log["mode"] == "r" and args.seconds is None:
         r["fail"].append("without --events, state the capture's length with --seconds")
     report(log, r)
