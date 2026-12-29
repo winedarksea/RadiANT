@@ -52,7 +52,7 @@ serial number, not by a remembered COM number. `capture` asserts DTR.
 One signal into all three inputs must read about zero offset. For `t` then `p`,
 with no rewiring (the inputs watch D5 inside the chip):
 
-    python tools/flash_timing.py capture --port COMx --mode t --seconds 30 --out build/st_t.log
+    python tools/flash_timing.py capture --port COMx --mode t --seconds 40 --out build/st_t.log
     python tools/flash_timing.py analyse build/st_t.log --seconds 30
 
 Pass: `RESULT: PASS` for both, which means every offset within 2 µs, and in `t`

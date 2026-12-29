@@ -11,7 +11,7 @@ tools/flash_timing_fw (nRF5340 DK) and analyse it.
     python tools/flash_timing.py analyse build/b.log --mode 63 --seconds 360
     python tools/flash_timing.py analyse build/s.log --inputs d2 --steady d3 \
         --mode 6 --seconds 100
-    python tools/flash_timing.py capture --port COM6 --mode t --seconds 30 --out build/st.log
+    python tools/flash_timing.py capture --port COM6 --mode t --seconds 40 --out build/st.log
     python tools/flash_timing.py analyse build/st.log
 
 capture asserts DTR (the DK's VCOM sends nothing without it), prefixes each
