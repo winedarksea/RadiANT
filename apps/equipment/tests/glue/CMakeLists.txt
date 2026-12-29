@@ -15,6 +15,8 @@ set(radiant ../../../../radiant)
 target_sources(app PRIVATE
   src/main.c
   ../../src/eq_glue.c
+  # the strength acceptance run's count
+  ../../src/eq_strength_accept.c
   ../../src/kind_stub.c
   ${radiant}/src/profiles/radiant_profile_actuator.c
   ${radiant}/src/profiles/radiant_act_auth.c

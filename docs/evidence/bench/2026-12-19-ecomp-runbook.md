@@ -380,20 +380,57 @@ unit. Start the TI heart-rate sim and bind it on the dongle.
 
 ### B6 Strength
 
+*Rewritten 2026-12-29: page 2, not page 33, and the gate counts what the
+sender transmitted.*
+
 Flash `..._feather_strength_lpt.uf2`; pair it on the dongle. Start six sims
 on the TI: `python tools\ant_sim.py --port COM3 --baud 57600 --profile power
 --profile heart-rate --profile csc --profile bike-speed --profile
-bike-cadence --profile sdm --seconds 360`.
+bike-cadence --profile sdm --seconds 420`.
 
-1. `eq strength sim on` at 120 attempts per minute for 5 min. The 8 Hz
-   guarantees of `docs/radiant-strength.md` 4.6 hold on air: the Garmin
-   records the pages (`ant_component_control.py ... monitor:300` into
-   `$raw\b6_monitor.log`), and no attempt is missing from page 33 or the
-   history. This is the open strength question; record the figures.
-2. Paired-only history: a history request from an unpaired PC key is
-   refused; from the paired one it is answered.
-3. **HANDS**: the phone reads the Attempt, Set and Live records over BLE at
-   MTU 23 (MPSL set only).
+1. **600 attempts at 120 a minute** (`docs/radiant-strength.md` 4.6), 5
+   minutes, sets of 10 with no rest between them, the Garmin listening:
+
+   ```powershell
+   python tools\ant_strength_accept.py --port <Feather console> `
+       --log $raw\b6_console.log --stick 006 --received $raw\b6_received.txt
+   ```
+
+   - **Pass** (exit 0): the radio transmitted the head page (page 2) of
+     every one of the 600 attempts. The sender logs each from its transmit
+     path, not from what it queued.
+   - **Fail** (exit 1): an attempt whose page 2 never went on the air.
+   - **No verdict** (exit 2): the run did not finish or was not at 120 a
+     minute, or the console log lost lines. Run it again.
+
+   What the Garmin did not hear is **radio loss**, printed apart and not
+   gated: at this rate a head page can go out only once. Record the figure.
+2. **History over RadiANT, paired controller only.** A reply holds at most
+   32 pages, so ask for the last five attempts (25 pages on this device).
+   `<last>` is the run's last attempt ID, `last=` on the totals line. With
+   the component's app window open (`eq pair app`):
+
+   ```powershell
+   python tools\ant_component_control.py --serial 006 --kind strength `
+       --keys $raw\b6_keys.json pair:app history:op=ge,from=<last-4>,filter=attempt
+   ```
+
+   All five come back, stored (page 2 byte 5 bit 6). Then `eq forget` on the
+   component and run `history:...` again with the same key file (without
+   `pair:app`): the component no longer knows the key, so no record comes
+   back. Pair it on the dongle again if a later step needs it.
+3. **History over Bluetooth** (MPSL set; **HANDS**: the phone, bonded).
+   Subscribe to Attempt Data, Set Data and RACP, and write `01 01 10` to
+   RACP (report all attempts), then `01 01 11` (all sets). The store holds
+   at most 64 attempts, so these are the run's last ones: IDs without a
+   gap, ending at `<last>`, and RACP answers *success*. Before bonding the
+   RACP write is refused.
+4. **MTU 23** (MPSL set; **HANDS**). Leave the phone's MTU at 23. After
+   `eq strength rep`, the Attempt record arrives in more than one
+   notification (flags bit 0 *more data*, then the last without it); after
+   `eq strength end`, so does the Set record. There is **no Live Data
+   characteristic**: this device does not declare feature bit 22, and only
+   a device that does has one.
 
 ### B7 Dropper and suspension
 

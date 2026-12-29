@@ -669,6 +669,20 @@ radiant_ant_err_t radiant_ant_enhanced_channel_spacing_enable(uint8_t enable);
 radiant_ant_err_t radiant_ant_broadcast_message_tx(uint8_t channel, uint8_t size,
 				     const uint8_t *data);
 
+#if defined(CONFIG_RADIANT_ANT_TX_SENT_HOOK)
+/**
+ * A master channel's slot went on the air: `payload` is the 8 bytes it carried.
+ * radiant_ant_broadcast_message_tx() only queues, and a page written after the
+ * slot was booked goes in a later one, so this is what says what was sent. A
+ * slot that did not run calls nothing. On a secured channel the bytes are the
+ * ciphertext. Not for acknowledged or burst transfers.
+ *
+ * The application defines it (the default does nothing). Called from the radio
+ * callback: copy and return.
+ */
+void radiant_ant_on_broadcast_sent(uint8_t channel, const uint8_t *payload);
+#endif
+
 /**
  * Queue an 8-byte acknowledged payload.
  *

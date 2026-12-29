@@ -31,7 +31,6 @@
 
 LOG_MODULE_REGISTER(equipment, CONFIG_EQUIPMENT_LOG_LEVEL);
 
-#define EQ_CH  0u
 #define EQ_NET 0u
 
 static K_MUTEX_DEFINE(core_mutex);

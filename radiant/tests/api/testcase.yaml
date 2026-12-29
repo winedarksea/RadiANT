@@ -103,6 +103,7 @@ tests:
     extra_configs:
       - CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT=y
       - CONFIG_RADIANT_ANT_ANSWER_FILTER=y
+      - CONFIG_RADIANT_ANT_TX_SENT_HOOK=y
 
   radiant.api.sec:
     tags:
