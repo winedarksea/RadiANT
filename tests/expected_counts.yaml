@@ -2902,9 +2902,6 @@ min_cases.radiant.ch572_bond: 9
 # 2026-12-27 (wip/sp-late): +3, as radiant.act.
 # 2026-12-27 (wip/sp-stop): +6, as radiant.act.
 min_cases.radiant.act.sec_lock: 91
-# 2026-12-29 (wip/rr-l2, steady-only light): +1 in the radiant.unit scenarios (test_light_master.c),
-# +7 in bike_light.clock (steady.c).
-# 2026-12-29 (wip/rr-l2, review): +1 in the radiant.unit scenarios (beam off with a mode the light
-# lacks), +1 in bike_light.clock; min_testcases raised by these and the line above.
-# 2026-12-29 (wip/rr-l2, on master with L1 and T2): the radiant.unit floors and min_testcases set to
-# the observed counts (full list plus the four app roots). +1 net is beam off and the mode number.
+# 2026-12-29 (wip/rr-l2, steady-only light): new cases in test_light_master.c and steady.c
+# (bike_light.clock). The radiant.unit floors and min_testcases are the observed counts of the
+# full list plus the four app roots.

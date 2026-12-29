@@ -134,7 +134,7 @@ int radiant_light_master_mode_desc(const struct radiant_light_master *m, uint8_t
 		 * be all off (7.8.6.1). */
 		out->pattern = RADIANT_PROFILE_LIGHT_PATTERN_STEADY;
 	} else if (mode > RADIANT_PROFILE_LIGHT_MODE_STANDARD_LAST && !beacon) {
-		/* Without the Beacon pair, 63 and 62 are the maker's own. */
+		/* The maker's own: from first_custom() down. */
 		*out = m->cfg.custom[first_custom(m) - mode];
 	} else if (beacon) {
 		/* RadiANT Beacon: 1 s period, 100 ms pulse; between pulses off

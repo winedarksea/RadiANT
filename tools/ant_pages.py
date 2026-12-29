@@ -7140,7 +7140,7 @@ class LightMaster:
         if self._unlit(mode):
             pass                                 # 61: steady, every level off
         elif mode > LGT_MODE_STANDARD_LAST and not beacon:
-            # Without the Beacon pair, 63 and 62 are the maker's own.
+            # The maker's own: from _first_custom() down.
             c = self.custom[self._first_custom() - mode]
             d.update(pattern=c["pattern"], segment_10ms=c.get("segment_10ms", 0),
                      duration_s=c.get("duration_s", 0), colour=c.get("colour", 0),

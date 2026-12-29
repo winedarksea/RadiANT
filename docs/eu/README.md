@@ -57,7 +57,8 @@ approved type. For such a market build the light with
 `CONFIG_BIKE_LIGHT_STEADY_ONLY=y` (`LIGHT_STEADY_ONLY=1` on a CH572 or
 PB-03F): see the [maker guide](../radiant-light-maker-guide.md#europe). The
 option governs this light only: another light in the network that has flash
-modes can still be told to flash through it. It does not give the approval.
+modes can still be told to flash through it. Patterns a maker adds in code are not
+checked. It does not give the approval.
 
 ## What this set assumes
 

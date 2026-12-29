@@ -692,6 +692,7 @@ $bareTargets = @(
     @{ dir='pb03f_light_cert';   port='phy62xx'; app='light';   elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1') }
     @{ dir='pb03f_light_cert_power_fail'; port='phy62xx'; app='light'; elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1;LIGHT_TX_POWER_LEVEL=4'); expect_fail='LIGHT_TX_POWER_LEVEL is above +4 dBm' }
     # LIGHT_STEADY_ONLY: a button list with a flash mode is refused.
+    @{ dir='ch572_light_steady';  port='ch572';   app='light';   elf='ch572_light';   extra=@('-DLIGHT_DEFINES=LIGHT_STEADY_ONLY=1') }
     @{ dir='ch572_light_steady_button_fail'; port='ch572'; app='light'; elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_STEADY_ONLY=1;LIGHT_BUTTON_MODES=1,3,6'); expect_fail='LIGHT_BUTTON_MODES: a mode the light does not advertise' }
     @{ dir='pb03f_light_steady';  port='phy62xx'; app='light';   elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_STEADY_ONLY=1') }
     @{ dir='pb03f_light_steady_button_fail'; port='phy62xx'; app='light'; elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_STEADY_ONLY=1;LIGHT_BUTTON_MODES=7'); expect_fail='LIGHT_BUTTON_MODES: a mode the light does not advertise' }
