@@ -84,30 +84,59 @@ static inline uint32_t ble_answer_at(uint32_t done, int32_t trim)
 	return ble_answer_trigger(done) + (uint32_t)trim;
 }
 
+enum ble_took {
+	BLE_TOOK_NOTHING, /* it is not all there */
+	BLE_TOOK_HEADER,  /* longer than we take: the header is right, the data stays */
+	BLE_TOOK_ALL,
+};
+
 /* Takes what the radio's FIFO holds into `words`, which has `room` words: the
- * header, the data and the CRC, `have` counting what is there to read. False,
- * having read one word at most, if it is not all there or longer than we take:
- * the length is what a stranger sent. */
-static inline bool ble_take(uint32_t *words, uint32_t room, int have, uint32_t (*next)(void))
+ * header, the data and the CRC, `have` counting what is there to read. The
+ * length is what a stranger sent: one word at most is read for one that does not
+ * fit. */
+static inline enum ble_took ble_take(uint32_t *words, uint32_t room, int have,
+				     uint32_t (*next)(void))
 {
 	uint32_t n;
 
 	if (have <= 0 || room == 0u) {
-		return false;
+		return BLE_TOOK_NOTHING;
 	}
 	words[0] = next();
 	if (((words[0] >> 8) & 0xFFu) > BLE_PDU_MAX) {
-		return false;
+		return BLE_TOOK_HEADER;
 	}
 	/* Two more words follow with the signal's numbers. */
 	n = (2u + ((words[0] >> 8) & 0xFFu) + 3u + 3u) / 4u;
 	if (n > room || (int)n + 2 > have) {
-		return false;
+		return BLE_TOOK_NOTHING;
 	}
 	for (uint32_t i = 1u; i < n; i++) {
 		words[i] = next();
 	}
-	return true;
+	return BLE_TOOK_ALL;
+}
+
+/*
+ * What a receive's end is for ble_link.c: nothing heard, a broken packet, or a
+ * good one. `took` counts only with a right CRC.
+ *
+ * In a connection each packet is answered (Vol 6, Part B, 4.5.1: "shall always
+ * send a packet if it receives a packet", whatever its CRC), so a packet is never
+ * passed on as silence. One too long for us has a right CRC and a right header:
+ * it is good, and its acknowledgement of ours counts. ble_conn.c does not
+ * acknowledge it, which 4.5.9.1 allows. We never agree to more than 27 bytes, so
+ * only a peer that breaks the rules sends one, and it may repeat it until it
+ * gives up. One that is not all there is answered as a broken one.
+ */
+enum ble_end { BLE_END_SILENT, BLE_END_BROKEN, BLE_END_GOOD };
+
+static inline enum ble_end ble_end_of(bool crc_right, bool crc_wrong, enum ble_took took)
+{
+	if (!crc_right) {
+		return crc_wrong ? BLE_END_BROKEN : BLE_END_SILENT;
+	}
+	return took == BLE_TOOK_NOTHING ? BLE_END_BROKEN : BLE_END_GOOD;
 }
 
 /* A channel's frequency, 2400 + this MHz (Vol 6, Part B, 1.4.1). */
@@ -129,7 +158,7 @@ struct ble_radio_stats {
 	uint32_t late;      /* answers not sent: made too late */
 	uint32_t think_max; /* ticks, from a packet's interrupt to a ready answer */
 	uint32_t unasked;   /* interrupts with nothing of ours on */
-	uint32_t empty;     /* a good CRC, but not in the FIFO, or too long */
+	uint32_t empty;     /* a right CRC, but not all in the FIFO, or too long */
 	/* Ticks from a packet's end, by the radio's anchor, to its handler, less
 	 * a constant we do not know: the least, the most and how many. */
 	int32_t irq_min, irq_max;
@@ -155,11 +184,7 @@ bool ble_radio_answer(const uint8_t *pdu);
 void ble_radio_listen(uint32_t us);
 void ble_radio_listen_at(uint32_t open, uint32_t close);
 #ifdef BLE_RADIO_BENCH
-/* ble_bench only. Listens now, and the radio answers any good packet by itself,
- * with `answer`: `interval_us` goes into its receive-to-send register. Then
- * ble_link_heard() comes after the answer, with a start that is not true. */
-void ble_radio_listen_auto(uint32_t us, const uint8_t *answer, uint32_t interval_us);
-/* CPU cycles, from the trigger to the last packet heard, by the radio's count. */
+/* ble_bench only. CPU cycles, from the trigger to the last packet heard, by the radio's count. */
 uint32_t ble_radio_anchor(void);
 #endif
 /* What runs or waits is forgotten: no call comes for it. */
@@ -168,8 +193,9 @@ void ble_radio_stop(void);
 /* ── ble_link.c's, in the radio's interrupt. One for each operation. ───────── */
 
 void ble_link_sent(void);
-/* A packet, good or with a wrong CRC (then nothing in it is true); start is
- * where its preamble began. pdu holds until the next operation. */
+/* A packet, good or broken (then nothing in it is true); start is where its
+ * preamble began. pdu holds until the next operation. A good one longer than
+ * BLE_PDU_MAX is its header only. */
 void ble_link_heard(const uint8_t *pdu, bool good, uint32_t start);
 void ble_link_silent(void);
 

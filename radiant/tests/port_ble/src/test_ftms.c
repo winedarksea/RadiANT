@@ -261,6 +261,20 @@ ZTEST(ble_ftms, test_statuses_that_wait)
 	expect_status((const uint8_t[]){0x12, 1, 2, 3, 4, 5, 6}, 7u);
 }
 
+ZTEST(ble_ftms, test_statuses_end_with_the_subscription)
+{
+	subscribe(H_STATUS_CFG, 1u);
+	radiant_ble_ftms_notify_status((const uint8_t[]){0x04}, 1u);
+	radiant_ble_ftms_notify_status((const uint8_t[]){0x02, 1}, 2u);
+	subscribe(H_STATUS_CFG, 0u);
+	zassert_equal(peer_next(pkt), 0u, "sent to a client that had unsubscribed");
+	/* Nor when it subscribes again: they are old by then. */
+	subscribe(H_STATUS_CFG, 1u);
+	zassert_equal(peer_next(pkt), 0u);
+	radiant_ble_ftms_notify_status((const uint8_t[]){0x08, 2, 0}, 3u);
+	expect_status((const uint8_t[]){0x08, 2, 0}, 3u);
+}
+
 ZTEST(ble_ftms, test_nothing_unasked)
 {
 	radiant_ble_ftms_notify_data();

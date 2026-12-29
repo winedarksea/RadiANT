@@ -48,8 +48,7 @@
 /* Lowest byte first, all random addresses. The last one is the board that checks
  * the ruler: -DTIMER_CHECK_ADDR=C0:11:22:33:44:55 (CMakeLists.txt). */
 static const uint8_t board[][6] = {
-	{0x01, 0x00, 0x52, 0x44, 0x41, 0xD2}, /* ble_bench, by the interrupt */
-	{0x02, 0x00, 0x52, 0x44, 0x41, 0xD2}, /* ble_bench, by the radio */
+	{0x01, 0x00, 0x52, 0x44, 0x41, 0xD2}, /* ble_bench */
 	{TIMER_TRAINER_NUMBER & 0xFF, TIMER_TRAINER_NUMBER >> 8, 0x52, 0x44, 0x41, 0xD2},
 #ifdef TIMER_CHECK_BYTES
 	{TIMER_CHECK_BYTES},

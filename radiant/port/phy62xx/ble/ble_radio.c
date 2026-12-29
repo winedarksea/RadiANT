@@ -61,7 +61,7 @@ int32_t ble_radio_trim;
 static volatile enum { NOTHING, WAITS, SENDS, LISTENS } doing;
 static uint32_t done_at; /* the last interrupt */
 static uint32_t from;    /* the last listen's trigger */
-static bool started, self_answers;
+static bool started;
 static uint32_t opens, closes;
 /* With the CRC, which the radio leaves behind the data. */
 static uint32_t rx_words[(2u + BLE_PDU_MAX + 3u + 3u) / 4u];
@@ -117,9 +117,9 @@ bool ble_radio_answer(const uint8_t *pdu)
 	return true;
 }
 
-/* The mode is set. */
-static void listen_go(uint32_t us)
+static void listen_now(uint32_t us)
 {
+	ll_hw_set_srx();
 	/* The radio's timeout has 16 bits, and stops at the access address. */
 	us = us < 0xFFFFu ? us : 0xFFFFu;
 	ll_hw_set_rx_timeout(us);
@@ -129,13 +129,6 @@ static void listen_go(uint32_t us)
 	doing = LISTENS;
 	from = ble_radio_ticks();
 	ll_hw_trigger();
-}
-
-static void listen_now(uint32_t us)
-{
-	ll_hw_set_srx();
-	self_answers = false;
-	listen_go(us);
 }
 
 void ble_radio_listen(uint32_t us)
@@ -159,18 +152,6 @@ void ble_radio_listen_at(uint32_t open, uint32_t close)
 }
 
 #ifdef BLE_RADIO_BENCH
-void ble_radio_listen_auto(uint32_t us, const uint8_t *answer, uint32_t interval_us)
-{
-	unsigned int key = radiant_port_irq_lock();
-
-	load(answer);
-	ll_hw_set_rtx(); /* one receive, one send; no sequence numbers */
-	ll_hw_set_rx_tx_interval(interval_us);
-	self_answers = true; /* its interrupt comes after the answer */
-	listen_go(us);
-	radiant_port_irq_unlock(key);
-}
-
 uint32_t ble_radio_anchor(void)
 {
 	return ll_hw_get_anchor();
@@ -231,8 +212,8 @@ static uint32_t rfifo(void)
 	return RFIFO;
 }
 
-/* What the radio took, into rx_words. False if there is nothing whole in it. */
-static bool take(void)
+/* What the radio took, into rx_words. */
+static enum ble_took take(void)
 {
 	int rd, wr, have;
 
@@ -261,7 +242,8 @@ static void radio_isr(void)
 	uint32_t now = ble_radio_ticks();
 	uint32_t st = ll_hw_get_irq_status();
 	const uint8_t *pdu = (const uint8_t *)rx_words;
-	bool good = false;
+	enum ble_took took = BLE_TOOK_NOTHING;
+	enum ble_end end;
 
 	ll_hw_clr_irq();
 	if ((st & LIRQ_MD) == 0u) {
@@ -278,24 +260,21 @@ static void radio_isr(void)
 		return;
 	}
 	doing = NOTHING;
-	if ((st & (LIRQ_COK | LIRQ_CERR)) == 0u) {
-		ble_link_silent();
-		return;
-	}
 	if ((st & LIRQ_COK) != 0u) {
-		good = take();
-		if (!good) {
-			/* The CRC was right: not a CRC error, and nothing to
-			 * answer. */
+		took = take();
+		if (took != BLE_TOOK_ALL) {
 			ble_radio_stats.empty++;
-			ble_link_silent();
-			return;
-		}
-		if (!self_answers) {
-			irq_time(now, pdu[1]);
 		}
 	}
-	ble_link_heard(pdu, good, good ? ble_packet_start(now, pdu[1]) : now);
+	end = ble_end_of((st & LIRQ_COK) != 0u, (st & LIRQ_CERR) != 0u, took);
+	if (end == BLE_END_GOOD) {
+		irq_time(now, pdu[1]);
+		ble_link_heard(pdu, true, ble_packet_start(now, pdu[1]));
+	} else if (end == BLE_END_BROKEN) {
+		ble_link_heard(pdu, false, now);
+	} else {
+		ble_link_silent();
+	}
 }
 
 void ble_radio_start(void)

@@ -599,7 +599,7 @@ static uint32_t fifo_next(void)
 	return fifo_reads++ == 0u ? fifo_word : fifo_reads;
 }
 
-static bool take(uint8_t len, int have, uint32_t *words, uint32_t room)
+static enum ble_took take(uint8_t len, int have, uint32_t *words, uint32_t room)
 {
 	fifo_word = 0x40u | ((uint32_t)len << 8);
 	fifo_reads = 0u;
@@ -615,20 +615,59 @@ ZTEST(phy62xx_ble, test_take_bounds)
 	words[room] = 0x5AA55AA5u;
 	for (unsigned int len = 0u; len <= 255u; len++) {
 		uint32_t need = (2u + len + 3u + 3u) / 4u;
-		bool ok = take((uint8_t)len, 64, words, room);
+		enum ble_took got = take((uint8_t)len, 64, words, room);
+		bool ok = got == BLE_TOOK_ALL;
 
-		zassert_equal(ok, len <= BLE_PDU_MAX, "len %u", len);
+		zassert_equal(got, len <= BLE_PDU_MAX ? BLE_TOOK_ALL : BLE_TOOK_HEADER, "len %u",
+			      len);
+		zassert_equal((words[0] >> 8) & 0xFFu, len);
 		zassert_equal(fifo_reads, ok ? need : 1u, "len %u", len);
 		zassert_true(need <= room || !ok, "len %u", len);
 	}
 	zassert_equal(words[room], 0x5AA55AA5u);
 	/* Not all there: the data's words and the two of the signal's. */
-	zassert_false(take(37u, 12, words, room));
+	zassert_equal(take(37u, 12, words, room), BLE_TOOK_NOTHING);
 	zassert_equal(fifo_reads, 1u);
-	zassert_true(take(37u, 13, words, room));
-	zassert_false(take(0u, 0, words, room));
-	zassert_false(take(0u, -1, words, room));
+	zassert_equal(take(37u, 13, words, room), BLE_TOOK_ALL);
+	zassert_equal(take(0u, 0, words, room), BLE_TOOK_NOTHING);
+	zassert_equal(take(0u, -1, words, room), BLE_TOOK_NOTHING);
 	zassert_equal(fifo_reads, 0u, "an empty FIFO was read");
+}
+
+/* What arrived is never silence: the peer is owed an answer. */
+ZTEST(phy62xx_ble, test_how_a_receive_ended)
+{
+	zassert_equal(ble_end_of(false, false, BLE_TOOK_NOTHING), BLE_END_SILENT);
+	zassert_equal(ble_end_of(false, true, BLE_TOOK_NOTHING), BLE_END_BROKEN);
+	zassert_equal(ble_end_of(true, false, BLE_TOOK_ALL), BLE_END_GOOD);
+	zassert_equal(ble_end_of(true, false, BLE_TOOK_HEADER), BLE_END_GOOD);
+	zassert_equal(ble_end_of(true, false, BLE_TOOK_NOTHING), BLE_END_BROKEN);
+}
+
+/* A peer that never agreed on longer packets and sends one: answered each time,
+ * not acknowledged, and what it acknowledges of ours counts. */
+ZTEST(phy62xx_ble, test_too_long_a_packet)
+{
+	(void)connect();
+	event(0);
+	for (unsigned int i = 0u; i < 4u; i++) {
+		const uint8_t p[2] = {1u | (uint8_t)(peer_nesn << 2) | (uint8_t)(peer_sn << 3),
+				      i < 2u ? 251u : 28u};
+
+		ble_link_poll();
+		zassert_equal(radio.doing, WAITING);
+		heard(p, true, ble_conn.anchor);
+		zassert_equal(radio.doing, SENDING, "no answer");
+		zassert_equal((radio.sent[0] >> 2) & 1u, peer_sn, "acknowledged");
+		zassert_equal((radio.sent[0] >> 3) & 1u, peer_nesn, "its acknowledgement was lost");
+		peer_nesn ^= 1u;
+		sent();
+		zassert_true(ble_conn.on);
+	}
+	/* One it may send is taken after that. */
+	ble_link_poll();
+	event(0);
+	zassert_equal((radio.sent[0] >> 2) & 1u, peer_sn, "not acknowledged");
 }
 
 ZTEST(phy62xx_ble, test_trim_is_clamped)

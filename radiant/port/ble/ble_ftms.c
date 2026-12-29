@@ -185,6 +185,10 @@ uint8_t ble_ftms_notification(uint16_t *uuid, uint8_t *out)
 	uint8_t len;
 	int n;
 
+	/* The client may have ended its subscription since they were queued. */
+	if (!ble_att_wants(MACHINE_STATUS, BLE_ATT_NOTIFY)) {
+		n_statuses = 0u;
+	}
 	if (n_statuses != 0u) {
 		*uuid = MACHINE_STATUS;
 		len = statuses[0].len;
