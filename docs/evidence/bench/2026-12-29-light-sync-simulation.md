@@ -57,7 +57,7 @@ hear each other. In a chain the small errors of each link add up.
 What made the difference: a second scan 3 s after the one that first hears a domain
 to join, instead of 5 or 20 s. Without it, the new beacon alone gave 2 of 200, 13 of 400,
 0 of 200 and 4 of 50. No commit has that build either, but one edit makes it: in
-`radiant_light_sync_step()` (`radiant/src/profiles/radiant_light_sync.c`) put `false` for
+`radiant_light_sync_step()` (`radiant/src/profiles/radiant_light_sync.c`) put `false && ` before
 `!had && s->n_cand > 0u`, then run the first command. The test then fails, as it should.
 
 ## Crowds
