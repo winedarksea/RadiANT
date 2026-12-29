@@ -180,6 +180,11 @@ extern "C" {
  * comes back keeps its channel searching forever, so the revisits must settle
  * to one extra dwell per sweep (~3% of discovery per channel), not to a fixed
  * fraction of the radio.
+ *
+ * That is a cost to discovery, so all of this applies only while a wildcard
+ * channel is searching where the sweep is. When every channel there names its
+ * device, the round robin visits only their sets and nothing is revisited:
+ * see named_set() in radiant_search.c.
  */
 #define RADIANT_SEARCH_REVISIT_FIRST 1u
 
@@ -494,7 +499,7 @@ struct radiant_search_window {
 struct radiant_search_stats {
 	uint32_t windows;         /* windows handed to the scheduler */
 	uint32_t sets_advanced;   /* dwell completed, moved to the next set */
-	uint32_t sweeps;          /* round-robin cursor wrapped */
+	uint32_t sweeps;          /* round-robin cursor wrapped (n_sets dwells) */
 	uint32_t frames_ok;       /* CRC-valid frames decoded */
 	uint32_t crc_fail;        /* address matched, CRC did not: the noise */
 	uint32_t rssi_rejected;   /* CRC-valid but below cfg.min_rssi_dbm */

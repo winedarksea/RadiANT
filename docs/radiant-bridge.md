@@ -2222,8 +2222,9 @@ keeps only the `radiant_ant_*` calls.
   returns. A pinned channel found closed is reopened pinned; one tracking
   anything but its sensor (possible on sdk-ant, not on radiant) is closed and
   re-pinned. Reacquisition after the sensor starts transmitting again takes
-  ~1–2 s, because radiant revisits a named device's set with backoff
-  (`RADIANT_SEARCH_REVISIT_FIRST`) rather than steering it once.
+  ~1–2 s, because radiant stays on a named device's set, or revisits it with
+  backoff (`RADIANT_SEARCH_REVISIT_FIRST`) while another channel searches for
+  any device, rather than steering it once.
 - **Pin by closing.** On bind the channel is closed; the next 1 s poll sees it
   closed and bound and reopens it pinned. That works the same whether the
   backend's close is synchronous (radiant) or asynchronous (sdk-ant).
@@ -2274,8 +2275,8 @@ An **absent** pinned sensor, though, keeps its channel searching, and radiant's
 search is one shared sweep, so while it is absent the sweep runs. With
 `CONFIG_RADIANT_SEARCH_SHORT_MATCH` (default y on nRF,
 [ADR 0022](decisions.md#adr-0022)) that sweep is one set that hears every
-device number; with the 3-byte match it is all 32 sets, with the sensor's own
-set revisited on top. Under MPSL the sweep yields to the other stack
+device number; with the 3-byte match it stays on the sensor's own set, and
+covers all 32 only while some channel searches for any device. Under MPSL the sweep yields to the other stack
 ([ADR 0013](decisions.md#adr-0013)), so this is radio-on time rather than lost
 Thread slots, but it is not the bounded pairing state §7.2 asks for.
 
