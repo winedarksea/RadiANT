@@ -1,5 +1,7 @@
 # RadiANT on the PHY62xx
 
+**Status:** light preview, no trainer ([what is ready](../../../docs/status.md)).
+
 RadiANT runs on Phyplus's PHY6222 and PHY6252 BLE chips, with no operating
 system and without the vendor's BLE stack. The radio sends and receives ANT
 frames directly. This folder holds:

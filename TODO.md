@@ -185,8 +185,8 @@ Checks and decisions left over from work that has otherwise landed.
 
 **Bench checks left from 2026-12-26:**
 
-- [ ] The bike light's device number made from the chip's ID has not run on a
-  chip (`apps/bike_light` and the CH572 light).
+- [ ] The bike light's device number made from the chip's ID has run on one
+  CH572 board (#27782, 2026-12-29), not yet on an `apps/bike_light` board.
 - [ ] The CH572's loader updater (`radiant/port/ch572/loader_update`), after five failed writes, says "do not
   reset" but still resets itself on a 1200 baud touch or after 20 s without a USB host. The board then needs its
   DOWNLOAD button. It should go on trying (by reading, 2026-12-27; needs the board).
