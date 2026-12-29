@@ -2047,6 +2047,16 @@ config RADIANT_FAST_SLOT_OFFSET
 	  Off by default; an app turns it on and enables a channel. About
 	  160 B of RAM for 32 channels.
 
+config RADIANT_ANT_TX_SENT_HOOK
+	bool "report each master broadcast that went on the air"
+	depends on RADIANT_ANT_API
+	help
+	  radiant_ant_on_broadcast_sent() is called with the payload of a master
+	  channel's broadcast slot that was transmitted (see radiant_ant.h for
+	  what is left out), for a test that must count what was sent rather than
+	  what was queued. 8 bytes of RAM a channel. Default n:
+	  nothing is compiled in.
+
 config RADIANT_ANT_ANSWER_FILTER
 	bool "the app says which acknowledged messages and bursts a slave answers"
 	depends on RADIANT_ANT_API

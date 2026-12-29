@@ -13170,3 +13170,95 @@ ZTEST(api, test_a_120hz_master_keeps_the_full_lead_while_the_short_is_withdrawn)
 	fast_end();
 }
 #endif
+
+#if defined(CONFIG_RADIANT_ANT_TX_SENT_HOOK)
+/* radiant_ant_on_broadcast_sent(): what a slot carried, not what was queued. */
+static uint32_t sent_calls;
+static uint8_t  sent_last[8];
+
+void radiant_ant_on_broadcast_sent(uint8_t channel, const uint8_t *payload)
+{
+	if (channel == CH) {
+		sent_calls++;
+		memcpy(sent_last, payload, sizeof(sent_last));
+	}
+}
+
+static void host_writes(const uint8_t page[8])
+{
+	uint8_t buf[8];
+
+	memcpy(buf, page, sizeof(buf));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_broadcast_message_tx(CH, 8u, buf));
+}
+
+/* The next slot, and the 8 bytes the radio was armed with for it. */
+static const uint8_t *one_slot_body(void)
+{
+	const struct fake_radio_arm *tx = last_tx_with_ctrl(RADIANT_CTRL_BROADCAST);
+	radiant_time_t t = run_one_master_slot();
+
+	fake_radio_advance_past_close(t + RADIANT_TRANSFER_SLOT_REPLY_US +
+				      RADIANT_TRANSFER_ACK_GUARD_US + 9u);
+	return &tx->body[BODY_D0];
+}
+
+/* Broadcast slots that ran and did not, from the mock's arm log. */
+static uint32_t slots_that(bool went_out)
+{
+	uint32_t n = 0;
+
+	for (uint32_t i = 0; i < fake_radio_arm_count(); i++) {
+		const struct fake_radio_arm *arm = fake_radio_arm(i);
+
+		if (arm != NULL && arm->kind == FAKE_RADIO_ARM_TX &&
+		    arm->rc == RADIANT_RADIO_OK_RC && arm->terminated &&
+		    arm->body[BODY_CTRL] == RADIANT_CTRL_BROADCAST &&
+		    (arm->terminal_status == RADIANT_RADIO_STATUS_OK) == went_out) {
+			n++;
+		}
+	}
+	return n;
+}
+
+ZTEST(api, test_the_sent_hook_reports_what_the_slot_carried)
+{
+	static const uint8_t a[8] = { 2u, 1u, 0u, 0u, 0u, 0x30u, 0xF4u, 1u };
+	static const uint8_t b[8] = { 2u, 2u, 0u, 0u, 0u, 0x30u, 0xF4u, 1u };
+	const uint8_t *body;
+	uint32_t before;
+
+	sent_calls = 0;
+	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
+	host_writes(a);
+	(void)one_slot_body();
+	(void)one_slot_body();
+	zassert_mem_equal(sent_last, a, 8u);
+
+	/* A write after the slot was booked: the booked slot sends the old page,
+	 * and the hook says so. */
+	before = sent_calls;
+	host_writes(b);
+	zassert_equal(sent_calls, before, "a write alone is not a transmission");
+	body = one_slot_body();
+	zassert_equal(sent_calls, before + 1u);
+	zassert_mem_equal(body, a, 8u, "the slot was not the one booked");
+	zassert_mem_equal(sent_last, a, 8u, "the hook claimed the queued page");
+	body = one_slot_body();
+	zassert_mem_equal(body, b, 8u);
+	zassert_mem_equal(sent_last, b, 8u);
+
+	/* A slot the radio does not transmit reports nothing. */
+	fake_radio_force_next_terminal(RADIANT_RADIO_STATUS_DENIED);
+	for (int i = 0; i < 4; i++) {
+		fake_radio_advance(PERIOD_US);
+		drain();
+	}
+	zassert_true(slots_that(false) >= 1u, "no slot was refused");
+	zassert_equal(sent_calls, slots_that(true),
+		      "the hook counted %u, the radio transmitted %u", sent_calls,
+		      slots_that(true));
+	end_of_test();
+}
+#endif /* CONFIG_RADIANT_ANT_TX_SENT_HOOK */

@@ -308,6 +308,11 @@ struct api_chan {
 	 * last_tx_newer only marks a booked slot as the one after a transfer. */
 	uint8_t last_tx[RADIANT_TRANSFER_PKT_BYTES];
 	bool    last_tx_newer;
+#if defined(CONFIG_RADIANT_ANT_TX_SENT_HOOK)
+	/* The payload of the master frame that is posted: what the slot sends if
+	 * it runs, whatever the host has written since. */
+	uint8_t air[RADIANT_WIRE_ANT_MAX_PAYLOAD_SIZE];
+#endif
 	/* A slave keeps receiving until a real master slot opens the exchange. */
 	bool ack_pending;
 	uint8_t ack_data[RADIANT_TRANSFER_PKT_BYTES];
@@ -3327,7 +3332,18 @@ static void api_post_master_tx(uint8_t ch)
 	req.follow_on_us = api_master_listens(ch) ? API_FOLLOW_ON_MASTER_TX_US
 						  : 0u;
 
+#if defined(CONFIG_RADIANT_ANT_TX_SENT_HOOK)
+	uint8_t air_was[sizeof(api_ch[ch].air)];
+
+	/* Before the post: the slot may run as soon as it is accepted. A refused
+	 * post leaves the request booked before it, and its payload. */
+	memcpy(air_was, api_ch[ch].air, sizeof(air_was));
+	memcpy(api_ch[ch].air, pay, sizeof(api_ch[ch].air));
+#endif
 	if (radiant_sched_request_tx(ch, &req) != RADIANT_RADIO_OK_RC) {
+#if defined(CONFIG_RADIANT_ANT_TX_SENT_HOOK)
+		memcpy(api_ch[ch].air, air_was, sizeof(air_was));
+#endif
 		api_bind_rejected(ch);
 		return;
 	}
@@ -4031,6 +4047,14 @@ static void api_sched_rx(uint8_t ch, uint8_t filter_index,
 	}
 }
 
+#if defined(CONFIG_RADIANT_ANT_TX_SENT_HOOK)
+__weak void radiant_ant_on_broadcast_sent(uint8_t channel, const uint8_t *payload)
+{
+	ARG_UNUSED(channel);
+	ARG_UNUSED(payload);
+}
+#endif
+
 static void api_sched_tx(uint8_t ch, const struct radiant_tx_event *evt, void *user)
 {
 	(void)user;
@@ -4096,6 +4120,11 @@ static void api_sched_tx(uint8_t ch, const struct radiant_tx_event *evt, void *u
 	}
 	radiant_channel_on_slot(ch, evt->t_sync);
 	(void)radiant_event_post_channel_event(ch, (uint8_t)RADIANT_WIRE_EVENT_TX);
+#if defined(CONFIG_RADIANT_ANT_TX_SENT_HOOK)
+	if (evt->status == RADIANT_RADIO_STATUS_OK) {
+		radiant_ant_on_broadcast_sent(ch, api_ch[ch].air);
+	}
+#endif
 
 	/*
 	 * The turnaround is requested here but posted from api_sched_done()

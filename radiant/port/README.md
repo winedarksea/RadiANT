@@ -109,6 +109,42 @@ backend, takes 53,764 B, code and data together, with link-time optimisation
 (`-Os -flto`), and 51,076 B without the console
 ([GCC 14.3, 2026-12-29](phy62xx/README.md)).
 
+## A light's battery level
+
+The light reports a level on page 1 (1 new to 5 critical, 6 charging), or 7,
+unknown. It asks its board, `lb_battery()` in the chip's `light/light_chip.c`,
+at start and then every minute. The development boards have no sense circuit, so
+both return unknown. To add one, replace that function. It runs in the main loop,
+so it must not wait: start a conversion on one call and read it on the next if it
+takes long.
+
+- **A voltage divider and an ADC.** Read the cell's voltage in mV, undo the
+  divider, and let [`light_batt.h`](../../apps/bike_light/src/light_batt.h) pick
+  the level. Its steps are an estimate for one 3.7 V lithium cell:
+
+  ```c
+  #include "light_batt.h"
+
+  uint8_t lb_battery(void)
+  {
+          static uint8_t shown; /* 0: none yet */
+
+          shown = light_batt_level(board_cell_mv(), shown); /* your ADC */
+          return shown;
+  }
+  ```
+
+  A divider draws current all the time, also in off mode. Switch it, or size it
+  for that.
+
+- **A fuel gauge on I2C.** Read its state of charge and map the percentage to a
+  level with your own steps, for example 80 and up new, 60 good, 40 OK, 20 low,
+  below that critical. A gauge that knows the charger can report 6. When the read
+  fails, return `RADIANT_PROFILE_LIGHT_BATTERY_INVALID`.
+
+`apps/bike_light` on Zephyr reads its board's `/vbatt` divider
+(`CONFIG_BIKE_LIGHT_BATTERY`) and reports unknown without one.
+
 ## What the shims cover, and what they do not
 
 `baremetal/include/zephyr/` holds the Zephyr headers the core includes,

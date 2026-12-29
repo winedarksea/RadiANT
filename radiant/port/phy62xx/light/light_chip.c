@@ -7,11 +7,18 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <radiant/radiant_profile_light.h>
 #include <radiant/radiant_radio_hal.h>
 
 #include "light_config.h"
 #include "light_board.h"
 #include "radiant_phy62xx.h"
+
+/* No battery sense: unknown (port/README.md, "A light's battery level"). */
+uint8_t lb_battery(void)
+{
+	return RADIANT_PROFILE_LIGHT_BATTERY_INVALID;
+}
 
 #if LIGHT_CONSOLE
 void lb_print_radio(void)

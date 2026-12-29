@@ -88,7 +88,8 @@ console and logs. Built for the Feather, the nRF52 DK and the nRF54L15 DK
   about 20 to 40 s. After three crashes in a row it waits 1 s before each start
   (`CONFIG_APP_RESTART_WAIT_MAX_S`), not up to 60 s as the other apps.
 - **Battery.** Page 1's level from the board's `/vbatt` divider: the Feather
-  only. The voltage steps are an estimate (`src/light_batt.h`).
+  only. Without one the level is unknown. The voltage steps are an estimate
+  (`src/light_batt.h`).
 - **Low power** (`CONFIG_RADIANT_NRF_LOW_POWER`) where the board has the 32 kHz
   crystal; not on the nRF52832, whose RTC counter is too short for it.
 

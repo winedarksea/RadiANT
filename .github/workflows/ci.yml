@@ -802,7 +802,8 @@ jobs:
           git init -q "${sdk}"
           git -C "${sdk}" remote add origin "${WCH_SDK_URL}"
           git -C "${sdk}" sparse-checkout set --no-cone /LICENSE \
-            /EVT/EXAM/SRC/StdPeriphDriver/inc/ /EVT/EXAM/SRC/RVMSIS/ /EVT/EXAM/RF/LIB/
+            /EVT/EXAM/SRC/StdPeriphDriver/inc/ /EVT/EXAM/SRC/RVMSIS/ /EVT/EXAM/RF/LIB/ \
+            /EVT/EXAM/SRC/StdPeriphDriver/CH57x_pwr.c /EVT/EXAM/SRC/StdPeriphDriver/CH57x_gpio.c
           git -C "${sdk}" fetch -q --depth 1 --filter=blob:none origin "${WCH_SDK_COMMIT}"
           git -C "${sdk}" -c advice.detachedHead=false checkout -q FETCH_HEAD
           got="$(git -C "${sdk}" rev-parse HEAD)"

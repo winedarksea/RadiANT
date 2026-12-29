@@ -952,7 +952,8 @@ $ecBench = @(
     # deflate-only rear (device 7, the vent).
     @{ name='feather_tire_wheel_pump';   board=$feather;  dev='tire_wheel_pump' }
     @{ name='promicro_tire_deflate_vent'; board=$promicro; dev='tire_deflate_vent' }
-    @{ name='feather_strength_lpt';      board=$feather;  dev='strength_lpt' }
+    # B6: with the sustained acceptance run (`eq strength accept`).
+    @{ name='feather_strength_lpt';      board=$feather;  dev='strength_lpt'; extra=@('-Dequipment_CONFIG_EQUIPMENT_STRENGTH_ACCEPT=y'); assert=@('CONFIG_EQUIPMENT_STRENGTH_ACCEPT=y', 'CONFIG_RADIANT_ANT_TX_SENT_HOOK=y') }
     @{ name='feather_dropper_powered';   board=$feather;  dev='dropper_powered' }
     @{ name='promicro_suspension_fork';  board=$promicro; dev='suspension_fork' }
     @{ name='l15_suspension_shock';      board='nrf54l15dk/nrf54l15/cpuapp'; dev='suspension_shock' }

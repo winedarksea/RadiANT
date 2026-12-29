@@ -79,6 +79,8 @@
 #endif
 /* How often the button and the store are looked at. */
 #define HOUSE_LOOK_US 5000u
+/* How often the battery is. */
+#define BATTERY_LOOK_MS 60000u
 /* The most the light waits, already dark, for its network and its channels
  * to close. */
 #define OFF_CLOSE_MS 3000u
@@ -88,6 +90,10 @@
 #define NEVER RADIANT_TIME_NEVER
 
 #define HAVE_BUTTON (LIGHT_BUTTON_GPIO >= 0)
+/* The `O <n>` a board takes; more than 1 needs its lb_wake_select(). */
+#ifndef LB_WAKE_SETTINGS
+#define LB_WAKE_SETTINGS 1u
+#endif
 _Static_assert(BIKE_LIGHT_MODE_ADVERTISED(LIGHT_INITIAL_MODE),
 	       "LIGHT_INITIAL_MODE must be a mode the light advertises: 0-7, 62 or 63 "
 	       "(0-5 with LIGHT_STEADY_ONLY)");
@@ -866,6 +872,7 @@ static bool last_step(uint32_t ms)
 static void house(radiant_time_t now)
 {
 	static radiant_time_t due;
+	static uint32_t battery_at;
 	enum light_button_event e;
 	bool stored;
 	uint32_t ms;
@@ -877,6 +884,10 @@ static void house(radiant_time_t now)
 	ms = (uint32_t)(now / 1000u);
 	e = light_button_look(&button, ms, button_down(ms));
 	stored = last_step(ms);
+	if (off == OFF_NO && (uint32_t)(ms - battery_at) >= BATTERY_LOOK_MS) {
+		battery_at = ms;
+		radiant_light_master_set_battery(&lm, lb_battery());
+	}
 	if (off != OFF_NO) {
 		off_wake = off_wake || light_wake_pressed(&button, e);
 		off_step(ms, stored);
@@ -966,9 +977,12 @@ static void console_line(const char *l)
 				    DEVICE_NUMBER, LIGHT_TRANS_TYPE, role_name(lm.role), lm.index,
 				    lm.mode, lm.n_secondaries, (unsigned int)(uint16_t)(lm.tick - lm.phase_origin),
 				    open_kind == SH_MASTER ? "master" : open_kind == SH_SLAVE ? "slave" : "none");
-		lb_printf("duty %u/1000, wakes up in %u, button %u, start %u\r\n",
+		lb_printf("duty %u/1000, wakes up in %u, button %u%s, start %u\r\n",
 				    (unsigned int)(duty_on_us / (duty_all_us / 1000u + 1u)),
 				    last_mode(), button.raw,
+				    button.raw && button.state == LIGHT_BUTTON_IGNORED
+					    ? " (held: ignored until released)"
+					    : "",
 				    (unsigned int)lb_start_cause());
 		duty_on_us = 0u;
 		duty_all_us = 0u;
@@ -1017,9 +1031,12 @@ static void console_line(const char *l)
 #if HAVE_BUTTON
 	case 'O':
 		/* Off for real: only the button or RST starts the chip again. */
-		if (v != 1u) {
+		if (v < 1u || v > LB_WAKE_SETTINGS) {
 			goto help;
 		}
+#if LB_WAKE_SETTINGS > 1
+		lb_wake_select((uint8_t)v);
+#endif
 		v = LIGHT_BUTTON_HOLD_MS + 100u;
 		__attribute__((fallthrough));
 #endif
@@ -1100,7 +1117,7 @@ int main(void)
 	cfg.std_modes = BIKE_LIGHT_STD_MODES;
 	cfg.beacon_modes = BIKE_LIGHT_BEACON_MODES;
 	cfg.battery_capacity = 0xFFu;
-	cfg.battery = RADIANT_PROFILE_LIGHT_BATTERY_GOOD;
+	cfg.battery = lb_battery();
 	cfg.initial_mode = start_mode();
 	cfg.id.hw_revision = 1u;
 	cfg.id.manufacturer_id = LIGHT_MANUFACTURER_ID;
