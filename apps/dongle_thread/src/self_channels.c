@@ -16,10 +16,11 @@
  *
  * A pinned channel that loses its sensor just keeps searching for it, which is
  * what Zwift does: its pairing survives the rider getting off the bike, and so
- * does ours. radiant revisits a named device's set with backoff
- * (RADIANT_SEARCH_REVISIT_FIRST), so the sensor is back within a second or two
- * of transmitting again. The cost is real and is stated in section 10.1b: while
- * a pinned sensor is absent, radiant's shared sweep keeps running.
+ * does ours. radiant keeps listening for a named device (one set hears every
+ * number on nRF; otherwise on the device's own set, or, while a channel also
+ * searches for any device, on that set with backoff). The cost is real and is
+ * stated in section 10.1b: while a pinned sensor is absent, the radio keeps
+ * listening.
  *
  * Binding is explicit opt-in (section 10.1 rule 1, section 5): a channel may
  * bind only while a button-press window is open. Outside it, an unpaired

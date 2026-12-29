@@ -376,7 +376,9 @@ static bool take_steer(struct radiant_search *s, uint16_t *set)
  * channels take turns on theirs instead of a pass over all n_sets.
  *
  * Asked at every set boundary, so a wildcard that joins gets the full sweep
- * from the next dwell. Two channels on one set count as two turns.
+ * from the next dwell. Two channels on one set count as two turns. Meanwhile
+ * the seen cache learns no other device, so such a wildcard may need up to a
+ * full pass for a device it would otherwise have been steered to.
  */
 static uint16_t named_set(const struct radiant_search *s, uint16_t pos)
 {

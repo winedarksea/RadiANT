@@ -2271,10 +2271,10 @@ keeps only the `radiant_ant_*` calls.
   is refused `CHANNEL_IN_WRONG_STATE`.
 
 The cost, stated exactly. Outside the pairing window there is no discovery.
-An **absent** pinned sensor, though, keeps its channel searching, and radiant's
-search is one shared sweep, so while it is absent the sweep runs. With
+An **absent** pinned sensor, though, keeps its channel searching, and so keeps
+the radio listening. With
 `CONFIG_RADIANT_SEARCH_SHORT_MATCH` (default y on nRF,
-[ADR 0022](decisions.md#adr-0022)) that sweep is one set that hears every
+[ADR 0022](decisions.md#adr-0022)) the search is one set that hears every
 device number; with the 3-byte match it stays on the sensor's own set, and
 covers all 32 only while some channel searches for any device. Under MPSL the sweep yields to the other stack
 ([ADR 0013](decisions.md#adr-0013)), so this is radio-on time rather than lost
