@@ -216,12 +216,12 @@ static void build_set(struct radiant_search *s, uint16_t set)
 /* Queue a set ahead of the round-robin cursor, for the frequency rf_plus1
  * (0 = any). Duplicates are dropped: two channels re-acquiring the same
  * sensor shouldn't make the sweep listen to that set twice while every other
- * set waits. */
-static void push_steer(struct radiant_search *s, uint16_t set, uint8_t rf_plus1,
+ * set waits. False only when the queue is full and the set was not queued. */
+static bool push_steer(struct radiant_search *s, uint16_t set, uint8_t rf_plus1,
 		       const uint8_t *addr)
 {
 	if (set >= s->n_sets) {
-		return;
+		return true;
 	}
 	for (uint8_t i = 0; i < s->n_steer; i++) {
 		if (s->steer[i] == set && s->steer_rf[i] == rf_plus1
@@ -229,11 +229,11 @@ static void push_steer(struct radiant_search *s, uint16_t set, uint8_t rf_plus1,
 		    && addr_eq(s->steer_addr[i], addr)
 #endif
 		) {
-			return;
+			return true;
 		}
 	}
 	if (s->n_steer >= (uint8_t)RADIANT_SEARCH_STEER_ENTRIES) {
-		return;
+		return false;
 	}
 	s->steer[s->n_steer] = set;
 	s->steer_rf[s->n_steer] = rf_plus1;
@@ -243,6 +243,7 @@ static void push_steer(struct radiant_search *s, uint16_t set, uint8_t rf_plus1,
 	(void)addr;
 #endif
 	s->n_steer++;
+	return true;
 }
 
 /* Would a steer for rf_plus1 be heard on the frequency the sweep is on? */
@@ -286,7 +287,9 @@ static void steer_drop(struct radiant_search *s, uint8_t i)
  * The round robin reaching the set naturally counts as a visit and restarts
  * the countdown without widening the gap. A due revisit is queued, not taken:
  * push_steer() dedups against other channels wanting the same set and is
- * bounded, and select_next_set() takes it on the next call.
+ * bounded, and select_next_set() takes it on the next call. One that finds the
+ * queue full stays due, with its gap unchanged, and is tried again after the
+ * next round-robin set.
  *
  * cbs.permit is not asked here. steer_set was chosen by radiant_search_begin()
  * from a device permit had already accepted, and a set is not a device: it
@@ -320,7 +323,10 @@ static void tick_revisits(struct radiant_search *s, uint16_t set)
 			ch->revisit_left--;
 		}
 		if (ch->revisit_left == 0u) {
-			push_steer(s, ch->steer_set, ch->rf_plus1, LANE_ADDR(s));
+			if (!push_steer(s, ch->steer_set, ch->rf_plus1,
+					LANE_ADDR(s))) {
+				continue;
+			}
 			if (ch->revisit_gap < s->n_sets) {
 				ch->revisit_gap = (uint16_t)(ch->revisit_gap * 2u);
 				if (ch->revisit_gap > s->n_sets) {
