@@ -407,7 +407,7 @@ int radiant_light_master_init(struct radiant_light_master *m,
 	    cfg->battery < RADIANT_PROFILE_LIGHT_BATTERY_NEW ||
 	    cfg->battery > RADIANT_PROFILE_LIGHT_BATTERY_INVALID ||
 	    cfg->beacon_level > RADIANT_PROFILE_LIGHT_LEVEL_HIGH ||
-	    cfg->device_number == 0u || (cfg->brake_only_mode && !cfg->beacon_modes)) {
+	    cfg->device_number == 0u) {
 		return -EINVAL;
 	}
 	memset(m, 0, sizeof(*m));

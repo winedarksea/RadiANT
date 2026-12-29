@@ -36,6 +36,13 @@
 #define LIGHT_MANUFACTURER_ID 255
 #endif
 
+/* 1: a steady light only, with no flash mode (6, 7) and no Beacon mode (62,
+ * 63), for a market that forbids a flashing bicycle light
+ * (CONFIG_BIKE_LIGHT_STEADY_ONLY). */
+#ifndef LIGHT_STEADY_ONLY
+#define LIGHT_STEADY_ONLY 0
+#endif
+
 /* The mode at power-up, with LIGHT_LAST_MODE only until one was stored: 0 off
  * until a head unit asks, or 1 steady, 6 slow flash, 7 fast flash, 2-5 steady
  * dimmed, 62/63 RadiANT Beacon. A light without a console starts lit. */
@@ -46,7 +53,11 @@
 /* The button, on LIGHT_BUTTON_GPIO (-1 for none). A press is the next mode of
  * this list, a 2 s hold is off, the next press wakes the light. */
 #ifndef LIGHT_BUTTON_MODES
+#if LIGHT_STEADY_ONLY
+#define LIGHT_BUTTON_MODES 1, 3, 5
+#else
 #define LIGHT_BUTTON_MODES 1, 3, 5, 6, 7
+#endif
 #endif
 
 /* Start in the last lit mode, kept in one flash sector (lb_store_*):

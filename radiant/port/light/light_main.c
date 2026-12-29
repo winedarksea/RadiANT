@@ -44,6 +44,9 @@
 /* apps/bike_light's pure helpers. The LED is dimmed on every chip, so the
  * light advertises the dimmed steady modes 2-5 as a PWM light does. */
 #define CONFIG_BIKE_LIGHT_PWM 1
+#if LIGHT_STEADY_ONLY
+#define CONFIG_BIKE_LIGHT_STEADY_ONLY 1
+#endif
 #include "light_button.h"
 #include "light_clock.h"
 #include "light_devnum.h"
@@ -79,7 +82,8 @@
 
 #define HAVE_BUTTON (LIGHT_BUTTON_GPIO >= 0)
 _Static_assert(BIKE_LIGHT_MODE_ADVERTISED(LIGHT_INITIAL_MODE),
-	       "LIGHT_INITIAL_MODE must be a mode the light advertises: 0-7, 62 or 63");
+	       "LIGHT_INITIAL_MODE must be a mode the light advertises: 0-7, 62 or 63 "
+	       "(0-5 with LIGHT_STEADY_ONLY)");
 
 static const uint8_t ant_plus_key[8] = {0xB9, 0xA5, 0x21, 0xFB, 0xBD, 0x72, 0xC3, 0x45};
 

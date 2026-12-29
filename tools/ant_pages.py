@@ -7037,8 +7037,7 @@ class LightMaster:
         _lgt_type(light_type)
         if (std_modes & ~0x7FFE or len(custom) > LGT_MAX_CUSTOM
                 or not 1 <= battery <= 7 or beacon_level > LGT_LEVEL_HIGH
-                or device_number == 0 or not 0 <= brake_timeout_ms <= 0xFFFF
-                or (brake_only_mode and not beacon_modes)):
+                or device_number == 0 or not 0 <= brake_timeout_ms <= 0xFFFF):
             raise ValueError("bad light configuration")
         self.light_type, self.std_modes = light_type, std_modes
         self.beacon_modes, self.beacon_level_cfg = beacon_modes, beacon_level

@@ -5088,8 +5088,13 @@ class TestLightMaster(unittest.TestCase):
         self.assertIsNotNone(m.mode_desc(60), "the maker's own start below it")
         self.assertTrue(m.rx(self.settings(self.OFF_ALL, 60, index=0)))
         self.assertEqual(m.output(0), ap.LGT_LEVEL_HIGH)
-        with self.assertRaises(ValueError):
-            self.tail(brake_only_mode=True, beacon_modes=False)
+        # Without the Beacon pair it is still 61, and 62/63 are not offered.
+        m = self.tail(brake_only_mode=True, beacon_modes=False)
+        self.assertEqual(m.n_modes(), n - 1)
+        self.assertIsNotNone(m.mode_desc(61))
+        self.assertIsNone(m.mode_desc(62))
+        self.assertIsNone(m.mode_desc(63))
+        self.assertTrue(m.rx(self.settings(self.OFF_ALL, 61, index=0)))
 
     def test_main_forwards_a_brake_to_its_secondaries(self):
         m = self.tail(initial_mode=6, sync_brake=True)

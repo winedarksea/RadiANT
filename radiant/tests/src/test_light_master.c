@@ -2090,8 +2090,35 @@ ZTEST(radiant_light_master, test_brake_only_mode_described)
 	zassert_equal(radiant_light_master_output(&lm, 0u), RADIANT_PROFILE_LIGHT_LEVEL_HIGH,
 		      "a maker's steady mode with no level is still lit");
 
+}
+
+/* A steady-only light has no Beacon pair: mode 61 keeps its number, and 62,
+ * 63 and their page 5 are not there. */
+ZTEST(radiant_light_master, test_brake_only_mode_without_the_beacon_modes)
+{
+	struct radiant_light_master_cfg c = tail_cfg();
+	struct radiant_profile_light_mode_desc d;
+	struct radiant_profile_light_caps caps;
+	uint8_t b[8];
+
+	c.std_modes = RADIANT_PROFILE_LIGHT_MODE_BIT(1);
 	c.beacon_modes = false;
-	zassert_equal(radiant_light_master_init(&lm, &c), -EINVAL);
+	c.brake_only_mode = true;
+	c.sync_brake = true;
+	zassert_equal(radiant_light_master_init(&lm, &c), 0);
+	while (next_page(&lm, b) != RADIANT_PROFILE_LIGHT_PAGE_CAPS) {
+	}
+	zassert_equal(radiant_profile_light_decode_caps(b, &caps), 0);
+	zassert_equal(caps.n_modes, 2u);
+	zassert_equal(radiant_light_master_mode_desc(&lm, 62u, &d), -ENOTSUP);
+	zassert_equal(radiant_light_master_mode_desc(&lm, 63u, &d), -ENOTSUP);
+	zassert_equal(radiant_light_master_set_local_mode(&lm, 63u), -ENOTSUP);
+	settings(b, 0u, 0u, B5(0u, 0u), RADIANT_LIGHT_MODE_BRAKE_ONLY, 0xFFu);
+	zassert_equal(radiant_light_master_rx(&lm, b), 0);
+	zassert_equal(lm.mode, RADIANT_LIGHT_MODE_BRAKE_ONLY);
+	zassert_equal(radiant_light_master_output(&lm, 0u), RADIANT_PROFILE_LIGHT_LEVEL_OFF);
+	send34(&lm, B5(0u, 1u), 0u, 0xFFu);
+	zassert_equal(radiant_light_master_output(&lm, 0u), RADIANT_PROFILE_LIGHT_LEVEL_HIGH);
 }
 
 /* The LED's 32-bit sample from the pattern copy gives what the descriptor

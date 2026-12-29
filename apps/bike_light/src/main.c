@@ -1418,7 +1418,8 @@ SHELL_CMD_REGISTER(light, &light_cmds, "bike light", NULL);
 BUILD_ASSERT(BIKE_LIGHT_MODE_ADVERTISED(CONFIG_BIKE_LIGHT_INITIAL_MODE),
 	     "CONFIG_BIKE_LIGHT_INITIAL_MODE must be a mode the light advertises: 0, 1, 6, 7, "
 	     "62 or 63, 2-5 with CONFIG_BIKE_LIGHT_PWM, and 61 with "
-	     "CONFIG_BIKE_LIGHT_BRAKE_ONLY_MODE (light_glue.h)");
+	     "CONFIG_BIKE_LIGHT_BRAKE_ONLY_MODE; not 6, 7, 62 or 63 with "
+	     "CONFIG_BIKE_LIGHT_STEADY_ONLY (light_glue.h)");
 
 /* Called by the light with `lock` held (every caller of the master's entry
  * points holds it). */
