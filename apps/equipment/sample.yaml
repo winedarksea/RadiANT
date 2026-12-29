@@ -231,3 +231,77 @@ tests:
     extra_args:
       - RADIANT_BACKEND=nrf
       - "equipment_EXTRA_CONF_FILE=ant.conf;shifting_front.conf;shifting_front_link.conf;shifting_button_pair.conf"
+
+  # The strength and gear-changer images of scripts/build_all.ps1's
+  # ec_eq_strength_* and ec_eq_shifting_* rows (RadiANT and BLE together), for
+  # ci.yml's equipment-lever job.
+  equipment.dual_strength_rep_counter:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=dual.conf;strength_rep_counter.conf;strength_ble.conf"
+  equipment.dual_strength_bar_imu:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=dual.conf;strength_bar_imu.conf;strength_ble.conf"
+  equipment.dual_strength_lpt:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=dual.conf;strength_lpt.conf;strength_ble.conf"
+  equipment.dual_strength_flywheel:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=dual.conf;strength_flywheel.conf;strength_ble.conf"
+  equipment.dual_strength_machine:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=dual.conf;strength_machine.conf;strength_ble.conf"
+  equipment.dual_strength_pneumatic:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=dual.conf;strength_pneumatic.conf;strength_ble.conf"
+  equipment.dual_strength_force_gauge:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=dual.conf;strength_force_gauge.conf;strength_ble.conf"
+  equipment.dual_shifting_rear:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=dual.conf;shifting_rear.conf;shifting_ble.conf"
+  equipment.dual_shifting_front:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=dual.conf;shifting_front.conf;shifting_ble.conf"
+  equipment.dual_shifting_hub:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "equipment_EXTRA_CONF_FILE=dual.conf;shifting_hub.conf;shifting_ble.conf"

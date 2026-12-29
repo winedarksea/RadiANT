@@ -182,8 +182,10 @@ way, a few seconds at most, because a flash that is still erasing may not
 answer the boot ROM, which could then stay in its programming mode. The watchdog
 and the reset button do not wait. An erase is 0.4 s at most, once in 1024 writes
 (and on the first write to a sector with foreign data), so for them the risk is
-small but there; a second reset should then start the light. None of this has
-been seen or tried on hardware.
+small but there; a second reset should then start the light. The [RAM loader's
+stage 2](loader/README.md#getting-in-again) does not wait either, but it resets
+1.5 s or more after it started, when an erase begun before it is over. None of
+this has been seen or tried on hardware.
 
 ## Load it
 

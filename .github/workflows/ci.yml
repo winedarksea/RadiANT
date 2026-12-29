@@ -10,8 +10,8 @@
 #
 # What stays here is the correctness gate - the C unit tests, the Python host
 # tests, the generated-file and documentation checks - and builds of what
-# release.yml does not cover: the module's samples, the starter bike light and
-# the CH572 port. Every job in this file
+# release.yml does not cover: the module's samples, the starter bike light, the
+# strength, shifting and lever images and the CH572 port. Every job in this file
 # runs WITHOUT ANY SECRET, and that property is load-bearing rather than
 # incidental: it is the documented reason the `ztest` job exists in the shape it
 # does. A fork, or a pull request from one, gets the whole of this lane.
@@ -749,6 +749,113 @@ jobs:
             done
             echo "ok: ${board}"
           done
+
+  # The strength and gear-changer images (apps/equipment, RadiANT and BLE
+  # together) and the levers (apps/remote: the gear lever on RadiANT and on
+  # Bluetooth, each also on its battery preset), on both reference DKs. The
+  # configurations are those of scripts/build_all.ps1's ec_eq_strength_*,
+  # ec_eq_shifting_*, ec_rm_shift_lever_* and ec_rm_lever_ble_* rows (not the
+  # bench rows, nor the default remote's, ec_rm_default_*). Build only: nothing runs. As in bike-light, the .config is
+  # read back, because an overlay that does not apply still builds; the full
+  # list of lines is build_all.ps1's.
+  equipment-lever:
+    name: strength, shifting and lever
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      STRENGTH: >-
+        rep_counter bar_imu lpt flywheel machine pneumatic force_gauge
+      SHIFTING: >-
+        rear front hub
+      LEVER_ANT: >-
+        shift_lever lowpower lowpower_nrf52840
+      LEVER_BLE: >-
+        shift_lever_ble lowpower_ble lowpower_ble_nrf52840
+    steps:
+      - name: Checkout application
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: app
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up Zephyr workspace and toolchain
+        uses: zephyrproject-rtos/action-zephyr-setup@cc223fe61661d8573c1cd3f95f72f90cce729ae9 # v1.0.16
+        with:
+          app-path: app
+          toolchains: arm-zephyr-eabi
+          ccache-cache-key: equipment-lever
+
+      - name: Build
+        run: |
+          set -euxo pipefail
+          zephyr_base="$(west list -f '{abspath}' zephyr)"
+          if [[ -f "${zephyr_base}/scripts/requirements-run-test.txt" ]]; then
+            pip install -r "${zephyr_base}/scripts/requirements-run-test.txt"
+          fi
+          args=(-p nrf54l15dk/nrf54l15/cpuapp -p nrf52840dk/nrf52840)
+          for d in ${STRENGTH}; do args+=(-s "equipment.dual_strength_${d}"); done
+          for d in ${SHIFTING}; do args+=(-s "equipment.dual_shifting_${d}"); done
+          for n in ${LEVER_ANT} ${LEVER_BLE}; do args+=(-s "remote.${n}"); done
+          "${zephyr_base}/scripts/twister" -T app/apps/equipment -T app/apps/remote \
+            "${args[@]}" --build-only --inline-logs -v
+
+      - name: Every image has its settings
+        run: |
+          set -euo pipefail
+          # check <scenario> <image> <boards> <.config line>...
+          check() {
+            local scenario="$1" image="$2" boards="$3" board dir line
+            shift 3
+            for board in ${boards}; do
+              dir="$(find "twister-out/${board//\//_}" -type d \
+                -path "*/${scenario}/${image}/zephyr" 2>/dev/null || true)"
+              if [[ -z "${dir}" || ! -s "${dir}/zephyr.elf" ]]; then
+                echo "::error::${scenario} on ${board}: no image"
+                exit 1
+              fi
+              for line in "$@"; do
+                if ! grep -qxF "${line}" "${dir}/.config"; then
+                  echo "::error::${scenario} on ${board}: '${line}' is not in .config"
+                  exit 1
+                fi
+              done
+              echo "ok: ${scenario} on ${board}"
+            done
+          }
+          l15=nrf54l15dk/nrf54l15/cpuapp
+          nrf52=nrf52840dk/nrf52840
+          dual=(CONFIG_EQUIPMENT_ANT=y CONFIG_EQUIPMENT_BLE=y
+                CONFIG_RADIANT_BACKEND_NRF=y CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y
+                CONFIG_RADIANT_BLE_ECOMP=y CONFIG_RADIANT_MASTER_STANDBY=y)
+          for d in ${STRENGTH}; do
+            check "equipment.dual_strength_${d}" equipment "${l15} ${nrf52}" "${dual[@]}" \
+              CONFIG_EQUIPMENT_KIND_STRENGTH=y CONFIG_RADIANT_BLE_ECOMP_KIND=6
+          done
+          for d in ${SHIFTING}; do
+            run=16
+            if [[ "${d}" == hub ]]; then run=4; fi
+            check "equipment.dual_shifting_${d}" equipment "${l15} ${nrf52}" "${dual[@]}" \
+              CONFIG_EQUIPMENT_KIND_SHIFTING=y CONFIG_RADIANT_BLE_ECOMP_KIND=7 \
+              CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=y CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX=y \
+              "CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN=${run}"
+          done
+          ant=(CONFIG_RADIANT_BACKEND_NRF=y CONFIG_REMOTE_DEVICE_TYPE=0x67
+               '# CONFIG_BT is not set')
+          ble=(CONFIG_REMOTE_BLE=y CONFIG_RADIANT_BACKEND_NULL=y)
+          battery=(CONFIG_REMOTE_BATTERY=y CONFIG_REMOTE_BUTTON_PAIR=y
+                   '# CONFIG_SERIAL is not set')
+          check remote.shift_lever remote "${l15} ${nrf52}" "${ant[@]}"
+          check remote.shift_lever_ble remote "${l15} ${nrf52}" "${ble[@]}"
+          check remote.lowpower remote "${l15}" "${ant[@]}" "${battery[@]}" CONFIG_RADIANT_NRF_LOW_POWER=y
+          check remote.lowpower_nrf52840 remote "${nrf52}" "${ant[@]}" "${battery[@]}" CONFIG_RADIANT_NRF_LOW_POWER=y
+          check remote.lowpower_ble remote "${l15}" "${ble[@]}" "${battery[@]}"
+          check remote.lowpower_ble_nrf52840 remote "${nrf52}" "${ble[@]}" "${battery[@]}"
 
   # The bare-metal port on WCH's CH572 (radiant/port/ch572). No Zephyr: a
   # compiler, CMake and WCH's SDK.
