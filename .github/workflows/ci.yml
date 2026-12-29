@@ -755,7 +755,7 @@ jobs:
   # Bluetooth, each also on its battery preset), on both reference DKs. The
   # configurations are those of scripts/build_all.ps1's ec_eq_strength_*,
   # ec_eq_shifting_*, ec_rm_shift_lever_* and ec_rm_lever_ble_* rows (not the
-  # bench rows). Build only: nothing runs. As in bike-light, the .config is
+  # bench rows, nor the default remote's, ec_rm_default_*). Build only: nothing runs. As in bike-light, the .config is
   # read back, because an overlay that does not apply still builds; the full
   # list of lines is build_all.ps1's.
   equipment-lever:
@@ -832,14 +832,18 @@ jobs:
           nrf52=nrf52840dk/nrf52840
           dual=(CONFIG_EQUIPMENT_ANT=y CONFIG_EQUIPMENT_BLE=y
                 CONFIG_RADIANT_BACKEND_NRF=y CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y
-                CONFIG_RADIANT_BLE_ECOMP=y)
+                CONFIG_RADIANT_BLE_ECOMP=y CONFIG_RADIANT_MASTER_STANDBY=y)
           for d in ${STRENGTH}; do
             check "equipment.dual_strength_${d}" equipment "${l15} ${nrf52}" "${dual[@]}" \
               CONFIG_EQUIPMENT_KIND_STRENGTH=y CONFIG_RADIANT_BLE_ECOMP_KIND=6
           done
           for d in ${SHIFTING}; do
+            run=16
+            if [[ "${d}" == hub ]]; then run=4; fi
             check "equipment.dual_shifting_${d}" equipment "${l15} ${nrf52}" "${dual[@]}" \
-              CONFIG_EQUIPMENT_KIND_SHIFTING=y CONFIG_RADIANT_BLE_ECOMP_KIND=7
+              CONFIG_EQUIPMENT_KIND_SHIFTING=y CONFIG_RADIANT_BLE_ECOMP_KIND=7 \
+              CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD=y CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX=y \
+              "CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN=${run}"
           done
           ant=(CONFIG_RADIANT_BACKEND_NRF=y CONFIG_REMOTE_DEVICE_TYPE=0x67
                '# CONFIG_BT is not set')

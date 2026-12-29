@@ -171,7 +171,7 @@ class Loader:
                 n = 0       # not to be reset meanwhile
                 self.wait(("quiet",), 0.3)
         if self.why:
-            raise SystemExit(f"gave up: a console answered, but {self.why}")
+            raise SystemExit(f"gave up. The last try that a console answered: {self.why}")
         raise SystemExit(
             "no console answered q. If the board runs an image without a console, or was "
             "switched off with O, unplug it and plug it in again; if the image in flash has "
@@ -190,8 +190,8 @@ class Loader:
             if got == "bad -2":     # PHY62XX_LOADER_EDEEP: the same every time
                 raise SystemExit(
                     "the image on the board uses too much stack to take the stage 2 (bad -2): "
-                    "its frames reach into the loader window. Load from another image: reset "
-                    "the board, or flash one with more stack to spare")
+                    "its frames reach into the loader window. Reset the board and try "
+                    "again; if the image in flash says the same, flash one with more stack to spare")
         else:
             raise Restart("the stage 2 was not taken")
         got = self.ask("J", ("s2 ready", "bad"), ASK_S)

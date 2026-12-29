@@ -45,7 +45,7 @@ the other in an image, and its Bluetooth has not run.
 "v1" is the byte layout frozen on 2026-12-18 in
 [radiant-shifting.md](radiant-shifting.md) and
 [radiant-strength.md](radiant-strength.md). Both device types are provisional
-claims, so they may still change. No product of another maker speaks either. CI builds the strength, gear-changer
+claims, so they may still change. No product of another maker speaks either. A CI job builds the strength, gear-changer
 and lever images for the nRF54L15 and nRF52840 DKs (`equipment-lever` in
 [`ci.yml`](../.github/workflows/ci.yml)); building them is not running them.
 
