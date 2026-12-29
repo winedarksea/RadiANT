@@ -36,9 +36,12 @@ target_include_directories(radiant_light PRIVATE
 	# apps/bike_light's pattern clock, dimming, button and tick order, shared.
 	${RADIANT_ROOT}/../apps/bike_light/src)
 target_compile_definitions(radiant_light PRIVATE ${LIGHT_DEFINES})
-# Smaller with GCC 14.3: 600 B without forwprop, 200 B without the other two.
+# Smaller with GCC 14.3: 600 B without forwprop, 200 B without the next two, and
+# 150 to 280 B without the last three (without them the lights with group sync
+# leave less than 2 KB of stack, and do not link).
 target_compile_options(radiant_light PRIVATE -Wall -fno-tree-forwprop -fno-tree-loop-im
-	-fno-tree-switch-conversion)
+	-fno-tree-switch-conversion -fno-move-loop-invariants -fno-jump-tables
+	-fno-tree-tail-merge)
 radiant_baremetal_add(radiant_light NO_NOISE_LOG PROFILES light
 	CONFIG_HEADER ${CMAKE_CURRENT_LIST_DIR}/radiant_config.h)
 phy62xx_image(radiant_light)
