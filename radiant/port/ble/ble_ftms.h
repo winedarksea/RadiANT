@@ -6,8 +6,10 @@
  * client: radiant_ble_ftms_register(), _notify_data(), _session_changed() and
  * _notify_status().
  *
- * The Control Point asks for no encryption, which the specification requires: an app
- * that never pairs keeps working, also where the link can be encrypted (ble_smp.h).
+ * The FTMS profile (FTMP 6.1) wants an encrypted link for the Control Point. We do
+ * not ask for one, on purpose: an app that never pairs keeps full control, also
+ * where the link can be encrypted (ble_smp.h). See docs/ch572-ble-encryption.md,
+ * "What it protects against".
  */
 
 #ifndef BLE_FTMS_H_

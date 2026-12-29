@@ -17,4 +17,12 @@
 #define LIGHT_BUTTON_ACTIVE_LOW 0
 #endif
 
+/* LIGHT_CERTIFIED_MODULE: the highest level that is +4 dBm or less here. The
+ * QFN32 part (PB-03F) has no +4 setting and sends level 4 at +5. */
+#if defined(RADIANT_PHY62XX_POWER_TSOP16)
+#define LIGHT_CERTIFIED_LEVEL_MAX 4
+#else
+#define LIGHT_CERTIFIED_LEVEL_MAX 3
+#endif
+
 #endif /* LIGHT_CHIP_CONFIG_H_ */

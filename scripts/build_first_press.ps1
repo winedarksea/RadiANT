@@ -4,8 +4,8 @@
     Build the two images of one arm of tools\first_press_bench.py from this checkout.
 
 .DESCRIPTION
-    -Arm old: at the commit that has the time stamps and not the fix. -Arm new: at the commit
-    to be tested. Each image says its name and its commit in its shell's prompt, and is written
+    -Arm old: a checkout of wip/rr-c1-old, which has the time stamps and not the fix. -Arm new:
+    of the commit to be tested. Each image says its name and its commit in its shell's prompt, and is written
     to -Out with its checksum in IMAGES; the other arm's lines there stay. So both arms go to
     the same -Out, from two checkouts. The checkout must be clean.
     Boards: the lever for the nRF54L15 DK, the rear gear changer for the Feather nRF52840.

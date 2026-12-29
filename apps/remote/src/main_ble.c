@@ -76,7 +76,8 @@ LOG_MODULE_REGISTER(remote, CONFIG_REMOTE_LOG_LEVEL);
  * each of the component's scan windows (31.25 ms in every 500, eq_ble_remote.c). One window
  * missed is 500 ms, and an input lives 1 s. The same value twice, or the controller picks
  * one between them. Not only for the first second: a change means stopping, which can break
- * a link being made. Estimated: 1 mC more for a press that nobody answers. */
+ * a link being made. Estimated, not measured: 1 to 2.5 mC more for a press that nobody
+ * answers (400 advertisements in place of about 150 to 290). */
 #define RM_ADV_INTERVAL 0x0020u
 
 static const struct rm_control controls[] = {
@@ -146,6 +147,11 @@ static void post_type(uint8_t type, uint8_t a)
 	post(&e);
 }
 
+/* Set by on_connected (the host's thread), cleared and unreferenced by the
+ * rm thread at EV_DISCONNECTED: no callback takes rm_mutex, so a host call
+ * the rm thread makes under it cannot wait on one that does. */
+static struct bt_conn *volatile conn;
+
 /* ── The steps of a first press (CONFIG_REMOTE_BLE_TIMES) ───────────────── */
 
 enum step {
@@ -168,6 +174,9 @@ static struct {
 	atomic_t links;
 } times;
 
+/* step_press() and step_link() are on two threads. */
+static struct k_spinlock times_lock;
+
 static void step_done(enum step s)
 {
 	atomic_set(&times.at[s], (atomic_val_t)k_uptime_get_32());
@@ -182,23 +191,34 @@ static void step_first(enum step s)
 
 static void step_link(void)
 {
+	k_spinlock_key_t key = k_spin_lock(&times_lock);
+
 	atomic_inc(&times.links);
 	for (int s = ST_CONNECTED; s < ST_N; s++) {
 		atomic_clear(&times.at[s]);
 	}
 	step_done(ST_CONNECTED);
+	k_spin_unlock(&times_lock, key);
 }
 
-/* The rm thread, before the press goes to rm_ble: there is no link, so no callback of
- * one runs meanwhile. */
+/* The rm thread, before the press goes to rm_ble. A link can come meanwhile (the host's
+ * thread sets `conn`, then calls step_link()): `conn` is looked at again under the lock,
+ * so that a link's stamps are never cleared. Such a press is not a first one. */
 static void step_press(int64_t now)
 {
+	k_spinlock_key_t key = k_spin_lock(&times_lock);
+
+	if (conn != NULL) {
+		k_spin_unlock(&times_lock, key);
+		return;
+	}
 	for (int s = 0; s < ST_N; s++) {
 		atomic_clear(&times.at[s]);
 	}
 	atomic_clear(&times.links);
 	atomic_set(&times.pressed, (atomic_val_t)(uint32_t)now);
 	atomic_inc(&times.n);
+	k_spin_unlock(&times_lock, key);
 }
 #else
 static inline void step_done(enum step s)
@@ -223,10 +243,6 @@ static inline void step_press(int64_t now)
 
 /* ── The Bluetooth glue ─────────────────────────────────────────────────── */
 
-/* Set by on_connected (the host's thread), cleared and unreferenced by the
- * rm thread at EV_DISCONNECTED: no callback takes rm_mutex, so a host call
- * the rm thread makes under it cannot wait on one that does. */
-static struct bt_conn *volatile conn;
 static uint16_t cp_handle;
 static struct bt_gatt_discover_params disc;
 static struct bt_gatt_discover_params ccc_disc;

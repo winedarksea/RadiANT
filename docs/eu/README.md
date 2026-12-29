@@ -29,6 +29,16 @@ product.
 The technical file index is the one to start from. It lists every other
 document here and what RadiANT already supplies for each.
 
+## Use your own signing key
+
+If your product checks a signature before it installs firmware, **sign with a
+key that only you hold.** RadiANT's one signed build, the Matter image for the
+XIAO nRF54LM20A, uses MCUboot's default ed25519 key, `root-ed25519.pem`. Its
+private half is public, so the signature does not show who built an image
+([ADR 0027](../decisions.md#adr-0027)). Set
+`SB_CONFIG_BOOT_SIGNATURE_KEY_FILE` to your key before the first unit ships:
+a board accepts updates only for the key its MCUboot was built with.
+
 ## Dates
 
 - **11 September 2026.** Reporting of actively exploited vulnerabilities and
@@ -36,6 +46,19 @@ document here and what RadiANT already supplies for each.
   today, and it covers products already on the market.
 - **11 December 2027.** Everything else applies to products placed on the
   market from that day.
+
+## Bike lights: flashing
+
+This is road law, not the CRA. Some markets forbid a flashing light on a
+bicycle. One example is Germany:
+[StVZO §67](https://www.gesetze-im-internet.de/stvzo_2012/__67.html) says flashing
+headlights and tail lights are not permitted, and requires lights of an
+approved type. For such a market build the light with
+`CONFIG_BIKE_LIGHT_STEADY_ONLY=y` (`LIGHT_STEADY_ONLY=1` on a CH572 or
+PB-03F): see the [maker guide](../radiant-light-maker-guide.md#europe). The
+option governs this light only: another light in the network that has flash
+modes can still be told to flash through it. Patterns a maker adds in code are not
+checked. It does not give the approval.
 
 ## What this set assumes
 

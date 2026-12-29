@@ -2534,6 +2534,7 @@ light is the main light, and `mode:N@I` goes through it to light index I.
 | Beacon, mode 63 | 1 s period, 100 ms pulse, off between: page 5 `defined`, 10 ms x 10, segments `0,0,0,0,0,0,0,0,0,H`, the pulse last (7.8.6.1). | Attention without annoyance. 1 Hz is inside the aircraft anti-collision range (40-100 flashes/min) and far below the 3-30 Hz photosensitive band. A pulse is seen at about peak x duration below ~100 ms (Bloch, Blondel-Rey), so 100 ms looks about 33 % as bright as steady, against about 5 % for 10 ms. |
 | Beacon + steady, mode 62 | As 63, low between pulses. | For night, group rides, and places where a light must stay lit. |
 | Brake only, mode 61 | Dark until a brake lights it (page 34 or the light's own sensor), then dark again. Optional, off by default (`brake_only_mode`). Page 1 says mode 61, intensity 0 (`0xFD` while a brake shows); page 5 says steady with every level off, since a defined pattern may not be all off (7.8.6.1). The dongle's `mode 61` command picks it, and the dongle reports the light as on, mode 61. | The rider chooses between two dark states (owner ruling 78). Mode 0 is the other: truly off, and no brake or other override lights it. |
+| Steady only | A light's build switch (`CONFIG_BIKE_LIGHT_STEADY_ONLY`, `LIGHT_STEADY_ONLY`), default off: no flash mode 6 or 7 and no Beacon pair. They are absent from pages 2 and 5 and refused as any mode the light lacks (7.18.9). A connect asking for flashing keeps the current mode. A main light still forwards a command for them, and page 1 echoes its sequence number as for any command sent to every light. Send off with mode 0 or a mode the light has: beam "off" with a mode it lacks is ignored too. | Some markets forbid a flashing bicycle light (Germany: StVZO §67). |
 | Beacon level | High for tail and side lights, medium for a headlight, so oncoming traffic is not dazzled. Configurable. | |
 | Network clock | Page `0xF8` on the shared channel, address 0, about once a second (every 8th shared message; a forwarded command delays it by a message, never drops it). Bytes 5-6 carry the **network count**: the main's message count, modulo 65 536, of the message that carries the marker. Every RadiANT secondary takes its pattern phase from it, whatever mode either light runs. Byte 4 bits 0-5 carry the main's mode, for sniffers only; bit 7 is "group sync off" (a rider's `0xFA` said off: the secondaries stop too). Byte 7 is the main's sub-message offset in 1/256 of a message, non-zero once group sync has moved its phase by part of a message. | The spec shares a clock but no phase origin. Lights in the same mode flash at the same instant, one strong flash instead of scattered blinks, even when a controller sets their modes one light at a time (an Edge does). Lights in different modes still flash on shared edges: every standard and Beacon period divides 2 s. Recognised by page, signature `0x52` and version 1. Other lights ignore an unknown page. |
 
@@ -2544,7 +2545,11 @@ Modes 62 and 63 are plain custom modes to any controller, and page 5
 describes them exactly, so an Edge can list and select them. Mode 61, when
 offered, is a custom mode too; what an Edge shows for its unlit page 5 is not
 tested. The maker's own custom modes count down from 61, or from 60 when mode
-61 is offered. Brightness figures are from the
+61 is offered. A light without the Beacon pair that offers mode 61 keeps that
+number, which leaves 62 and 63 unused. 5.3 has custom modes counted down from
+63 with no gaps, so a controller that only counts down does not find mode 61 on
+such a light; one that names it can still pick it. This is RadiANT's own
+departure, only with both options on. Brightness figures are from the
 photometry literature. No study measured annoyance directly, which is an open
 point. Lights that do not run RadiANT (the Varias) blink in step only by
 chance.

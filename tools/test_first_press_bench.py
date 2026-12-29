@@ -53,6 +53,86 @@ class Dry(unittest.TestCase):
     def test_a_stale_shift(self):
         self.assertEqual(sit(["stale"], steps=("new",))[1][NEW][0], "FAIL")
 
+    def judged(self, step="new", count=200):
+        """The rows of a good run, to spoil."""
+        rows = F.settled(sit(steps=(step,))[0].rows)
+        return rows, [r for r in rows if "steps" in r][:count]
+
+    def verdicts(self, rows, asked=()):
+        return {name: verdict for name, verdict, _ in F.judge(rows, asked)}
+
+    def test_a_step_that_was_asked_for_and_counted_nothing(self):
+        stopped = [{"step": "new", "stopped": "no port"}]
+        for rows, asked in ((stopped, ()), ([], ("new",))):
+            got = F.judge(rows, asked)
+            self.assertEqual(F.code_of(got), 2, got)
+        rows, _ = self.judged("old")
+        self.assertEqual(F.code_of(F.judge(rows, ("old", "new"))), 2)
+
+    def test_one_press_not_known_is_no_pass(self):
+        rows, mine = self.judged()
+        self.assertEqual(self.verdicts(rows)[NEW], "PASS")
+        for spoil in ({"steps": None}, {"ms": None}, {"unsure": True}):
+            was = dict(mine[7])
+            mine[7].update(spoil)
+            self.assertEqual(self.verdicts(rows)[NEW], "NOT MEASURED", spoil)
+            mine[7].clear()
+            mine[7].update(was)
+        # begun, and no row: the step stopped in the middle of it
+        self.assertEqual(self.verdicts(rows + [{"step": "new", "pressing": True}])[NEW], "NOT MEASURED")
+
+    def test_a_press_the_lever_did_not_count(self):
+        class Deaf(F.FakeRig):
+            deaf = True
+
+            def _press(self, way):
+                if self.n == 5 and self.deaf:       # it never reaches the lever
+                    self.deaf = False
+                else:
+                    super()._press(way)
+
+        rig = Deaf()
+        got = {name: v for name, v, _ in F.run(rig, ("new",))}
+        self.assertEqual(got[NEW], "NOT MEASURED")
+
+    def test_a_gear_that_does_not_fit_is_not_a_second_shift(self):
+        class Set(F.FakeRig):
+            looks = 0
+
+            def answer(self, board, line):
+                if line == "eq gear" and self.n == 3:
+                    self.looks += 1
+                    if self.looks == 2:         # between presses 3 and 4: set by someone else
+                        self.gears["gear"] += 3
+                return super().answer(board, line)
+
+        rig = Set()
+        got = {name: v for name, v, _ in F.run(rig, ("new",))}
+        rows = [r for r in F.settled(rig.rows) if "steps" in r]
+        self.assertNotIn("twice", map(F.fate, rows))
+        self.assertEqual(got[NEW], "NOT MEASURED")
+
+    def test_a_lost_press_without_a_link_stamp_confirms_nothing(self):
+        rows, mine = self.judged("old", 80)
+        lost = [r for r in mine if F.fate(r) == "lost"]
+        self.assertGreaterEqual(len(lost), F.REPRODUCED)
+        self.assertEqual(self.verdicts(rows)[WHERE], "PASS")
+        for r in lost:
+            r["link"] = None
+        self.assertEqual(self.verdicts(rows)[WHERE], "NOT MEASURED")
+        for r in lost:
+            r["at"]["connected"] = None
+        self.assertEqual(self.verdicts(rows)[WHERE], "NOT MEASURED")
+
+    def test_links_all_over_the_window_and_after(self):
+        rows, mine = self.judged()
+        for i, r in enumerate(mine):
+            r["link"] = r["scan"] + i % 45          # each within 45 ms: the old limit
+        self.assertEqual(self.verdicts(rows)["new: links are made in a scan window"], "FAIL")
+        for r in mine[:30]:
+            r["link"] = None
+        self.assertEqual(self.verdicts(rows)["new: links are made in a scan window"], "NOT MEASURED")
+
     def test_lost_answers_are_no_lost_presses(self):
         for seed in range(4):
             self.assertIn(sit(["mute"], seed, ("new",))[1][NEW][0], ("PASS", "NOT MEASURED"))
@@ -85,10 +165,12 @@ class Said(unittest.TestCase):
             "remote link 4 at 9000 of the scan at 1200, secured 9080; not made 0 now 9900 ms"))
 
     def test_a_window_is_counted_whole(self):
-        r = {"at": {"advertised": 1, "connected": 505}, "link": 10015, "scan": 0}
+        r = {"at": {"advertised": 1, "connected": 505}, "link": 10015, "scan": 0, "links": 1}
         self.assertEqual((F.phase(r), F.missed(r)), (15, 0))
         r["at"]["connected"] = 520
         self.assertEqual(F.missed(r), 1)
+        r["link"] = None
+        self.assertIsNone(F.missed(r))
 
 
 class Model(unittest.TestCase):
@@ -104,11 +186,11 @@ class Model(unittest.TestCase):
         """The interval in main_ble.c against the window in eq_ble_remote.c."""
         app = Path(__file__).resolve().parent.parent / "apps"
         lever = (app / "remote/src/main_ble.c").read_text(encoding="utf-8")
-        rear = (app / "equipment/src/eq_ble_remote.c").read_text(encoding="utf-8")
+        rear = (app / "equipment/src/eq_ble_scan.h").read_text(encoding="utf-8")
         interval = int(re.search(r"#define RM_ADV_INTERVAL\s+(0x\w+)u", lever)[1], 16) * 0.625
         window = int(re.search(r"#define SCAN_WINDOW\s+(\d+)u", rear)[1]) * 0.625
         every = int(re.search(r"#define SCAN_INTERVAL\s+(\d+)u", rear)[1]) * 0.625
-        self.assertEqual((interval, window, every), (20, 31.25, F.SCAN_MS))
+        self.assertEqual((interval, window, every), (20, F.WINDOW_MS, F.SCAN_MS))
         self.assertEqual(F.predict(interval, window)[0], 0)
 
     def test_the_steps_have_their_images(self):

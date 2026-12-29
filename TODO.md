@@ -185,8 +185,8 @@ Checks and decisions left over from work that has otherwise landed.
 
 **Bench checks left from 2026-12-26:**
 
-- [ ] The bike light's device number made from the chip's ID has not run on a
-  chip (`apps/bike_light` and the CH572 light).
+- [ ] The bike light's device number made from the chip's ID has run on one
+  CH572 board (#27782, 2026-12-29), not yet on an `apps/bike_light` board.
 - [ ] The CH572's loader updater (`radiant/port/ch572/loader_update`), after five failed writes, says "do not
   reset" but still resets itself on a 1200 baud touch or after 20 s without a USB host. The board then needs its
   DOWNLOAD button. It should go on trying (by reading, 2026-12-27; needs the board).
@@ -252,7 +252,7 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
      detection must cut the motor itself. The fault it raises does not end the move either, because a move to
      extended goes on through a fault, unless the maker's `radiant_act_motion_policy` says no.
 - [ ] **Finish the bench sitting, blocks B0-B9.** The service has run on air since
-  2026-12-20, but only B0 and B8 have records, and neither block is complete:
+  2026-12-20. B0 to B8 have records, and only B4 met all its limits:
   - **B0, partly:** the idle 120 Hz MPSL master passed its 90 % limit (93.9 % of
     direct, [record](docs/evidence/bench/2026-12-20-mpsl-120hz-master.md)). Open: the
     burst arms, and the master with a Bluetooth link up. That one missed the limit with
@@ -281,12 +281,20 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
     five refusals in a row. Open: connection intervals of 12.5 ms and less.
     Seen in simulation only, before and after. On the bench: 200 presses from standby
     with and without `shifting_leader.conf`, and a display on each `0x22` beacon.
-  - **B1-B7, no record.** Session notes say that B2-B7 ran and B1 in part, on
-    2026-12-20 to 12-22. The raw files are untracked, in
-    `C:\wt_ecimg\archive\benchmarks\2026-12-20-ecomp\`: **do not delete that worktree.**
-    Next: write the record from them, then run what it does not show. The third
-    12-23 record has one part of the kinds' behaviour: a dropper and a shock whose
-    controller falls silent or is removed.
+  - **B1-B7:** [record](docs/evidence/bench/2026-12-20-ecomp.md), written
+    2026-12-29 from the raw files. Those are untracked, in
+    `C:\wt_ecimg\archive\benchmarks\2026-12-20-ecomp\`: **do not delete that
+    worktree**. To run again, on one image
+    with its hash recorded: B1 steps 2, 3, 4, 6 and 7 (dongle and phone pairing, a
+    repeat answered and not run again, two radios, a removed bond); B2 step 2 (show the light braking); B3 steps 1, 2 and 3
+    (the automation's last deploy; the check at 36 and 15 km/h; an `unlock` after
+    the power cycle); B5 steps 1, 2 and 3 (following heart rate, seen in one run of
+    nine; a refusal during the override; time the 30 s); B6 steps 1 and 3 (missed
+    attempts; the phone); B7 steps 1 and 3 (the shock off with the other two
+    present; latency while a phone writes). Also check that
+    stored strength history over BLE (RACP) is refused without a bond: one log leaves it open. The third 12-23 record has one part of
+    the kinds' behaviour: a dropper and a shock whose controller falls silent or is
+    removed.
   - **B9, open.** Only a 60 s baseline with one component was taken, also without a record.
 
   For what must run again, build the images with `.\scripts\build_all.ps1 -Only "ec_*"`

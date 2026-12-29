@@ -20,6 +20,7 @@
 
 #include "app_restart.h"
 #include "restart_record.h"
+#include "../../../../equipment/src/eq_ble_scan.h"
 #include "rm_buttons.h"
 #include "rm_wait.h"
 
@@ -117,10 +118,11 @@ static void link_down_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(link_up, link_up_fn);
 static K_WORK_DELAYABLE_DEFINE(secured, secured_fn);
 
-/* eq_ble_remote.c's scan, which this build does not have: SCAN_INTERVAL and SCAN_WINDOW. A
- * packet, the time between two and the answer take 0.65 ms, and have to lie in the window. */
-#define SCAN_US   500000u
-#define WINDOW_US (31250u - 650u)
+/* eq_ble_remote.c's scan, which this build does not have. A packet, the time between two
+ * and the answer take 0.65 ms, and have to lie in the window. */
+#define PACKETS_US 650u
+#define SCAN_US    (SCAN_INTERVAL * 625u)
+#define WINDOW_US  (SCAN_WINDOW * 625u - PACKETS_US)
 
 static uint32_t rng = 0x2D5A1F37u;
 
@@ -251,6 +253,13 @@ int bt_le_adv_start(const struct bt_le_adv_param *param, const struct bt_data *a
 	air.adv_starts++;
 	/* outside the call only its component may connect */
 	zassert_equal((param->options & BT_LE_ADV_OPT_FILTER_CONN) != 0u, !air.call);
+	/* a press: the longest time between two advertisements, and one, fit the window
+	 * of the gear changer, so none passes without one */
+	if (!air.call) {
+		zassert_true(param->interval_max * 625u + 10000u <= WINDOW_US,
+			     "advertising every %u us: a scan window can pass",
+			     param->interval_max * 625u);
+	}
 	/* the longest it may take: which one of the range the controller takes is its own */
 	(void)k_work_reschedule(&link_up, K_MSEC(air.scans ? heard_ms(param->interval_max * 625u)
 							   : CONNECT_MS));
