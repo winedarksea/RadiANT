@@ -204,8 +204,9 @@ avoids a place for nothing, and can still land on the main's real slot.
 
 Each light index from 2 to 9 has its own place between the main's two slots, about
 5 ms from the next, so lights that move at the same time do not land on each
-other. That is the most eight lights allow, and more than the 3 ms or so within which
-a searching Garmin stick was disturbed on the bench (an estimate, 2026-12-29). A
+other. That is more than the 3 ms or so within which
+a searching Garmin stick was disturbed on the bench (an estimate, 2026-12-29);
+wider would put the last lights on the guards, where drift moves them all the time. A
 move costs one silent period. At 40 ppm it comes at most about every 6
 minutes for lights 2 and 3, 4 minutes for 4 to 7, and 2 minutes for 8 and 9. Two
 secondaries can still drift through each other, or one can move onto another that

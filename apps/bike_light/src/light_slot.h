@@ -53,8 +53,8 @@
 /* And closer than this, about 10 ms, to the main's 0x23. Less, to leave room for
  * eight places: only the controller's radio has to serve both. */
 #define LIGHT_SLOT_MAIN_GUARD_US (LIGHT_CLOCK_PERIOD_US / 12u)
-/* The places are this far apart, about 5 ms, the most that eight allow between
- * the guards. A Garmin stick that searched for a light was slow or failed when another
+/* The places are this far apart, about 5 ms. Wider would put the last lights on
+ * the guards, where they would move all the time. A Garmin stick that searched for a light was slow or failed when another
  * light's slot was within about 3 ms (an estimate from how often: 7 of 64 tries with two
  * other lights sending, 0 of 50 without; bench, 2026-12-29). */
 #define LIGHT_SLOT_STEP_US (LIGHT_CLOCK_PERIOD_US / 24u)
