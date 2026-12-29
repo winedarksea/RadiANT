@@ -14,7 +14,9 @@ with @a: --images DIR --out DIR2 --lock FILE --holder TEXT, as tools/side_bench.
 boards, shells and flashing these are. DIR is what scripts/build_first_press.ps1 made.
 
 Boards: nRF54L15 DK (the lever), Feather nRF52840 (the rear gear changer with both radios).
-A step that stopped goes on with the next press when it is started again by its name.
+A step that stopped goes on with the next press when it is started again by its name. One that
+ended not measured begins a new run, at most 3 in all. One that passed or failed is not run
+again. Every run stays in the rows, and a FAIL of any of them stays the verdict.
 Exit code: 0 all limits held, 1 one broken, 2 something not measured. The limits and their
 reasons: docs/evidence/bench/2026-12-29-first-press-runbook.md
 """
@@ -27,6 +29,7 @@ import json
 import random
 import re
 import sys
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -52,6 +55,8 @@ WINDOW_MS = 31.25           # the component's scan window (eq_ble_scan.h)
 SPREAD_MS, PHASE_MS, PHASE_SHARE = 35, 45, 0.95
 UNKNOWN_MOST = 4            # of `old`: presses with no known end, replaced by others
 AGE_MS, SCAN_MS = 1000, 500
+RUNS_MOST = 3               # of a step
+LOCK_S = 60                 # during a long wait the lock is looked at this often
 
 STEPS = tuple(COUNT)
 STAGES = ("advertised", "connected", "secured", "found", "joined", "written", "answered")
@@ -111,8 +116,19 @@ def fate(r):
         return "lost"
     if r["ms"] is not None and r["ms"] > LATE_MS:
         return "late"
-    # it ran, but nobody can say when, or whether it ran again
-    return "unread" if r["ms"] is None or r.get("unsure") else "ran"
+    # It ran. When, and over a link that was made for it?
+    return "unread" if r["ms"] is None or r.get("unsure") or not over_new_link(r) else "ran"
+
+
+def over_new_link(r):
+    """The lever numbers a press only when it has no link (step_press() in main_ble.c), and
+    a link clears the stamps from "connected" on. So a number with "connected" and "written"
+    after it is a first press. Without one of them nothing proves that, and the press is
+    not known. The gear changer has to have made a link of its own for it, and the shift
+    cannot be older than the link."""
+    a = r["at"]
+    return (None not in (r["press"], a["advertised"], a["connected"], a["written"], r["link"], r["scan"])
+            and a["connected"] <= a["written"] and r["scan"] <= r["link"] and a["connected"] <= r["ms"])
 
 
 def missed(r):
@@ -130,7 +146,7 @@ def missed(r):
 
 def phase(r):
     """Where in the component's scan interval the link came, ms."""
-    return (r["link"] - r["scan"]) % SCAN_MS if r["link"] is not None else None
+    return None if r["link"] is None or r["scan"] is None else (r["link"] - r["scan"]) % SCAN_MS
 
 
 def spread(rows):
@@ -153,61 +169,194 @@ def chain(r):
     return None if a["connected"] is None or a["written"] is None else a["written"] - a["connected"]
 
 
-def judge(rows, asked=()):
-    """`asked`: the steps that were to run. One with nothing counted is not measured."""
+def images_of(step, digest):
+    """Which images a step's boards run, for its rows."""
+    return " ".join(f"{n}={digest[n][:16]}" for n in B.NEEDS[step])
+
+
+def flaws(step, rows):
+    """What is wrong with the record of one run: words, none when it is whole. Every row is
+    there once and in order, the lever's own numbers follow each other, and the step came to
+    its end."""
     out = []
+    if len({r.get("id") for r in rows}) != 1:
+        out.append("rows of more than one run")
+    if [r.get("i") for r in rows] != list(range(len(rows))):
+        out.append("rows missing, double or in another order")
+    if rows[-1].get("done") != sum("pressing" in r for r in rows):
+        out.append("it did not come to its end")
+    last, blank = None, 0           # the lever's newest number; presses since without one
+    for r in rows:
+        if "from" in r:
+            last, blank = r["from"], 0
+        elif "steps" in r and r["press"] is None:
+            blank += 1
+        elif "steps" in r:
+            # A press without a number may or may not have been one of the lever's.
+            if last is None or not 1 <= r["press"] - last <= 1 + blank:
+                out.append(f"the lever's press {r['press']} follows its press {last}")
+            last, blank = r["press"], 0
+    return out
+
+
+def mixed(rows):
+    """{step: words}: rows that do not belong together."""
+    out, arms = {}, collections.defaultdict(set)
+    for r in rows:
+        arms[CODE[r["step"]]].add(r.get("images"))
     for step in STEPS:
-        mine = [r for r in rows if r["step"] == step and "steps" in r]
-        # A press that was begun and has no row: the step stopped in the middle of it.
-        open_ = max(0, sum(r["step"] == step and "pressing" in r for r in rows) - len(mine))
-        if not mine and not open_:
-            if step in asked or any(r["step"] == step for r in rows):
+        mine = [r for r in rows if r["step"] == step]
+        runs = [r.get("run") for r in mine]
+        say = []
+        if {r.get("arm") for r in mine} - {CODE[step]}:
+            say.append("rows of the other arm")
+        if len(arms[CODE[step]]) > 1 or arms["old"] & arms["new"]:
+            say.append("rows of more than one build of this arm")
+        if mine and (None in runs or runs != sorted(runs) or
+                     sorted(set(runs)) != list(range(1, max(runs) + 1)) or max(runs) > RUNS_MOST):
+            say.append(f"not runs 1 to at most {RUNS_MOST}, one after the other")
+        if say:
+            out[step] = "; ".join(say)
+    return out
+
+
+def judge_run(step, rows, bad):
+    """One run of a step. `bad`: what is wrong with its record. Then nothing passes."""
+    out = []
+    mine = [r for r in rows if "steps" in r]
+    # A press that was begun and has no row: the step stopped in the middle of it.
+    open_ = max(0, sum("pressing" in r for r in rows) - len(mine))
+    if bad:
+        out.append((f"{step}: the record", "NOT MEASURED", bad))
+    if not mine and not open_:
+        return out + [(f"{step}: the presses", "NOT MEASURED", "no press counted")]
+    n = collections.Counter(map(fate, mine))
+    unknown = n["unread"] + open_
+    known = len(mine) - n["unread"]
+    words = (f"{known} first presses with a known end: {n['ran']} ran, {n['lost']} lost, "
+             f"{n['twice']} twice or the wrong way, {n['late']} late; {unknown} not known")
+    whole = not bad and known >= COUNT[step] and unknown <= (UNKNOWN_MOST if step == "old" else 0)
+    if step == "old":
+        # Those not known can each be a loss: no FAIL while they could make up the number.
+        out.append(("old: the loss is there",
+                    "NOT MEASURED" if not whole else "PASS" if n["lost"] >= REPRODUCED else
+                    "FAIL" if n["lost"] + unknown < REPRODUCED else "NOT MEASURED", words))
+        lost = [r for r in mine if fate(r) == "lost"]
+        if len(lost) >= REPRODUCED:
+            got = [missed(r) for r in lost]
+            late = sum(m is not None and m > 0 for m in got)
+            first = sum(m == 0 for m in got)
+            out.append(("old: the lost ones were not heard in the first window",
+                        "NOT MEASURED" if not whole else "PASS" if late >= WINDOW_SHARE * len(lost) else
+                        "FAIL" if first > (1 - WINDOW_SHARE) * len(lost) else "NOT MEASURED",
+                        f"{late} of {len(lost)} not, {first} heard, {len(lost) - late - first} not known"))
+    else:
+        out.append((f"{step}: none lost, none twice, none late",
+                    "FAIL" if n["lost"] or n["twice"] or n["late"] else
+                    "PASS" if whole else "NOT MEASURED", words))
+    at = [p for p in map(phase, mine) if p is not None]
+    if len(mine) >= 20:
+        near, inside = close_together(at), sum(p <= PHASE_MS for p in at)
+        need = PHASE_SHARE * len(mine)
+        out.append((f"{step}: links are made in a scan window",
+                    "NOT MEASURED" if len(at) < need or not whole else
+                    "PASS" if min(near, inside) >= need else "FAIL",
+                    f"of {len(mine)}: {len(at)} stamped, {near} within {SPREAD_MS} ms of each other, "
+                    f"{inside} within {PHASE_MS} ms of a window's begin"))
+    out.append((f"{step}: the images", "-", f"{rows[0].get('images')}, as in IMAGES"))
+    out.append((f"{step}: the steps", "-", spread(mine)))
+    ms = sorted(x for x in map(chain, mine) if x is not None)
+    if ms:
+        out.append((f"{step}: link to first write", "-",
+                    f"P50/P95/max {round(percentile(ms, 50))}/{round(percentile(ms, 95))}/{ms[-1]} ms"))
+    out.append((f"{step}: windows missed", "-", ", ".join(
+        f"{'no link' if k is None else k}: {c}" for k, c in sorted(
+            collections.Counter(map(missed, mine)).items(), key=lambda x: (x[0] is None, x[0] or 0))) +
+        f"; links broken and made again: {sum(r['links'] > 1 for r in mine)}"))
+    return out
+
+
+def judge(rows, asked=()):
+    """`asked`: the steps that were to run. One with nothing counted is not measured. The last
+    run of a step gives its verdict, but a limit that an earlier run broke stays broken."""
+    rows, out = settled(rows), []
+    wrong = mixed(rows)
+    for step in STEPS:
+        mine = [r for r in rows if r["step"] == step]
+        if not mine:
+            if step in asked:
                 out.append((f"{step}: the presses", "NOT MEASURED", "no press counted"))
             continue
-        n = collections.Counter(map(fate, mine))
-        unknown = n["unread"] + open_
-        known = len(mine) - n["unread"]
-        words = (f"{known} first presses with a known end: {n['ran']} ran, {n['lost']} lost, "
-                 f"{n['twice']} twice or the wrong way, {n['late']} late; {unknown} not known")
-        wrong = n["twice"] + n["late"]
-        if step == "old":
-            # Those not known can each be a loss: no FAIL while they could make up the number.
-            verdict = ("PASS" if n["lost"] >= REPRODUCED else
-                       "FAIL" if known >= COUNT[step] and n["lost"] + unknown < REPRODUCED else
-                       "NOT MEASURED")
-            out.append(("old: the loss is there", verdict, words))
-            lost = [r for r in mine if fate(r) == "lost"]
-            if len(lost) >= REPRODUCED:
-                got = [missed(r) for r in lost]
-                late = sum(m is not None and m > 0 for m in got)
-                first = sum(m == 0 for m in got)
-                out.append(("old: the lost ones were not heard in the first window",
-                            "PASS" if late >= WINDOW_SHARE * len(lost) else
-                            "FAIL" if first > (1 - WINDOW_SHARE) * len(lost) else "NOT MEASURED",
-                            f"{late} of {len(lost)} not, {first} heard, {len(lost) - late - first} not known"))
-        else:
-            out.append((f"{step}: none lost, none twice, none late",
-                        "FAIL" if n["lost"] or wrong else
-                        "PASS" if known >= COUNT[step] and not unknown else "NOT MEASURED", words))
-        at = [p for p in map(phase, mine) if p is not None]
-        if len(mine) >= 20:
-            near, inside = close_together(at), sum(p <= PHASE_MS for p in at)
-            need = PHASE_SHARE * len(mine)
-            out.append((f"{step}: links are made in a scan window",
-                        "PASS" if min(near, inside) >= need else
-                        "NOT MEASURED" if len(at) < need else "FAIL",
-                        f"of {len(mine)}: {len(at)} stamped, {near} within {SPREAD_MS} ms of each other, "
-                        f"{inside} within {PHASE_MS} ms of a window's begin"))
-        out.append((f"{step}: the steps", "-", spread(mine)))
-        ms = sorted(x for x in map(chain, mine) if x is not None)
-        if ms:
-            out.append((f"{step}: link to first write", "-",
-                        f"P50/P95/max {round(percentile(ms, 50))}/{round(percentile(ms, 95))}/{ms[-1]} ms"))
-        out.append((f"{step}: windows missed", "-", ", ".join(
-            f"{'no link' if k is None else k}: {c}" for k, c in sorted(
-                collections.Counter(map(missed, mine)).items(), key=lambda x: (x[0] is None, x[0] or 0))) +
-            f"; links broken and made again: {sum(r['links'] > 1 for r in mine)}"))
+        runs = {}
+        for r in mine:
+            runs.setdefault(r.get("run"), []).append(r)
+        broken, names = {}, list(runs)
+        for run, its in runs.items():
+            bad = "; ".join(([wrong[step]] if step in wrong else []) + flaws(step, its))
+            got = judge_run(step, its, bad)
+            if run != names[-1]:
+                for name, verdict, words in got:
+                    if verdict == "FAIL":
+                        broken[name] = f"run {run}: {words}"
+                    if verdict != "-":
+                        out.append((f"{name} (run {run})", "-", f"{verdict.lower()}: {words}"))
+                continue
+            for name, verdict, words in got:
+                if name in broken:
+                    verdict, words = "FAIL", f"{broken.pop(name)}. Run {run}: {words}"
+                out.append((name, verdict, words))
+            out += [(name, "FAIL", words) for name, words in broken.items()]
     return out
+
+
+WHOLE = ("run", "links", "nth")
+MAYBE = ("press", "ms", "link", "scan")         # a whole number, or null
+
+
+def flaw(r):
+    """Why this is not a row of this script, or None. A number that is none ("NaN") would hold
+    every limit."""
+    def whole(x):
+        return type(x) is int
+    if not isinstance(r, dict) or r.get("step") not in STEPS:
+        return "no row of a step"
+    if not whole(r.get("run")) or not whole(r.get("i")) or not all(isinstance(r.get(k), str) for k in ("id", "arm", "images")):
+        return "it does not say its run, its arm and its images"
+    kinds = [k for k in ("from", "pressing", "steps", "again", "unsure", "stopped", "done") if k in r]
+    if len(kinds) != 1:
+        return "not one thing that happened"
+    if kinds[0] not in ("steps", "stopped") and not whole(r[kinds[0]]):
+        return f"{kinds[0]} is no number"
+    if kinds[0] == "steps":
+        at, steps = r.get("at"), r["steps"]
+        if (not all(whole(r.get(k)) for k in WHOLE) or r.get("way") not in (0, 1) or
+                not all(k in r and (r[k] is None or whole(r[k])) for k in MAYBE) or
+                not isinstance(at, dict) or
+                not all(s in at and (at[s] is None or whole(at[s])) for s in STAGES) or
+                not (steps is None or isinstance(steps, list) and len(steps) == 2 and
+                     all(whole(x) and x >= 0 for x in steps))):
+            return "a press with a value missing or of the wrong kind"
+    return None
+
+
+def load(path):
+    """The rows of a file. Stop, with the number of the line, for one that is none."""
+    try:
+        lines = Path(path).read_bytes().split(b"\n")
+    except OSError as exc:
+        raise Stop(f"{path}: {exc.strerror}") from None
+    if not lines[-1]:
+        lines.pop()                     # what follows the last line's end
+    rows = []
+    for i, line in enumerate(lines, 1):
+        try:
+            rows.append(json.loads(line))
+            wrong = flaw(rows[-1])
+        except ValueError:
+            wrong = "cut short, blank or not JSON"
+        if wrong:
+            raise Stop(f"NOT MEASURED: {path}, line {i} of {len(lines)}: {wrong}")
+    return rows
 
 
 def show(verdicts, say=print):
@@ -258,20 +407,24 @@ class First(B.Lever):
             self.rig.sleep(0.5)
         raise Stop(f"the lever's link does not end within {limit} s")
 
-    def press_first(self, idle_s, gap):
-        """One press with no link: (its row, the gear before, the gear after). A press the
-        lever did not count is "silent": what it did is not known."""
+    def press_first(self, idle_s, gap, nth, check):
+        """One press with no link: (its row, the gear before, the gear after). `check` gets the
+        gear before. A press the lever did not count is "silent": it had a link, or did not
+        take the press, and what it did is not known."""
         rig = self.rig
         # Near the end of a long rest, not every half second: the lever sleeps, as on a bike.
         if idle_s > 60:
-            rig.sleep(idle_s - 10)
+            rig.wait(idle_s - 10)
         self.rest(60)
         before, was = self.gear(), self.told("l15", "rm times", TIMES)
-        if before is None or was is None:
+        linked = self.told("feather", "eq times", LINK)
+        if before is None or was is None or linked is None:
             raise Stop("a board does not say how it stands")
+        check(before)
         rig.sleep(gap)
         way = self.way(before)
-        rig.put({"pressing": True})         # if the step stops now, this press is not known
+        rig.held()
+        rig.put({"pressing": nth})         # if the step stops now, this press is not known
         rig.ask("l15", f"rm press {way} 80", B.PRESSED_BLE, once=True)
         rig.sleep(READ_S)
         rig.clock.clear()
@@ -286,8 +439,11 @@ class First(B.Lever):
         at = dict(zip(STAGES, t[2:9] if t else [None] * len(STAGES)))
         if t is None or t[0] != (was[0] + 1) & 0xFFFFFFFF:
             steps = None                    # which press was it, or did the lever not take it?
-        return {"way": way, "gap": round(gap, 3), "steps": steps, "ms": ms, "at": at, "seen": after,
-                "silent": t is not None and t[0] == was[0],
+        silent = t is not None and t[0] == was[0]
+        if link is not None and link[0] <= linked[0]:
+            link = None                     # of an earlier press
+        return {"nth": nth, "press": t[0] if t and not silent else None, "silent": silent,
+                "way": way, "gap": round(gap, 3), "steps": steps, "ms": ms, "at": at, "seen": after,
                 "links": t[9] if t else 0, "expired": t[10] - was[10] if t else None,
                 "link": link[1] if link and at["connected"] is not None else None,
                 "scan": link[2] if link else None, "not_made": link[4] if link else None}, before, after
@@ -295,84 +451,169 @@ class First(B.Lever):
 
 def step(rig, name):
     lever, idle_s = First(rig, CODE[name]), IDLE_S[name]
+    rig.held()
+    rig.changed = frozenset()
     lever.ready(idle_s)
-    if idle_s > 60:
-        # Not counted: it makes the link that has to end before the first one that is. The
-        # lever has just been flashed or told its time, and a press now would follow that.
-        lever.press_ble()
-    seed = 1000 * len(rig.of(name)) + STEPS.index(name)
-    rng = random.Random(seed)
-    mine = [r for r in rig.of(name) if "steps" in r]
-    last = mine[-1]["seen"] if mine else None           # a step that goes on
+    rows = rig.now_run()
+    begun, mine = sum("pressing" in r for r in rows), [r for r in rows if "steps" in r]
+    # The gear after the newest press, None when that was not read. "?": no press to look
+    # back at, or one that the step stopped in, which is not known anyway.
+    last = mine[-1]["seen"] if mine and mine[-1]["nth"] == begun - 1 else "?"
+    if "feather" in rig.changed and last != "?":
+        last = None                     # flashed since: its count of shifts began anew
 
     def check(now):
         """A shift between two looks at rest belongs to no press: the one before ran again.
         A look that does not tell leaves that press unknown."""
-        n = sum("steps" in r for r in rig.of(name))
-        if n:
+        if last != "?":
             got = ran(last, now) if last and now else None
             if got != (0, 0):
-                rig.put({"unsure" if got is None else "again": n - 1})
+                rig.put({"unsure" if got is None else "again": begun - 1})
 
+    check(lever.gear() if last != "?" else None)
+    last = "?"
+    if idle_s > 60:
+        # Not counted: it makes the link that has to end before the first one that is. The
+        # lever has just been flashed or told its time, and a press now would follow that.
+        lever.press_ble()
+    was = lever.told("l15", "rm times", TIMES)
+    if was is None:
+        raise Stop("the lever does not say its press's number")
+    rig.put({"from": was[0]})
+    rng = random.Random(1000 * len(rig.of(name)) + STEPS.index(name))
     while True:
-        mine = [r for r in settled(rig.of(name)) if "steps" in r]
-        stopped_in = max(0, sum("pressing" in r for r in rig.of(name)) - len(mine))
-        unknown = sum(fate(r) == "unread" for r in mine) + stopped_in
+        mine = [r for r in settled(rig.now_run()) if "steps" in r]
+        known = sum(fate(r) != "unread" for r in mine)
         # For `new` and `long` one unknown press already rules out a PASS.
-        if len(mine) - unknown + stopped_in >= COUNT[name] or unknown > (UNKNOWN_MOST if name == "old" else 0):
+        if known >= COUNT[name] or begun - known > (UNKNOWN_MOST if name == "old" else 0):
             # The last press can have run a second time as well.
             rig.sleep(GAP_S[1])
             check(lever.gear())
+            rig.put({"done": begun})
             return
-        row, before, after = lever.press_first(idle_s, rng.uniform(*GAP_S))
-        check(before)
-        last = after
+        row, before, after = lever.press_first(idle_s, rng.uniform(*GAP_S), begun, check)
+        begun, last = begun + 1, after
         rig.put(row)
-        n = len(mine) + 1
         m, ms = missed(row), chain(row)
-        rig.say(f"   {n}: {fate(row)}{', not counted by the lever' if row['silent'] else ''}; "
+        rig.say(f"   {begun}: {fate(row)}{', not counted by the lever' if row['silent'] else ''}; "
                 f"window {'?' if m is None else m + 1} ({'?' if phase(row) is None else phase(row)} ms in), "
                 f"link after {row['at']['connected']} ms, link to write {'?' if ms is None else ms} ms")
 
 
 def settled(rows):
     """The rows of a file, with what was seen only after a press put into its row."""
-    out, by = [dict(r) for r in rows], collections.defaultdict(list)
+    out, by = [dict(r) for r in rows], {}
     for r in out:
         if "steps" in r:
-            by[r["step"]].append(r)
-        else:
-            for key, mark in (("again", "after"), ("unsure", "unsure")):
-                if key in r and 0 <= r[key] < len(by[r["step"]]):
-                    by[r["step"]][r[key]][mark] = True
+            by[r["step"], r.get("run"), r["nth"]] = r
+        for key, mark in (("again", "after"), ("unsure", "unsure")):
+            if key in r and (its := by.get((r["step"], r.get("run"), r[key]))):
+                its[mark] = True
     return out
+
+
+# ── The runs of a step, and the lock ─────────────────────────────────────────
+
+class Unlocked(Stop):
+    """The bench is not ours any more: nothing else may run."""
+
+
+class Runs:
+    """Before side_bench.py's Rig, whose begin() forgets a step that had ended. Here every run
+    stays. The other steps of side_bench.py do not come here."""
+
+    lock = None                 # (file, holder)
+    this, changed = None, frozenset()
+
+    def held(self):
+        if self.lock:
+            try:
+                B.check_lock(*self.lock)
+            except (Stop, OSError) as exc:
+                raise Unlocked(f"the bench lock: {exc}") from None
+
+    def begin(self, step):
+        """The next run of a step, or one that stopped goes on. Stop when it may not run."""
+        images, mine = images_of(step, self.digest), self.of(step)
+        self.step = step
+        if any(r["images"] != images for r in self.rows if r["arm"] == CODE[step]):
+            raise Stop("the rows here are of another build: give another --out")
+        number, name = 1, uuid.uuid4().hex[:12]
+        if mine:
+            number, name = mine[-1]["run"], mine[-1]["id"]
+            if "done" in mine[-1]:
+                code = code_of(judge(mine, [step]))
+                if code != 2:
+                    raise Stop("it has passed: it is not run again" if code == 0 else
+                               "it has FAILED, and is not repeated to get a pass (runbook, section 5)")
+                if number >= RUNS_MOST:
+                    raise Stop(f"{RUNS_MOST} runs without a result: look for the reason first (runbook, section 5)")
+                number, name = number + 1, uuid.uuid4().hex[:12]
+        self.held()
+        self.this = {"run": number, "id": name, "arm": CODE[step], "images": images}
+        self._save("rows.jsonl", "".join(json.dumps(r) + "\n" for r in self.rows))
+
+    def put(self, row):
+        super().put({**row, **self.this, "i": len(self.now_run())})
+
+    def now_run(self):
+        """The rows of this run, so far."""
+        return [r for r in self.of(self.step) if r["id"] == self.this["id"]]
+
+    def wait(self, s):
+        """A long sleep, with an eye on the lock."""
+        while s > 0:
+            self.held()
+            self.sleep(min(s, LOCK_S))
+            s -= LOCK_S
+
+    def _runs(self, board, image):
+        self.changed = self.changed | {board}
+        super()._runs(board, image)
+
+
+class Bench(Runs, B.Rig):
+    def __init__(self, images, out, lock, holder):
+        self.lock = (lock, holder)
+        rows = Path(out) / "rows.jsonl"
+        if rows.exists():
+            load(rows)                  # says which line is broken
+        super().__init__(images, out, lock, holder)
 
 
 def run(rig, steps):
     try:
         for name in steps:
-            rig.begin(name)
-            rig.say(f"== {name}")
+            try:
+                rig.begin(name)
+            except Stop as exc:
+                rig.say(f"== {name} is not run: {exc}")
+                if isinstance(exc, Unlocked):
+                    break
+                continue
+            rig.say(f"== {name}, run {rig.this['run']}")
+            gone = False
             try:
                 step(rig, name)
-                rig.put({"done": True})
             except Exception as exc:
+                gone = isinstance(exc, Unlocked)
                 rig.put({"stopped": B.why(exc)})
                 rig.say(f"   stopped: {B.why(exc)}")
             finally:
                 rig.close()
-            show(judge([r for r in settled(rig.rows) if r["step"] == name], [name]),
-                 lambda x: rig.say("   " + x))
+            show(judge(rig.of(name), [name]), lambda x: rig.say("   " + x))
+            if gone:
+                break
     except KeyboardInterrupt:
         rig.say("Ctrl+C: started again by its name, the step goes on")
     finally:
         rig.close()
-    return judge(settled(rig.rows), steps)
+    return judge(rig.rows, steps)
 
 
 # ── Invented boards ──────────────────────────────────────────────────────────
 
-class FakeRig(B.Rig):
+class FakeRig(Runs, B.Rig):
     """A lever and a gear changer with the timing of one_press(), on a clock of their own. It
     tests this script and says nothing about a board. `bad`: "loss" (the new code loses as the
     old), "slow" (the old code loses, but by a slow join and not by a missed window), "twice",
@@ -386,7 +627,7 @@ class FakeRig(B.Rig):
         self.up = {"l15": 5.0, "feather": 77.0}     # when each board started, by our clock
         self.idle, self.ends, self.paired = 1200, 0.0, False
         self.n = self.expired = self.links = 0
-        self.pressed, self.at, self.scan = 0.0, dict.fromkeys(STAGES), 50.0
+        self.pressed, self.at, self.scan = 0.0, dict.fromkeys(STAGES), 77.0
         self.gears, self.due, self.start = {"gear": 5, "shifts": 0}, [], 0.0
 
     def say(self, text):
@@ -471,7 +712,7 @@ class FakeRig(B.Rig):
                     "".join(f" {s} {'-' if v is None else v}" for s, v in self.at.items()) +
                     f"; links 1 expired {self.expired} now {now} ms")
         if line == "eq times":
-            link = self.pressed + (self.at["connected"] or 0) / 1000
+            link = (self.pressed or self.scan) + (self.at["connected"] or 0) / 1000
             return (f"remote link {self.links} at {self.clock_of(board, link)} of the scan at "
                     f"{self.clock_of(board, self.scan)}, secured 0; not made 0 now {now} ms")
         if line == "eq gear":
@@ -496,7 +737,7 @@ def main(argv=None):
     r.add_argument("steps", nargs="+", choices=STEPS)
     j = s.add_parser("judge")
     j.add_argument("rows")
-    j.add_argument("steps", nargs="*", metavar="step", help="those that were to run")
+    j.add_argument("steps", nargs="*", metavar="step", help="those that were to run (all)")
     a = p.parse_args(argv)
     if a.do == "model":
         model()
@@ -504,14 +745,18 @@ def main(argv=None):
     if a.do == "judge":
         if set(a.steps) - set(STEPS):
             p.error(f"a step is one of {', '.join(STEPS)}")
-        got = judge(settled([json.loads(x) for x in Path(a.rows).read_text().splitlines()]), a.steps)
+        try:
+            got = judge(load(a.rows), a.steps or STEPS)
+        except Stop as exc:
+            print(exc)
+            return 2
     elif a.do == "dry":
         rig = FakeRig([b for b in a.bad.split(",") if b])
         got = run(rig, STEPS)
         print("\n".join(x for x in rig.said if "stopped" in x))
     else:
         try:
-            got = run(B.Rig(a.images, a.out, a.lock, a.holder), a.steps)
+            got = run(Bench(a.images, a.out, a.lock, a.holder), a.steps)
         except Stop as exc:
             print(exc)
             return 2

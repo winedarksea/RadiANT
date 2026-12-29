@@ -98,8 +98,12 @@ $a = '--images','build\first_press','--out','build\first_press_run','--lock',$lo
 & $py tools\first_press_bench.py judge build\first_press_run\rows.jsonl old new long   # the whole result
 ```
 
-`$lock` and `$name` are as in the [side work runbook](2026-12-27-side-work-runbook.md). A step that stops goes on
+`$lock` and `$name` are as in the [side work runbook](2026-12-27-side-work-runbook.md). The script looks at the lock
+again before every press, and every 60 s of the long wait. When it is gone, the script stops. A step that stops goes on
 where it was when started again by its name.
+
+Every row says its run, its arm and the checksums of its two images, and is numbered. `judge` passes nothing when a row
+is missing, double, of another run or of another build, and names the line that is cut short or blank.
 
 For `old` and `new` the link ends after 6 s without a press, not 20 min (`rm idle 6`). Then the script waits a random
 0.3 to 3.3 s, so that presses fall evenly over the scan interval, and presses for 80 ms. 2.5 s later it reads the
@@ -119,19 +123,26 @@ on the first advertisement it hears and counts none, and it is not told of a win
 
 | Limit | Why this one |
 |---|---|
-| `old`: at least 3 of 80 lost | The loss has to be there first. At 7 % a run shows 3 or more 93 times in 100, at 11 % 99 times. With fewer, `new` proves nothing about this fault |
+| `old`: at least 3 of 80 lost, with at least 80 presses whose end is known | The loss has to be there first. At 7 % a run shows 3 or more 93 times in 100, at 11 % 99 times. With fewer, `new` proves nothing about this fault |
 | `old`: at least 4 of 5 lost presses were not heard in the first window | This tests the cause. If the link came in the first window and the press was still lost, the time went into the steps after it, and the change is the wrong one. A lost press whose window is not known counts for neither side |
 | At least 95 % of the links within 35 ms of each other, and within 45 ms of a window's begin | It shows that the windows are where the model puts them: 31.25 ms wide, and 4 ms for two clocks of whole ms and the report. Where the first window starts after the scan call is not known, hence the second figure |
 | `new`: 200 of 200 ran | None in 200 means a loss under 1.5 % (95 % sure) |
 | `new`: none ran twice, none the wrong way, none more than 1.3 s after its press | An input older than 1 s must not shift. 0.3 s for the write and for reading two clocks. A shift seen after the gear was read counts for the press before |
 | `long`: 3 of 3 ran, by the same rules | The real wait. Three presses only show that nothing special happens there |
-| `new`, `long`: no press with an unknown end | It could hide a loss. Unknown: a board did not say, the lever did not count the press, the time of the shift is missing, the gear does not fit between two looks, or the step stopped in the middle of the press. The step ends there, as not measured |
+| `new`, `long`: no press with an unknown end | It could hide a loss. Unknown: a board did not say, the lever did not count the press, a time stamp of the link or of the write is missing, the shift seems to begin before its link, the gear does not fit between two looks, or the step stopped in the middle of the press. The step ends there, as not measured |
 
-**Repeats.** A `new` or `long` step that ends only with a press unknown (nothing lost, twice or late) is *not
-measured*. It may be started again, and begins at press 1: at most **3 runs in all**. If the third has an unknown press
-too, the result is *not measured* and the reason for the unknown ones is looked for first. A run with a press lost,
-twice or late is a FAIL: it is not repeated to get a pass. It is reported, and a new run needs a new change or a new
-reason written here. `old` goes on past up to 4 unknown presses, which others replace.
+**What counts as a first press.** The lever numbers a press only when it has no link, and clears its time stamps then.
+So a new number with a link and a write stamped after it is a first press. A press without a number may have had a link.
+One that shifted without those stamps cannot be shown to be a first press either: both are unknown. A press that has a
+number and did not shift is lost, with or without a link.
+
+**Repeats.** The script holds to these. A `new` or `long` step that ends only with a press unknown (nothing lost, twice
+or late) is *not measured*. Started again by its name, it begins at press 1: at most **3 runs in all**. If the third has
+an unknown press too, the result is *not measured* and the reason for the unknown ones is looked for first. A run with a
+press lost, twice or late is a FAIL: it stays in the rows, the verdict stays FAIL, and the step is not run again to get a
+pass. It is reported, and a new run needs a new change or a new reason written here, and another `--out`. `old` goes on
+past up to 4 unknown presses, which others replace. With more it ends as not measured, and the same 3 runs hold for it.
+A step that passed is not run again either.
 
 Exit code: 0 all held, 1 one broken, 2 not measured. A step that was asked for and counted no press is not measured.
 

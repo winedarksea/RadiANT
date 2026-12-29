@@ -4,8 +4,14 @@
 
 from __future__ import annotations
 
+import contextlib
+import copy
+import io
+import json
+import random
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -72,14 +78,18 @@ class Dry(unittest.TestCase):
     def test_one_press_not_known_is_no_pass(self):
         rows, mine = self.judged()
         self.assertEqual(self.verdicts(rows)[NEW], "PASS")
-        for spoil in ({"steps": None}, {"ms": None}, {"unsure": True}):
+        at = mine[7]["at"]
+        for spoil in ({"steps": None}, {"ms": None}, {"unsure": True},
+                      {"ms": -5}, {"ms": at["connected"] - 1},      # before its press, before its link
+                      {"at": {**at, "advertised": None}}, {"at": {**at, "connected": None}},
+                      {"at": {**at, "written": None}}, {"link": None}, {"scan": None}, {"press": None}):
             was = dict(mine[7])
             mine[7].update(spoil)
             self.assertEqual(self.verdicts(rows)[NEW], "NOT MEASURED", spoil)
             mine[7].clear()
             mine[7].update(was)
         # begun, and no row: the step stopped in the middle of it
-        self.assertEqual(self.verdicts(rows + [{"step": "new", "pressing": True}])[NEW], "NOT MEASURED")
+        self.assertEqual(self.verdicts([r for r in rows if r is not mine[-1]])[NEW], "NOT MEASURED")
 
     def test_a_press_the_lever_did_not_count(self):
         class Deaf(F.FakeRig):
@@ -137,11 +147,230 @@ class Dry(unittest.TestCase):
         for seed in range(4):
             self.assertIn(sit(["mute"], seed, ("new",))[1][NEW][0], ("PASS", "NOT MEASURED"))
 
+    def test_the_old_arm_needs_its_80(self):
+        class Dies(F.FakeRig):
+            def _press(self, way):
+                if self.n == 30:
+                    raise OSError("the port went")
+                super()._press(way)
+
+        rig = Dies()
+        got = {name: v for name, v, _ in F.run(rig, ("old",))}
+        self.assertGreaterEqual(sum("steps" in r and F.fate(r) == "lost" for r in rig.rows), F.REPRODUCED)
+        self.assertEqual((got[LOSS], got[WHERE]), ("NOT MEASURED", "NOT MEASURED"))
+
+    def test_a_press_with_a_link_up(self):
+        class Up(F.FakeRig):
+            """At press 5 the link is there already. The lever does not number the press."""
+            up_ = False
+
+            def _press(self, way):
+                super()._press(way)
+                if self.n == 5 and not self.up_:
+                    self.up_, self.n = True, 4
+
+        rig = Up()
+        got = {name: v for name, v, _ in F.run(rig, ("new",))}
+        self.assertTrue(rig.up_)
+        self.assertEqual(got[NEW], "NOT MEASURED")
+
+    def test_a_link_of_an_earlier_press(self):
+        class Old(F.FakeRig):
+            """The gear changer still tells of the link before."""
+            def _press(self, way):
+                super()._press(way)
+                self.links -= self.n == 5
+
+        got = {name: v for name, v, _ in F.run(Old(), ("new",))}
+        self.assertEqual(got[NEW], "NOT MEASURED")
+
     def test_too_few(self):
         rig, _ = sit(steps=("new",))
         rows = F.settled(rig.rows)[:150]
         self.assertEqual(F.code_of(F.judge(rows)), 2)
         self.assertEqual(F.code_of([]), 2)
+
+
+def line(rows):
+    return "".join(json.dumps(r) + "\n" for r in rows)
+
+
+class Record(unittest.TestCase):
+    """Rows that are missing, double, mixed or cut never pass."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.good = sit()[0].rows
+
+    def code(self, text, steps=()):
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as out:
+            p = Path(d) / "rows.jsonl"
+            p.write_text(text)
+            return F.main(["judge", str(p), *steps]), out.getvalue()
+
+    def test_a_whole_record_passes(self):
+        self.assertEqual(self.code(line(self.good))[0], 0)
+
+    def test_a_step_that_did_not_end(self):
+        # the last press was not looked at again: it can have run a second time
+        last = max(i for i, r in enumerate(self.good) if r["step"] == "new")
+        self.assertIn("done", self.good[last])
+        self.assertEqual(self.code(line(self.good[:last] + self.good[last + 1:]))[0], 2)
+
+    def test_a_step_that_is_not_there(self):
+        self.assertEqual(self.code(line(r for r in self.good if r["step"] != "old"))[0], 2)
+
+    def test_a_double_row_does_not_hide_a_missing_one(self):
+        at = [i for i, r in enumerate(self.good) if "steps" in r and r["step"] == "new"]
+        rows = copy.deepcopy(self.good)
+        rows[at[9]] = dict(rows[at[8]])
+        self.assertEqual(self.code(line(rows))[0], 2)
+        rows[at[9]].update(i=self.good[at[9]]["i"], nth=9)      # and only the lever's number tells
+        code, said = self.code(line(rows))
+        self.assertEqual(code, 2)
+        self.assertIn("the lever's press", said)
+
+    def test_two_runs_mixed(self):
+        other = sit(seed=2)[0].rows
+        n = len(self.good) // 2
+        self.assertEqual(self.code(line(self.good[:n] + other[n:]))[0], 2)
+        for key, value in (("id", "x"), ("images", "x"), ("arm", "old"), ("run", 2)):
+            rows = copy.deepcopy(self.good)
+            i = next(i for i, r in enumerate(rows) if r["step"] == "new" and "steps" in r)
+            rows[i][key] = value
+            self.assertEqual(self.code(line(rows))[0], 2, key)
+
+    def test_both_arms_with_the_same_images(self):
+        self.assertEqual(self.code(line({**r, "images": "x"} for r in self.good))[0], 2)
+
+    def test_a_line_that_is_none(self):
+        text, n = line(self.good), len(self.good)
+        for broken, where in ((text[:-9], n), (text + "\n", n + 1), (text + '{"step": "new"', n + 1),
+                              ("\n" + text, 1), (text + "[]\n", n + 1),
+                              (re.sub(r'"ms": \d+', '"ms": NaN', text, count=1), None)):
+            code, said = self.code(broken)
+            self.assertEqual(code, 2)
+            self.assertRegex(said, rf"NOT MEASURED: .*, line {where or '[0-9]+'} of ")
+        self.assertEqual(self.code("")[0], 2)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(F.main(["judge", "no such file"]), 2)
+
+    def test_no_line_can_be_taken_out(self):
+        """Any lines gone, twice or in another place, 300 times, in a good and in a bad file:
+        never a pass."""
+        rng = random.Random(3)
+        bad = sit(["loss"], steps=("new",))[0].rows
+        for rows, steps in ((self.good, F.STEPS), (bad, ("new",))):
+            for _ in range(150):
+                spoilt, how = list(rows), rng.randrange(3)
+                i = rng.randrange(len(rows))
+                if how == 0:
+                    del spoilt[i:i + rng.randint(1, 5)]
+                elif how == 1:
+                    spoilt.insert(rng.randrange(len(rows)), rows[i])
+                else:
+                    j = rng.randrange(len(rows))
+                    if rows[i]["step"] != rows[j]["step"] or i == j:
+                        continue
+                    spoilt[i], spoilt[j] = spoilt[j], spoilt[i]
+                self.assertNotEqual(F.code_of(F.judge(spoilt, steps)), 0, (how, i))
+
+
+class Again(unittest.TestCase):
+    """A step that is started again (the runbook, section 5)."""
+
+    def test_a_fail_stays(self):
+        for bad in ("loss", "twice", "stale"):
+            rig = F.FakeRig([bad])
+            F.run(rig, ("new",))
+            rows = list(rig.rows)
+            rig.bad = set()                     # now it would pass
+            got = {name: v for name, v, _ in F.run(rig, ("new",))}
+            self.assertEqual(got[NEW], "FAIL", bad)
+            self.assertEqual(rig.rows, rows)    # not run, and nothing forgotten
+
+    def test_a_fail_of_an_earlier_run_stays(self):
+        lost = [r for r in sit(["loss"], steps=("new",))[0].rows]
+        good = [{**r, "run": 2, "id": "x"} for r in sit(steps=("new",))[0].rows]
+        got = F.judge(lost + good, ("new",))
+        self.assertEqual({n: v for n, v, _ in got}[NEW], "FAIL")
+        self.assertEqual(F.code_of(got), 1)
+
+    def silent(self, times):
+        class Silent(F.FakeRig):
+            left = times
+
+            def _press(self, way):
+                if self.left and "steps" in self.rows[-2]:
+                    self.left -= 1
+                else:
+                    super()._press(way)
+        return Silent()
+
+    def test_an_unknown_press_starts_again_twice_at_most(self):
+        rig = self.silent(1)
+        self.assertEqual({n: v for n, v, _ in F.run(rig, ("new",))}[NEW], "NOT MEASURED")
+        got = F.run(rig, ("new",))
+        self.assertEqual({n: v for n, v, _ in got}[NEW], "PASS")
+        self.assertEqual(F.code_of(got), 0)
+        self.assertEqual({r["run"] for r in rig.rows}, {1, 2})
+        self.assertEqual(sum("steps" in r and r["run"] == 2 for r in rig.rows), 200)
+
+        rig = self.silent(9)
+        for _ in range(5):
+            got = F.run(rig, ("new",))
+        self.assertEqual({r["run"] for r in rig.rows}, {1, 2, 3})
+        self.assertEqual(rig.left, 9 - F.RUNS_MOST)
+        self.assertEqual(F.code_of(got), 2)
+
+    def test_a_step_that_stopped_goes_on(self):
+        class Dies(F.FakeRig):
+            dies = True
+
+            def answer(self, board, line):
+                # between two presses, and no press is open
+                if self.dies and line == "rm status" and self.n == 2 and "steps" in self.rows[-1]:
+                    self.dies = False
+                    raise RuntimeError("the port went")
+                return super().answer(board, line)
+
+        for step, presses in (("new", 200), ("long", 3)):
+            rig = Dies()
+            self.assertEqual(F.code_of(F.run(rig, (step,))), 2)
+            self.assertFalse(rig.dies)
+            got = F.run(rig, (step,))
+            self.assertEqual(F.code_of(got), 0, got)
+            self.assertEqual({r["run"] for r in rig.rows}, {1})
+            self.assertEqual(sum("steps" in r for r in rig.rows), presses)
+
+    def test_another_build(self):
+        rig = sit(steps=("new",))[0]
+        rig.digest = {n: "other" for n in rig.digest}
+        rows = list(rig.rows)
+        F.run(rig, ("new", "long"))
+        self.assertEqual(rig.rows, rows)
+
+    def test_the_lock_is_looked_at_again(self):
+        for step, after in (("new", 100.0), ("long", 1500.0)):
+            with tempfile.TemporaryDirectory() as d:
+                lock = Path(d) / "bench.lock"
+                lock.write_text("session A")
+
+                class Taken(F.FakeRig):
+                    def sleep(self, s):
+                        super().sleep(s)
+                        if self.t > after and lock.read_text() == "session A":
+                            lock.write_text("session B")
+                            self.taken = self.t, self.n
+
+                rig = Taken()
+                rig.lock = (lock, "session A")
+                rig.taken = 0, 0
+                got = F.run(rig, (step, "old"))
+                self.assertEqual(F.code_of(got), 2)
+                self.assertLess(rig.t, rig.taken[0] + 90)
+                self.assertLessEqual(rig.n, rig.taken[1] + 1)
+                self.assertEqual(rig.of("old"), [])         # nor the step after it
 
 
 class Said(unittest.TestCase):
