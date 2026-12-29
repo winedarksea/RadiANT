@@ -11,10 +11,12 @@
  * minutes and the secondary loses its main (bench, 2026-12-17, a PB-03F
  * under a Varia: 880 CRC errors, then 16 misses and a search).
  *
- * The main's own 0x23 must stay clear too: a controller hears both lights
- * with one radio. It then loses the main, its keep-alives stop, and the main
- * ends the network after two minutes (bench, 2026-12-29). A secondary does not hear
- * that slot. A RadiANT main opens its shared channel half a period from it
+ * The main's own 0x23 is kept clear too: a controller hears both lights with
+ * one radio. Should it lose the main that way, its keep-alives stop and the main
+ * ends the network after two minutes. That is by reasoning, not shown on the bench:
+ * in two tries on 2026-12-29 with a slot moved to half a period, where the main's is,
+ * a controller kept the main for the 25-40 s watched. A secondary does not hear that
+ * slot. A RadiANT main opens its shared channel half a period from it
  * (to about 2 ms), so it is taken to be there. Another maker's main may have
  * it elsewhere: that place is then avoided for nothing, and the main's real
  * slot is not.
