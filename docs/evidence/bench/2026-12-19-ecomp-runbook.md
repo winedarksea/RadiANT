@@ -109,7 +109,7 @@ the Feather and Pro Micro images are `.uf2`, the DK images `.hex`.
 | B3 | controller dongle | `..._feather_aero_panel`, then `..._feather_aero_panel_speed` | - | TI speed sim |
 | B4 | controller dongle | `..._feather_tire_wheel_pump` (front) | `..._promicro_tire_deflate_vent` (rear) | - |
 | B5 | controller dongle | `..._feather_fan_three_speed` | - | TI HR sim |
-| B6 | controller dongle | `..._feather_strength_lpt` | - | TI six sims, phone |
+| B6 | controller dongle | `..._feather_strength_lpt` | - | TI six sims, phone, Garmin |
 | B7 | `<set>\ec_bench_<set>_l15_suspension_shock` (powered off for the missing member) | `..._feather_dropper_powered` | `..._promicro_suspension_fork` | Garmin as controller |
 | B8 | `common\ec_bench_common_l15_shift_lever`, then `common\ec_bench_common_l15_lever_ble` | `..._feather_shifting_rear_link` | `..._promicro_shifting_front_link` | - |
 | B9 | controller dongle | strength or fan | tire or suspension | TI sims, a Zwift-style multi-search on the Garmin |
