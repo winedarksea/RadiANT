@@ -53,7 +53,7 @@ One signal into all three inputs must read about zero offset. For `t` then `p`,
 with no rewiring (the inputs watch D5 inside the chip):
 
     python tools/flash_timing.py capture --port COMx --mode t --seconds 30 --out build/st_t.log
-    python tools/flash_timing.py analyse build/st_t.log
+    python tools/flash_timing.py analyse build/st_t.log --seconds 30
 
 Pass: `RESULT: PASS` for both, which means every offset within 2 µs, and in `t`
 every flash 250 000 ± 2 µs after the one before.
@@ -112,8 +112,10 @@ per pair:
   | 63 Beacon | 100 ms | 1000 ms |
 
   For each light, the medians of both over each window of about 20 s must be
-  within 20 % of these. Single flashes are not judged: a light that corrects its
-  phase shortens or holds one (the pilots showed such flashes, up to 0.4 s off).
+  within 20 % of these. This check does not judge single
+  flashes: a light that corrects its phase shortens or holds one (the pilots
+  showed such flashes, up to 0.4 s off). The offset limits do: outside the times
+  left out below, one flash more than 20 ms off fails the run.
   So a wrong pattern shown for under half a window, by all three lights at once,
   is not caught. The 20 % and the window were chosen before the counted runs.
   Every mode asked for must be measured on every light.

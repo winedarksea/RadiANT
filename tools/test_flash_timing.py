@@ -543,6 +543,11 @@ class TestSteady(unittest.TestCase):
         r = self.analyse([[0, 30 * SECOND]])
         self.assertTrue(any("went dark at 30.00 s" in f for f in r["fail"]), r["fail"])
 
+    def test_a_dark_time_under_5_ms_is_pwm(self):
+        for dark_us, ok in ((4_000, True), (5_000, False), (20_000, False)):
+            r = self.analyse([[0, 30 * SECOND], [30 * SECOND + dark_us, 100 * SECOND]])
+            self.assertEqual(r["fail"] == [], ok, (dark_us, r["fail"]))
+
 
 if __name__ == "__main__":
     unittest.main()

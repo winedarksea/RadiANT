@@ -494,14 +494,17 @@ def check_pattern(lit: list, judged: list, modes: list):
 
 def check_steady(log: dict, i: int, active: int, lo: int, hi: int):
     """None if input i was lit all of [lo, hi], else what was seen. Lit at the
-    start: by its level then, or by a burst under way (PWM). A dark time of
-    5 ms or more ends a burst with a dark level."""
+    start: by its level then, or by a burst under way (PWM). As for a flash, a
+    dark time under MERGE_US is PWM and counts as lit."""
     records = [r for r in log["records"] if r["input"] == i]
     if log["init"].get(i) != active and not (
             records and records[0]["kind"] == "B" and records[0]["t"] <= lo + MERGE_US):
         return "not lit at the start"
-    for r in records:
+    for n, r in enumerate(records):
         if r["kind"] == "E" and r["level"] != active and lo <= r["t"] <= hi:
+            after = records[n + 1] if n + 1 < len(records) else None
+            if after and after["level"] == active and after["t"] - r["t"] < MERGE_US:
+                continue
             return f"went dark at {(r['t'] - lo) / 1e6:.2f} s"
     return None
 
@@ -819,7 +822,7 @@ def main(argv=None) -> int:
         lights[int(number)] = name
     r = analyse(log, polarity, events, wanted, args.resets, args.seconds, lights,
                 args.mode, steady)
-    if not events and log["mode"] == "r" and args.seconds is None:
+    if not events and args.seconds is None:
         r["fail"].append("without --events, state the capture's length with --seconds")
     report(log, r)
     return 1 if r["fail"] else 0
