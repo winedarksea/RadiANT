@@ -1066,6 +1066,11 @@ group.
 
 ## Hardening
 
+- [ ] **A refused master broadcast leaves the double buffer's toggle turned** (`api_post_master_tx()`
+  in `radiant_ant.c`, found by reading, 2026-12-29). The next replacement would then write the body a
+  still booked slot sends. Nothing reaches it today: every refusal after the toggle is ruled out by
+  constants or by start-up. Turn the toggle only once the request is accepted, with a test, before
+  a new refusal is added to `radiant_sched_request_tx()`.
 - [ ] **A foreign frame inside one of our transfers skips the transmission-type
   check** (residual of the 2026-11-24 ttype fix). The burst window between
   packets (WAIT_NEXT) now drops another transmission type (b618d20a). A frame

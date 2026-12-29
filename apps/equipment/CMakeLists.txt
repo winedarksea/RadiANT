@@ -38,6 +38,7 @@ target_sources_ifdef(CONFIG_EQUIPMENT_BLE app PRIVATE src/eq_ble.c)
 target_sources_ifdef(CONFIG_EQUIPMENT_BLE_REMOTE app PRIVATE src/eq_ble_remote.c src/eq_ble_call.c)
 target_sources_ifdef(CONFIG_EQUIPMENT_SHIFTING_LINK app PRIVATE src/eq_fwd.c)
 target_sources_ifdef(CONFIG_EQUIPMENT_SHIFTING_BUTTON_PAIR app PRIVATE src/eq_gpair.c)
+target_sources_ifdef(CONFIG_EQUIPMENT_STRENGTH_ACCEPT app PRIVATE src/eq_strength_accept.c)
 
 # The kinds: every src/kind_<x>.c, each compiled empty unless its
 # CONFIG_EQUIPMENT_KIND_<X> is the one chosen (src/eq_kind.h). A kind is

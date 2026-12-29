@@ -146,6 +146,9 @@ with the simulated rep or hold pattern on. Add `strength_ble.conf` after
 `eq strength rep [mcv]`, `eq strength hold [10ms] [peak N]`,
 `eq strength start [target]`, `eq strength end`, `eq strength phase <0-6>`
 and `eq strength sim <on|off>`. History is RAM only (lost at a power loss).
+`CONFIG_EQUIPMENT_STRENGTH_ACCEPT=y` adds `eq strength accept [stop]`: 600
+attempts at 120 a minute in sets of 10, with every transmitted attempt head
+logged; `tools/ant_strength_accept.py` runs and judges it (bench block B6).
 
 `src/kind_dropper.c` is the dropper seatpost (kind 1, `0x73`; ops in
 `radiant/src/profiles/radiant_act_dropper.c`). `dropper_powered.conf` is the
