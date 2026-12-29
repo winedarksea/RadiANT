@@ -7,7 +7,9 @@
 The first form talks to our resident loader over the USB serial port. An app
 that is running is asked to make way for it with a 1200 baud touch, whether it
 answers on the console or not. --no-console is for a new app built without one:
-it cannot say what it is, so only the flash's checksum is checked.
+it cannot say what it is, so it is watched instead, until it has stayed on USB
+for 7 s or the loader is back. The exit code is 0 when done, 1 when it failed,
+and 3 when a --no-console app could not be confirmed to run.
 
 --install puts the resident loader itself on a board, through the chip's ROM
 bootloader: start it, then hold DOWNLOAD while plugging the board in. It only
@@ -31,7 +33,18 @@ LOADER = "ok ch572 loader"
 FLASH_SIZE, SECTOR, PAGE = 0x3B000, 4096, 256
 
 
+# --no-console: how long the new app is watched, and how long its port must stay
+# to count. A bad start lasts under 5 s (CH572_HEALTHY_MS), so none stays 7 s.
+# Three bad starts, some 15 s, bring the loader back.
+WATCH_S, STAYS_S = 19.0, 7.0
+UNCONFIRMED = 3
+
+
 class Failed(Exception):
+    pass
+
+
+class Unconfirmed(Exception):
     pass
 
 
@@ -110,6 +123,46 @@ def silent_status(timeout=15):
         return port, ""
 
 
+def says_loader(port):
+    """True or False by what the port answers to `s`; None if it could not be
+    asked."""
+    try:
+        with open_console(port, 0.5) as s:
+            return ask(s, "s", [LOADER], timeout=0.5).startswith(LOADER)
+    except Failed:
+        return False  # it answers nothing, as an app without a console
+    except (serial.SerialException, OSError):
+        return None
+
+
+def watch_silent():
+    """The port of a new app without a console once it has stayed, or Failed if
+    the loader came back, or Unconfirmed."""
+    end = time.monotonic() + WATCH_S
+    since = None
+    while time.monotonic() < end:
+        port = find_console()
+        new = port and since is None
+        if new:
+            since = time.monotonic()
+        elif not port:
+            since = None
+        stayed = bool(port) and time.monotonic() - since >= STAYS_S
+        if new or stayed:
+            loader = says_loader(port)
+            if loader:
+                raise Failed(f"{port}: the loader is back: the new app does not run")
+            if stayed:
+                if loader is False:
+                    return port
+                since = None
+        time.sleep(0.05)
+    raise Unconfirmed(
+        f"the new app never stayed on USB for {STAYS_S:.0f} s: it is written, "
+        "but it may not be running"
+    )
+
+
 def to_loader():
     port, got = silent_status()
     if not got.startswith(LOADER):
@@ -159,10 +212,13 @@ def flash(path, expect=None, no_console=False):
     with open_console(port) as s:
         write_app(s, app)
     wait_console(False, 5)
-    port, got = silent_status() if no_console else status()
+    if no_console:
+        print(f"{watch_silent()}: the new app answers nothing, as built", flush=True)
+        return
+    port, got = status()
     if got.startswith(LOADER) or (expect and expect not in got):
         raise Failed(f"{port}: not the new app: {got}")
-    print(f"{port}: {got or 'the new app answers nothing, as built'}", flush=True)
+    print(f"{port}: {got}", flush=True)
 
 
 def install(path, wchisp, wait):
@@ -194,6 +250,9 @@ def main():
             install(a.install, a.wchisp, a.wait)
         else:
             flash(a.app, a.expect, a.no_console)
+    except Unconfirmed as e:
+        print(f"NOT CONFIRMED: {e}", file=sys.stderr)
+        sys.exit(UNCONFIRMED)
     except (Failed, serial.SerialException) as e:
         sys.exit(f"FAILED: {e}")
     print(f"done in {time.monotonic() - t0:.1f} s")

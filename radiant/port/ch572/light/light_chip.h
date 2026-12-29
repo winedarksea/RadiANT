@@ -13,6 +13,8 @@
 #define LB_NAME "CH572"
 #define LB_HW_PWM 1
 #define LB_CONSOLE_HELP ""
+/* `O <n>`: the wake settings to try (light_chip.c). */
+#define LB_WAKE_SETTINGS 3u
 
 /* A pin of port A that is not the USB's (0, 1) or the reset's (7, 8). */
 _Static_assert(LIGHT_BUTTON_GPIO < 0 ||
@@ -39,6 +41,7 @@ void lb_init(void);
 #if LIGHT_BUTTON_GPIO >= 0
 bool lb_button_down(void);
 void lb_power_off(void);
+void lb_wake_select(uint8_t n);
 #endif
 uint8_t lb_battery(void);
 void lb_led_duty(uint8_t duty);

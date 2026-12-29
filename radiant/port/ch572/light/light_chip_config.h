@@ -9,8 +9,7 @@
 #define LIGHT_DEVICE_NUMBER 0
 #endif
 
-/* The LED, on a pin with a PWM: 2 (PWM2), 3 (PWM3), 4 (PWM4), 7 (PWM1) or 8
- * (PWM5). WCH's CH572 board has an LED that is wired to nothing; a jumper from
+/* The LED, on a pin with a PWM: 2 (PWM2), 3 (PWM3) or 4 (PWM4). WCH's CH572 board has an LED that is wired to nothing; a jumper from
  * its header pin to PA4 makes it this one. It is lit when low. */
 #ifndef LIGHT_LED_GPIO
 #define LIGHT_LED_GPIO 4

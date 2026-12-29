@@ -80,6 +80,10 @@
 #define NEVER RADIANT_TIME_NEVER
 
 #define HAVE_BUTTON (LIGHT_BUTTON_GPIO >= 0)
+/* The `O <n>` a board takes; more than 1 needs its lb_wake_select(). */
+#ifndef LB_WAKE_SETTINGS
+#define LB_WAKE_SETTINGS 1u
+#endif
 _Static_assert(BIKE_LIGHT_MODE_ADVERTISED(LIGHT_INITIAL_MODE),
 	       "LIGHT_INITIAL_MODE must be a mode the light advertises: 0-7, 62 or 63");
 
@@ -842,9 +846,12 @@ static void console_line(const char *l)
 				    DEVICE_NUMBER, LIGHT_TRANS_TYPE, role_name(lm.role), lm.index,
 				    lm.mode, lm.n_secondaries, (unsigned int)(uint16_t)(lm.tick - lm.phase_origin),
 				    open_kind == SH_MASTER ? "master" : open_kind == SH_SLAVE ? "slave" : "none");
-		lb_printf("duty %u/1000, wakes up in %u, button %u, start %u\r\n",
+		lb_printf("duty %u/1000, wakes up in %u, button %u%s, start %u\r\n",
 				    (unsigned int)(duty_on_us / (duty_all_us / 1000u + 1u)),
 				    last_mode(), button.raw,
+				    button.raw && button.state == LIGHT_BUTTON_IGNORED
+					    ? " (held: ignored until released)"
+					    : "",
 				    (unsigned int)lb_start_cause());
 		duty_on_us = 0u;
 		duty_all_us = 0u;
@@ -882,9 +889,12 @@ static void console_line(const char *l)
 #if HAVE_BUTTON
 	case 'O':
 		/* Off for real: only the button or RST starts the chip again. */
-		if (v != 1u) {
+		if (v < 1u || v > LB_WAKE_SETTINGS) {
 			goto help;
 		}
+#if LB_WAKE_SETTINGS > 1
+		lb_wake_select((uint8_t)v);
+#endif
 		v = LIGHT_BUTTON_HOLD_MS + 100u;
 		__attribute__((fallthrough));
 #endif

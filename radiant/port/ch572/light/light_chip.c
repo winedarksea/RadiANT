@@ -22,15 +22,11 @@
 #define FEED_MS 2000u
 
 /* The LED's PWM channel, by its pin (datasheet, table 7-5), as the bit it has
- * in R8_PWM_OUT_EN and R8_PWM_POLAR. */
+ * in R8_PWM_OUT_EN and R8_PWM_POLAR. PA7 and PA8 have one too, but either can
+ * be the reset input (datasheet, table 2-3, CFG_RST_PIN_EN). */
 #define LED_PWM                                                                                    \
-	(LIGHT_LED_GPIO == 7   ? 1u                                                                \
-	 : LIGHT_LED_GPIO == 2 ? 2u                                                                \
-	 : LIGHT_LED_GPIO == 3 ? 4u                                                                \
-	 : LIGHT_LED_GPIO == 4 ? 8u                                                                \
-	 : LIGHT_LED_GPIO == 8 ? 16u                                                               \
-			       : 0u)
-_Static_assert(LED_PWM != 0u, "LIGHT_LED_GPIO: 2, 3, 4, 7 or 8, the pins with a PWM");
+	(LIGHT_LED_GPIO == 2 ? 2u : LIGHT_LED_GPIO == 3 ? 4u : LIGHT_LED_GPIO == 4 ? 8u : 0u)
+_Static_assert(LED_PWM != 0u, "LIGHT_LED_GPIO: 2, 3 or 4");
 
 /* 8-bit data over a cycle of 255 clocks, so LIGHT_DUTY_MAX is always on, and
  * 1.96 kHz. */
@@ -42,20 +38,14 @@ static uint32_t fed_ms;
 static void duty_write(uint8_t duty)
 {
 	switch (LED_PWM) {
-	case 1u:
-		R8_PWM1_DATA = duty;
-		break;
 	case 2u:
 		R8_PWM2_DATA = duty;
 		break;
 	case 4u:
 		R8_PWM3_DATA = duty;
 		break;
-	case 8u:
-		R8_PWM4_DATA = duty;
-		break;
 	default:
-		R8_PWM5_DATA = duty;
+		R8_PWM4_DATA = duty;
 		break;
 	}
 }
@@ -80,14 +70,6 @@ static void button_init(void)
 bool lb_button_down(void)
 {
 	return ((R32_PA_PIN & BUTTON_BIT) == 0u) == (LIGHT_BUTTON_ACTIVE_LOW != 0);
-}
-
-/* The wake's interrupt: only there so that a press before the sleep is not an
- * unhandled one. */
-__attribute__((interrupt)) void GPIOA_IRQHandler(void);
-void GPIOA_IRQHandler(void)
-{
-	GPIOA_ClearITFlagBit(BUTTON_BIT);
 }
 
 /*
@@ -139,28 +121,69 @@ FLASH_FN uint32_t FLASH_EEPROM_CMD(uint8_t cmd, uint32_t addr, void *buf, uint32
 	return 0u;
 }
 
-/* The crystal's dividers only, with the flash setting that WCH's published
- * function uses for them. */
+/*
+ * The crystal's dividers only, with the flash setting that WCH's published
+ * function uses for them. WCH's also sets bit 6 of R8_SLP_POWER_CTRL and three
+ * fields of R32_MISC_CTRL. Those are not written here: clock_100mhz()
+ * (ch572_board.c) set the same values at start, and nothing clears them.
+ *
+ * It is the last of our code before the sleep's WFI, so it looks at the button
+ * once more: a press since lb_power_off() cleared the pin's flag, or one still
+ * down, starts the light again instead. A press in the few microseconds after
+ * this look is left to the pending interrupt and the wake logic; not measured.
+ */
 FLASH_FN void SetSysClock(SYS_CLKTypeDef sc)
 {
 	sys_safe_access_enable();
 	R8_FLASH_CFG = 0x02u;
 	R8_CLK_SYS_CFG = (uint8_t)sc;
 	sys_safe_access_disable();
+	if ((R16_PA_INT_IF & BUTTON_BIT) != 0u ||
+	    ((R32_PA_PIN & BUTTON_BIT) == 0u) == (LIGHT_BUTTON_ACTIVE_LOW != 0)) {
+		sys_safe_access_enable();
+		R8_RST_WDOG_CTRL |= RB_SOFTWARE_RESET;
+		sys_safe_access_disable();
+		for (;;) {
+		}
+	}
+}
+
+/*
+ * How the pin wakes the chip (datasheet, R8_SLP_WAKE_CTRL; it has no falling
+ * edge alone). Only a board can settle which works, so the console's `O <n>`
+ * picks one for that run; without a console it is always 1.
+ *   1  any edge: the press, or the release. No polarity to get wrong.
+ *   2  level, the pin's interrupt set to the press level. WCH's PM example.
+ *      The datasheet gives no polarity; CH572SFR.h's note reads as "high".
+ *   3  rising edge: with the button to ground, the release.
+ */
+static uint8_t wake_setting = 1u;
+
+void lb_wake_select(uint8_t n)
+{
+	wake_setting = n;
+	ch572_printf("wake setting %u\r\n", n);
 }
 
 /*
  * Off is the chip's Shutdown mode (datasheet, "Low-power modes"), by WCH's
- * LowPower_Shutdown(), and the button's GPIO wake, as in the SDK's PM example.
- * Waking is a reset: the next start reads cause 5, a power-on 1. A press that
- * comes before the sleep resets too (cause 0).
+ * LowPower_Shutdown(), and the button's GPIO wake. Waking is a reset: the next
+ * start reads cause 5, a power-on 1. A press that SetSysClock() sees before the
+ * sleep resets too (cause 0).
  */
 void lb_power_off(void)
 {
+	uint8_t mode = wake_setting == 1u   ? RB_GPIO_WAKE_MODE | RB_SLP_GPIO_EDGE_MODE
+		       : wake_setting == 3u ? RB_GPIO_WAKE_MODE
+					    : 0u;
+
 	/* The LED dark, off the PWM. */
 	R8_PWM_OUT_EN &= (uint8_t)~LED_PWM;
 	ch572_gpio_out(LIGHT_LED_GPIO, LIGHT_LED_ACTIVE_LOW != 0);
 	ch572_usb_stop();
+	/* No handler runs from here on, so a press stays in the pin's flag and
+	 * its interrupt stays pending. */
+	(void)__risc_v_disable_irq();
 	/* No other interrupt may end the sleep's WFI. */
 	PFIC->IRER[0] = 0xFFFFFFFFu;
 	PFIC->IRER[1] = 0xFFFFFFFFu;
@@ -170,12 +193,16 @@ void lb_power_off(void)
 	sys_safe_access_disable();
 	/* Should the sleep not happen, the reset is not a failed start. */
 	R8_GLOB_RESET_KEEP = CH572_KEEP_APP;
-	GPIOA_ITModeCfg(BUTTON_BIT, LIGHT_BUTTON_ACTIVE_LOW != 0 ? GPIO_ITMode_FallEdge
-								 : GPIO_ITMode_RiseEdge);
+	/* Also clears the pin's flag. */
+	GPIOA_ITModeCfg(BUTTON_BIT, wake_setting != 3u && LIGHT_BUTTON_ACTIVE_LOW != 0
+					    ? GPIO_ITMode_FallEdge
+					    : GPIO_ITMode_RiseEdge);
 	PFIC_EnableIRQ(GPIO_A_IRQn);
-	PWR_PeriphWakeUpCfg(DISABLE, RB_SLP_USB_WAKE | RB_SLP_RTC_WAKE | RB_SLP_BAT_WAKE,
+	PWR_PeriphWakeUpCfg(DISABLE,
+			    RB_SLP_USB_WAKE | RB_SLP_RTC_WAKE | RB_SLP_BAT_WAKE | RB_GPIO_WAKE_MODE |
+				    RB_SLP_GPIO_EDGE_MODE,
 			    Fsys_Delay_4096);
-	PWR_PeriphWakeUpCfg(ENABLE, RB_SLP_GPIO_WAKE, Fsys_Delay_4096);
+	PWR_PeriphWakeUpCfg(ENABLE, RB_SLP_GPIO_WAKE | mode, Fsys_Delay_4096);
 	LowPower_Shutdown(0); /* does not return */
 }
 #endif
@@ -191,6 +218,15 @@ void lb_init(void)
 	ch572_board_init();
 #if LIGHT_BUTTON_GPIO >= 0
 	button_init();
+	/* Held while the power came on: the resident loader, so an image whose
+	 * USB never comes up can be replaced without DOWNLOAD (README.md, "A
+	 * product"). The loader starts the app again after 30 s. */
+	if (ch572_start_cause() == 1u) {
+		ch572_wait_us(1000u); /* the pull-up */
+		if (lb_button_down()) {
+			ch572_loader(CH572_WHY_ASKED);
+		}
+	}
 #endif
 	/* Dark from the first instant. */
 	ch572_gpio_out(LIGHT_LED_GPIO, LIGHT_LED_ACTIVE_LOW != 0);

@@ -97,13 +97,16 @@ python flash.py build/bringup/ch572_bringup.bin
 takes about 2 s (229 KB takes 5.5 s) and needs only Python with `pyserial`. The
 script opens the port at 1200 baud and drops DTR, the app resets into the loader,
 and the loader takes the new app over the same port, checks every page, and
-starts it.
+starts it. For an app without a console, add `--no-console`: the script then
+watches the new app for up to 19 s. It exits 0 once the app has stayed on USB for
+7 s, 1 if the loader came back, and 3 if it could not tell (the image is written,
+but may not be running).
 
 The loader runs first after every reset. It starts the app, or stays when:
 
 | Reason (`why` in its answer to `s`) | When |
 |---|---|
-| 1 | the app was asked to make way, by the 1200 baud touch |
+| 1 | the app was asked to make way, by the 1200 baud touch, or a light started with its button held |
 | 2 | the app ran 20 s and no USB host had set it up |
 | 3 | three starts in a row did not last 5 s: faults or hangs |
 | 4 | there is no app, or a transfer stopped half way |
@@ -251,10 +254,13 @@ last radio events. While a client pairs, about 5 s, the console prints nothing.
 It is `port/light/`, as on the PB-03F, with these differences:
 
 - The LED is on PA4, on the chip's hardware PWM, and lit when low. On WCH's board
-  that takes a jumper from the `LED0` header pin to `PA4`.
+  that takes a jumper from the `LED0` header pin to `PA4`. PA2 and PA3 work too;
+  PA7 and PA8 can be the reset input and are refused.
 - **The button is from PA5 to ground**, with the chip's pull-up
   (`LIGHT_BUTTON_GPIO`, -1 for none). The console's `p` also counts as a press,
-  and `p 2100` as a hold. [Off and wake](#off-and-wake) below.
+  and `p 2100` as a hold. [Off and wake](#off-and-wake) below. A pin that is
+  low since the start does nothing until it was released; `s` then shows
+  `button 1 (held: ignored until released)`.
 - **A main light can stay unheard.** While it searches, the light is deaf for about
   4 ms of every 125, around its own frame. A main light at the same period that
   comes back inside those 4 ms stays there.
@@ -273,9 +279,23 @@ the datasheet ("Low-power modes": about 0.3 uA for the chip, not measured here).
 Hold the button 2 s, or send `O 1` on the console; the next press of the button
 starts the light again.
 
+- **Which wake setting works is not settled.** The datasheet offers any edge,
+  rising edge or level, and gives no polarity for level. `O <n>` picks one for
+  that run; a held button and a build without a console use 1.
+
+  | `O <n>` | Wake on | Why it is there |
+  |---|---|---|
+  | 1 | any edge (the default) | No polarity to get wrong |
+  | 2 | level, the pin's interrupt set to "low" | What WCH's sleep example does, on PA5 |
+  | 3 | rising edge: the button's release | If any edge does not work |
+
 - A wake is a reset. The console's `s` shows why the chip started: `start 5`
   after a wake from off, `start 1` after power-on, `start 0` after a software
-  reset (which includes a press that came before the chip slept).
+  reset.
+- A press while the light is going to sleep starts it again (`start 0`): the
+  last code before the sleep looks at the pin's interrupt flag and level. A press
+  in the few microseconds after that look is left to the chip, and has not been
+  measured.
 - While off there is no USB, so `flash.py` cannot reach the board. Press the
   button, or unplug it and plug it in.
 - A wrong wake setting leaves the light dark until the power is cycled. The
@@ -292,9 +312,16 @@ that cannot be reached needs no button. A product has no host:
 ```
 
 `flash.py` still updates it over USB: the 1200 baud touch does not depend on
-that timer. The timer is then no longer a way back from an image that is broken
-but keeps running, so turn it off only in an image that was tried. With
-`LIGHT_CONSOLE=0` as well, add `--no-console` to `flash.py`. Wake from off by a
+that timer.
+
+**Warning: the timer is then no longer a way back from an image that keeps running
+but whose USB never comes up.** `flash.py` cannot reach such an image. A light
+with a button has one more way: hold the button while plugging in the power, and
+the resident loader stays for 30 s (run `flash.py` then). It was not tried on a
+board, and it needs the image to get as far as setting up the button. Without
+that, only DOWNLOAD and `wchisp` are left, so turn the timer off only in an image
+that was tried. With `LIGHT_CONSOLE=0` as well, add `--no-console` to
+`flash.py`. Wake from off by a
 button has to work on the board before this is shipped.
 
 ## What we learned about the chip

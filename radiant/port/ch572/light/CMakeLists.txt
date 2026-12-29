@@ -5,7 +5,7 @@
 # and the pins here (light_chip_config.h), or passes the same names in
 # LIGHT_DEFINES. A product, which runs without a PC, also needs
 # CH572_RESCUE_USB_MS=0 there: a bench image goes to the loader after 20 s
-# without USB (port/ch572/README.md, "A product").
+# without USB. Read the warning in port/ch572/README.md, "A product", first.
 
 cmake_minimum_required(VERSION 3.20)
 project(ch572_light C ASM)
