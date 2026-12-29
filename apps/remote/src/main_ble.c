@@ -71,6 +71,14 @@ LOG_MODULE_REGISTER(remote, CONFIG_REMOTE_LOG_LEVEL);
 #endif
 #define RM_TIMEOUT   400u    /* 4 s */
 
+/* A press with no link: 20 ms, the shortest there is for undirected advertising. The link
+ * layer adds 0 to 10 ms each time, so 30 ms at most lie between two, and one falls into
+ * each of the component's scan windows (31.25 ms in every 500, eq_ble_remote.c). One window
+ * missed is 500 ms, and an input lives 1 s. The same value twice, or the controller picks
+ * one between them. Not only for the first second: a change means stopping, which can break
+ * a link being made. Estimated: 1 mC more for a press that nobody answers. */
+#define RM_ADV_INTERVAL 0x0020u
+
 static const struct rm_control controls[] = {
 	{ 0u, CONFIG_REMOTE_FN_SW0 },
 	{ 1u, CONFIG_REMOTE_FN_SW1 },
@@ -645,8 +653,11 @@ static int io_advertise(void *user, bool pairing)
 	if (!pairing && only_component()) {
 		opt |= BT_LE_ADV_OPT_FILTER_CONN;
 	}
-	rc = bt_le_adv_start(BT_LE_ADV_PARAM(opt, BT_GAP_ADV_FAST_INT_MIN_1,
-					     BT_GAP_ADV_FAST_INT_MAX_1, NULL),
+	/* the call: the component listens for it far more often (eq_ble_call.h) */
+	rc = bt_le_adv_start(BT_LE_ADV_PARAM(opt,
+					     pairing ? BT_GAP_ADV_FAST_INT_MIN_1 : RM_ADV_INTERVAL,
+					     pairing ? BT_GAP_ADV_FAST_INT_MAX_1 : RM_ADV_INTERVAL,
+					     NULL),
 			     pairing ? ad_call : ad_bonded,
 			     pairing ? ARRAY_SIZE(ad_call) : ARRAY_SIZE(ad_bonded), NULL, 0);
 	if (rc != 0) {

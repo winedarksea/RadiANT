@@ -24,7 +24,7 @@
  *   - Otherwise: the bonded remotes (a BLE slot with the rider role and a
  *     bond) on the filter accept list, and an automatic connection to the
  *     first of them that advertises, while any is not connected. The scan
- *     runs every 500 ms for 30 ms (dual-radio 5.4: P95 0.5 s to a press).
+ *     runs every 500 ms for 31.25 ms (dual-radio 5.4: P95 0.5 s to a press).
  *     Reconnecting is not pairing: only bonded remotes, no call needed.
  *
  * Connection parameters: 7.5 ms, latency 0, a 4 s supervision timeout; the
@@ -61,7 +61,9 @@ BUILD_ASSERT(EQ_AGAIN_REASON == BT_HCI_ERR_REMOTE_USER_TERM_CONN);
  * ignores the request, and would hold the link until the controller's 40 s run out. */
 #define SECURE_MS      3000u
 #define SCAN_INTERVAL  800u   /* 500 ms, in 0.625 ms */
-#define SCAN_WINDOW    48u    /* 30 ms */
+/* 31.25 ms. The lever advertises every 20 ms, to which the link layer adds up to 10
+ * (apps/remote main_ble.c, RM_ADV_INTERVAL): one packet and the answer to it always fit. */
+#define SCAN_WINDOW    50u
 
 static struct eq_glue *glue;
 static struct eq_call call;

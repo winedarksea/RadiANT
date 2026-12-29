@@ -104,21 +104,51 @@ static struct {
 	int adv_starts;
 	bool up;
 	bool bonded;
+	bool scans;             /* it hears the lever only in its scan windows (heard_ms()) */
+	int join_ms;            /* from the link to its encryption and all after it */
 	int pressed;            /* INPUT writes by action */
 	int held;
 	int released;
 } air;
 
 static void link_up_fn(struct k_work *w);
+static void secured_fn(struct k_work *w);
 static void link_down_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(link_up, link_up_fn);
+static K_WORK_DELAYABLE_DEFINE(secured, secured_fn);
+
+/* eq_ble_remote.c's scan, which this build does not have: SCAN_INTERVAL and SCAN_WINDOW. A
+ * packet, the time between two and the answer take 0.65 ms, and have to lie in the window. */
+#define SCAN_US   500000u
+#define WINDOW_US (31250u - 650u)
+
+static uint32_t rng = 0x2D5A1F37u;
+
+static uint32_t rnd(uint32_t below)
+{
+	rng ^= rng << 13;
+	rng ^= rng >> 17;
+	rng ^= rng << 5;
+	return rng % below;
+}
+
+/* From the start of the advertising to the first packet in a window, with the windows
+ * anywhere. The link layer adds 0 to 10 ms to each interval. */
+static uint32_t heard_ms(uint32_t interval_us)
+{
+	uint32_t at = SCAN_US - rnd(SCAN_US);   /* now, in the scan interval before */
+	uint32_t t = 0u;
+
+	while (at + t < SCAN_US || (at + t) % SCAN_US > WINDOW_US) {
+		t += interval_us + rnd(10001u);
+	}
+	return t / 1000u;
+}
 static K_WORK_DELAYABLE_DEFINE(link_down, link_down_fn);
 
 /* The link, the bond or the known key: what the host's thread would report. */
 static void link_up_fn(struct k_work *w)
 {
-	static const struct bt_conn_pairing_feat feat;
-
 	(void)w;
 	if (!air.advertising || !air.near) {
 		return;
@@ -128,6 +158,18 @@ static void link_up_fn(struct k_work *w)
 	STRUCT_SECTION_FOREACH(bt_conn_cb, cb) {
 		cb->connected(&the_conn, 0u);
 	}
+	if (air.join_ms != 0) {
+		(void)k_work_schedule(&secured, K_MSEC(air.join_ms));
+	} else {
+		secured_fn(NULL);
+	}
+}
+
+static void secured_fn(struct k_work *w)
+{
+	static const struct bt_conn_pairing_feat feat;
+
+	(void)w;
 	if (!air.bonded) {
 		zassert_equal(auth->pairing_accept(&the_conn, &feat), BT_SECURITY_ERR_SUCCESS);
 		air.bonded = true;
@@ -209,7 +251,9 @@ int bt_le_adv_start(const struct bt_le_adv_param *param, const struct bt_data *a
 	air.adv_starts++;
 	/* outside the call only its component may connect */
 	zassert_equal((param->options & BT_LE_ADV_OPT_FILTER_CONN) != 0u, !air.call);
-	(void)k_work_reschedule(&link_up, K_MSEC(CONNECT_MS));
+	/* the longest it may take: which one of the range the controller takes is its own */
+	(void)k_work_reschedule(&link_up, K_MSEC(air.scans ? heard_ms(param->interval_max * 625u)
+							   : CONNECT_MS));
 	return 0;
 }
 
@@ -439,4 +483,35 @@ ZTEST(rm_ble_thread, test_a_button_held_in_a_bag)
 	zassert_false(air.advertising || air.up, "nothing goes");
 	tap_out_of_a_sleep("let go");
 	until_the_link_ends();
+}
+
+/* The first press after the link has ended, 200 times, with the gear changer's scan windows
+ * anywhere (bench, 2026-12-27: 2 of 12 lost). From the link to the first write 300 ms. Every
+ * press arrives once, and its release after it: never one without the other. */
+ZTEST(rm_ble_thread, test_two_hundred_first_presses)
+{
+	int lost = 0;
+
+	air.scans = true;
+	air.join_ms = 300;
+	for (int i = 0; i < 200; i++) {
+		int pressed = air.pressed;
+		int released = air.released;
+
+		zassert_false(air.up || air.advertising);
+		rm_post_input(0u, true);
+		k_sleep(K_MSEC(80));
+		rm_post_input(0u, false);
+		k_sleep(K_MSEC(3000));
+		zassert_true(air.up);
+		zassert_true(air.pressed - pressed <= 1, "press %d ran twice", i);
+		zassert_equal(air.released - released, air.pressed - pressed, "press %d", i);
+		lost += air.pressed == pressed;
+		(void)k_work_schedule(&link_down, K_NO_WAIT); /* the component ends it */
+		k_sleep(K_MSEC(100));
+	}
+	air.scans = false;
+	air.join_ms = 0;
+	printk("  %d of 200 first presses lost\n", lost);
+	zassert_equal(lost, 0);
 }

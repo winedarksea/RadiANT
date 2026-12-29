@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -93,6 +94,17 @@ class Model(unittest.TestCase):
         self.assertEqual(F.predict(20, 31.25), (0, 0))
         self.assertGreater(F.predict(20, 30)[0], 0)
         self.assertLess(F.predict(20, 31.25, loss=0.01)[1], 0.01)
+
+    def test_lever_and_gear_changer_fit(self):
+        """The interval in main_ble.c against the window in eq_ble_remote.c."""
+        app = Path(__file__).resolve().parent.parent / "apps"
+        lever = (app / "remote/src/main_ble.c").read_text(encoding="utf-8")
+        rear = (app / "equipment/src/eq_ble_remote.c").read_text(encoding="utf-8")
+        interval = int(re.search(r"#define RM_ADV_INTERVAL\s+(0x\w+)u", lever)[1], 16) * 0.625
+        window = int(re.search(r"#define SCAN_WINDOW\s+(\d+)u", rear)[1]) * 0.625
+        every = int(re.search(r"#define SCAN_INTERVAL\s+(\d+)u", rear)[1]) * 0.625
+        self.assertEqual((interval, window, every), (20, 31.25, F.SCAN_MS))
+        self.assertEqual(F.predict(interval, window)[0], 0)
 
     def test_the_steps_have_their_images(self):
         self.assertEqual(B.NEEDS["old"], ["rear_old", "lever_old"])
