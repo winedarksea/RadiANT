@@ -81,8 +81,17 @@ bool lb_button_down(void)
  * LowPower_Shutdown() first resets the flash, by FLASH_ROM_SW_RESET(), and
  * slows the clock to 4 MHz, by SetSysClock(). Both are supplied here, for that
  * one caller. From SRAM: the flash cannot be read while its port is in use.
+ *
+ * With LIGHT_GROUP_SYNC there is no SRAM left for them and LowPower_Shutdown():
+ * they lie over .bss (ch572.ld, .offcode), and lb_power_off() puts them there.
  */
+#if LIGHT_GROUP_SYNC
+#define FLASH_FN __attribute__((section(".offcode.off"), noinline))
+extern uint32_t _bss_start[], _offcode_end[];
+extern const uint32_t _offcode_load[];
+#else
 #define FLASH_FN __attribute__((section(".highcode.off"), noinline))
+#endif
 
 /* One command byte, on the port as ch572_flash.c drives it. */
 static FLASH_FN void flash_command(uint8_t cmd, bool twice)
@@ -178,9 +187,10 @@ void lb_wake_select(uint8_t n)
  */
 void lb_power_off(void)
 {
-	uint8_t mode = wake_setting == 1u   ? RB_GPIO_WAKE_MODE | RB_SLP_GPIO_EDGE_MODE
-		       : wake_setting == 3u ? RB_GPIO_WAKE_MODE
-					    : 0u;
+	const uint8_t wake = wake_setting;
+	uint8_t mode = wake == 1u   ? RB_GPIO_WAKE_MODE | RB_SLP_GPIO_EDGE_MODE
+		       : wake == 3u ? RB_GPIO_WAKE_MODE
+				    : 0u;
 
 	/* The LED dark, off the PWM. */
 	R8_PWM_OUT_EN &= (uint8_t)~LED_PWM;
@@ -192,6 +202,13 @@ void lb_power_off(void)
 	/* No other interrupt may end the sleep's WFI. */
 	PFIC->IRER[0] = 0xFFFFFFFFu;
 	PFIC->IRER[1] = 0xFFFFFFFFu;
+#if LIGHT_GROUP_SYNC
+	/* Off mode's code, over .bss: no variable is used from here on. */
+	for (uint32_t i = 0u; &_bss_start[i] < _offcode_end; i++) {
+		((volatile uint32_t *)_bss_start)[i] = _offcode_load[i];
+	}
+	__asm volatile("fence.i" : : : "memory");
+#endif
 	/* Nor the watchdog reset an off light. */
 	sys_safe_access_enable();
 	R8_RST_WDOG_CTRL &= (uint8_t)~RB_WDOG_RST_EN;
@@ -199,7 +216,7 @@ void lb_power_off(void)
 	/* Should the sleep not happen, the reset is not a failed start. */
 	R8_GLOB_RESET_KEEP = CH572_KEEP_APP;
 	/* Also clears the pin's flag. */
-	GPIOA_ITModeCfg(BUTTON_BIT, wake_setting != 3u && LIGHT_BUTTON_ACTIVE_LOW != 0
+	GPIOA_ITModeCfg(BUTTON_BIT, wake != 3u && LIGHT_BUTTON_ACTIVE_LOW != 0
 					    ? GPIO_ITMode_FallEdge
 					    : GPIO_ITMode_RiseEdge);
 	PFIC_EnableIRQ(GPIO_A_IRQn);

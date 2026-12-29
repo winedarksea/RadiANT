@@ -275,7 +275,9 @@ It is `port/light/`, as on the PB-03F, with these differences:
   turns that off.
 - **Group sync across riders** (`-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1`, off by
   default) works as on the [PB-03F](../phy62xx/README.md#what-the-light-does).
-  It has not run on a chip yet.
+  It has not run on a chip yet. To make room, the code that puts the chip to sleep
+  is then copied to SRAM only as the light goes off, over variables that are no
+  longer used; try off and wake on a board with such an image too.
 - The last mode is kept in flash. The CPU stops while the flash is written, so
   that waits for a gap between two radio slots.
 - The battery level is reported as unknown: there is no sense circuit
