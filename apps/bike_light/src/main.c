@@ -404,8 +404,6 @@ static void clock_tx(void)
 static void on_light_tx(void)
 {
 	uint8_t body[8];
-	uint8_t page[8];
-	bool beacon;
 	bool move = false;
 	uint32_t now = now_us();
 	k_spinlock_key_t key = k_spin_lock(&lock);
@@ -417,7 +415,6 @@ static void on_light_tx(void)
 	}
 	radiant_light_master_next(&lm, body);
 	bcn.light_us = now;
-	beacon = bcn.open && light_beacon_body(&bcn, &lm, &clk, now_us(), true, page);
 	take_action();
 	/* A secondary: once a second, is its slot on its main's? */
 	light_tx_at = now;
@@ -428,9 +425,6 @@ static void on_light_tx(void)
 	}
 	k_spin_unlock(&lock, key);
 	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
-	if (beacon) {
-		(void)radiant_ant_broadcast_message_tx(BEACON_CH, 8u, page);
-	}
 	kick();
 	if (move) {
 		(void)atomic_set(&slot_moving, 1);
@@ -502,49 +496,26 @@ static void on_shared_rx(const uint8_t *frame)
 
 /* ── Group sync: the beacon and the scan ──────────────────────────────── */
 
-/* The beacon went out: the page for the next one. */
-static void on_beacon_tx(void)
-{
-	uint8_t page[8];
-	bool have = false;
-	k_spinlock_key_t key = k_spin_lock(&lock);
-
-	if (bcn.open) {
-		light_beacon_sent(&bcn, now_us());
-		have = light_beacon_body(&bcn, &lm, &clk, now_us(), false, page);
-	}
-	k_spin_unlock(&lock, key);
-	if (have) {
-		(void)radiant_ant_broadcast_message_tx(BEACON_CH, 8u, page);
-	}
-}
-
-/* Opens and closes the beacon channel, after light_group_step(). */
+/* Opens the beacon channel for the next beacon, and closes it after one, or
+ * when the light has nothing to share. After light_group_step(). */
 static void beacon_step(void)
 {
-	/* No light's beacon: what a reopened channel may book before its first
-	 * page is written, and no receiver takes. */
-	static const uint8_t none[8];
 	uint8_t page[8];
-	uint16_t off = 0u;
+	uint32_t slot;
 	enum light_beacon_act act;
 	k_spinlock_key_t key = k_spin_lock(&lock);
 
 	act = light_beacon_step(&bcn, &lm, now_us());
-	if (act == LIGHT_BEACON_CLOSE) {
-		bcn.open = false;
-	} else if (act == LIGHT_BEACON_OPEN) {
-		off = light_beacon_offset(&bcn, now_us());
-		(void)light_beacon_body(&bcn, &lm, &clk, now_us(), false, page);
+	bcn.open = bcn.open && act != LIGHT_BEACON_CLOSE;
+	if (act == LIGHT_BEACON_OPEN) {
+		light_beacon_plan(&bcn, now_us());
+		(void)light_beacon_body(&bcn, &lm, &clk, now_us(), page);
 	}
+	slot = bcn.slot_us;
 	k_spin_unlock(&lock, key);
 	if (act == LIGHT_BEACON_CLOSE) {
-		(void)radiant_ant_broadcast_message_tx(BEACON_CH, 8u, none);
 		(void)radiant_ant_channel_close(BEACON_CH);
-	} else if (act == LIGHT_BEACON_OPEN &&
-		   radiant_ant_channel_open_with_offset(BEACON_CH, off) ==
-			   RADIANT_WIRE_RESPONSE_NO_ERROR) {
-		(void)radiant_ant_broadcast_message_tx(BEACON_CH, 8u, page);
+	} else if (act == LIGHT_BEACON_OPEN && light_beacon_send(BEACON_CH, slot, page)) {
 		key = k_spin_lock(&lock);
 		bcn.open = true;
 		k_spin_unlock(&lock, key);
@@ -643,8 +614,6 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 			atomic_inc(code == RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED ? &n_shared_fail
 										   : &n_shared_tx);
 			on_shared_master_tx();
-		} else if (ch == BEACON_CH && code == RADIANT_WIRE_EVENT_TX) {
-			on_beacon_tx();
 		} else if (ch == SCAN_CH && code == RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
 			(void)atomic_set(&scan_closed, 1);
 		} else if (ch == LIGHT_CH && code == RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
@@ -1069,6 +1038,11 @@ static void light_off(void)
 	take_action();
 	k_spin_unlock(&lock, key);
 	kick();
+	/* The beacon and the scan end now: a light that leaves has no part in
+	 * the group. */
+	if (lm.cfg.group_sync) {
+		(void)k_work_reschedule(&group_work, K_NO_WAIT);
+	}
 	end = k_uptime_get() + OFF_CLOSE_MS;
 	while (!network_closed() && k_uptime_get() < end) {
 		off_look(true);

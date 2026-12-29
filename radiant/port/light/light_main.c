@@ -200,24 +200,7 @@ static uint32_t now_us(void)
 static struct radiant_light_sync gsync;
 static struct light_beacon bcn;
 static bool scan_open;
-static unsigned int beacons;
-
-/* The page for the slot after the one that is booked, if one is. */
-static void beacon_load(bool booked)
-{
-	uint8_t page[8];
-
-	if (bcn.open && light_beacon_body(&bcn, &lm, &clk, now_us(), booked, page)) {
-		(void)radiant_ant_broadcast_message_tx(BEACON_CH, 8u, page);
-	}
-}
-
-static void on_beacon_tx(void)
-{
-	beacons++;
-	light_beacon_sent(&bcn, now_us());
-	beacon_load(false);
-}
+static unsigned int beacons; /* for the console */
 
 static void on_scan_rx(const uint8_t *d, uint8_t len)
 {
@@ -230,15 +213,17 @@ static void on_scan_rx(const uint8_t *d, uint8_t len)
 	}
 }
 
+static radiant_time_t group_due;
+
 static void group_step(radiant_time_t now)
 {
-	static radiant_time_t due;
+	uint8_t page[8];
 	bool want;
 
-	if (now < due) {
+	if (now < group_due) {
 		return;
 	}
-	due = now + GROUP_STEP_US;
+	group_due = now + GROUP_STEP_US;
 	want = light_group_step(&lm, &gsync, (uint32_t)(now / 1000u));
 	if (want && !scan_open) {
 		scan_open = radiant_ant_channel_open(SCAN_CH) == RADIANT_WIRE_RESPONSE_NO_ERROR;
@@ -248,11 +233,9 @@ static void group_step(radiant_time_t now)
 	}
 	switch (light_beacon_step(&bcn, &lm, now_us())) {
 	case LIGHT_BEACON_OPEN:
-		bcn.open = radiant_ant_channel_open_with_offset(
-				   BEACON_CH, light_beacon_offset(&bcn, now_us())) ==
-			   RADIANT_WIRE_RESPONSE_NO_ERROR;
-		/* At once: nothing is booked before this loop comes round. */
-		beacon_load(false);
+		light_beacon_plan(&bcn, now_us());
+		bcn.open = light_beacon_body(&bcn, &lm, &clk, now_us(), page) &&
+			   light_beacon_send(BEACON_CH, bcn.slot_us, page);
 		break;
 	case LIGHT_BEACON_CLOSE:
 		bcn.open = false;
@@ -505,7 +488,6 @@ static void on_light_tx(void)
 	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
 #if LIGHT_GROUP_SYNC
 	bcn.light_us = (uint32_t)light_tx_at;
-	beacon_load(true);
 #endif
 	kick();
 }
@@ -579,7 +561,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 			on_light_tx();
 #if LIGHT_GROUP_SYNC
 		} else if (ch == BEACON_CH && code == RADIANT_WIRE_EVENT_TX) {
-			on_beacon_tx();
+			beacons++;
 #endif
 		} else if (ch == SHARED_CH &&
 			   (code == RADIANT_WIRE_EVENT_TX ||
@@ -772,6 +754,11 @@ static void off_begin(void)
 	radiant_light_master_leave(&lm);
 	take_action();
 	kick();
+#if LIGHT_GROUP_SYNC
+	/* The beacon and the scan end now: a light that leaves has no part in the
+	 * group. */
+	group_due = 0u;
+#endif
 }
 
 /* Dark since off_begin(). The secondaries are told first, or they search for
@@ -1203,7 +1190,7 @@ int main(void)
 		}
 		phase_check(now);
 #if LIGHT_GROUP_SYNC
-		if (off == OFF_NO) {
+		if (off <= OFF_NETWORK) {
 			group_step(now);
 		}
 #endif

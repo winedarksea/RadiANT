@@ -109,13 +109,7 @@ static inline int light_secondary_rx(struct radiant_light_master *lm, struct lig
  * radio's (radiant_radio_now()), since a heard beacon (light_beacon.h) is
  * placed by its radio RX timestamp, which is that clock modulo 2 s in
  * 1/32768 s.
- *
- * From a frame's t_sync (end of its access address, where the RX timestamp
- * is taken) to its EVENT_TX reaching the app: the rest of the frame on air
- * and the event's way up. An error here is the same for every RadiANT light
- * of one chip; between chips it is the difference of their lags.
  */
-#define LIGHT_GROUP_TX_LAG_US 150u
 
 /* A frame the group scan heard: `body` (8 bytes), received at `rx_ticks`
  * (1/32768 s, mod 2 s); `now_us` and `now_ticks` are the same radio clock

@@ -14,10 +14,12 @@ range, with loss, a spoofer and a buggy peer.
 The model, per light (as apps/bike_light/src/light_glue.h runs it):
 - its clock runs at 1 + drift (drift uniform +-50 ppm); the light ticks
   every 4084/32768 s of its own clock (the 0x23 EVENT_TX): tick(), then
-  next(). A quarter of a message after every 8th tick its beacon goes out
-  (light_beacon.h), with the position worked out for that moment when the one
-  before went out, a second earlier. A light with nothing to share, or in a
-  hold, closes the channel: the next beacon is then a period later;
+  next();
+- its beacon (light_beacon.h), looked at on the same 100 ms timer as below:
+  planned for a place in the message period picked at random, an eighth of
+  it clear of the light's own 0x23 slot, 0.38-0.50 s ahead, with the position
+  worked out for that moment. A light with nothing to share, or in a hold,
+  takes the planned one back;
 - light_group_step() on its own 100 ms timer (random phase): step(), take()
   -> group_correct(), take_drift() -> group_drift(), advert() -> group_set()
   unless group_busy(), so a correction can land
@@ -502,26 +504,35 @@ class Sim:
         r.k += 1
         r.m.next()
         r.settle(t)
-        if r.k % ap.LGT_GROUP_EVERY == 0:
-            self.at(t + T_MSG / 4 / r.rate, self.on_beacon, r, gen)
         if self.step_at_tick:
             self.group_step(t, r)
         self.at(r.t_on + (r.k + 1) * T_MSG / r.rate, self.on_tick, r, gen)
 
-    def on_beacon(self, t, r, gen):
-        if not r.on or gen != r.gen:
+    def on_beacon(self, t, r, booked):
+        if not r.on or r.booked is not booked:
             return
+        g = ap.decode_lgt_beacon(booked[0])
+        if r.kind == "buggy":
+            g["pos"] = self.rng.randrange(65536)
+        self.at(t + self.rng.uniform(0, 100), self.on_rx, r, g)
+
+    def beacon_step(self, t, r):
+        """light_beacon_step(), _plan() and _body()."""
         if r.booked is not None:
-            g = ap.decode_lgt_beacon(r.booked)
-            if r.kind == "buggy":
-                g["pos"] = self.rng.randrange(65536)
-            self.at(t + self.rng.uniform(0, 400), self.on_rx, r, g)
-        r.booked = None
-        if r.m.group_domain:
-            age = r.m.group_age
-            r.booked = ap.encode_lgt_beacon(
-                r.m.cycle_pos(int(r.us(t) + ap.LGT_GROUP_EVERY * T_MSG)), r.m.group_domain, r.dev,
-                age & ~ap.LGT_GROUP_RELAY & 0xFF, bool(age & ap.LGT_GROUP_RELAY))
+            if not r.m.group_domain or t >= r.booked[1] + 1000:
+                r.booked = None
+            return
+        if not r.m.group_domain:
+            return
+        first = r.us(t) + 3 * MSG_US + 5000
+        place = self.rng.uniform(MSG_US / 8, MSG_US * 7 / 8)
+        ahead = 3 * MSG_US + 5000 + (place - first) % MSG_US
+        age = r.m.group_age
+        page = ap.encode_lgt_beacon(r.m.cycle_pos(int(r.us(t) + ahead)), r.m.group_domain, r.dev,
+                                    age & ~ap.LGT_GROUP_RELAY & 0xFF,
+                                    bool(age & ap.LGT_GROUP_RELAY))
+        r.booked = (page, t + ahead / r.rate)
+        self.at(r.booked[1], self.on_beacon, r, r.booked)
 
     def on_step(self, t, r, gen):
         """The app's 100 ms timer (light_group_step())."""
@@ -552,8 +563,7 @@ class Sim:
         # A correction just taken may have started a hold: no beacon until done.
         adv = None if m.group_busy() else s.advert()
         m.group_set(*(adv or (0, 0)))
-        if adv is None:
-            r.booked = None              # the channel closes
+        self.beacon_step(t, r)
 
     def on_spoof(self, t, sp):
         self.on_rx(t, sp, sp.frame(t))

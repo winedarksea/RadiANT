@@ -332,6 +332,7 @@ struct radiant_light_master {
 	int32_t  drift;           /* group drift, added at the tick */
 	/* Group sync. */
 	bool     rider_sync_off;  /* page 0xFA said off (until switched off) */
+	bool     left;            /* radiant_light_master_leave(): no group sync */
 	uint16_t group_domain;    /* what the beacon carries; 0: none */
 	uint8_t  group_age;       /* age byte, relay bit included */
 	/* Pending channel action. */
@@ -369,8 +370,8 @@ int radiant_light_master_set_local_mode(struct radiant_light_master *m, uint8_t 
 /* This light leaves its network by itself, as before it switches off: a main
  * light tells its secondaries first (RADIANT_LIGHT_DISCONNECT_REPEATS
  * messages of the shared channel, so that they need not search for it), a
- * secondary just goes. Done once RADIANT_LIGHT_ACT_CLOSE_SHARED was served;
- * nothing to do for a light on its own. */
+ * secondary just goes. Done once RADIANT_LIGHT_ACT_CLOSE_SHARED was served.
+ * Every light, one on its own too, leaves group sync at once and for good. */
 void radiant_light_master_leave(struct radiant_light_master *m);
 
 /* Next page for the 0x23 broadcast channel, broadcast layout. Call once

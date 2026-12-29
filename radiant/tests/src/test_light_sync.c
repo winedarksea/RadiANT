@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
  * test_light_sync.c - Bike Lights group sync across riders
- * (radiant_light_sync): the 0xF9/0xFA codecs, the scan schedule, the
+ * (radiant_light_sync): page 0xFA's codec, the scan schedule, the
  * election (older domain, lower ID, hysteresis), in-domain corrections, the
- * lease and the circuit breaker. The light master's side (holds, 0xF9 in the
- * rotation, 0xFA) is test_light_master.c; whole riders are
+ * lease and the circuit breaker. The light master's side (holds, the
+ * beacon's fields, 0xFA) is test_light_master.c; whole riders are
  * apps/bike_light/tests/clock.
  */
 
@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <string.h>
 
+#include <radiant/radiant_light_beacon.h>
 #include <radiant/radiant_light_sync.h>
 
 #define LEAD   RADIANT_LIGHT_SYNC_LEAD
@@ -64,41 +65,6 @@ static void setup(void)
 
 /* ── Codecs ─────────────────────────────────────────────────────────────── */
 
-ZTEST(radiant_light_sync, test_group_codec)
-{
-	struct radiant_light_group g = {.pos = 0xBEEFu, .domain = 23001u, .age = 5u, .relay = true};
-	struct radiant_light_group o;
-	uint8_t b[8];
-
-	zassert_equal(radiant_light_group_encode(&g, b), 0);
-	zassert_mem_equal(b, ((uint8_t[]){0xF9, 0x52, 0x01, 0xEF, 0xBE, 0xD9, 0x59, 0x85}), 8);
-	zassert_equal(radiant_light_group_decode(b, &o), 0);
-	zassert_equal(o.pos, 0xBEEFu);
-	zassert_equal(o.domain, 23001u);
-	zassert_equal(o.age, 5u);
-	zassert_true(o.relay);
-
-	g.domain = 0u;
-	zassert_equal(radiant_light_group_encode(&g, b), -EINVAL, "domain 0");
-	g.domain = 1u;
-	g.age = RADIANT_LIGHT_SYNC_AGE_MAX + 1u;
-	zassert_equal(radiant_light_group_encode(&g, b), -EINVAL, "age");
-
-	g.age = 0u;
-	(void)radiant_light_group_encode(&g, b);
-	b[2] = 2u;
-	zassert_equal(radiant_light_group_decode(b, &o), -EINVAL, "version");
-	b[2] = 1u;
-	b[1] = 0x53u;
-	zassert_equal(radiant_light_group_decode(b, &o), -EINVAL, "signature");
-	b[1] = 0x52u;
-	b[7] = 0x80u | (RADIANT_LIGHT_SYNC_AGE_MAX + 1u);
-	zassert_equal(radiant_light_group_decode(b, &o), -EINVAL, "age 73 with relay");
-	b[7] = 0x80u | RADIANT_LIGHT_SYNC_AGE_MAX;
-	zassert_equal(radiant_light_group_decode(b, &o), 0, "age 72 with relay");
-	zassert_true(o.relay && o.age == RADIANT_LIGHT_SYNC_AGE_MAX);
-}
-
 ZTEST(radiant_light_sync, test_cmd_codec)
 {
 	struct radiant_light_group_cmd c = {.index = 0u, .seq = 7u, .on = false};
@@ -135,6 +101,7 @@ ZTEST(radiant_light_sync, test_decoders_fuzz)
 		uint8_t e[8];
 		struct radiant_light_group g;
 		struct radiant_light_group_cmd c;
+		uint16_t from;
 
 		for (int k = 0; k < 8; k++) {
 			x = x * 1664525u + 1013904223u;
@@ -142,18 +109,20 @@ ZTEST(radiant_light_sync, test_decoders_fuzz)
 		}
 		/* Steer half the cases past the header checks. */
 		if ((i & 1) != 0) {
-			b[0] = (i & 2) != 0 ? 0xF9u : 0xFAu;
-			b[(i & 2) != 0 ? 1 : 2] = 0x52u;
-			b[(i & 2) != 0 ? 2 : 3] = 0x01u;
+			b[0] = (i & 2) != 0 ? 0x01u : 0xFAu;
+			if ((i & 2) == 0) {
+				b[2] = 0x52u;
+				b[3] = 0x01u;
+			}
 			if ((i & 2) == 0 && (i & 4) != 0) {
 				b[1] &= 0x3Fu;
 				b[5] &= 0x01u;
 			}
 		}
-		if (radiant_light_group_decode(b, &g) == 0) {
+		if (radiant_light_beacon_decode(b, &g, &from) == 0) {
 			ok_g++;
-			zassert_true(g.domain != 0u && g.age <= RADIANT_LIGHT_SYNC_AGE_MAX);
-			zassert_equal(radiant_light_group_encode(&g, e), 0);
+			zassert_true(g.domain != 0u && from != 0u && g.age <= RADIANT_LIGHT_SYNC_AGE_MAX);
+			zassert_equal(radiant_light_beacon_encode(&g, from, e), 0);
 			zassert_mem_equal(b, e, 8);
 		}
 		if (radiant_light_group_cmd_decode(b, &c) == 0) {
@@ -236,7 +205,7 @@ ZTEST(radiant_light_sync, test_off_role_scans_nothing_and_restarts_burst)
 		zassert_false(radiant_light_sync_step(&s, now, OFF, 0u, false));
 		now += 100u;
 	}
-	zassert_false(radiant_light_sync_advert(&s, &d, &a), "no 0xF9 while off");
+	zassert_false(radiant_light_sync_advert(&s, &d, &a), "no beacon while off");
 	zassert_true(radiant_light_sync_step(&s, now, LEAD, 0u, false), "back on: scans at once");
 	close_window(LEAD, 0u, false);
 	open_window(LEAD);
@@ -419,7 +388,7 @@ ZTEST(radiant_light_sync, test_busy_skips_corrections)
 		uint16_t d;
 		uint8_t a;
 
-		zassert_false(radiant_light_sync_advert(&s, &d, &a), "no 0xF9 mid-hold");
+		zassert_false(radiant_light_sync_advert(&s, &d, &a), "no beacon mid-hold");
 		open_window(LEAD);
 		hear(300u, 50u, RADIANT_LIGHT_SYNC_AGE_MAX, false, 1000); /* an older domain: not taken */
 		close_window(LEAD, 0u, true);
@@ -637,7 +606,7 @@ ZTEST(radiant_light_sync, test_breaker_trips_on_two_backwards_events)
 	close_window(LEAD, 0u, false);
 	zassert_equal(take(), 0, "tripped: nothing");
 	zassert_equal(s.stats.trips, 1u);
-	zassert_false(radiant_light_sync_advert(&s, &d, &a), "no 0xF9 while tripped");
+	zassert_false(radiant_light_sync_advert(&s, &d, &a), "no beacon while tripped");
 	for (uint32_t t = 0u; t < RADIANT_LIGHT_SYNC_TRIP_MS - 1000u; t += 1000u) {
 		zassert_false(radiant_light_sync_step(&s, now, LEAD, 0u, false), "no scan");
 		now += 1000u;

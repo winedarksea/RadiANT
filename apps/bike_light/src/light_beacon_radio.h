@@ -3,7 +3,7 @@
  * light_beacon_radio.h - the two channels of group sync across riders, set up
  * the same way in apps/bike_light and radiant/port/light: the beacon this
  * light sends (radiant_light_beacon.h) and the background scan that hears the
- * others', on one channel ID. Neither is opened here.
+ * others', on one channel ID.
  */
 
 #ifndef LIGHT_BEACON_RADIO_H_
@@ -14,7 +14,10 @@
 
 #include <radiant/radiant_ant.h>
 #include <radiant/radiant_light_beacon.h>
+#include <radiant/radiant_radio_hal.h>
 #include <radiant/radiant_wire.h>
+
+#include "light_beacon.h"
 
 static inline bool light_beacon_channel(uint8_t ch, uint8_t type, uint8_t net, uint8_t ext)
 {
@@ -43,6 +46,29 @@ static inline bool light_beacon_channels(uint8_t beacon_ch, uint8_t scan_ch, uin
 	       light_beacon_channel(scan_ch, RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY, net,
 				    RADIANT_WIRE_EXT_PARAM_ALWAYS_SEARCH) &&
 	       radiant_ant_search_channel_priority_set(scan_ch, 0u) ==
+		       RADIANT_WIRE_RESPONSE_NO_ERROR;
+}
+
+/* Opens the closed beacon channel so that `page` goes out at `slot_us`. False:
+ * refused, or too late for that slot, and the channel is closed.
+ *
+ * radiant books a master's first frame as the channel opens, with the page
+ * written last, and refuses a page for a closed channel. So the channel is
+ * opened twice: once to write the page, and closed long before its first slot. */
+static inline bool light_beacon_send(uint8_t ch, uint32_t slot_us, const uint8_t *page)
+{
+	uint32_t wait;
+	bool ok;
+
+	if (radiant_ant_channel_open_with_offset(ch, 1u) != RADIANT_WIRE_RESPONSE_NO_ERROR) {
+		return false;
+	}
+	ok = radiant_ant_broadcast_message_tx(ch, 8u, page) == RADIANT_WIRE_RESPONSE_NO_ERROR;
+	(void)radiant_ant_channel_close(ch);
+	wait = slot_us - LIGHT_BEACON_PERIOD_US - (uint32_t)radiant_radio_now();
+	/* Offset 0 would leave the place to radiant. */
+	return ok && wait >= 31u && wait < 2u * LIGHT_CLOCK_PERIOD_US &&
+	       radiant_ant_channel_open_with_offset(ch, light_slot_offset_counts(wait)) ==
 		       RADIANT_WIRE_RESPONSE_NO_ERROR;
 }
 

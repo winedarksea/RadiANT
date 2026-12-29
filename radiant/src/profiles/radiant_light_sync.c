@@ -12,43 +12,6 @@
 
 /* ── Codecs ─────────────────────────────────────────────────────────────── */
 
-int radiant_light_group_encode(const struct radiant_light_group *g, uint8_t *body)
-{
-	if (g == NULL || body == NULL || g->domain == 0u || g->age > RADIANT_LIGHT_SYNC_AGE_MAX) {
-		return -EINVAL;
-	}
-	body[0] = RADIANT_LIGHT_PAGE_GROUP;
-	body[1] = RADIANT_LIGHT_GROUP_SIGNATURE;
-	body[2] = RADIANT_LIGHT_GROUP_VERSION;
-	body[3] = (uint8_t)(g->pos & 0xFFu);
-	body[4] = (uint8_t)(g->pos >> 8);
-	body[5] = (uint8_t)(g->domain & 0xFFu);
-	body[6] = (uint8_t)(g->domain >> 8);
-	body[7] = (uint8_t)(g->age | (g->relay ? RADIANT_LIGHT_GROUP_RELAY : 0u));
-	return 0;
-}
-
-int radiant_light_group_decode(const uint8_t *body, struct radiant_light_group *g)
-{
-	uint16_t domain;
-	uint8_t age;
-
-	if (body == NULL || g == NULL || body[0] != RADIANT_LIGHT_PAGE_GROUP ||
-	    body[1] != RADIANT_LIGHT_GROUP_SIGNATURE || body[2] != RADIANT_LIGHT_GROUP_VERSION) {
-		return -EINVAL;
-	}
-	domain = (uint16_t)(body[5] | ((uint16_t)body[6] << 8));
-	age = (uint8_t)(body[7] & (uint8_t)~RADIANT_LIGHT_GROUP_RELAY);
-	if (domain == 0u || age > RADIANT_LIGHT_SYNC_AGE_MAX) {
-		return -EINVAL;
-	}
-	g->pos = (uint16_t)(body[3] | ((uint16_t)body[4] << 8));
-	g->domain = domain;
-	g->age = age;
-	g->relay = (body[7] & RADIANT_LIGHT_GROUP_RELAY) != 0u;
-	return 0;
-}
-
 int radiant_light_group_cmd_encode(const struct radiant_light_group_cmd *c, uint8_t *body)
 {
 	if (c == NULL || body == NULL || c->index > 63u) {
@@ -553,7 +516,7 @@ static void evaluate_lead(struct radiant_light_sync *s, bool busy)
 		    (uint32_t)(med < 0 ? -med : med) <=
 			    (uint32_t)(((uint64_t)dt * 3277u) / 1000000u) + 33u) {
 			/* With a leak of 1/8 toward 0: a bias every light shares
-			 * (its 0xF9 stamped a little late, say) reads as drift to
+			 * (its beacon stamped a little late, say) reads as drift to
 			 * all of them alike and would walk every rate to the
 			 * limit; the leak holds that to ~20 ppm, and leaves ~1/5
 			 * of a real drift to the phase steps. */
@@ -622,7 +585,7 @@ bool radiant_light_sync_step(struct radiant_light_sync *s, uint32_t now_ms,
 	 * the phase was still moving. */
 	s->win_busy = s->win_busy || (s->in_window && busy);
 	if (role == RADIANT_LIGHT_SYNC_OFF) {
-		/* Mode 0, a rider's "sync off", a main's: no scan, no 0xF9.
+		/* Mode 0, a rider's "sync off", a main's: no scan, no beacon.
 		 * Back on, it starts with the boot burst again. */
 		s->active = false;
 		s->in_window = false;

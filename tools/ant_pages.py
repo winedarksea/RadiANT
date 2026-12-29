@@ -6484,13 +6484,11 @@ def decode_lgt_phase(p: bytes):
 
 # -- Group sync across riders: the mirror of radiant_light_sync.c --
 
-LGT_PAGE_GROUP = 0xF9               # group phase before the beacon: no light sends it
 LGT_PAGE_GROUP_CMD = 0xFA           # group sync on/off, a controller's command
 LGT_GROUP_SIGNATURE = 0x52
 LGT_GROUP_VERSION = 0x01
 LGT_GROUP_RELAY = 0x80
 LGT_GROUP_CMD_ON = 0x01
-LGT_GROUP_EVERY = 8                 # 0x23 messages between beacons
 LGT_SYNC_CYCLE = 65536              # counts of 1/32768 s: 2 s
 LGT_SYNC_SMALL = 655                # 20 ms: applied at once
 LGT_SYNC_CONSISTENT = 164           # 5 ms: switch hysteresis
@@ -6512,40 +6510,12 @@ LGT_SYNC_OFF, LGT_SYNC_LEAD, LGT_SYNC_FOLLOW = 0, 1, 2
 _LGT_MIN_MS = 60000
 
 
-def encode_lgt_group(pos: int, domain: int, age: int, relay: bool = False) -> bytes:
-    """Page 0xF9, broadcast layout: the sender's position in the 2 s cycle
-    (counts), the domain (founder's device number, never 0), the age code
-    and the relay bit. ValueError where radiant_light_group_encode() says
-    -EINVAL (domain 0, age above the maximum)."""
-    if not 0 <= pos <= 0xFFFF:
-        raise ValueError("pos 0-65535")
-    if not 1 <= domain <= 0xFFFF or not 0 <= age <= LGT_SYNC_AGE_MAX:
-        raise ValueError("domain 1-65535, age 0-9")
-    return bytes([LGT_PAGE_GROUP, LGT_GROUP_SIGNATURE, LGT_GROUP_VERSION,
-                  pos & 0xFF, pos >> 8, domain & 0xFF, domain >> 8,
-                  age | (LGT_GROUP_RELAY if relay else 0)])
-
-
-def decode_lgt_group(p: bytes):
-    """{page, pos, domain, age, relay}, or None where the C decoder refuses:
-    wrong page, signature or version, domain 0, age above the maximum."""
-    if (p[0] != LGT_PAGE_GROUP or p[1] != LGT_GROUP_SIGNATURE
-            or p[2] != LGT_GROUP_VERSION):
-        return None
-    domain = p[5] | (p[6] << 8)
-    age = p[7] & ~LGT_GROUP_RELAY & 0xFF
-    if domain == 0 or age > LGT_SYNC_AGE_MAX:
-        return None
-    return {"page": LGT_PAGE_GROUP, "pos": p[3] | (p[4] << 8), "domain": domain,
-            "age": age, "relay": bool(p[7] & LGT_GROUP_RELAY)}
-
-
 # The group sync beacon (radiant_light_beacon.h): one channel ID for every
 # light, the sender's own number in the page.
 LGT_BEACON_DEVICE_TYPE = 0x68
 LGT_BEACON_DEVICE_NUMBER = 0x5247
 LGT_BEACON_TRANS_TYPE = 0x05
-LGT_BEACON_PERIOD = LGT_GROUP_EVERY * LGT_PERIOD     # 32672, 997 ms
+LGT_BEACON_PERIOD = 3 * LGT_PERIOD     # 12252, 374 ms; the beacons are 0.4-0.7 s apart
 LGT_BEACON_PERIODS = (LGT_BEACON_PERIOD,)
 PAGE_LGT_BEACON = 0x01
 
@@ -6593,11 +6563,6 @@ def decode_lgt_group_cmd(p: bytes):
         return None
     return {"page": LGT_PAGE_GROUP_CMD, "index": p[1], "seq": p[4],
             "on": bool(p[5] & LGT_GROUP_CMD_ON)}
-
-
-def _lgt_decode_group(p: bytes) -> dict:
-    d = decode_lgt_group(p)
-    return d if d is not None else decode_lgt_opaque(p)
 
 
 def _lgt_decode_group_cmd(p: bytes) -> dict:
@@ -8221,7 +8186,6 @@ _LGT_DECODERS = {
     PAGE_COMMON_REQUEST: decode_lgt_request,
 }
 _LGT_DECODERS.update({p: decode_lgt_opaque for p in range(0xF0, 0x100)})
-_LGT_DECODERS[LGT_PAGE_GROUP] = _lgt_decode_group          # RadiANT group sync
 _LGT_DECODERS[LGT_PAGE_GROUP_CMD] = _lgt_decode_group_cmd
 
 
@@ -8262,8 +8226,6 @@ def encode_lgt_page(d: dict) -> bytes:
         return encode_lgt_decimation(**_lgt_kw(d))
     if p == PAGE_COMMON_REQUEST and "raw" not in d:
         return encode_lgt_request(**_lgt_kw(d))
-    if p == LGT_PAGE_GROUP and "domain" in d:
-        return encode_lgt_group(**_lgt_kw(d))
     if p == LGT_PAGE_GROUP_CMD and "seq" in d:
         return encode_lgt_group_cmd(**_lgt_kw(d))
     if "data" in d:

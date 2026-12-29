@@ -8,23 +8,24 @@
  * Covers group sync across riders (radiant_light_sync.h) through the app's
  * own glue, in model time. Every light has its own crystal (+-50 ppm), its
  * own clock offset, its own 0x23 channel, its own scan windows
- * (light_group_step() every 100 ms) and its own beacon channel: opened and
- * closed by light_beacon_step(), its page copied when the slot is booked,
- * right after the last one, as radiant does. Events come 0-400 us late. A
- * slot in 20 is refused: no event, and the next goes out with the page that
- * was in the buffer.
+ * (light_group_step() every 100-130 ms) and its own beacon channel: opened and
+ * closed by light_beacon_step() after it, its page copied as it opens, as
+ * radiant does. Events come 0-400 us late. A beacon in 20 is refused its slot:
+ * if the channel were still open a period later, the old page would go out
+ * then, and the check below would fail. No light is told what became of its
+ * beacons.
  *
  * A beacon reaches a scanning light in range, with its RX timestamp on the
  * receiver's clock, unless it is lost at random, another light's frame
  * overlaps it (both are lost: no capture), or the receiver's own 0x23 and
- * 0x24 slots (the arm lead before, the reply window after) or the end of the
- * last frame it heard cover it. A rider's network is a main and
+ * 0x24 slots (the arm lead before, the reply window after), its own beacon or
+ * the end of the last frame it heard cover it. A rider's network is a main and
  * secondaries on the 0x24 shared channel, as in net.c; a secondary under a
  * foreign main gets polls and never a marker.
  *
  * Checked throughout, on every light: no dark interval longer than its
  * mode's (+2 ms of sampling), no flash longer than its mode's + 250 ms,
- * none cut by more than 20 ms. And per scenario: when the lights come into
+ * none cut by more than 20 ms, and no beacon sent twice. And per scenario: when the lights come into
  * step (within 4 ms of cycle position), and which of them moved.
  */
 
@@ -67,16 +68,16 @@ struct gl {
 	bool     scan;
 	uint8_t  f23[8];
 	uint8_t  f24[8];
-	/* The beacon channel: the page of the booked slot, the buffer. */
+	/* The beacon channel. */
 	struct light_beacon bcn;
 	uint32_t bgen;      /* bumped at a close: the booked slot is gone */
-	uint8_t  fb_booked[8];
-	uint8_t  fb[8];
-	uint32_t n_bcn;     /* beacons sent; the last one, and the position then */
-	uint8_t  fb_sent[8];
+	uint8_t  fb[8];     /* the page */
+	uint32_t n_bcn;     /* beacons sent; when, and the position then */
+	uint64_t t_bcn;
 	uint16_t pos_sent;
-	uint32_t n_opens;
-	uint64_t last23, next23, last24, next24; /* its slots */
+	uint32_t n_again;   /* a page sent a second time */
+	bool     mute23;    /* its 0x23 channel has stopped */
+	uint64_t last23, next23, last24, next24, next_b; /* its slots */
 	uint64_t last_rx;
 	/* Level runs. */
 	bool     lit;
@@ -92,7 +93,7 @@ struct gl {
 };
 
 enum ek { E_TX23, E_EVT23, E_TX24, E_EVT24, E_RX24, E_RX23, E_TIMER, E_STEP, E_SAMPLE,
-	  E_FOREIGN, E_BCN, E_EVTB };
+	  E_FOREIGN, E_BCN };
 
 struct qe {
 	uint64_t t;
@@ -418,7 +419,10 @@ static bool received(struct gl *l, uint8_t from, uint64_t t)
 	/* 1.3 ms of arm lead before a slot, 3.7 ms with the reply window. */
 #define OWN(last, next) (((last) != 0u && t - (last) < 3700000u) ||                               \
 			 ((next) > t && (next) - t < 1300000u))
-	if (OWN(l->last23, l->next23) || OWN(l->last24, l->next24)) {
+	/* Its own beacon has no reply window. */
+	if (OWN(l->last23, l->next23) || OWN(l->last24, l->next24) ||
+	    (l->n_bcn != 0u && t - l->t_bcn < 400000u) ||
+	    (l->bcn.open && l->next_b > t && l->next_b - t < 1300000u)) {
 		bs.own_slot++;
 		return false;
 	}
@@ -450,16 +454,18 @@ static void beacon_step(struct gl *l, uint8_t i, uint64_t t)
 
 	switch (light_beacon_step(&l->bcn, &l->lm, now)) {
 	case LIGHT_BEACON_OPEN: {
-		uint16_t off = light_beacon_offset(&l->bcn, now);
+		uint32_t wait;
 
-		zassert_true(off != 0u);
+		light_beacon_plan(&l->bcn, now);
+		wait = l->bcn.slot_us - LIGHT_BEACON_PERIOD_US - now;
+		zassert_true(wait >= LIGHT_BEACON_LEAD_US &&
+				     wait < LIGHT_BEACON_LEAD_US + LIGHT_CLOCK_PERIOD_US,
+			     "%u us", wait); /* light_beacon_send()'s range */
+		zassert_true(light_beacon_body(&l->bcn, &l->lm, &l->clk, now, l->fb));
 		l->bcn.open = true;
 		l->bgen++;
-		l->n_opens++;
-		zassert_true(light_beacon_body(&l->bcn, &l->lm, &l->clk, now, false,
-					       l->fb_booked));
-		memcpy(l->fb, l->fb_booked, 8u);
-		ev_beacon(t + local_ns(l, LIGHT_BEACON_PERIOD_US + off * 15625u / 512u), E_BCN, i);
+		l->next_b = t + local_ns(l, l->bcn.slot_us - now);
+		ev_beacon(l->next_b, E_BCN, i);
 		break;
 	}
 	case LIGHT_BEACON_CLOSE:
@@ -494,6 +500,10 @@ static void handle(const struct qe *e)
 	}
 	switch (e->k) {
 	case E_TX23:
+		if (l->mute23) {
+			ev(t + l->period_ns, E_TX23, e->who);
+			break;
+		}
 		air_note(t, l->rider, e->who);
 		l->last23 = t;
 		l->next23 = t + l->period_ns;
@@ -508,38 +518,26 @@ static void handle(const struct qe *e)
 		}
 		radiant_light_master_next(&l->lm, l->f23);
 		l->bcn.light_us = now;
-		if (l->bcn.open) {
-			(void)light_beacon_body(&l->bcn, &l->lm, &l->clk, now, true, l->fb);
-		}
 		break;
 	}
 	case E_BCN:
 		if (e->aux != (uint16_t)l->bgen) {
 			return;
 		}
-		ev_beacon(t + local_ns(l, LIGHT_BEACON_PERIOD_US), E_BCN, e->who);
+		/* It would go out again if nobody closed the channel. */
+		l->next_b = t + local_ns(l, LIGHT_BEACON_PERIOD_US);
+		ev_beacon(l->next_b, E_BCN, e->who);
+		l->n_again += (uint32_t)(local_us(l, t) - l->bcn.slot_us) > 1000u &&
+			      (int32_t)(local_us(l, t) - l->bcn.slot_us) > 0;
 		if (rnd() % 20u == 0u) {
-			memcpy(l->fb_booked, l->fb, 8u);
 			break;
 		}
 		air_note(t, l->rider, e->who);
 		l->n_bcn++;
-		memcpy(l->fb_sent, l->fb_booked, 8u);
+		l->t_bcn = t;
 		l->pos_sent = pos_at(l, t);
-		deliver_beacon(e->who, t, l->fb_booked);
-		ev_beacon(t + 150000u + rnd_range(0u, 400u) * 1000u, E_EVTB, e->who);
+		deliver_beacon(e->who, t, l->fb);
 		break;
-	case E_EVTB: {
-		uint32_t now = local_us(l, t);
-
-		if (e->aux != (uint16_t)l->bgen) {
-			return;
-		}
-		light_beacon_sent(&l->bcn, now);
-		(void)light_beacon_body(&l->bcn, &l->lm, &l->clk, now, false, l->fb);
-		memcpy(l->fb_booked, l->fb, 8u);
-		break;
-	}
 	case E_TX24:
 		air_note(t, l->rider, e->who);
 		l->last24 = t;
@@ -601,7 +599,7 @@ static void handle(const struct qe *e)
 	case E_STEP:
 		l->scan = light_group_step(&l->lm, &l->sy, (uint32_t)(local64(l, t) / 1000u));
 		beacon_step(l, e->who, t);
-		ev(t + 100u * MS, E_STEP, e->who);
+		ev(t + rnd_range(100u, 130u) * MS, E_STEP, e->who);
 		break;
 	default:
 		break;
@@ -820,6 +818,7 @@ static void check_levels(const char *what)
 			     l->over_lit_ms);
 		zassert_true(l->cut_ms <= 20 + 2, "%s: light %u run cut %d ms", what, i,
 			     l->cut_ms);
+		zassert_equal(l->n_again, 0u, "%s: light %u sent a beacon twice", what, i);
 	}
 }
 
@@ -1064,7 +1063,7 @@ ZTEST(light_group, test_separation_and_rejoin)
 		run_until(now_ns + (uint64_t)split_s[k] * SEC);
 		TC_PRINT("split %u s: %d counts apart\n", split_s[k], spread(ids, 2u));
 		set_range(0u, 1u, true);
-		from = in_step_from(ids, 2u, now_ns + 180u * SEC);
+		from = in_step_from(ids, 2u, now_ns + 90u * SEC);
 		report(k == 0u ? "split 3 min" : "split 60 min", from);
 		zassert_true(from != NONE, "split %u s: not back in step", split_s[k]);
 		if (k == 0u) {
@@ -1225,10 +1224,7 @@ ZTEST(light_group, test_group_cmd_off_on_a_main)
 	check_levels("0xFA");
 }
 
-/* A paceline longer than radio range: A hears B, B hears C, A never C. Within
- * 10 min: one light's own slots can cover its only neighbour's beacon until
- * their crystals have drifted apart (4 % of pairs; mean 4 min over 60 seeds,
- * 1 min without that). */
+/* A paceline longer than radio range: A hears B, B hears C, A never C. */
 ZTEST(light_group, test_chain)
 {
 	uint8_t ids[4];
@@ -1244,7 +1240,7 @@ ZTEST(light_group, test_chain)
 		power_on(ids[i]);
 		run_until(now_ns + 1u * SEC);
 	}
-	from = in_step_from(ids, 4u, now_ns + 600u * SEC);
+	from = in_step_from(ids, 4u, now_ns + 240u * SEC);
 	report("chain", from);
 	zassert_true(from != NONE, "the end of the chain never came into step");
 	check_levels("chain");
@@ -1284,7 +1280,7 @@ ZTEST(light_group, test_breaker_trips_on_a_flipping_peer)
 	check_levels("breaker");
 }
 
-/* Switch-on next to a group in step: adopted within 30 s, no hold over
+/* Switch-on next to a group in step: adopted within 15 s, no hold over
  * 250 ms. The whole group asleep, woken at different times: the first one
  * on (a minute before the rest) is the domain. */
 ZTEST(light_group, test_switch_on_and_wake)
@@ -1302,10 +1298,10 @@ ZTEST(light_group, test_switch_on_and_wake)
 	zassert_true(in_step_from(ids, 2u, now_ns + 120u * SEC) != NONE);
 	power_on(ids[2]);
 	on = now_ns;
-	while (switches(ids[2]) == 0u && now_ns < on + 30u * SEC) {
+	while (switches(ids[2]) == 0u && now_ns < on + 15u * SEC) {
 		run_until(now_ns + 100u * MS);
 	}
-	zassert_equal(switches(ids[2]), 1u, "not adopted within 30 s");
+	zassert_equal(switches(ids[2]), 1u, "not adopted within 15 s");
 	check_levels("switch-on");
 
 	/* Everyone asleep; the highest ID wakes first, the rest 70 s on. */
@@ -1404,15 +1400,22 @@ ZTEST(light_group, test_crowds)
 	}
 }
 
-/* The beacon keeps clear of the light's own slots for hours (the periods are
- * not quite 1 : 8, and a secondary's slot drifts through its main's), and a
- * page never says where a light was before a hold: every beacon sent carries
- * the position the light shows then, within 20 ms (a small correction made
- * after it was booked). */
+/* The beacons of a main, its secondary and a light on its own, for 6 h (the
+ * secondary's slot drifts through its main's, and moves): each keeps clear of
+ * the light's own slots, falls anywhere else in the message period, and comes
+ * 0.3-0.75 s after the last, so that every scan window of 1.1 s has one. Each
+ * carries its sender's number, whether it relays a main's phase, and the
+ * position the light shows then, within 20 ms (a small correction made after
+ * it was planned). */
+#define BINS 16u
 ZTEST(light_group, test_beacon_slot_and_page)
 {
 	uint8_t ids[3];
 	uint32_t nearest = UINT32_MAX;
+	uint32_t bins[3][BINS] = {0};
+	uint64_t last[3] = {0};
+	uint64_t shortest = UINT64_MAX;
+	uint64_t longest = 0u;
 
 	sim_reset(0u, 0x5Fu);
 	all_in_range();
@@ -1440,8 +1443,9 @@ ZTEST(light_group, test_beacon_slot_and_page)
 			if (l->n_bcn == before[i]) {
 				continue;
 			}
-			zassert_equal(radiant_light_beacon_decode(l->fb_sent, &g, &from), 0);
+			zassert_equal(radiant_light_beacon_decode(l->fb, &g, &from), 0);
 			zassert_equal(from, l->dev);
+			zassert_equal(g.relay, i == 1u, "light %u", i);
 			zassert_within((int16_t)(uint16_t)(l->pos_sent - g.pos), 0,
 				       RADIANT_LIGHT_SYNC_SMALL + 33, "light %u at %llu ms", i,
 				       (unsigned long long)(now_ns / MS));
@@ -1450,12 +1454,71 @@ ZTEST(light_group, test_beacon_slot_and_page)
 				nearest = MIN(nearest, light_slot_gap_us(l->bcn.slot_us,
 									 l->bcn.shared_us));
 			}
+			bins[i][(uint32_t)(l->bcn.slot_us - l->bcn.light_us) %
+				LIGHT_CLOCK_PERIOD_US * BINS / LIGHT_CLOCK_PERIOD_US]++;
+			if (last[i] != 0u) {
+				shortest = MIN(shortest, l->t_bcn - last[i]);
+				longest = MAX(longest, l->t_bcn - last[i]);
+			}
+			last[i] = l->t_bcn;
 		}
 	}
-	TC_PRINT("nearest slot %u us; channel opened %u, %u, %u times in 6 h\n", nearest,
-		 G[ids[0]].n_opens, G[ids[1]].n_opens, G[ids[2]].n_opens);
-	zassert_true(nearest > LIGHT_BEACON_GUARD_US - 2000u, "%u us", nearest);
+	TC_PRINT("nearest slot %u us; %u, %u, %u beacons, %llu-%llu ms apart\n", nearest,
+		 G[ids[0]].n_bcn, G[ids[1]].n_bcn, G[ids[2]].n_bcn,
+		 (unsigned long long)(shortest / MS), (unsigned long long)(longest / MS));
+	zassert_true(nearest > LIGHT_BEACON_GUARD_US - 1000u, "%u us", nearest);
+	zassert_true(shortest >= 300u * MS);
+	/* Longer only past a refused slot, or a hold. */
+	zassert_true(21600000u / G[ids[2]].n_bcn < 700u);
+	/* A light on its own: all but the guard either side of its slot. */
+	for (uint32_t k = 2u; k < BINS - 2u; k++) {
+		zassert_true(bins[2][k] > G[ids[2]].n_bcn / (2u * BINS), "place %u: %u", k,
+			     bins[2][k]);
+	}
+	/* The secondary's shared slot goes all round, and so do its beacons. */
+	zassert_true(bins[1][3] > 0u && bins[1][8] > 0u && bins[1][12] > 0u);
 	check_levels("beacon slot");
+}
+
+/* No beacon without the light's own frames: once they stop, and once the light
+ * leaves to switch off, though it is dark only then and its 0x23 channel runs
+ * on until its secondaries are told. */
+ZTEST(light_group, test_no_beacon_from_a_light_that_stops)
+{
+	uint8_t ids[3];
+	uint32_t sent;
+
+	sim_reset(0u, 0x60u);
+	all_in_range();
+	ids[0] = add(K_SOLO, 0u, 5001u, RADIANT_LIGHT_MODE_BEACON);
+	ids[1] = add(K_MAIN, 1u, 5002u, RADIANT_LIGHT_MODE_BEACON);
+	ids[2] = add(K_SEC, 1u, 5003u, RADIANT_LIGHT_MODE_BEACON);
+	G[ids[2]].main = ids[1];
+	G[ids[2]].index = 2u;
+	for (uint8_t i = 0u; i < 3u; i++) {
+		power_on(ids[i]);
+	}
+	run_until(now_ns + 60u * SEC);
+
+	G[ids[0]].mute23 = true;
+	run_until(now_ns + 1500u * MS);
+	sent = G[ids[0]].n_bcn;
+	zassert_true(sent > 60u);
+	run_until(now_ns + 30u * SEC);
+	zassert_equal(G[ids[0]].n_bcn, sent, "beacons without the light");
+	zassert_equal(radiant_light_master_group_role(&G[ids[0]].lm), RADIANT_LIGHT_SYNC_LEAD);
+	G[ids[0]].mute23 = false;
+	run_until(now_ns + 2u * SEC);
+	zassert_true(G[ids[0]].n_bcn > sent, "and they come back with it");
+
+	for (uint8_t i = 0u; i < 2u; i++) {
+		radiant_light_master_leave(&G[ids[i]].lm);
+		run_until(now_ns + 130u * MS); /* a step; the app's comes at once */
+		sent = G[ids[i]].n_bcn;
+		run_until(now_ns + 3u * SEC);
+		zassert_equal(G[ids[i]].n_bcn, sent, "light %u sends on its way off", i);
+		zassert_false(G[ids[i]].scan);
+	}
 }
 
 ZTEST_SUITE(light_group, NULL, NULL, NULL, NULL, NULL);

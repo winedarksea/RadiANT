@@ -755,7 +755,11 @@ int radiant_light_master_set_local_mode(struct radiant_light_master *m, uint8_t 
 
 void radiant_light_master_leave(struct radiant_light_master *m)
 {
-	if (m != NULL && m->role != RADIANT_LIGHT_UNCONNECTED) {
+	if (m == NULL) {
+		return;
+	}
+	m->left = true;
+	if (m->role != RADIANT_LIGHT_UNCONNECTED) {
 		to_unconnected(m, true);
 	}
 }
@@ -1562,7 +1566,7 @@ uint16_t radiant_light_master_cycle_pos(const struct radiant_light_master *m, ui
 
 enum radiant_light_sync_role radiant_light_master_group_role(const struct radiant_light_master *m)
 {
-	if (m == NULL || !group_on(m) || m->mode == 0u) {
+	if (m == NULL || !group_on(m) || m->mode == 0u || m->left) {
 		return RADIANT_LIGHT_SYNC_OFF;
 	}
 	if (m->role == RADIANT_LIGHT_SECONDARY &&

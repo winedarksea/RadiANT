@@ -7,8 +7,9 @@
  * Every light sends it on a master channel with the SAME channel ID, so a
  * receiver that can match only one address at a time (PHY62xx, CH57x) hears
  * every sender with one background scan. The sender's own device number is in
- * the page. A light sends it about once a second, and only while it has a
- * phase to share.
+ * the page. A light sends it about every 0.6 s, at a time picked at random, and
+ * only while it has a phase to share. So there is no period to track: a
+ * receiver scans in the background.
  *
  * Page 0x01: [0] 0x01 (page, and version of the layout), [1..2] pos: the
  * sender's position in the 2 s cycle at this frame's transmission (LE, 1/32768
@@ -32,8 +33,9 @@ extern "C" {
 #define RADIANT_LIGHT_BEACON_DEVICE_NUMBER 0x5247u
 #define RADIANT_LIGHT_BEACON_TRANS_TYPE    0x05u
 #define RADIANT_LIGHT_BEACON_RF_FREQ       57u
-/* Eight messages of the light's own 0x23 channel: 997 ms. */
-#define RADIANT_LIGHT_BEACON_PERIOD        32672u
+/* The channel's period: three messages of 0x23, 374 ms. No two beacons are this
+ * far apart but by chance: the channel is opened for each one. */
+#define RADIANT_LIGHT_BEACON_PERIOD        12252u
 
 #define RADIANT_LIGHT_BEACON_PAGE          0x01u
 

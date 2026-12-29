@@ -1424,28 +1424,45 @@ static void init_group(struct radiant_light_master *m, uint8_t mode)
 }
 
 /* The group's phase goes out on the beacon's own channel
- * (radiant_light_beacon.h): the 0x23 rotation never carries page 0xF9, with
- * or without a domain. The app reads the domain and the relay bit back. */
+ * (radiant_light_beacon.h), and the app reads the domain and the relay bit
+ * back: the 0x23 rotation is the same with a phase to share as without one,
+ * also round the repeats of a page 1 event. */
 ZTEST(radiant_light_master, test_group_not_in_the_rotation)
 {
+	static struct radiant_light_master alone;
 	uint8_t b[8];
+	uint8_t c[8];
+	uint32_t others = 0u;
 
 	init_group(&lm, RADIANT_LIGHT_MODE_BEACON);
+	init_tail(&alone); /* built without group sync */
+	set_mode_cmd(&alone, 0u, RADIANT_LIGHT_MODE_BEACON);
 	radiant_light_master_group_set(&lm, 4242u, 3u | RADIANT_LIGHT_GROUP_RELAY);
 	zassert_equal(lm.group_domain, 4242u);
 	zassert_equal(lm.group_age, 3u | RADIANT_LIGHT_GROUP_RELAY);
-	for (int i = 0; i < 40; i++) {
+	for (uint32_t i = 0u; i < 80u; i++) {
 		radiant_light_master_tick(&lm);
-		zassert_not_equal(next_page(&lm, b), RADIANT_LIGHT_PAGE_GROUP);
+		radiant_light_master_tick(&alone);
+		if (i == 40u) {
+			set_mode_cmd(&lm, 0u, RADIANT_PROFILE_LIGHT_MODE_SLOW_FLASH);
+			set_mode_cmd(&alone, 0u, RADIANT_PROFILE_LIGHT_MODE_SLOW_FLASH);
+		}
+		(void)next_page(&lm, b);
+		(void)next_page(&alone, c);
+		zassert_mem_equal(b, c, 8u, "message %u: page 0x%02x, 0x%02x", i, b[0], c[0]);
+		if (i >= 40u && i < 40u + RADIANT_LIGHT_EVENT_REPEATS) {
+			zassert_equal(b[0], RADIANT_PROFILE_LIGHT_PAGE_STATE, "repeat %u", i - 40u);
+		} else if (i >= 40u && i < 48u + RADIANT_LIGHT_EVENT_REPEATS) {
+			others += b[0] != RADIANT_PROFILE_LIGHT_PAGE_STATE;
+		}
 	}
+	zassert_true(others >= 3u, "the rotation goes on after the repeats");
+
 	/* Edge's "off": nothing to sync. */
 	zassert_equal(radiant_light_master_rx(&lm, edge_off_all), 0);
 	zassert_equal(lm.mode, 0u);
 	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_OFF);
-
-	init_tail(&lm); /* built without group sync */
-	set_mode_cmd(&lm, 0u, RADIANT_LIGHT_MODE_BEACON);
-	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_OFF);
+	zassert_equal(radiant_light_master_group_role(&alone), RADIANT_LIGHT_SYNC_OFF);
 }
 
 /* 0xFA: off until switched off, page 1 echoes seq; on a main the marker
@@ -2659,6 +2676,13 @@ ZTEST(radiant_light_master, test_leave)
 	radiant_light_master_leave(&lm);
 	zassert_equal(radiant_light_master_action(&lm, &a), RADIANT_LIGHT_ACT_NONE);
 
+	/* Out of group sync too, alone or a main: no beacon on the way off. */
+	init_group(&lm, RADIANT_LIGHT_MODE_BEACON);
+	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_LEAD);
+	radiant_light_master_leave(&lm);
+	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_OFF);
+
+	init_tail(&lm);
 	connect_main(&lm, 2u);
 	(void)radiant_light_master_action(&lm, &a);
 	radiant_light_master_leave(&lm);
