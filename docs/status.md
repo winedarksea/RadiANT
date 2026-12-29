@@ -30,8 +30,8 @@ No status here means that a product is certified, qualified or legal to sell.
 | Heart-rate strap, Private mode | **Not ready** | [Not built](radiant-eu-review.md#private-mode-must-hold-when-it-is-on): RadiANT straps broadcast openly |
 | Controlled shifting, `0x67` v1 (provisional) | **Preview** | Tested only with this repository's [own levers and gear changer](#tested-peers-of-0x66-and-0x67). The gear changers are simulated |
 | Bluetooth shift lever | **Preview** | The [first press after its link ended](evidence/bench/2026-12-27-side-work.md#5-bluetooth-lever-the-first-press-after-its-link-has-ended) did not shift in 2 of 12 presses. For one, the link was not back within the 1 s age limit, and an older input is dropped on purpose. The other was the last press of its run, and nobody asked the lever after it |
-| Strength, `0x66` v1 (provisional) | **Demo** | Simulated sensing. [Checked by host tests only](#tested-peers-of-0x66-and-0x67), with no bench record |
-| Other equipment parts ([`apps/equipment`](../apps/equipment/README.md): seat post, suspension, brake and more) | **Demo** | Simulated devices. Most bench blocks [have no record yet](../TODO.md) |
+| Strength, `0x66` v1 (provisional) | **Demo** | Simulated sensing. [Not tested with another maker's product](#tested-peers-of-0x66-and-0x67). [One bench sitting](evidence/bench/2026-12-20-ecomp.md#b6-strength-12-22) with a stick and a PC: not passed, the phone step not run |
+| Other equipment parts ([`apps/equipment`](../apps/equipment/README.md): seat post, suspension, brake and more) | **Demo** | Simulated devices. [Bench blocks B1-B7](evidence/bench/2026-12-20-ecomp.md) on development boards: only the tire block met its limits, after failed runs. The rest [is open](../TODO.md) |
 
 ## One chip for both radios
 
@@ -55,8 +55,9 @@ claims, so they may still change. No product of another maker speaks either.
   the same lever (`b`): about one in five of its presses in a pair. The current
   firmware showed each of them as failed.
 - **Strength:** the host tests check the bytes against
-  [reference vectors](../tests/vectors/ecomp/strength.json). There is no bench
-  record in this repository.
+  [reference vectors](../tests/vectors/ecomp/strength.json). One bench sitting
+  read it with a Garmin stick and a PC, and
+  [did not pass](evidence/bench/2026-12-20-ecomp.md#b6-strength-12-22).
 
 ## Garmin's USB IDs
 
