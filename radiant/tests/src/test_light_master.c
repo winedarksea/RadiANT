@@ -2946,9 +2946,10 @@ ZTEST(radiant_light_master, test_brake_goes_before_the_repeats)
 	rep_no_settings[1] = true;
 	rep_cmd(0u, 10u, B5(1u, 0u), 6u); /* mode and brake in one command */
 	rep_run(3);
-	while (!lm.sec[1].behind) {
+	for (int i = 0; i < 20 && !lm.sec[1].behind; i++) {
 		rep_msg();
 	}
+	zassert_true(lm.sec[1].behind, "setup: a repeat is owed");
 	rep_cmd(0u, 11u, B5(1u, 0u), 0u);
 	for (int i = 0; i < 2; i++) {
 		rep_msg();
