@@ -175,7 +175,7 @@ CONFIG_BIKE_LIGHT_STEADY_ONLY=y
 ```
 
 The light then offers no flash mode and no Beacon mode, and neither a bike computer nor the button can select a flashing
-mode. A brake still shows, as a steady light. Leave flash modes (6, 7, 62, 63) out of `CONFIG_BIKE_LIGHT_BUTTON_MODES`, or the
+mode. A brake still shows, as a steady light. A controller should send off with mode 0 or a mode the light has: a command with any other mode is ignored, off included. Leave flash modes (6, 7, 62, 63) out of `CONFIG_BIKE_LIGHT_BUTTON_MODES`, or the
 build stops. The option governs this light only. Another light in the network that has flash modes can still be told to flash
 through it, because a main light passes a bike computer's commands on. Custom modes that you add in code are not checked, so
 give them no pattern that flashes. The option is not an approval: §67 also requires lights of an approved type, which this does not give. Check

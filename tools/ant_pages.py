@@ -7484,8 +7484,6 @@ class LightMaster:
 
     def _rx_settings(self, body: bytes) -> bool:
         s = decode_lgt_settings(body)
-        if s["beam"] == LGT_BEAM_OFF:
-            s["mode"] = 0  # off wins over a mode number sent with it
         if (s["mode"] and not self.mode_supported(s["mode"])
                 and (self.role != LGT_MAIN or s["light_index"] == 1)):
             return False

@@ -4054,13 +4054,34 @@ class TestLightMaster(unittest.TestCase):
             b[1] = index
         return bytes(b)
 
-    def test_beam_off_wins_over_an_unsupported_mode(self):
-        for mode, std, beacon in ((8, self.STD, True), (6, 1 << 1, False)):
-            m = ap.LightMaster(2, std, beacon_modes=beacon, battery=2,
-                               device_number=25738, trans_type=0x75, initial_mode=1)
-            self.assertFalse(m.mode_supported(mode))
-            self.assertTrue(m.rx(self.settings(self.OFF_ALL, mode, beam=1)))
-            self.assertEqual((m.mode, m.seq), (0, 0x84))
+    def off_case(self, steady_only):
+        std, beacon = (1 << 1, False) if steady_only else (self.STD, True)
+        return ap.LightMaster(2, std, beacon_modes=beacon, battery=2,
+                              device_number=25738, trans_type=0x75, initial_mode=1)
+
+    def test_beam_off_and_the_mode_number(self):
+        for steady_only, mode, has in ((False, 8, False), (False, 0, True),
+                                       (False, 1, True), (True, 6, False),
+                                       (True, 0, True), (True, 1, True)):
+            with self.subTest(steady_only=steady_only, mode=mode):
+                m = self.off_case(steady_only)
+                seq = m.seq
+                self.assertEqual(m.rx(self.settings(self.OFF_ALL, mode, beam=1)), has)
+                self.assertEqual((m.mode, m.seq), (0, 0x84) if has else (1, seq))
+
+    def test_beam_off_forwarded_to_a_steady_secondary(self):
+        for mode in (6, 0, 1):
+            with self.subTest(mode=mode):
+                has = mode != 6
+                main = self.tail()
+                self.assertTrue(main.rx(self.CONNECT_MAIN))
+                m = self.off_case(True)
+                self.assertTrue(m.rx(self.CONNECT_SEC))
+                seq = m.seq
+                self.assertTrue(main.rx(self.settings(self.OFF_ALL, mode, beam=1)))
+                body, _ = main.next_shared()
+                self.assertEqual(m.rx_shared(body), has)
+                self.assertEqual((m.mode, m.seq), (0, 0x84) if has else (1, seq))
 
     def test_unconnected_pattern(self):
         m = self.tail()

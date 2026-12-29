@@ -664,7 +664,7 @@ static void settings_ask(const struct radiant_light_master *m,
 
 /* Apply a Light Settings page to this light (a repeat a local mode holds
  * against is cleared from `s`). -ENOTSUP for an unsupported mode (7.18.9: the
- * whole command is ignored), but not with beam off: off wins. */
+ * whole command is ignored). */
 static int apply_settings(struct radiant_light_master *m,
 			  struct radiant_profile_light_settings *s)
 {
@@ -672,11 +672,6 @@ static int apply_settings(struct radiant_light_master *m,
 	bool mine = type_matches(m, s->light_type) && (s->sub_index == 0u || s->all_sublights);
 	uint32_t before = m->ask.all;
 
-	/* "Off" must not be lost to a mode number sent with it: a light left
-	 * lit is not what was asked. */
-	if (s->beam == RADIANT_PROFILE_LIGHT_BEAM_OFF) {
-		s->mode = 0u;
-	}
 	if (mine) {
 		/* Noted also when the light has no such mode: the mode asked
 		 * before it is then new again when it comes back. */

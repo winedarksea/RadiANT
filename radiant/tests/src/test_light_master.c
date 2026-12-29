@@ -250,27 +250,79 @@ ZTEST(radiant_light_master, test_edge_settings_through_a_main_light)
 	zassert_equal(lm.seq, 0x84u);
 }
 
-/* Beam off turns the light off whatever mode number it carries: one the light
- * lacks, on a light with flash modes and on a steady-only one. */
-ZTEST(radiant_light_master, test_beam_off_wins_over_an_unsupported_mode)
+/* A tail light in mode 1, with flash modes or steady only. */
+static void init_off_case(struct radiant_light_master *m, bool steady_only)
 {
-	static const uint8_t lacks[] = {RADIANT_PROFILE_LIGHT_MODE_HAZARD, 6u};
+	struct radiant_light_master_cfg c = tail_cfg();
 
-	for (size_t i = 0u; i < ARRAY_SIZE(lacks); i++) {
-		struct radiant_light_master_cfg c = tail_cfg();
-		uint8_t set[8];
+	if (steady_only) {
+		c.std_modes = RADIANT_PROFILE_LIGHT_MODE_BIT(1);
+		c.beacon_modes = false;
+	}
+	c.initial_mode = 1u;
+	zassert_equal(radiant_light_master_init(m, &c), 0);
+}
 
-		if (lacks[i] == 6u) { /* steady only */
-			c.std_modes = RADIANT_PROFILE_LIGHT_MODE_BIT(1);
-			c.beacon_modes = false;
-		}
-		c.initial_mode = 1u;
-		zassert_equal(radiant_light_master_init(&lm, &c), 0);
-		memcpy(set, edge_off_all, 8u);
-		set[6] = (uint8_t)((lacks[i] << 2) | RADIANT_PROFILE_LIGHT_BEAM_OFF);
-		zassert_equal(radiant_light_master_rx(&lm, set), 0, "mode %u", lacks[i]);
-		zassert_equal(lm.mode, 0u, "mode %u: left lit", lacks[i]);
-		zassert_equal(lm.seq, 0x84u, "confirmed");
+static void off_all(uint8_t *set, uint8_t mode)
+{
+	memcpy(set, edge_off_all, 8u);
+	set[6] = (uint8_t)((mode << 2) | RADIANT_PROFILE_LIGHT_BEAM_OFF);
+}
+
+/* 7.18.9 with beam off too: a mode the light lacks ignores the command, mode 0
+ * or a mode it has turns it off. */
+ZTEST(radiant_light_master, test_beam_off_and_the_mode_number)
+{
+	static const struct {
+		bool steady_only;
+		uint8_t mode;
+		bool has;
+	} cases[] = {
+		{false, RADIANT_PROFILE_LIGHT_MODE_HAZARD, false},
+		{false, 0u, true},
+		{false, 1u, true},
+		{true, 6u, false},
+		{true, 0u, true},
+		{true, 1u, true},
+	};
+	uint8_t set[8];
+
+	for (size_t i = 0u; i < ARRAY_SIZE(cases); i++) {
+		init_off_case(&lm, cases[i].steady_only);
+		off_all(set, cases[i].mode);
+		zassert_equal(radiant_light_master_rx(&lm, set),
+			      cases[i].has ? 0 : -ENOTSUP, "case %zu", i);
+		zassert_equal(lm.mode, cases[i].has ? 0u : 1u, "case %zu", i);
+		zassert_equal(lm.seq,
+			      cases[i].has ? 0x84u : RADIANT_PROFILE_LIGHT_SEQ_UNINIT,
+			      "case %zu", i);
+	}
+}
+
+/* The same on a steady-only secondary, from a main that forwards it. */
+ZTEST(radiant_light_master, test_beam_off_forwarded_to_a_steady_secondary)
+{
+	static const uint8_t modes[] = {6u, 0u, 1u};
+	uint8_t set[8];
+	uint8_t body[8];
+	bool    acked;
+
+	for (size_t i = 0u; i < ARRAY_SIZE(modes); i++) {
+		bool has = modes[i] != 6u;
+		uint8_t seq;
+
+		init_tail(&lm2);
+		zassert_equal(radiant_light_master_rx(&lm2, edge_connect_main), 0);
+		init_off_case(&lm, true);
+		zassert_equal(radiant_light_master_rx(&lm, edge_connect_sec), 0);
+		seq = lm.seq;
+		off_all(set, modes[i]);
+		zassert_equal(radiant_light_master_rx(&lm2, set), 0);
+		zassert_equal(radiant_light_master_next_shared(&lm2, body, &acked), 0);
+		zassert_equal(radiant_light_master_rx_shared(&lm, body),
+			      has ? 0 : -ENOTSUP, "mode %u", modes[i]);
+		zassert_equal(lm.mode, has ? 0u : 1u, "mode %u", modes[i]);
+		zassert_equal(lm.seq, has ? 0x84u : seq, "mode %u", modes[i]);
 	}
 }
 
