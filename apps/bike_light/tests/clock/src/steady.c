@@ -13,6 +13,8 @@
 #define CONFIG_BIKE_LIGHT_PWM             1
 #define CONFIG_BIKE_LIGHT_STEADY_ONLY     1
 #define CONFIG_BIKE_LIGHT_BRAKE_ONLY_MODE 1
+/* The ports' config (radiant/port/light), for its default button list. */
+#define LIGHT_STEADY_ONLY 1
 
 #include <zephyr/ztest.h>
 
@@ -20,13 +22,16 @@
 #include <string.h>
 
 #include "light_button.h"
+#include "light_config.h"
 #include "light_glue.h"
-#include "light_last.h"
 
 #define P LIGHT_CLOCK_PERIOD_US
 
-/* CONFIG_BIKE_LIGHT_BUTTON_MODES and LIGHT_BUTTON_MODES of such a light. */
-static const uint8_t button_modes[] = {1u, 3u, 5u};
+/* The default button lists of such a light: the ports' LIGHT_BUTTON_MODES,
+ * and CONFIG_BIKE_LIGHT_BUTTON_MODES with PWM, which CMakeLists.txt reads from
+ * apps/bike_light/Kconfig. */
+static const uint8_t port_modes[] = {LIGHT_BUTTON_MODES};
+static const uint8_t zephyr_modes[] = {STEADY_KCONFIG_BUTTON_MODES};
 
 static struct radiant_light_master lm;
 static struct radiant_light_master main_lm;
@@ -144,25 +149,36 @@ ZTEST(light_steady, test_no_command_makes_it_flash)
 	}
 }
 
-ZTEST(light_steady, test_button_and_kept_mode)
+static void walk_button(const uint8_t *list, uint8_t n)
 {
-	struct light_last last;
-
+	for (uint8_t i = 0u; i < n; i++) {
+		zassert_true(list[i] != 0u && BIKE_LIGHT_MODE_ADVERTISED(list[i]), "mode %u",
+			     list[i]);
+	}
+	/* A press from any mode, to one the light takes and stays steady in. */
 	for (int m = 0; m <= 63; m++) {
-		uint8_t next = light_button_next(button_modes, sizeof(button_modes),
-						 (uint8_t)m, 0u);
+		uint8_t next = light_button_next(list, n, (uint8_t)m, 0u);
 
 		start(&lm, 1u);
-		zassert_equal(radiant_light_master_set_local_mode(&lm, next), 0);
+		zassert_equal(radiant_light_master_set_local_mode(&lm, next), 0, "mode %u", next);
 		assert_steady(&lm, "press from", m);
 	}
-	/* Flash still has a flash mode: start_mode() does not take it. */
-	for (uint8_t kept = 6u; kept <= 7u; kept++) {
-		light_last_init(&last, kept);
-		zassert_false(BIKE_LIGHT_MODE_ADVERTISED(last.mode));
+}
+
+ZTEST(light_steady, test_default_button_lists)
+{
+	walk_button(port_modes, sizeof(port_modes));
+	walk_button(zephyr_modes, sizeof(zephyr_modes));
+}
+
+/* What start_mode() takes from flash, also from a build that flashed. */
+ZTEST(light_steady, test_kept_mode)
+{
+	for (int m = 0; m <= 63; m++) {
+		bool steady = (m >= 1 && m <= 5) || m == RADIANT_LIGHT_MODE_BRAKE_ONLY;
+
+		zassert_equal(light_mode_kept((uint8_t)m), steady, "mode %d", m);
 	}
-	light_last_init(&last, RADIANT_LIGHT_MODE_BEACON);
-	zassert_false(BIKE_LIGHT_MODE_ADVERTISED(last.mode));
 }
 
 ZTEST(light_steady, test_connect_states)

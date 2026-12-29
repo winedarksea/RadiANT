@@ -67,6 +67,13 @@
 	  ((m) == RADIANT_LIGHT_MODE_BEACON || (m) == RADIANT_LIGHT_MODE_BEACON_STEADY)) ||  \
 	 (BIKE_LIGHT_BRAKE_ONLY && (m) == RADIANT_LIGHT_MODE_BRAKE_ONLY))
 
+/* Whether the mode kept in flash is one to start in: not off, and one this
+ * build still has. */
+static inline bool light_mode_kept(uint8_t mode)
+{
+	return mode != 0u && BIKE_LIGHT_MODE_ADVERTISED(mode);
+}
+
 /* A transmission of the reference channel: the ticks it owes. */
 static inline void light_tx_ticks(struct radiant_light_master *lm, struct light_clock *clk,
 				  uint32_t now_us)

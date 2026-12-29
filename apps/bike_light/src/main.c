@@ -1228,6 +1228,10 @@ static int cmd_mode(const struct shell *sh, size_t argc, char **argv)
 	}
 	k_spin_unlock(&lock, key);
 	kick();
+	/* A main light accepts, and passes on, a mode it lacks itself. */
+	if (rc == 0 && !BIKE_LIGHT_MODE_ADVERTISED(v)) {
+		rc = -ENOTSUP;
+	}
 	if (rc != 0) {
 		shell_error(sh, "refused: %d", rc);
 	}
@@ -1438,7 +1442,7 @@ static uint8_t start_mode(void)
 #if defined(CONFIG_BIKE_LIGHT_LAST_MODE)
 	last_load();
 	/* A stored mode this build no longer has is not kept. */
-	if (last.mode != 0u && BIKE_LIGHT_MODE_ADVERTISED(last.mode)) {
+	if (light_mode_kept(last.mode)) {
 		return last.mode;
 	}
 	light_last_init(&last, 0u);

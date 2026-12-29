@@ -51,7 +51,8 @@
 #endif
 
 /* The button, on LIGHT_BUTTON_GPIO (-1 for none). A press is the next mode of
- * this list, a 2 s hold is off, the next press wakes the light. */
+ * this list, a 2 s hold is off, the next press wakes the light. The build
+ * refuses a mode the light does not advertise, or 0, and more than 12. */
 #ifndef LIGHT_BUTTON_MODES
 #if LIGHT_STEADY_ONLY
 #define LIGHT_BUTTON_MODES 1, 3, 5

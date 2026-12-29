@@ -176,8 +176,9 @@ CONFIG_BIKE_LIGHT_STEADY_ONLY=y
 
 The light then offers no flash mode and no Beacon mode, and neither a bike computer nor the button can select a flashing
 mode. A brake still shows, as a steady light. Leave flash modes (6, 7, 62, 63) out of `CONFIG_BIKE_LIGHT_BUTTON_MODES`, or the
-build stops. The option covers only your light: as the main light of a group it still passes a bike computer's commands on
-to the other lights. It is not an approval: §67 also requires lights of an approved type, which this does not give. Check
+build stops. The option governs this light only. Another light in the network that has flash modes can still be told to flash
+through it, because a main light passes a bike computer's commands on. Custom modes that you add in code are not checked, so
+give them no pattern that flashes. The option is not an approval: §67 also requires lights of an approved type, which this does not give. Check
 the rules of each market you sell in; we checked no other.
 
 **If your product has Bluetooth**, unlike this light, give it a pairing button. A new phone should be able to pair only for a

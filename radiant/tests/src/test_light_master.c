@@ -250,6 +250,30 @@ ZTEST(radiant_light_master, test_edge_settings_through_a_main_light)
 	zassert_equal(lm.seq, 0x84u);
 }
 
+/* Beam off turns the light off whatever mode number it carries: one the light
+ * lacks, on a light with flash modes and on a steady-only one. */
+ZTEST(radiant_light_master, test_beam_off_wins_over_an_unsupported_mode)
+{
+	static const uint8_t lacks[] = {RADIANT_PROFILE_LIGHT_MODE_HAZARD, 6u};
+
+	for (size_t i = 0u; i < ARRAY_SIZE(lacks); i++) {
+		struct radiant_light_master_cfg c = tail_cfg();
+		uint8_t set[8];
+
+		if (lacks[i] == 6u) { /* steady only */
+			c.std_modes = RADIANT_PROFILE_LIGHT_MODE_BIT(1);
+			c.beacon_modes = false;
+		}
+		c.initial_mode = 1u;
+		zassert_equal(radiant_light_master_init(&lm, &c), 0);
+		memcpy(set, edge_off_all, 8u);
+		set[6] = (uint8_t)((lacks[i] << 2) | RADIANT_PROFILE_LIGHT_BEAM_OFF);
+		zassert_equal(radiant_light_master_rx(&lm, set), 0, "mode %u", lacks[i]);
+		zassert_equal(lm.mode, 0u, "mode %u: left lit", lacks[i]);
+		zassert_equal(lm.seq, 0x84u, "confirmed");
+	}
+}
+
 /* 7.18.9: an unsupported mode ignores the whole command, sequence too. */
 ZTEST(radiant_light_master, test_unsupported_mode_is_ignored)
 {
