@@ -28,7 +28,11 @@
 /* The modes the light advertises: steady, slow flash, fast flash (Table
  * 5-1's 1, 6, 7), and the RadiANT Beacon pair 63/62. A light that dims
  * (CONFIG_BIKE_LIGHT_PWM, light_duty.h) adds steady 80/60/40/20 % (2-5),
- * which radiant_light_master gives those intensities. */
+ * which radiant_light_master gives those intensities.
+ *
+ * CONFIG_BIKE_LIGHT_STEADY_ONLY leaves out everything that flashes: modes 6
+ * and 7 and the Beacon pair. What the light does not advertise,
+ * radiant_light_master refuses, from a controller, the button or flash. */
 #if defined(CONFIG_BIKE_LIGHT_PWM)
 #define BIKE_LIGHT_DIM_MODES                                                                   \
 	(RADIANT_PROFILE_LIGHT_MODE_BIT(2) | RADIANT_PROFILE_LIGHT_MODE_BIT(3) |               \
@@ -36,10 +40,16 @@
 #else
 #define BIKE_LIGHT_DIM_MODES 0
 #endif
-#define BIKE_LIGHT_STD_MODES                                                                   \
-	(RADIANT_PROFILE_LIGHT_MODE_BIT(1) | RADIANT_PROFILE_LIGHT_MODE_BIT(6) |               \
-	 RADIANT_PROFILE_LIGHT_MODE_BIT(7) | BIKE_LIGHT_DIM_MODES)
+#if defined(CONFIG_BIKE_LIGHT_STEADY_ONLY)
+#define BIKE_LIGHT_FLASH_MODES  0
+#define BIKE_LIGHT_BEACON_MODES false
+#else
+#define BIKE_LIGHT_FLASH_MODES                                                                 \
+	(RADIANT_PROFILE_LIGHT_MODE_BIT(6) | RADIANT_PROFILE_LIGHT_MODE_BIT(7))
 #define BIKE_LIGHT_BEACON_MODES true
+#endif
+#define BIKE_LIGHT_STD_MODES                                                                   \
+	(RADIANT_PROFILE_LIGHT_MODE_BIT(1) | BIKE_LIGHT_FLASH_MODES | BIKE_LIGHT_DIM_MODES)
 /* Mode 61, dark except when braking. */
 #if defined(CONFIG_BIKE_LIGHT_BRAKE_ONLY_MODE)
 #define BIKE_LIGHT_BRAKE_ONLY true
@@ -56,6 +66,13 @@
 	 (BIKE_LIGHT_BEACON_MODES &&                                                           \
 	  ((m) == RADIANT_LIGHT_MODE_BEACON || (m) == RADIANT_LIGHT_MODE_BEACON_STEADY)) ||  \
 	 (BIKE_LIGHT_BRAKE_ONLY && (m) == RADIANT_LIGHT_MODE_BRAKE_ONLY))
+
+/* Whether the mode kept in flash is one to start in: not off, and one this
+ * build still has. */
+static inline bool light_mode_kept(uint8_t mode)
+{
+	return mode != 0u && BIKE_LIGHT_MODE_ADVERTISED(mode);
+}
 
 /* A transmission of the reference channel: the ticks it owes. */
 static inline void light_tx_ticks(struct radiant_light_master *lm, struct light_clock *clk,
