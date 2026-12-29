@@ -256,6 +256,10 @@ class First(B.Lever):
 def step(rig, name):
     lever, idle_s = First(rig, CODE[name]), IDLE_S[name]
     lever.ready(idle_s)
+    if idle_s > 60:
+        # Not counted: it makes the link that has to end before the first one that is. The
+        # lever has just been flashed or told its time, and a press now would follow that.
+        lever.press_ble()
     seed = 1000 * len(rig.of(name)) + STEPS.index(name)
     rng, last, silent = random.Random(seed), None, 0
     while True:

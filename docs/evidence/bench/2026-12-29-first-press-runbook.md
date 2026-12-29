@@ -63,12 +63,12 @@ checkout, into one folder:
 
 ```powershell
 # in the checkout to be tested
-git worktree add --detach C:\wt_fp_old OLDCOMMIT
+git worktree add --detach C:\wt_fp_old 6521bd88
 C:\wt_fp_old\scripts\build_first_press.ps1 -Arm old -Out C:\wt_rr_c1\build\first_press
 .\scripts\build_first_press.ps1            -Arm new -Out C:\wt_rr_c1\build\first_press
 ```
 
-`OLDCOMMIT` is the commit named "Bluetooth lever: time stamps for a first press, and a bench for it".
+`6521bd88` is the commit named "Bluetooth lever: time stamps for a first press, and a bench for it".
 
 ## 4. The runs
 
@@ -86,7 +86,8 @@ where it was when started again by its name.
 
 For `old` and `new` the link ends after 6 s without a press, not 20 min (`rm idle 6`). Then the script waits a random
 0.3 to 3.3 s, so that presses fall evenly over the scan interval, and presses for 80 ms. 2.5 s later it reads the
-gear. `long` waits the real 20 minutes, with the same image.
+gear. `long` waits the real 20 minutes, with the same
+image, after one press that is not counted and only makes the link.
 
 `rm times` on the lever says when it advertised, was connected, encrypted, had found the service, had joined, wrote
 the input and was answered. `eq times` on the gear changer says when its scan began and when the link came.

@@ -30,6 +30,11 @@ class Dry(unittest.TestCase):
         self.assertEqual({v for v, _ in got.values()}, {"PASS", "-"})
         self.assertEqual([sum("steps" in r for r in rig.of(s)) for s in F.STEPS], [80, 200, 3])
 
+    def test_a_long_wait_follows_a_link(self):
+        rig, _ = sit(steps=("long",))
+        self.assertEqual(rig.n, 4)      # one to make the link, and the three counted
+        self.assertGreater(rig.t, 3 * 1200)
+
     def test_a_new_code_that_loses(self):
         self.assertEqual(sit(["loss"])[1][NEW][0], "FAIL")
 
