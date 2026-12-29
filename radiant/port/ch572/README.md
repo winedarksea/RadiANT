@@ -4,12 +4,14 @@ WCH's CH572 is a small RISC-V chip (RV32IMBC, 100 MHz, 240 KB flash, 12 KB SRAM)
 with a 2.4 GHz radio and USB. The board used here is the CH572D-EVT-R0, whose
 only connection to the PC is its USB-C socket.
 
+**Status:** light preview, trainer demo ([what is ready](../../../docs/status.md)).
+
 **State, 2026-12-25: RadiANT runs on it.** A heart-rate sensor and a bike light
 work with a Garmin Edge 1040 and with a RadiANT dongle on an nRF5340. The light
 runs a light network or joins one, also with the Zephyr light
 ([bench record](../../../docs/evidence/bench/2026-12-25-ch572.md)). Not yet
-tried: a Garmin stick or watch, range, a wired button, the off mode, and
-running from anything but USB power. A smart trainer runs over ANT+ and Bluetooth
+tried: a Garmin stick or watch, range, the trainer's pairing button, and
+running from anything but USB power. The light has no button or off mode yet. A smart trainer runs over ANT+ and Bluetooth
 at once, on the [same radio](#bluetooth-beside-radiant).
 
 | File | What it is |
@@ -61,8 +63,8 @@ cmake --build build/bringup
 sensor's settings go in `-DLIGHT_DEFINES="LIGHT_DEVICE_NUMBER=23199"` or
 `-DHR_DEFINES=...`. Give every sensor its own device number. A light makes its own from
 the chip's unique ID ([how](../../../apps/bike_light/README.md#the-device-number)) unless
-one is set there. That is new and has not run on a chip yet; before, every light was #23171,
-so one that is updated has to be paired again. `loader_update/` also needs
+one is set there. That has run on one CH572 board (2026-12-29: #27782 on its
+console). Before, every light was #23171, so one that is updated has to be paired again. `loader_update/` also needs
 `-DCH572_LOADER_BIN=<...>/ch572_loader.bin`.
 
 ## Set-up, once for each board
