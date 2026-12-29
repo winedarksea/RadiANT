@@ -266,6 +266,9 @@ It is `port/light/`, as on the PB-03F, with these differences:
 - **It runs only while a PC is connected**, until it is built with
   `-DLIGHT_DEFINES="CH572_RESCUE_USB_MS=0"`: a bench image goes to the loader
   after 20 s without USB.
+- **Group sync across riders** (`-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1`, off by
+  default) works as on the [PB-03F](../phy62xx/README.md#what-the-light-does).
+  It has not run on a chip yet.
 - The last mode is kept in flash. The CPU stops while the flash is written, so
   that waits for a gap between two radio slots.
 - **For a certified module:** `-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1

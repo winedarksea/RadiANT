@@ -619,3 +619,21 @@ void radiant_port_fatal(const char *what)
 	}
 	phy62xx_reset();
 }
+
+/* The ROM has none, and radiant_light_sync.c moves its list with it. */
+void *memmove(void *d, const void *s, size_t n)
+{
+	uint8_t *a = d;
+	const uint8_t *b = s;
+
+	if (a <= b) {
+		while (n-- != 0u) {
+			*a++ = *b++;
+		}
+	} else {
+		while (n-- != 0u) {
+			a[n] = b[n];
+		}
+	}
+	return d;
+}

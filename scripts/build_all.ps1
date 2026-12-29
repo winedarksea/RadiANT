@@ -685,6 +685,11 @@ $bareTargets = @(
     # As a product: a pairing button and its light, here on PA5 and PA4.
     @{ dir='ch572_trainer_button'; port='ch572'; app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_PAIR_BUTTON=5', '-DBLE_PAIR_LIGHT=4'); pairing=$true; button=$true }
     @{ dir='pb03f_light';        port='phy62xx'; app='light';   elf='radiant_light' }
+    # LIGHT_GROUP_SYNC: the PB-03F has room for it without the console, or with the
+    # ROM's RAM (not proven on a chip yet: radiant/port/phy62xx/README.md, "RAM").
+    @{ dir='ch572_light_sync';   port='ch572';   app='light';   elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1') }
+    @{ dir='pb03f_light_sync';   port='phy62xx'; app='light';   elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1;LIGHT_CONSOLE=0') }
+    @{ dir='pb03f_light_sync_con'; port='phy62xx'; app='light'; elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1', '-DPHY62XX_ROM_RAM=ON') }
     # LIGHT_CERTIFIED_MODULE (port/light/light_config.h): what builds and what is refused.
     @{ dir='ch572_light_cert';   port='ch572';   app='light';   elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1', '-DCH572_MOD_INDEX=0') }
     @{ dir='ch572_light_cert_mod_fail'; port='ch572'; app='light'; elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1'); expect_fail='needs modulation index 0.5' }

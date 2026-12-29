@@ -20,9 +20,8 @@
  * does everything else here: no locks are needed. What bike_light does in a
  * work item or a timer is a due time checked each time round.
  *
- * Not here: group sync across riders. It needs a scan for any 0x23 light,
- * and these radios match one device number at a time. The light keeps its own
- * network's timing.
+ * Group sync across riders is a build option (LIGHT_GROUP_SYNC); without it
+ * the light keeps its own network's timing.
  */
 
 #include <stdbool.h>
@@ -51,10 +50,18 @@
 #include "light_glue.h"
 #include "light_last.h"
 #include "light_slot.h"
+#if LIGHT_GROUP_SYNC
+#include <radiant/radiant_event.h>
+
+#include "light_beacon.h"
+#include "light_beacon_radio.h"
+#endif
 #include "light_wake.h"
 
 #define LIGHT_CH  0u
 #define SHARED_CH 1u
+#define BEACON_CH 2u /* LIGHT_GROUP_SYNC */
+#define SCAN_CH   3u
 #define ANT_NETWORK 0u
 /* Slave search before a secondary gives the main light up: 30 s. */
 #define SHARED_SEARCH_TIMEOUT 12u
@@ -149,6 +156,87 @@ static uint32_t now_us(void)
 {
 	return (uint32_t)radiant_radio_now();
 }
+
+#if LIGHT_GROUP_SYNC
+/* ── Group sync: the beacon and the scan (light_beacon.h) ─────────────── */
+
+/* How often its schedule is looked at. */
+#define GROUP_STEP_US 100000u
+
+static struct radiant_light_sync gsync;
+static struct light_beacon bcn;
+static bool scan_open;
+static unsigned int beacons;
+
+/* The page for the slot after the one that is booked, if one is. */
+static void beacon_load(bool booked)
+{
+	uint8_t page[8];
+
+	if (bcn.open && light_beacon_body(&bcn, &lm, &clk, now_us(), booked, page)) {
+		(void)radiant_ant_broadcast_message_tx(BEACON_CH, 8u, page);
+	}
+}
+
+static void on_beacon_tx(void)
+{
+	beacons++;
+	light_beacon_sent(&bcn, now_us());
+	beacon_load(false);
+}
+
+static void on_scan_rx(const uint8_t *d, uint8_t len)
+{
+	radiant_time_t t = radiant_radio_now();
+	uint16_t rx_ticks;
+
+	if (light_beacon_rx_ticks(d, len, &rx_ticks)) {
+		light_group_rx(&lm, &gsync, &clk, (uint32_t)t, radiant_event_rx_ticks(t), &d[1],
+			       rx_ticks);
+	}
+}
+
+static void group_step(radiant_time_t now)
+{
+	static radiant_time_t due;
+	bool want;
+
+	if (now < due) {
+		return;
+	}
+	due = now + GROUP_STEP_US;
+	want = light_group_step(&lm, &gsync, (uint32_t)(now / 1000u));
+	if (want && !scan_open) {
+		scan_open = radiant_ant_channel_open(SCAN_CH) == RADIANT_WIRE_RESPONSE_NO_ERROR;
+	} else if (!want && scan_open) {
+		(void)radiant_ant_channel_close(SCAN_CH);
+		scan_open = false;
+	}
+	switch (light_beacon_step(&bcn, &lm, now_us())) {
+	case LIGHT_BEACON_OPEN:
+		bcn.open = radiant_ant_channel_open_with_offset(
+				   BEACON_CH, light_beacon_offset(&bcn, now_us())) ==
+			   RADIANT_WIRE_RESPONSE_NO_ERROR;
+		/* At once: nothing is booked before this loop comes round. */
+		beacon_load(false);
+		break;
+	case LIGHT_BEACON_CLOSE:
+		bcn.open = false;
+		(void)radiant_ant_channel_close(BEACON_CH);
+		break;
+	default:
+		break;
+	}
+}
+
+static void group_close(void)
+{
+	bcn.open = false;
+	scan_open = false;
+	(void)radiant_ant_channel_close(BEACON_CH);
+	(void)radiant_ant_channel_close(SCAN_CH);
+}
+#endif
 
 static void take_action(void)
 {
@@ -289,6 +377,9 @@ static void radio_close(void)
 	shared_due = NEVER;
 	secondary_due = NEVER;
 	light_closed = false;
+#if LIGHT_GROUP_SYNC
+	group_close();
+#endif
 	(void)radiant_ant_channel_close(LIGHT_CH);
 	if (cur_kind != SH_NONE) {
 		(void)radiant_ant_channel_close(SHARED_CH);
@@ -375,9 +466,13 @@ static void on_light_tx(void)
 	if (open_kind == SH_NONE) {
 		light_tx_ticks(&lm, &clk, now_us());
 	}
-	radiant_light_master_next_at(&lm, body, light_group_tx_us(&clk, now_us()));
+	radiant_light_master_next(&lm, body);
 	take_action();
 	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
+#if LIGHT_GROUP_SYNC
+	bcn.light_us = (uint32_t)light_tx_at;
+	beacon_load(true);
+#endif
 	kick();
 }
 
@@ -389,6 +484,9 @@ static void on_shared_master_tx(void)
 	if (open_kind != SH_MASTER) {
 		return;
 	}
+#if LIGHT_GROUP_SYNC
+	bcn.shared_us = now_us();
+#endif
 	if (light_main_shared_tx(&lm, &clk, now_us(), body, &acked) == 0) {
 		take_action();
 		(void)(acked ? radiant_ant_acknowledge_message_tx(SHARED_CH, 8u, body)
@@ -410,6 +508,9 @@ static void on_shared_rx(const uint8_t *frame)
 	}
 	if (open_kind == SH_SLAVE) {
 		shared_rx_at = radiant_radio_now();
+#if LIGHT_GROUP_SYNC
+		bcn.shared_us = (uint32_t)shared_rx_at;
+#endif
 		(void)light_secondary_rx(&lm, &clk, now_us(), frame);
 	} else {
 		(void)radiant_light_master_rx_shared(&lm, frame);
@@ -442,6 +543,10 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 		if (ch == LIGHT_CH && code == RADIANT_WIRE_EVENT_TX) {
 			counts.light_tx++;
 			on_light_tx();
+#if LIGHT_GROUP_SYNC
+		} else if (ch == BEACON_CH && code == RADIANT_WIRE_EVENT_TX) {
+			on_beacon_tx();
+#endif
 		} else if (ch == SHARED_CH &&
 			   (code == RADIANT_WIRE_EVENT_TX ||
 			    code == RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED ||
@@ -479,6 +584,10 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 		} else if (msg->data[0] == SHARED_CH) {
 			counts.shared_rx++;
 			on_shared_rx(&msg->data[1]);
+#if LIGHT_GROUP_SYNC
+		} else if (msg->data[0] == SCAN_CH) {
+			on_scan_rx(msg->data, msg->len);
+#endif
 		}
 	}
 }
@@ -841,6 +950,17 @@ static void console_line(const char *l)
 				    (unsigned int)lb_start_cause());
 		duty_on_us = 0u;
 		duty_all_us = 0u;
+#if LIGHT_GROUP_SYNC
+		lb_printf("sync %u, domain %u, pos %u, beacons %u %s, windows %u, heard %u: "
+			  "%u members, median %d, switches %u, large %u, trips %u\r\n",
+			  gsync.tripped ? 9u : (unsigned int)radiant_light_master_group_role(&lm),
+			  gsync.domain,
+			  radiant_light_master_cycle_pos(&lm, light_clock_since(&clk, now_us())),
+			  beacons, bcn.open ? "on" : "off", (unsigned int)gsync.stats.windows,
+			  (unsigned int)gsync.stats.heard, gsync.stats.last_members,
+			  gsync.stats.last_median, (unsigned int)gsync.stats.switches,
+			  (unsigned int)gsync.stats.large, (unsigned int)gsync.stats.trips);
+#endif
 		break;
 	case 'c':
 		lb_printf("0x23 tx %u moved %u, 0x24 tx %u failed %u rx %u | ", counts.light_tx,
@@ -968,7 +1088,7 @@ int main(void)
 	cfg.id.serial_number = DEVICE_NUMBER;
 	cfg.device_number = DEVICE_NUMBER;
 	cfg.trans_type = LIGHT_TRANS_TYPE;
-	cfg.group_sync = false;
+	cfg.group_sync = LIGHT_GROUP_SYNC;
 	cfg.sync_brake = LIGHT_SYNC_BRAKE;
 	cfg.auto_intensity = false;
 	cfg.intensity_capable = true;
@@ -995,6 +1115,12 @@ int main(void)
 	    radiant_ant_channel_open(LIGHT_CH) != RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		start_refused();
 	}
+#if LIGHT_GROUP_SYNC
+	if (!light_beacon_channels(BEACON_CH, SCAN_CH, ANT_NETWORK, LIGHT_TX_POWER_LEVEL)) {
+		start_refused();
+	}
+	radiant_light_sync_init(&gsync, DEVICE_NUMBER, (uint32_t)(radiant_radio_now() / 1000u));
+#endif
 	/* The first page once it is open (a write before is refused). */
 	radiant_light_master_next(&lm, body);
 	take_action();
@@ -1037,6 +1163,11 @@ int main(void)
 			secondary_due += LIGHT_CLOCK_PERIOD_US;
 		}
 		phase_check(now);
+#if LIGHT_GROUP_SYNC
+		if (off == OFF_NO) {
+			group_step(now);
+		}
+#endif
 		house(now);
 		led_update(now);
 #if LIGHT_CONSOLE

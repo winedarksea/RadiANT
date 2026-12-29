@@ -60,6 +60,14 @@
 #define LIGHT_SYNC_BRAKE (LIGHT_TYPE == 2)
 #endif
 
+/* 1: the light flashes in step with the RadiANT lights of other riders
+ * (docs/device-profiles.md 3.21, "Group sync across riders"). Two more radio
+ * channels, and a receiver that is on 1.1 s in every 20 s. 0: with the lights of
+ * its own network only. */
+#ifndef LIGHT_GROUP_SYNC
+#define LIGHT_GROUP_SYNC 0
+#endif
+
 /* The longest a brake shows without a new command, in ms. */
 #ifndef LIGHT_BRAKE_TIMEOUT_MS
 #define LIGHT_BRAKE_TIMEOUT_MS 5000

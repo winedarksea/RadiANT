@@ -122,6 +122,7 @@ with `-DLIGHT_DEFINES="LIGHT_DEVICE_NUMBER=1234;LIGHT_TYPE=0"` at configure time
 | `LIGHT_BRAKE_TIMEOUT_MS` | 5000 | How long a brake signal holds |
 | `LIGHT_LED_GPIO` | 4 | The LED's GPIO number, in the SDK's numbering (on the PB-03F kit, 4 is the red LED on pin P7) |
 | `LIGHT_TX_POWER_LEVEL` | 3 (0 dBm) | ANT power level 0-4: -20, -12, -4, 0, +4 dBm (+5 on this chip). Stay at or below what the module was tested at |
+| `LIGHT_GROUP_SYNC` | 0 | 1: in step with other riders' RadiANT lights ([below](#what-the-light-does)) |
 | `LIGHT_CONSOLE` | 1 | A serial console on UART0 (pins P9 TX, P10 RX at 115200) |
 | `LIGHT_CERTIFIED_MODULE` | 0 | 1 stops the build unless the light stays at 2457 MHz and at most +4 dBm: `LIGHT_TX_POWER_LEVEL` 3 or less here (4 on a TSOP16 part). The chip always sends BLE's modulation. It checks the image's settings; whether the module's grant covers these frames is not established |
 
@@ -158,8 +159,13 @@ pin can wake the chip
 ([PHY6202 specification](https://cdn.hackaday.io/files/1674877165763808/PHY6202_BLE_SOC_Datasheet0809.pdf), 3.10).
 Off loses the RAM: a light that was loaded into RAM wakes as the image in flash.
 
-Not included: group sync across riders. It needs a search for any light's device
-number, and this radio matches only one address at a time.
+**Group sync across riders** (`LIGHT_GROUP_SYNC=1`, off by default): the light
+flashes in step with the RadiANT lights of other riders, as `apps/bike_light` does
+([device-profiles.md 3.21](../../../docs/device-profiles.md)). It takes two more
+channels: a beacon about once a second, and a receiver that is on 1.1 s in every
+20 s. With the console it only fits with `PHY62XX_ROM_RAM=ON` (above); the link
+fails otherwise. In such a console image `s` also prints the sync state. No image with
+it has run on a chip yet.
 
 The console takes one command per line:
 

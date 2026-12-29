@@ -831,6 +831,7 @@ jobs:
             "${RISCV_GCC_PREFIX}nm" "${RUNNER_TEMP}/build/$1/ch572_trainer.elf" | grep ' ble_smp_rx$'
           }
           build light light
+          build light_sync light -DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1
           build hr hr
           build trainer trainer -DBLE_SECURITY=ON
           build trainer_open trainer -DBLE_SECURITY=OFF
