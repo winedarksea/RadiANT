@@ -68,9 +68,9 @@ much of the RAM they use.
 **The whole image runs from RAM.** The boot ROM copies it from flash at reset.
 That keeps the flash cache out of the radio's timing, but the RAM is only about
 58 KB. With link-time optimisation, which the build turns on, the light uses
-53,764 B and leaves 5,572 B for the stack; without the console 51,076 B and
-8,260 B (GCC 14.3, 2026-12-29). With group sync and no console it uses 56,716 B
-and leaves 2,620 B. The link refuses less than 2 KB of stack; the
+53,844 B and leaves 5,492 B for the stack; without the console 51,116 B and
+8,220 B (GCC 14.3, 2026-12-29). With group sync and no console it uses 56,748 B
+and leaves 2,588 B. The link refuses less than 2 KB of stack; the
 2026-12-18 light used about 1.7 KB of it on the bench. To fit, the light has two
 channels (four with group sync), a 16-entry event queue, one search filter and no noise log
 (`../light/light_radiant_config.h`, `light/CMakeLists.txt`). A bigger product would need
