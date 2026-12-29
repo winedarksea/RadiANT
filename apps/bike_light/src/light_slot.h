@@ -13,7 +13,7 @@
  *
  * The main's own 0x23 is kept clear too: a controller hears both lights with
  * one radio. Should it lose the main that way, its keep-alives stop and the main
- * ends the network after two minutes. That is by reasoning, not shown on the bench:
+ * ends the network after two minutes. That is likely, not shown on the bench:
  * in two tries on 2026-12-29 with a slot moved to half a period, where the main's is,
  * a controller kept the main for the 25-40 s watched. A secondary does not hear that
  * slot. A RadiANT main opens its shared channel half a period from it
@@ -29,7 +29,8 @@
  * 4 to 7 and 2 min for 8 and 9.
  *
  * Two secondaries that move never land on each other, as their indices
- * differ. They can still drift through each other: neither can tell. A controller
+ * differ. One that moves can land on one that did not need to, and any two can
+ * drift through each other: neither can tell. A controller
  * then hears those two lights' own channels badly for a while; the network does not
  * use them.
  *
@@ -52,7 +53,10 @@
 /* And closer than this, about 10 ms, to the main's 0x23. Less, to leave room for
  * eight places: only the controller's radio has to serve both. */
 #define LIGHT_SLOT_MAIN_GUARD_US (LIGHT_CLOCK_PERIOD_US / 12u)
-/* The places are this far apart, about 5 ms: past a frame and its reply. */
+/* The places are this far apart, about 5 ms, the most that eight allow between
+ * the guards. A Garmin stick that searched for a light was slow or failed when another
+ * light's slot was within about 3 ms (an estimate from how often: 7 of 64 tries with two
+ * other lights sending, 0 of 50 without; bench, 2026-12-29). */
 #define LIGHT_SLOT_STEP_US (LIGHT_CLOCK_PERIOD_US / 24u)
 /* How often the gap is measured. */
 #define LIGHT_SLOT_CHECK_US 1000000u

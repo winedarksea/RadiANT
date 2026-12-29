@@ -149,8 +149,8 @@ ZTEST(light_slot, test_every_phase_ends_clear_of_the_main)
 	zassert_within(moved, N_SEC * P / 2u, 100u, "%u moves", moved);
 }
 
-/* Secondaries that move at one moment land apart: a frame and its reply
- * take about 3 ms. */
+/* Secondaries that move at one moment land about 5 ms apart: a searching
+ * controller is disturbed within about 3 ms (light_slot.h). */
 ZTEST(light_slot, test_secondaries_that_move_together_land_apart)
 {
 	const uint32_t sh = 50000000u;

@@ -196,20 +196,27 @@ counts` shows the moves.
 
 It keeps about 10 ms clear of the main's own `0x23` slot as well. A controller hears
 both lights with one radio, and with the two slots on each other it could lose the
-main, which then ends the network two minutes later. This is a precaution: the
-bench has not shown that loss to come from the slots. The secondary cannot hear that
+main, which then ends the network two minutes later. That is
+likely, not shown: no failed bench run has been traced to it. The secondary cannot hear that
 slot. It takes it to be half a period from the shared one, where a RadiANT
 main puts it. Under another maker's main that may be wrong: the light then
 avoids a place for nothing, and can still land on the main's real slot.
 
 Each light index from 2 to 9 has its own place between the main's two slots, about
 5 ms from the next, so lights that move at the same time do not land on each
-other. A move costs one silent period. At 40 ppm it comes at most about every 6
+other. That is the most eight lights allow, and more than the 3 ms or so within which
+a searching Garmin stick was disturbed on the bench (an estimate, 2026-12-29). A
+move costs one silent period. At 40 ppm it comes at most about every 6
 minutes for lights 2 and 3, 4 minutes for 4 to 7, and 2 minutes for 8 and 9. Two
-secondaries can still drift through each other, which neither can tell: a
+secondaries can still drift through each other, or one can move onto another that
+stayed, which neither can tell: a
 controller then hears those two lights' own channels badly for a while, and the
 network goes on. `src/light_slot.h` holds the rule; `tests/clock` covers it from
 every starting phase and over two hours of drift.
+
+Lights that are not connected yet keep whatever phase they were switched on with, as
+all ANT masters do, so now and then two overlap and a controller takes 15-30 s
+to find one of them.
 
 **Commands for every light.** A main light sends them on twice, unacknowledged
 (the profile's 5.4). A secondary whose page 1 then shows another sequence number
