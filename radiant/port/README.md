@@ -105,9 +105,9 @@ Profiles so far: `light`, `hr` and `fec`. Others follow the same pattern: list t
 ## Size
 
 The PHY62xx light, with two channels, the light profile, a console and the
-backend, takes 57,152 B, code and data together, with link-time optimisation
-(`-Os -flto`), and 54,520 B without the console
-([GCC 14.3, 2026-12-24](phy62xx/README.md)).
+backend, takes 53,764 B, code and data together, with link-time optimisation
+(`-Os -flto`), and 51,076 B without the console
+([GCC 14.3, 2026-12-29](phy62xx/README.md)).
 
 ## What the shims cover, and what they do not
 

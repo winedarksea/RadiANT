@@ -68,10 +68,11 @@ much of the RAM they use.
 **The whole image runs from RAM.** The boot ROM copies it from flash at reset.
 That keeps the flash cache out of the radio's timing, but the RAM is only about
 58 KB. With link-time optimisation, which the build turns on, the light uses
-57,152 B and leaves 2,160 B for the stack; without the console 54,520 B and
-4,816 B (GCC 14.3, 2026-12-24). The link refuses less than 2 KB of stack; the
+53,764 B and leaves 5,572 B for the stack; without the console 51,076 B and
+8,260 B (GCC 14.3, 2026-12-29). With group sync and no console it uses 56,716 B
+and leaves 2,620 B. The link refuses less than 2 KB of stack; the
 2026-12-18 light used about 1.7 KB of it on the bench. To fit, the light has two
-channels, a 16-entry event queue, one search filter and no noise log
+channels (four with group sync), a 16-entry event queue, one search filter and no noise log
 (`../light/light_radiant_config.h`, `light/CMakeLists.txt`). A bigger product would need
 code in flash run in place (XIP), as the vendor's own images do. That is not
 done yet.
@@ -101,6 +102,9 @@ only call the ROM functions listed in `phy62xx.cmake`; any other fails the link.
 that RAM alone, fills it with a pattern at the start, and `c` prints how many
 words have changed since. It must stay 0 after presses, mode changes, a stored
 mode and a time in a network.
+
+With `PHY62XX_ROM_RAM=ON`, an image that is too big can stop the linker with
+"ld returned 5 exit status" and nothing else.
 
 ## Make it your light
 
