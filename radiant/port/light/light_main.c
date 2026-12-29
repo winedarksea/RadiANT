@@ -666,6 +666,7 @@ static void led_update(radiant_time_t now)
 #endif
 }
 
+#if LIGHT_CONSOLE
 static void led_dark(void)
 {
 #if LB_HW_PWM
@@ -674,6 +675,7 @@ static void led_dark(void)
 	lb_led_set(false);
 #endif
 }
+#endif
 
 /* ── Button, off and the mode to wake up in ───────────────────────────── */
 
