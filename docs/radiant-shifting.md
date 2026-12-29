@@ -1,5 +1,7 @@
 # Controlled shifting (`0x67`, provisional): any lever with any gear changer
 
+**Readiness: preview** ([what is ready, and the tested peers](status.md)).
+
 **Status (2026-12-18): v1 bytes frozen at Phase 1 of the Equipment
 Component Service plan, for the owner's desk review. The device type is a
 provisional claim in the registry.** Built: the gear changer on both radios,

@@ -29,6 +29,16 @@ product.
 The technical file index is the one to start from. It lists every other
 document here and what RadiANT already supplies for each.
 
+## Use your own signing key
+
+If your product checks a signature before it installs firmware, **sign with a
+key that only you hold.** RadiANT's one signed build, the Matter image for the
+XIAO nRF54LM20A, uses MCUboot's default ed25519 key, `root-ed25519.pem`. Its
+private half is public, so the signature does not show who built an image
+([ADR 0027](../decisions.md#adr-0027)). Set
+`SB_CONFIG_BOOT_SIGNATURE_KEY_FILE` to your key before the first unit ships:
+a board accepts updates only for the key its MCUboot was built with.
+
 ## Dates
 
 - **11 September 2026.** Reporting of actively exploited vulnerabilities and

@@ -23,9 +23,10 @@ There are two SBOMs to keep apart.
 
 ## The RadiANT release SBOM
 
-Each release carries `radiant_sbom.spdx.json`, an
-[SPDX 2.3](https://spdx.github.io/spdx-spec/v2.3/) JSON document, beside the
-firmware images. It has the same `.sha256` file and build attestation as the
+The release SBOM starts with 1.4.0: `radiant_sbom.spdx.json`, an
+[SPDX 2.3](https://spdx.github.io/spdx-spec/v2.3/) JSON document beside the
+firmware images. No earlier release has one: for v1.3.0 or older, make it from
+the tag with the commands below. It has the same `.sha256` file and build attestation as the
 images ([`SECURITY.md`](../../SECURITY.md) has the check).
 
 It lists:
