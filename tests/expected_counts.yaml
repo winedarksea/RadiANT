@@ -221,7 +221,8 @@
 # 2026-12-26 (wip/lr-standby): 129, equipment.slots.rear and .rear.no_offset (the rear beside its 0x22 leader).
 # 2026-12-26 (wip/sp-usb): 135, dongle_thread.usb_next (the class for Zephyr's new USB stack).
 # 2026-12-27 (wip/sp-late): 134, equipment.slots.bluetooth.
-min_scenarios: 137
+# 2026-12-29 (wip/rr-t2): 138, radiant.unit.steer_one (a one-entry steer queue).
+min_scenarios: 138
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -1033,7 +1034,9 @@ min_scenarios: 137
 # 2026-12-27 (wip/sp-teach): +2, a tire's Maintain and the rider's commands: radiant.act_tire.
 # 2026-12-27 (wip/sp-teach): +1, a LOCK in teach moves nothing: radiant.act_aero.
 # 2026-12-27 (wip/sp-teach): +3, a tire's stop keeps the pressure at rest: radiant.act_tire.
-min_testcases: 37709
+# 2026-12-29 (cassandra, wip/rr-t2): +1857, radiant.unit.steer_one.
+# 2026-12-29 (wip/rr-l3 merged): +18, one unknown-battery case in each unit scenario.
+min_testcases: 39567
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2421,6 +2424,10 @@ min_cases.radiant.cps: 41
 # 2026-12-26 (cassandra lr2mfd, wip/lr-2master-fix): +4 (where a master opens beside others, test_channel.c).
 # 2026-12-26 (cassandra smallrad, wip/sp-small): +1 (test_power_adapter.c: cadence on type 0x29).
 min_cases.radiant.unit.multi_addr: 1852
+# radiant.unit.steer_one (2026-12-29, cassandra, wip/rr-t2): radiant.unit.multi_addr with
+# RADIANT_SEARCH_STEER_ENTRIES=1, and test_search.c's two full-queue cases. The number is the
+# one observed; multi_addr's floor above is older than some of the cases both run.
+min_cases.radiant.unit.steer_one: 1858
 # radiant.api.multi_addr (2026-12-09, bluefin c2): radiant.api's 179 less the
 # three single-address-only cases, plus the mixed ANT+/private case.
 # 2026-12-11 (bluefin shch3): +9 (shared channels: test_api.c).

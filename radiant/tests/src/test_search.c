@@ -1458,6 +1458,72 @@ ZTEST(radiant_search, test_named_device_number_steers_directly)
 	end_of_test();
 }
 
+#if RADIANT_SEARCH_STEER_ENTRIES == 1
+/* Only radiant.unit.steer_one: the queue holds the first named device's set and
+ * drops the second's, which then waits for the round robin. */
+ZTEST(radiant_search, test_a_full_steer_queue_drops_the_next_steer)
+{
+	struct radiant_search_id_filter first = { 0x09A1u, 0u, 0u };
+	struct radiant_search_id_filter second = { 0x0951u, 0u, 0u };
+
+	bring_up(false);
+	/* Two different sets, so the second push meets a full queue and is not
+	 * folded into the first as a duplicate. */
+	zassert_equal(20u, radiant_search_set_for_devnum(&g_s, first.device_number));
+	zassert_equal(10u, radiant_search_set_for_devnum(&g_s, second.device_number));
+	zassert_ok(radiant_search_begin(&g_s, 0u, RADIANT_SEARCH_MODE_ACQUIRE, &first,
+				    radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	zassert_ok(radiant_search_begin(&g_s, 1u, RADIANT_SEARCH_MODE_ACQUIRE, &second,
+				    radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	zassert_equal(1u, g_s.n_steer);
+
+	zassert_equal(RADIANT_SEARCH_OK, win_open());
+	zassert_equal(20u, g_w.set_index);
+	zassert_true(g_w.from_cache);
+	zassert_equal(0u, g_s.n_steer);
+	win_run();
+
+	/* The round robin's first set, not the second device's. */
+	zassert_equal(RADIANT_SEARCH_OK, win_open());
+	zassert_false(g_w.from_cache, "the dropped steer was taken");
+	zassert_equal(0u, g_w.set_index);
+	win_run();
+
+	zassert_ok(radiant_search_end(&g_s, 0u));
+	zassert_ok(radiant_search_end(&g_s, 1u));
+	end_of_test();
+}
+
+/* A revisit that meets the full queue stays due: the channel's gap must not
+ * double for a visit it never got. */
+ZTEST(radiant_search, test_a_dropped_revisit_is_retried_at_the_next_set)
+{
+	struct radiant_search_id_filter first = { 0x09A1u, 0u, 0u };
+	struct radiant_search_id_filter second = { 0x0951u, 0u, 0u };
+	/* Steer, round robin (both due, second dropped), first's revisit, round
+	 * robin (second's retry), second's revisit. */
+	static const uint16_t set[] = { 20u, 0u, 20u, 1u, 10u };
+	static const bool steered[] = { true, false, true, false, true };
+
+	bring_up(false);
+	zassert_ok(radiant_search_begin(&g_s, 0u, RADIANT_SEARCH_MODE_ACQUIRE, &first,
+				    radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+	zassert_ok(radiant_search_begin(&g_s, 1u, RADIANT_SEARCH_MODE_ACQUIRE, &second,
+				    radiant_radio_now(), RADIANT_SEARCH_TIMEOUT_NONE));
+
+	for (uint32_t i = 0u; i < ARRAY_SIZE(set); i++) {
+		zassert_equal(RADIANT_SEARCH_OK, win_open());
+		zassert_equal(set[i], g_w.set_index, "window %u", i);
+		zassert_equal(steered[i], g_w.from_cache, "window %u", i);
+		win_run();
+	}
+
+	zassert_ok(radiant_search_end(&g_s, 0u));
+	zassert_ok(radiant_search_end(&g_s, 1u));
+	end_of_test();
+}
+#endif
+
 /*
  * Revisits. A single steered dwell holds about one transmission of a 4 Hz
  * master, so on a lossy link one lost packet used to cost a whole sweep (8.3 s)

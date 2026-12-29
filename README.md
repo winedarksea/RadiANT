@@ -16,6 +16,8 @@ The main ANT+ patents have expired, and in mid-2025 Garmin published many of the
 
 RadiANT is ANT+ *compatible*. It is not ANT+ certified and has no official link to ANT+, Garmin or Dynastream. See [Licensing and identity](#licensing-and-identity).
 
+**What is ready, and what is only a preview or demo:** [status table](docs/status.md).
+
 The rest of this page is about the USB dongle.
 
 # ANT+ Compatible USB Dongle
@@ -356,7 +358,7 @@ yourself.
 The release lane attaches these eight images to a `v*` release, and a software
 bill of materials (`radiant_sbom.spdx.json`), each with its `.sha256`. Release
 v1.3.0 has only the six `radiant_dongle` images: the two `radiant_matter` files
-and the bill of materials start with the next release.
+and the bill of materials start with 1.4.0.
 
 | Artifact | Board |
 |---|---|
