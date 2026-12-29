@@ -685,6 +685,8 @@ $bareTargets = @(
     # As a product: a pairing button and its light, here on PA5 and PA4.
     @{ dir='ch572_trainer_button'; port='ch572'; app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_PAIR_BUTTON=5', '-DBLE_PAIR_LIGHT=4'); pairing=$true; button=$true }
     @{ dir='pb03f_light';        port='phy62xx'; app='light';   elf='radiant_light' }
+    # ANT+ only. The link refuses less than 2 KB of stack.
+    @{ dir='pb03f_trainer';      port='phy62xx'; app='trainer'; elf='phy62xx_trainer' }
     # LIGHT_CERTIFIED_MODULE (port/light/light_config.h): what builds and what is refused.
     @{ dir='ch572_light_cert';   port='ch572';   app='light';   elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1', '-DCH572_MOD_INDEX=0') }
     @{ dir='ch572_light_cert_mod_fail'; port='ch572'; app='light'; elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1'); expect_fail='needs modulation index 0.5' }

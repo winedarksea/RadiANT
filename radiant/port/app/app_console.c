@@ -46,6 +46,7 @@ int32_t app_console_number(const char *p)
 	return minus ? -(int32_t)v : (int32_t)v;
 }
 
+#ifndef APP_CONSOLE_OWN_RADIO /* a radio with its own counters prints them itself */
 void app_console_radio(void)
 {
 	const struct rs_stats *r = rs_stats_get();
@@ -67,3 +68,4 @@ void app_console_radio(void)
 			(unsigned int)r->at_max_us);
 	app_board_status();
 }
+#endif

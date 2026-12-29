@@ -143,7 +143,10 @@ static void wdt_init(void)
 
 /* The console's longest burst (`c`, `k` and `s` at once) is about 450 bytes;
  * 512 leaves the stack the RAM the loader's window needs (phy62xx.ld). */
-#define RING 512u
+#ifndef PHY62XX_UART_TX_RING
+#define PHY62XX_UART_TX_RING 512u /* a power of two */
+#endif
+#define RING PHY62XX_UART_TX_RING
 static char ring[RING];
 static volatile uint32_t ring_head;
 static uint32_t ring_tail;
@@ -347,7 +350,7 @@ static void put_num(uint32_t v, bool neg, unsigned int base, bool upper, int wid
 	}
 }
 
-static void vprint(const char *fmt, va_list ap)
+void phy62xx_uart_vprintf(const char *fmt, va_list ap)
 {
 	for (; *fmt != '\0'; fmt++) {
 		int width = 0;
@@ -409,7 +412,7 @@ void phy62xx_uart_printf(const char *fmt, ...)
 	va_list ap;
 
 	va_start(ap, fmt);
-	vprint(fmt, ap);
+	phy62xx_uart_vprintf(fmt, ap);
 	va_end(ap);
 }
 
@@ -572,7 +575,7 @@ void radiant_port_vlog(int level, const char *fmt, va_list ap)
 
 	uart_putc(lv[(level >= 0 && level <= 4) ? level : 0]);
 	uart_putc(' ');
-	vprint(fmt, ap);
+	phy62xx_uart_vprintf(fmt, ap);
 	phy62xx_uart_puts("\r\n");
 }
 

@@ -702,6 +702,22 @@ const struct radiant_phy62xx_stats *radiant_phy62xx_stats_get(void)
 	return &g.stats;
 }
 
+uint32_t radiant_phy62xx_quiet_us(void)
+{
+	unsigned int key = radiant_port_irq_lock();
+	int64_t left = (int64_t)(g.trig_tick - ticks_now()) / (int64_t)TICKS_PER_US - ISR_LEAD_US;
+	enum op_state st = g.st;
+
+	radiant_port_irq_unlock(key);
+	if (st == ST_IDLE) {
+		return UINT32_MAX;
+	}
+	if (st == ST_AIR || left <= 0) {
+		return 0u;
+	}
+	return left < (int64_t)UINT32_MAX ? (uint32_t)left : UINT32_MAX - 1u;
+}
+
 int radiant_radio_init(const struct radiant_radio_cbs *cbs, void *user)
 {
 	if (cbs == NULL || cbs->rx == NULL || cbs->tx == NULL) {
