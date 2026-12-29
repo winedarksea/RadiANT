@@ -35,6 +35,8 @@ void phy62xx_rf_start(void)
 	g_rxAdcClkSel = RX_ADC_CLK_SEL_32M_DBL;
 	XTAL16M_CAP_SETTING(0x09);
 	XTAL16M_CURRENT_SETTING(0x01);
+	/* Out of the transmit test mode, as the SDK's
+	 * lib/ble_controller/rf_phy_driver.c does (lines 1643 to 1647). */
 	*(volatile uint32_t *)0x40030040 = 0x00030000u;
 	*(volatile uint32_t *)0x400300a0 = 0xEu;
 	*(volatile uint32_t *)0x400300a4 = 0x100u;

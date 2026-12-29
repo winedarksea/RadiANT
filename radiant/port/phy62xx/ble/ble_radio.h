@@ -9,8 +9,18 @@
  * How an answer meets 150 us (Bluetooth Core, Vol 6, Part B, 4.1). The radio
  * raises its interrupt a fixed time after a packet's end, and begins to send a
  * fixed time after it is triggered. In between, the handler makes the answer,
- * waits for the tick and triggers. So the CPU's speed does not move the answer:
- * it can only miss it (ble_radio_stats.late).
+ * waits for the tick and triggers. A slower handler does not move the answer;
+ * one that cannot be ready in time misses it (ble_radio_stats.late).
+ *
+ * The time is counted from when the handler was entered, so an interrupt that is
+ * entered late sends the answer as much later, and `late` cannot see that. Keep
+ * interrupts masked only briefly while a packet is awaited: now only
+ * phy62xx_ticks() and ble_radio_stop() are, a few instructions each, and the two
+ * radio interrupts share one priority but never wait for one another then.
+ * The ROM has the radio's own time of a packet (ll_hw_get_anchor(), HCLK cycles
+ * from the trigger to the access address). What it means for a single receive is
+ * not measured, so the answer is not timed by it. The handler's time after it is
+ * recorded (irq_min, irq_max): a spread of more than a us is lateness.
  */
 
 #ifndef BLE_RADIO_H_
@@ -63,6 +73,43 @@ static inline uint8_t ble_whitening(uint8_t channel)
 	return v;
 }
 
+/* The bench's correction of an answer's time (console I): 40 us either way, so
+ * that no typing mistake makes the handler wait long. */
+#define BLE_TRIM_MAX ((int32_t)BLE_T(40u))
+
+/* When to trigger the answer, with that correction. */
+static inline uint32_t ble_answer_at(uint32_t done, int32_t trim)
+{
+	trim = trim > BLE_TRIM_MAX ? BLE_TRIM_MAX : trim < -BLE_TRIM_MAX ? -BLE_TRIM_MAX : trim;
+	return ble_answer_trigger(done) + (uint32_t)trim;
+}
+
+/* Takes what the radio's FIFO holds into `words`, which has `room` words: the
+ * header, the data and the CRC, `have` counting what is there to read. False,
+ * having read one word at most, if it is not all there or longer than we take:
+ * the length is what a stranger sent. */
+static inline bool ble_take(uint32_t *words, uint32_t room, int have, uint32_t (*next)(void))
+{
+	uint32_t n;
+
+	if (have <= 0 || room == 0u) {
+		return false;
+	}
+	words[0] = next();
+	if (((words[0] >> 8) & 0xFFu) > BLE_PDU_MAX) {
+		return false;
+	}
+	/* Two more words follow with the signal's numbers. */
+	n = (2u + ((words[0] >> 8) & 0xFFu) + 3u + 3u) / 4u;
+	if (n > room || (int)n + 2 > have) {
+		return false;
+	}
+	for (uint32_t i = 1u; i < n; i++) {
+		words[i] = next();
+	}
+	return true;
+}
+
 /* A channel's frequency, 2400 + this MHz (Vol 6, Part B, 1.4.1). */
 static inline uint8_t ble_rf(uint8_t channel)
 {
@@ -82,7 +129,11 @@ struct ble_radio_stats {
 	uint32_t late;      /* answers not sent: made too late */
 	uint32_t think_max; /* ticks, from a packet's interrupt to a ready answer */
 	uint32_t unasked;   /* interrupts with nothing of ours on */
-	uint32_t empty;     /* a packet that was not in the FIFO, or too long */
+	uint32_t empty;     /* a good CRC, but not in the FIFO, or too long */
+	/* Ticks from a packet's end, by the radio's anchor, to its handler, less
+	 * a constant we do not know: the least, the most and how many. */
+	int32_t irq_min, irq_max;
+	uint32_t irq_n;
 };
 extern struct ble_radio_stats ble_radio_stats;
 /* Added to each answer's trigger, in ticks: for the bench (console I). */

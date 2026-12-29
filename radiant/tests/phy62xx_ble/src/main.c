@@ -4,6 +4,9 @@
  * radio (ble_radio.h), the clock and the central.
  */
 
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <zephyr/ztest.h>
@@ -113,9 +116,16 @@ void ble_radio_stop(void)
 	radio.stops++;
 }
 
+static char console[1024]; /* what was printed, since the last clear */
+
 void app_board_printf(const char *fmt, ...)
 {
-	ARG_UNUSED(fmt);
+	size_t n = strlen(console);
+	va_list ap;
+
+	va_start(ap, fmt);
+	(void)vsnprintf(&console[n], sizeof(console) - n, fmt, ap);
+	va_end(ap);
 }
 
 void app_board_status(void)
@@ -124,10 +134,7 @@ void app_board_status(void)
 
 int32_t app_console_number(const char *p)
 {
-	while (*p == ' ') {
-		p++;
-	}
-	return *p == '\0' ? 0 : *p - '0';
+	return (int32_t)strtol(p, NULL, 10);
 }
 
 /* Ours is out. */
@@ -496,6 +503,11 @@ ZTEST(phy62xx_ble, test_stale_packet)
 	zassert_equal(radio.doing, OFF);
 	ble_link_poll();
 	zassert_equal(ble_conn.anchor, at + BLE_T(INTERVAL_US));
+	/* It counts as missed too, as on the CH572. */
+	console[0] = '\0';
+	(void)phy62xx_app_command("B");
+	zassert_not_null(strstr(console, " missed 1 "), "%s", console);
+	zassert_not_null(strstr(console, " stale 1 "), "%s", console);
 }
 
 /* No answer went out: the same packet with the same number in the next event. */
@@ -574,4 +586,158 @@ ZTEST(phy62xx_ble, test_off)
 	phy62xx_app_radio_off();
 	zassert_equal(radio.doing, OFF);
 	zassert_equal(radio.stops, 1u);
+}
+
+/* ── What a stranger sends ────────────────────────────────────────────── */
+
+static uint32_t fifo_word, fifo_reads;
+
+/* The header's word first, then words that count. */
+static uint32_t fifo_next(void)
+{
+	return fifo_reads++ == 0u ? fifo_word : fifo_reads;
+}
+
+static bool take(uint8_t len, int have, uint32_t *words, uint32_t room)
+{
+	fifo_word = 0x40u | ((uint32_t)len << 8);
+	fifo_reads = 0u;
+	return ble_take(words, room, have, fifo_next);
+}
+
+ZTEST(phy62xx_ble, test_take_bounds)
+{
+	/* The room ble_radio.c has, with a word behind it that must stay. */
+	uint32_t words[(2u + BLE_PDU_MAX + 3u + 3u) / 4u + 1u];
+	const uint32_t room = ARRAY_SIZE(words) - 1u;
+
+	words[room] = 0x5AA55AA5u;
+	for (unsigned int len = 0u; len <= 255u; len++) {
+		uint32_t need = (2u + len + 3u + 3u) / 4u;
+		bool ok = take((uint8_t)len, 64, words, room);
+
+		zassert_equal(ok, len <= BLE_PDU_MAX, "len %u", len);
+		zassert_equal(fifo_reads, ok ? need : 1u, "len %u", len);
+		zassert_true(need <= room || !ok, "len %u", len);
+	}
+	zassert_equal(words[room], 0x5AA55AA5u);
+	/* Not all there: the data's words and the two of the signal's. */
+	zassert_false(take(37u, 12, words, room));
+	zassert_equal(fifo_reads, 1u);
+	zassert_true(take(37u, 13, words, room));
+	zassert_false(take(0u, 0, words, room));
+	zassert_false(take(0u, -1, words, room));
+	zassert_equal(fifo_reads, 0u, "an empty FIFO was read");
+}
+
+ZTEST(phy62xx_ble, test_trim_is_clamped)
+{
+	const uint32_t done = 1000000u;
+	const uint32_t at = ble_answer_trigger(done);
+
+	zassert_equal(ble_answer_at(done, 0), at);
+	zassert_equal(ble_answer_at(done, -7), at - 7u);
+	zassert_equal(ble_answer_at(done, BLE_TRIM_MAX), at + BLE_TRIM_MAX);
+	zassert_equal(ble_answer_at(done, INT32_MAX), at + BLE_TRIM_MAX);
+	zassert_equal(ble_answer_at(done, INT32_MIN), at - BLE_TRIM_MAX);
+}
+
+/* A connect request that no central may send is not followed, and the
+ * advertising goes on. */
+ZTEST(phy62xx_ble, test_hostile_connect_requests)
+{
+	static const struct {
+		uint8_t at, v;
+	} bad[] = {
+		{7, 0},        /* no window */
+		{7, 9},        /* over 10 ms */
+		{9, 1},        /* an offset beyond the interval */
+		{10, 0},       /* no interval */
+		{12, 200},     /* a latency the timeout does not outlast */
+		{13, 2},       /* over 499 events of latency */
+		{14, 0},       /* no timeout */
+		{21, 0xE1},    /* hop 1 */
+		{21, 17},
+		{16, 0xFF},    /* with the next four: no channel */
+	};
+
+	ARRAY_FOR_EACH(bad, i) {
+		uint8_t d[22];
+
+		memcpy(d, lldata, sizeof(d));
+		d[bad[i].at] = bad[i].v;
+		if (bad[i].at == 16u) {
+			memset(&d[16], 0, 5u);
+		}
+		advertised();
+		request(5u, own, d, sizeof(d), true);
+		ble_link_poll();
+		zassert_false(ble_conn.on, "case %u", (unsigned int)i);
+		zassert_equal(radio.access, 0x8E89BED6u);
+		if (radio.doing == SENDING) {
+			sent();
+			silence();
+		}
+	}
+}
+
+/* The central's control packets, over the radio. */
+static void control(const uint8_t *d, uint8_t len)
+{
+	uint8_t p[2 + 27];
+
+	p[0] = 3u | (uint8_t)(peer_nesn << 2) | (uint8_t)(peer_sn << 3);
+	p[1] = len;
+	memcpy(&p[2], d, len);
+	heard(p, true, ble_conn.anchor);
+	zassert_equal(radio.doing, SENDING);
+	if (((radio.sent[0] >> 2) & 1u) != peer_sn) {
+		peer_sn ^= 1u;
+	}
+	if (((radio.sent[0] >> 3) & 1u) == peer_nesn) {
+		peer_nesn ^= 1u;
+	}
+	sent();
+	ble_link_poll();
+}
+
+ZTEST(phy62xx_ble, test_encryption_is_refused)
+{
+	const uint8_t req[23] = {0x03};
+
+	(void)connect();
+	event(0);
+	ble_link_poll();
+	control(req, sizeof(req));
+	event(0);
+	zassert_equal(radio.sent[1], 2u);
+	zassert_equal(radio.sent[2], 0x0Du, "LL_REJECT_IND");
+	zassert_equal(radio.sent[3], 0x1Au, "unsupported");
+	zassert_true(ble_conn.on);
+}
+
+/* A new channel map and new parameters wait for their instant. */
+ZTEST(phy62xx_ble, test_changes_at_their_instant)
+{
+	const uint8_t map[8] = {0x01, 0x03, 0, 0, 0, 0, 5, 0}; /* channels 0 and 1 */
+	/* Window 1.25 ms, offset 2.5 ms, interval 50 ms, latency 1, 4 s. */
+	const uint8_t upd[12] = {0x00, 1, 2, 0, 40, 0, 1, 0, 144, 1, 8, 0};
+
+	(void)connect();
+	event(0);
+	ble_link_poll();
+	control(map, sizeof(map));
+	control(upd, sizeof(upd));
+	while (ble_conn.event < 8u) {
+		zassert_equal(ble_conn.interval_us, INTERVAL_US);
+		if (ble_conn.event >= 5u) {
+			zassert_true(radio.channel < 2u, "event %u", ble_conn.event);
+		}
+		event(0);
+		ble_link_poll();
+	}
+	zassert_equal(ble_conn.interval_us, 50000u);
+	zassert_equal(ble_conn.latency, 1u);
+	zassert_equal(ble_conn.maps, 1u);
+	zassert_equal(ble_conn.updates, 1u);
 }

@@ -21,6 +21,7 @@
 #include <radiant/radiant_port.h>
 
 #include "ble_radio.h"
+#include "phy62xx_board.h"
 #include "phy62xx_rf.h"
 #include "radiant_phy62xx.h"
 
@@ -42,9 +43,13 @@ _Static_assert(BLE_TICKS_PER_US == PHY62XX_TICKS_PER_US, "one clock");
 #endif
 
 #define REG(a) (*(volatile uint32_t *)(a))
+/* The access address and the seeds, as the SDK's lib/ble_controller/
+ * rf_phy_driver.c sets them for advertising (lines 450 and 452: 0x37555555 is
+ * channel 37's whitening above the CRC's start). Line 468 to 470 the same. */
 #define SYNC_WORD REG(0x4003004c)
-#define SEEDS REG(0x40030048)            /* whitening in the top byte, CRC below */
-#define RFIFO REG(LL_HW_RFIFO)
+#define SEEDS REG(0x40030048)
+#define RFIFO REG(LL_HW_RFIFO) /* components/ble/controller/ll_hw_drv.h:18 */
+/* Which packets the FIFO drops: lib/ble_controller/ll_hw_drv.c:757. */
 #define RFIFO_IGNORE REG(LL_HW_BASE + 0x68u)
 
 /* An answer that is this late is not sent. */
@@ -55,6 +60,8 @@ int32_t ble_radio_trim;
 
 static volatile enum { NOTHING, WAITS, SENDS, LISTENS } doing;
 static uint32_t done_at; /* the last interrupt */
+static uint32_t from;    /* the last listen's trigger */
+static bool started, self_answers;
 static uint32_t opens, closes;
 /* With the CRC, which the radio leaves behind the data. */
 static uint32_t rx_words[(2u + BLE_PDU_MAX + 3u + 3u) / 4u];
@@ -91,7 +98,7 @@ void ble_radio_send(const uint8_t *pdu)
 
 bool ble_radio_answer(const uint8_t *pdu)
 {
-	uint32_t at = ble_answer_trigger(done_at) + (uint32_t)ble_radio_trim;
+	uint32_t at = ble_answer_at(done_at, ble_radio_trim);
 	uint32_t now;
 
 	load(pdu);
@@ -120,12 +127,14 @@ static void listen_go(uint32_t us)
 	ll_hw_rst_rfifo();
 	ll_hw_clr_irq();
 	doing = LISTENS;
+	from = ble_radio_ticks();
 	ll_hw_trigger();
 }
 
 static void listen_now(uint32_t us)
 {
 	ll_hw_set_srx();
+	self_answers = false;
 	listen_go(us);
 }
 
@@ -157,6 +166,7 @@ void ble_radio_listen_auto(uint32_t us, const uint8_t *answer, uint32_t interval
 	load(answer);
 	ll_hw_set_rtx(); /* one receive, one send; no sequence numbers */
 	ll_hw_set_rx_tx_interval(interval_us);
+	self_answers = true; /* its interrupt comes after the answer */
 	listen_go(us);
 	radiant_port_irq_unlock(key);
 }
@@ -169,8 +179,13 @@ uint32_t ble_radio_anchor(void)
 
 void ble_radio_stop(void)
 {
-	unsigned int key = radiant_port_irq_lock();
+	unsigned int key;
 
+	/* The console's q may come before the radio was ever started. */
+	if (!started) {
+		return;
+	}
+	key = radiant_port_irq_lock();
 	AP_TIM2->ControlReg = 0u;
 	(void)AP_TIM2->EOI;
 	NVIC_ClearPendingIRQ((IRQn_Type)TIM2_IRQn);
@@ -211,26 +226,34 @@ static void alarm_isr(void)
 	listen_now((uint32_t)left);
 }
 
+static uint32_t rfifo(void)
+{
+	return RFIFO;
+}
+
 /* What the radio took, into rx_words. False if there is nothing whole in it. */
 static bool take(void)
 {
-	uint32_t words;
 	int rd, wr, have;
 
 	ll_hw_get_rfifo_info(&rd, &wr, &have);
-	if (have <= 0) {
-		return false;
+	return ble_take(rx_words, sizeof(rx_words) / sizeof(rx_words[0]), have, rfifo);
+}
+
+/* How long after a packet's end, by the radio's anchor, we were entered. */
+static void irq_time(uint32_t now, uint8_t len)
+{
+	int32_t t = (int32_t)(now - from -
+			      ll_hw_get_anchor() / (PHY62XX_HCLK_MHZ / BLE_TICKS_PER_US) -
+			      BLE_T(8u * (2u + len + 3u)));
+
+	if (ble_radio_stats.irq_n == 0u || t < ble_radio_stats.irq_min) {
+		ble_radio_stats.irq_min = t;
 	}
-	rx_words[0] = RFIFO;
-	/* Header, data and CRC; two more words follow with the signal's numbers. */
-	words = (2u + ((rx_words[0] >> 8) & 0xFFu) + 3u + 3u) / 4u;
-	if (words > sizeof(rx_words) / sizeof(rx_words[0]) || (int)words + 2 > have) {
-		return false;
+	if (ble_radio_stats.irq_n == 0u || t > ble_radio_stats.irq_max) {
+		ble_radio_stats.irq_max = t;
 	}
-	for (uint32_t i = 1u; i < words; i++) {
-		rx_words[i] = RFIFO;
-	}
-	return ((const uint8_t *)rx_words)[1] <= BLE_PDU_MAX;
+	ble_radio_stats.irq_n++;
 }
 
 static void radio_isr(void)
@@ -262,7 +285,14 @@ static void radio_isr(void)
 	if ((st & LIRQ_COK) != 0u) {
 		good = take();
 		if (!good) {
+			/* The CRC was right: not a CRC error, and nothing to
+			 * answer. */
 			ble_radio_stats.empty++;
+			ble_link_silent();
+			return;
+		}
+		if (!self_answers) {
+			irq_time(now, pdu[1]);
 		}
 	}
 	ble_link_heard(pdu, good, good ? ble_packet_start(now, pdu[1]) : now);
@@ -275,7 +305,11 @@ void ble_radio_start(void)
 	/* PLL 40, front end 8: the vendor's in connections, with that BB time. */
 	ll_hw_set_trx_settle(BLE_SETTLE_US, 8, 40);
 	rf_phy_set_txPower(BLE_TX_POWER_CODE);
-	/* BLE's demodulator: an image loaded over a RadiANT one finds its setting. */
+	/* BLE's demodulator: an image loaded over a RadiANT one finds its setting.
+	 * Bit 8 is not in this SDK's sources. Ai-Thinker's PB-03 SDK clears it
+	 * for 2.4 GHz frames (components/profiles/phy_plus_phy/phy_plus_phy.c,
+	 * "change to diff demod for nrf2.4G"), and set is what a chip has after
+	 * reset (read on the bench, 2026-12-17). */
 	REG(0x40030008) |= 0x100u;
 	RFIFO_IGNORE = LL_HW_IGN_NONE;
 	ll_hw_set_irq(LIRQ_MD);
@@ -291,4 +325,5 @@ void ble_radio_start(void)
 	NVIC_ClearPendingIRQ((IRQn_Type)TIM2_IRQn);
 	NVIC_EnableIRQ((IRQn_Type)BB_IRQn);
 	NVIC_EnableIRQ((IRQn_Type)TIM2_IRQn);
+	started = true;
 }

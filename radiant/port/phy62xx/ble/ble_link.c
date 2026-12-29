@@ -97,6 +97,7 @@ void ble_link_heard(const uint8_t *pdu, bool good, uint32_t start)
 		if (good && !ble_conn_in_time(start, wide_us + 20u)) {
 			/* Not where the peer's can be: the schedule would follow it. */
 			stats.stale++;
+			stats.missed++; /* as on the CH572: the peer's was not heard */
 			over();
 			return;
 		}
@@ -304,6 +305,9 @@ static void ble_status(void)
 			 (unsigned int)ble_radio_stats.empty, (unsigned int)stats.lost, c->last_ctrl,
 			 (unsigned int)c->updates, (unsigned int)c->maps, (unsigned int)c->answers,
 			 (unsigned int)c->sent);
+	app_board_printf("ble radio: handler %d..%d/4 us after the anchor, %u times\r\n",
+			 (int)ble_radio_stats.irq_min, (int)ble_radio_stats.irq_max,
+			 (unsigned int)ble_radio_stats.irq_n);
 }
 
 int phy62xx_app_command(const char *line)

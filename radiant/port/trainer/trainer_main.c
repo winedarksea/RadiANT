@@ -53,8 +53,16 @@
 #error "a trainer with no radio"
 #endif
 
+/* A build that gives no number: every unit has this one. */
+#define TRAINER_DEFAULT_NUMBER 40278u
 #ifndef TRAINER_DEVICE_NUMBER
-#define TRAINER_DEVICE_NUMBER 40278u
+#define TRAINER_DEVICE_NUMBER TRAINER_DEFAULT_NUMBER
+#endif
+/* Before the radio is started the console is read this long, so that `q` and
+ * the RAM loader are reached even if starting the radio hangs: the watchdog
+ * resets the chip and the wait comes again. 0: no wait. */
+#ifndef TRAINER_CONSOLE_WAIT_MS
+#define TRAINER_CONSOLE_WAIT_MS 0u
 #endif
 #ifndef TRAINER_TRANS_TYPE
 #define TRAINER_TRANS_TYPE 5u
@@ -357,9 +365,13 @@ static void status(void)
 	static const char *const mode[] = {"free", "resistance", "power", "road"};
 	static const char *const run[] = {"idle", "running", "paused", "stopped"};
 
-	app_board_printf("trainer #%u: %s, mode %s, power %u W cadence %u speed %u mm/s, target "
+	app_board_printf("trainer #%u%s: %s, mode %s, power %u W cadence %u speed %u mm/s, target "
 			 "%u W, resistance %u/1000, grade %d/10000, epoch %u\r\n",
-			 TRAINER_DEVICE_NUMBER, run[equip.run], mode[equip.mode],
+			 TRAINER_DEVICE_NUMBER,
+			 TRAINER_DEVICE_NUMBER == TRAINER_DEFAULT_NUMBER
+				 ? " (the default number: give each unit its own)"
+				 : "",
+			 run[equip.run], mode[equip.mode],
 			 equip.rep.power_w, equip.rep.cadence_rpm,
 			 (unsigned int)equip.rep.speed_mm_s, equip.target_power_w,
 			 equip.resistance_permille, (int)equip.sim.grade_centi_pct,
@@ -490,9 +502,21 @@ int main(void)
 	radiant_time_t last;
 
 	app_board_init();
+	if (TRAINER_CONSOLE_WAIT_MS != 0u) {
+		/* R, C and q are the board's; L and J are taken after q. */
+		radiant_time_t end = radiant_radio_now() + TRAINER_CONSOLE_WAIT_MS * 1000u;
+
+		app_board_printf("trainer: radio in %u ms, q stops first\r\n",
+				 (unsigned int)TRAINER_CONSOLE_WAIT_MS);
+		while (radiant_radio_now() < end) {
+			(void)app_console_line();
+			app_board_poll();
+		}
+	}
 	if (!trainer_init() || !radio_open()) {
 		app_board_printf("trainer: start refused\r\n");
 		for (;;) {
+			(void)app_console_line();
 			app_board_poll();
 		}
 	}

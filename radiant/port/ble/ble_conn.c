@@ -16,7 +16,10 @@
 #endif
 
 #define TICKS(us) ((us) * BLE_TICKS_PER_US)
-#define SCA_PPM 550u /* the worst the peer may have, and our crystal */
+/* The worst the peer's clock may be (500 ppm) and our crystal (50). Connections
+ * are timed by the crystal on both chips: TIM3 at 4 MHz on the PHY62xx, SysTick
+ * on the CH572. The PHY62xx's 32 kHz RC oscillator runs only its watchdog. */
+#define SCA_PPM 550u
 #define Q BLE_CONN_QUEUE
 
 enum { LLID_CONT = 1, LLID_START = 2, LLID_CTRL = 3 };
@@ -31,6 +34,7 @@ static struct {
 	bool on;
 	uint16_t instant;
 	uint32_t interval_us, timeout_us, offset_us, window_us;
+	uint16_t latency;
 } update;
 static struct {
 	bool on;
@@ -101,18 +105,19 @@ static uint8_t map_count(const uint8_t *m)
 	return n;
 }
 
-/* 7.5 ms to 4 s, and a timeout of 100 ms to 32 s that outlasts it (4.5.1, 4.5.2). */
-static bool timing_ok(uint32_t interval, uint32_t timeout)
+/* 7.5 ms to 4 s, a latency of at most 499 events, and a timeout of 100 ms to
+ * 32 s that is longer than (1 + latency) x 2 intervals (4.5.1, 4.5.2). */
+static bool timing_ok(uint32_t interval, uint32_t latency, uint32_t timeout)
 {
-	return interval >= 6u && interval <= 3200u && timeout >= 10u && timeout <= 3200u &&
-	       timeout * 10000u > 2u * interval * 1250u;
+	return interval >= 6u && interval <= 3200u && latency <= 499u && timeout >= 10u &&
+	       timeout <= 3200u && timeout * 10000u > (1u + latency) * 2u * interval * 1250u;
 }
 
-/* The first packet's window, in 1.25 ms: at most an interval away and 10 ms long
- * (4.5.3). Far more would not fit the clock. */
+/* The first packet's window, in 1.25 ms: at most an interval away, and 1.25 to
+ * 10 ms long (4.5.3). Far more would not fit the clock. */
 static bool window_ok(uint32_t offset, uint32_t size, uint32_t interval)
 {
-	return offset <= interval && size <= 8u;
+	return offset <= interval && size >= 1u && size <= 8u;
 }
 
 static void take_map(const uint8_t *m)
@@ -141,7 +146,7 @@ bool ble_conn_open(const uint8_t *d, uint32_t end, uint32_t now_ms)
 {
 	hop = d[21] & 31u;
 	if (map_count(&d[16]) < 2u || hop < 5u || hop > 16u ||
-	    !timing_ok(get16(&d[10]), get16(&d[14])) ||
+	    !timing_ok(get16(&d[10]), get16(&d[12]), get16(&d[14])) ||
 	    !window_ok(get16(&d[8]), d[7], get16(&d[10]))) {
 		return false;
 	}
@@ -152,6 +157,7 @@ bool ble_conn_open(const uint8_t *d, uint32_t end, uint32_t now_ms)
 	C.window_us = d[7] * 1250u;
 	C.anchor = end + TICKS(1250u + get16(&d[8]) * 1250u);
 	C.interval_us = get16(&d[10]) * 1250u;
+	C.latency = get16(&d[12]);
 	C.timeout_us = get16(&d[14]) * 10000u;
 	C.heard_at = C.anchor;
 	C.off_min = INT32_MAX;
@@ -296,6 +302,7 @@ static void plan_next(uint32_t now_ms)
 		C.anchor += TICKS(update.offset_us);
 		C.window_us = update.window_us;
 		C.interval_us = update.interval_us;
+		C.latency = update.latency;
 		C.timeout_us = update.timeout_us;
 		C.updates++;
 	}
@@ -519,12 +526,14 @@ static void control(const uint8_t *p, uint8_t len)
 		return;
 	}
 #endif
-	if (p[0] == 0x00u && len == 12u && timing_ok(get16(&p[4]), get16(&p[8])) &&
+	if (p[0] == 0x00u && len == 12u &&
+	    timing_ok(get16(&p[4]), get16(&p[6]), get16(&p[8])) &&
 	    window_ok(get16(&p[2]), p[1], get16(&p[4]))) {
 		/* LL_CONNECTION_UPDATE_IND */
 		update.window_us = p[1] * 1250u;
 		update.offset_us = get16(&p[2]) * 1250u;
 		update.interval_us = get16(&p[4]) * 1250u;
+		update.latency = get16(&p[6]);
 		update.timeout_us = get16(&p[8]) * 10000u;
 		update.instant = get16(&p[10]);
 		update.on = true;

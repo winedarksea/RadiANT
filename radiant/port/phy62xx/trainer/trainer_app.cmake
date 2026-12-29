@@ -24,7 +24,9 @@ function(phy62xx_trainer_app target)
 	target_compile_options(${target} PRIVATE -Wall)
 	# No FPU: the model in integers. The status is two long lines.
 	target_compile_definitions(${target} PRIVATE TRAINER_MODEL_INTEGER
-		APP_CONSOLE_OWN_RADIO=1 PHY62XX_UART_TX_RING=1024u ${TRAINER_DEFINES})
+		APP_CONSOLE_OWN_RADIO=1 PHY62XX_UART_TX_RING=1024u
+		# loader/ramload.py asks again every 1.3 s.
+		TRAINER_CONSOLE_WAIT_MS=1500u ${TRAINER_DEFINES})
 endfunction()
 # Link-time optimisation would turn its loop into a call of itself.
 set_source_files_properties(${RADIANT_ROOT}/port/phy62xx/phy62xx_mem.c PROPERTIES

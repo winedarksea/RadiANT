@@ -1,14 +1,31 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * ble_answer_timer, for an nRF52 DK (nrf52dk/nrf52832): asks every Bluetooth
- * advertiser it hears on channel 37 for its scan response, as any scanner does,
- * and measures the gap between the request's end and the answer's start.
- * Bluetooth wants 150 us, +/- 2.
+ * ble_answer_timer, for an nRF52 DK (nrf52dk/nrf52832): asks boards of ours for
+ * their scan response, as any scanner does, and measures the gap between the
+ * request's end and the answer's start. Bluetooth wants 150 us, +/- 2.
  *
- * The radio's own events are captured by a 16 MHz timer through PPI, so the
- * processor's speed is not in the result. The two constants are the chip's
- * delays between the air and those events, as Zephyr's controller has them
- * (radio_nrf52832.h): 0.6 us on send, 9.4 us on receive.
+ * It transmits only to the addresses in board[] below. The radio's own device
+ * address match (DAB/DAP, DEVMATCH) recognises them while their advertisement is
+ * still arriving, and only then is the transmitter armed: for any other
+ * advertiser nothing is ever enabled.
+ *
+ * The times. The radio's events are captured by a 16 MHz timer through PPI, so
+ * the processor's speed is not in the result. From the request's END (CC0) to the
+ * answer's ADDRESS (CC1), as Zephyr's controller takes the nRF52832
+ * (zephyr/subsys/bluetooth/controller/ll_sw/nordic/):
+ * - on receive an event is 9.4 us after its bit on the air
+ *   (hal/nrf5/radio/radio_nrf52832.h:117, RX_CHAIN_DELAY_1M), so the answer's
+ *   access address ended at CC1 - 9.4, and it began 40 us before that;
+ * - on send the END event is 0.6 us after the last bit on the air
+ *   (radio_nrf52832.h:113, TX_CHAIN_DELAY, used with that sign in
+ *   lll/lll_adv.c:1210-1212: a response's address is awaited at
+ *   END + 150 + 40 + 9.4 - 0.6). Nordic's nRF52840 specification says the same
+ *   in words: the last bit is on the air just before the END event.
+ * So gap = CC1 - CC0 - 40 - (9.4 - 0.6) = CC1 - CC0 - 48.8 us. What is left
+ * uncertain is how well 9.4 and 0.6 hold for this chip, to about 0.6 us, and the
+ * timer's 1/16 us. No ruler of another make has checked them.
+ *
+ * Every 5 s: a row for each board it has asked.
  */
 
 #include <stdbool.h>
@@ -19,9 +36,31 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
 
-#define US 16                         /* timer ticks */
-#define FIXED ((40 * US) + (10 * US)) /* preamble and address; the two delays */
-#define ROWS 12
+#define US 16 /* timer ticks */
+/* Preamble and access address, and the two delays' difference, to a tick. */
+#define FIXED ((40 * US) + ((88 * US + 5) / 10))
+
+/* The trainer's address carries its device number (trainer_ble.c). */
+#ifndef TIMER_TRAINER_NUMBER
+#define TIMER_TRAINER_NUMBER 40278
+#endif
+
+/* Lowest byte first, all random addresses. The last one is the board that checks
+ * the ruler: -DTIMER_CHECK_ADDR=C0:11:22:33:44:55 (CMakeLists.txt). */
+static const uint8_t board[][6] = {
+	{0x01, 0x00, 0x52, 0x44, 0x41, 0xD2}, /* ble_bench, by the interrupt */
+	{0x02, 0x00, 0x52, 0x44, 0x41, 0xD2}, /* ble_bench, by the radio */
+	{TIMER_TRAINER_NUMBER & 0xFF, TIMER_TRAINER_NUMBER >> 8, 0x52, 0x44, 0x41, 0xD2},
+#ifdef TIMER_CHECK_BYTES
+	{TIMER_CHECK_BYTES},
+#endif
+};
+#define BOARDS ((int)(sizeof(board) / sizeof(board[0])))
+
+/* The distribution: bins of 0.25 us from 147 to 153 us, and what is outside. */
+#define BIN (US / 4)
+#define BIN_FIRST (147 * US)
+#define BINS 24
 
 static uint8_t heard[64] __aligned(4), answer[64] __aligned(4);
 static uint8_t request[16] __aligned(4) = {
@@ -29,27 +68,11 @@ static uint8_t request[16] __aligned(4) = {
 };
 
 static struct row {
-	uint8_t addr[6];
-	uint32_t asked, answers, broken, outside;
+	uint32_t asked, answers, broken, none, outside;
 	int32_t min, max;
 	int64_t sum;
-} rows[ROWS];
-
-static struct row *find(const uint8_t *addr)
-{
-	for (int i = 0; i < ROWS; i++) {
-		if (rows[i].asked == 0u) {
-			memcpy(rows[i].addr, addr, 6);
-			rows[i].min = INT32_MAX;
-			rows[i].max = INT32_MIN;
-			return &rows[i];
-		}
-		if (memcmp(rows[i].addr, addr, 6) == 0) {
-			return &rows[i];
-		}
-	}
-	return NULL;
-}
+	uint32_t low, high, bin[BINS];
+} rows[BOARDS];
 
 static uint32_t now(void)
 {
@@ -74,7 +97,7 @@ static void off(void)
 	NRF_RADIO->SHORTS = 0;
 	NRF_RADIO->EVENTS_DISABLED = 0;
 	NRF_RADIO->TASKS_DISABLE = 1;
-	(void)wait(&NRF_RADIO->EVENTS_DISABLED, 100);
+	(void)wait(&NRF_RADIO->EVENTS_DISABLED, 200);
 }
 
 static void clear(void)
@@ -82,6 +105,7 @@ static void clear(void)
 	NRF_RADIO->EVENTS_ADDRESS = 0;
 	NRF_RADIO->EVENTS_END = 0;
 	NRF_RADIO->EVENTS_DISABLED = 0;
+	NRF_RADIO->EVENTS_DEVMATCH = 0;
 }
 
 static void setup(void)
@@ -102,7 +126,6 @@ static void setup(void)
 	NRF_PPI->CHENSET = 3;
 
 	NRF_RADIO->MODE = RADIO_MODE_MODE_Ble_1Mbit;
-	NRF_RADIO->MODECNF0 = RADIO_MODECNF0_RU_Fast << RADIO_MODECNF0_RU_Pos;
 	NRF_RADIO->FREQUENCY = 2; /* channel 37 */
 	NRF_RADIO->DATAWHITEIV = 37;
 	NRF_RADIO->PCNF0 = (8u << RADIO_PCNF0_LFLEN_Pos) | (1u << RADIO_PCNF0_S0LEN_Pos);
@@ -116,40 +139,75 @@ static void setup(void)
 	NRF_RADIO->CRCPOLY = 0x65Bu;
 	NRF_RADIO->CRCINIT = 0x555555u;
 	NRF_RADIO->TXPOWER = 0;
+	/* Our boards, and no others: enable and TxAdd (random) for each. */
+	for (int i = 0; i < BOARDS; i++) {
+		const uint8_t *a = board[i];
+
+		NRF_RADIO->DAB[i] = (uint32_t)a[0] | (uint32_t)a[1] << 8 |
+				    (uint32_t)a[2] << 16 | (uint32_t)a[3] << 24;
+		NRF_RADIO->DAP[i] = (uint32_t)a[4] | (uint32_t)a[5] << 8;
+		NRF_RADIO->DACNF |= (1u << i) | (1u << (8 + i));
+	}
 }
 
-/* One advertisement, one question, one answer. */
+static void count(struct row *r, int32_t gap)
+{
+	r->min = r->answers == 0u ? gap : MIN(r->min, gap);
+	r->max = r->answers == 0u ? gap : MAX(r->max, gap);
+	r->answers++;
+	r->sum += gap;
+	r->outside += (gap < 148 * US || gap > 152 * US) ? 1u : 0u;
+	if (gap < BIN_FIRST) {
+		r->low++;
+	} else if (gap >= BIN_FIRST + BINS * BIN) {
+		r->high++;
+	} else {
+		r->bin[(gap - BIN_FIRST) / BIN]++;
+	}
+}
+
+/* One advertisement of ours, one question, one answer. */
 static void ask(void)
 {
-	struct row *row;
-	uint32_t end;
-	int32_t gap;
+	struct row *r;
+	uint32_t end, from, i;
 
-	/* The radio itself starts the request 150 us after the advertisement. */
+	/* Ramp-up as usual, for the request: the radio then keeps TIFS by itself.
+	 * No DISABLED_TXEN yet: nothing may be sent. */
+	NRF_RADIO->MODECNF0 = RADIO_MODECNF0_RU_Default << RADIO_MODECNF0_RU_Pos;
 	NRF_RADIO->TIFS = 150;
 	NRF_RADIO->PACKETPTR = (uint32_t)heard;
-	NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk | RADIO_SHORTS_END_DISABLE_Msk |
-			    RADIO_SHORTS_DISABLED_TXEN_Msk;
+	NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk | RADIO_SHORTS_END_DISABLE_Msk;
 	clear();
 	NRF_RADIO->TASKS_RXEN = 1;
-	if (!wait(&NRF_RADIO->EVENTS_DISABLED, 50000)) {
+	from = now();
+	while (NRF_RADIO->EVENTS_DEVMATCH == 0u) {
+		if (NRF_RADIO->EVENTS_DISABLED != 0u || now() - from > 50000u * US) {
+			off(); /* not ours, or nothing */
+			return;
+		}
+	}
+	/* Ours, and the rest of it is still coming: the request follows 150 us
+	 * after its end. */
+	NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk | RADIO_SHORTS_END_DISABLE_Msk |
+			    RADIO_SHORTS_DISABLED_TXEN_Msk;
+	if (!wait(&NRF_RADIO->EVENTS_DISABLED, 1000)) {
 		off();
 		return;
 	}
+	/* The transmitter is not on the air for 150 us: off() still stops it.
+	 * Only what can be asked: ADV_IND and ADV_SCAN_IND. */
+	i = NRF_RADIO->DAI;
+	if (NRF_RADIO->CRCSTATUS == 0u || i >= (uint32_t)BOARDS || heard[1] < 6u ||
+	    ((heard[0] & 15u) != 0u && (heard[0] & 15u) != 6u) ||
+	    memcmp(&heard[2], board[i], 6) != 0) {
+		off();
+		return;
+	}
+	r = &rows[i];
+	request[0] = 0x43u | 0x80u; /* both addresses random */
+	memcpy(&request[8], board[i], 6);
 	NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk | RADIO_SHORTS_END_DISABLE_Msk;
-	/* Only what can be asked: ADV_IND and ADV_SCAN_IND, with an address. */
-	if (NRF_RADIO->CRCSTATUS == 0u || heard[1] < 6u ||
-	    ((heard[0] & 15u) != 0u && (heard[0] & 15u) != 6u)) {
-		off();
-		return;
-	}
-	row = find(&heard[2]);
-	if (row == NULL) {
-		off();
-		return;
-	}
-	request[0] = 0x43u | ((heard[0] & 0x40u) << 1);
-	memcpy(&request[8], &heard[2], 6);
 	NRF_RADIO->PACKETPTR = (uint32_t)request;
 	clear();
 	if (!wait(&NRF_RADIO->EVENTS_DISABLED, 1000)) {
@@ -157,38 +215,70 @@ static void ask(void)
 		return;
 	}
 	end = NRF_TIMER0->CC[0];
-	row->asked++;
+	r->asked++;
 
+	/* Listening again must be quick: the fast ramp-up, 40 us. */
+	NRF_RADIO->MODECNF0 = RADIO_MODECNF0_RU_Fast << RADIO_MODECNF0_RU_Pos;
 	NRF_RADIO->TIFS = 0;
 	NRF_RADIO->PACKETPTR = (uint32_t)answer;
 	clear();
 	NRF_RADIO->TASKS_RXEN = 1;
 	if (!wait(&NRF_RADIO->EVENTS_ADDRESS, 500)) {
 		off();
+		r->none++;
 		return;
 	}
-	gap = (int32_t)(NRF_TIMER0->CC[1] - end) - FIXED;
+	from = NRF_TIMER0->CC[1];
 	if (!wait(&NRF_RADIO->EVENTS_DISABLED, 1000)) {
 		off();
+		r->broken++;
 		return;
 	}
 	if (NRF_RADIO->CRCSTATUS == 0u || (answer[0] & 15u) != 4u ||
-	    memcmp(&answer[2], row->addr, 6) != 0) {
-		row->broken++;
+	    memcmp(&answer[2], board[i], 6) != 0) {
+		r->broken++;
 		return;
 	}
-	row->answers++;
-	row->sum += gap;
-	row->min = MIN(row->min, gap);
-	row->max = MAX(row->max, gap);
-	row->outside += (gap < 148 * US || gap > 152 * US) ? 1u : 0u;
+	count(r, (int32_t)(from - end) - FIXED);
 }
 
 static void print_us(const char *name, int32_t ticks)
 {
 	int32_t hundredths = ticks * 100 / US;
 
-	printk(" %s %d.%02d", name, hundredths / 100, (hundredths < 0 ? -hundredths : hundredths) % 100);
+	printk(" %s %s%d.%02d", name, hundredths < 0 ? "-" : "",
+	       (hundredths < 0 ? -hundredths : hundredths) / 100,
+	       (hundredths < 0 ? -hundredths : hundredths) % 100);
+}
+
+static void print_row(int i)
+{
+	const struct row *r = &rows[i];
+	const uint8_t *a = board[i];
+	/* At least 1000 answers, 99 % of the asked, none outside 148 to 152. */
+	bool pass = r->answers >= 1000u && (uint64_t)r->answers * 100u >= (uint64_t)r->asked * 99u &&
+		    r->outside == 0u;
+
+	printk("%02X:%02X:%02X:%02X:%02X:%02X asked %u answered %u (%u.%u %%) none %u broken %u\n",
+	       a[5], a[4], a[3], a[2], a[1], a[0], r->asked, r->answers,
+	       (uint32_t)((uint64_t)r->answers * 100u / r->asked),
+	       (uint32_t)((uint64_t)r->answers * 1000u / r->asked % 10u), r->none, r->broken);
+	if (r->answers == 0u) {
+		printk(" FAIL\n");
+		return;
+	}
+	print_us("min", r->min);
+	print_us("mean", (int32_t)(r->sum / (int64_t)r->answers));
+	print_us("max", r->max);
+	printk(" outside %u %s\n", r->outside, pass ? "PASS" : "FAIL (or not yet 1000)");
+	printk(" below 147: %u;", r->low);
+	for (int b = 0; b < BINS; b++) {
+		if (r->bin[b] != 0u) {
+			print_us("", BIN_FIRST + b * BIN);
+			printk(": %u;", r->bin[b]);
+		}
+	}
+	printk(" 153 and above: %u\n", r->high);
 }
 
 int main(void)
@@ -203,20 +293,11 @@ int main(void)
 			ask();
 			irq_unlock(key);
 		}
-		printk("gap, us (150 +/- 2 wanted)\n");
-		for (int i = 0; i < ROWS && rows[i].asked != 0u; i++) {
-			const struct row *r = &rows[i];
-
-			printk("%02X:%02X:%02X:%02X:%02X:%02X asked %u answers %u broken %u",
-			       r->addr[5], r->addr[4], r->addr[3], r->addr[2], r->addr[1],
-			       r->addr[0], r->asked, r->answers, r->broken);
-			if (r->answers != 0u) {
-				print_us("min", r->min);
-				print_us("mean", (int32_t)(r->sum / r->answers));
-				print_us("max", r->max);
-				printk(" outside %u", r->outside);
+		printk("gap, us (150 +/- 2 wanted); bins of 0.25 us by their lower edge\n");
+		for (int i = 0; i < BOARDS; i++) {
+			if (rows[i].asked != 0u) {
+				print_row(i);
 			}
-			printk("\n");
 		}
 	}
 }
