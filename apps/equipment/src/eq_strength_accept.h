@@ -18,6 +18,9 @@
 #define EQ_SACC_TOTAL     600u
 #define EQ_SACC_PERIOD_MS 500
 #define EQ_SACC_SET       10u
+/* An attempt made this long after it was due is late. The schedule then
+ * restarts from it, so that a stalled tick is not caught up in a burst. */
+#define EQ_SACC_LATE_MS   150
 /* After the last attempt: longer than a head page can wait (64 messages). */
 #define EQ_SACC_DRAIN_MS  10000
 
@@ -26,14 +29,16 @@ struct eq_sacc {
 	uint16_t first;        /* the run's first attempt ID */
 	uint16_t made;         /* attempts so far */
 	int64_t first_ms, last_ms, due_ms;
+	uint32_t max_gap_ms;   /* the longest time between two attempts */
+	uint16_t late;         /* attempts made late */
 	uint32_t sends;        /* page 2 transmissions of the run */
 	uint32_t unique;       /* attempts with at least one */
 	uint8_t seen[(EQ_SACC_TOTAL + 7u) / 8u];
 };
 
 void eq_sacc_start(struct eq_sacc *a, uint16_t first_id, int64_t now);
-/* An attempt is due now. The times are absolute: a late tick does not slow
- * the rate. */
+/* An attempt is due now. The times are absolute, so a tick that is a little
+ * late does not slow the rate. */
 bool eq_sacc_due(const struct eq_sacc *a, int64_t now);
 /* The attempt was made. -1: not the next ID (another attempt came between);
  * 1: it ends a set; else 0. */

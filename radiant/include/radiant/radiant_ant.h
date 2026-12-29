@@ -671,11 +671,19 @@ radiant_ant_err_t radiant_ant_broadcast_message_tx(uint8_t channel, uint8_t size
 
 #if defined(CONFIG_RADIANT_ANT_TX_SENT_HOOK)
 /**
- * A master channel's slot went on the air: `payload` is the 8 bytes it carried.
- * radiant_ant_broadcast_message_tx() only queues, and a page written after the
- * slot was booked goes in a later one, so this is what says what was sent. A
- * slot that did not run calls nothing. On a secured channel the bytes are the
- * ciphertext. Not for acknowledged or burst transfers.
+ * A master channel's own broadcast slot went on the air: `payload` is the 8
+ * bytes it carried. radiant_ant_broadcast_message_tx() only queues, and a page
+ * written after the slot was booked goes in a later one, so this is what says
+ * what was sent. A slot that did not run calls nothing. On a secured channel
+ * the bytes are the ciphertext.
+ *
+ * Not called for the packets of an acknowledged or burst transfer, in either
+ * direction, nor for anything that completes while one is under way on the
+ * channel, so a count taken during a transfer can be short.
+ *
+ * Without CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT, the broadcasts after
+ * a transfer of this master repeat its last packet until the host writes again.
+ * Those are broadcast slots and are reported, with that packet's bytes.
  *
  * The application defines it (the default does nothing). Called from the radio
  * callback: copy and return.

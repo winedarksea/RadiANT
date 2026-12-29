@@ -26,6 +26,14 @@ int eq_sacc_made(struct eq_sacc *a, int32_t id, int64_t now)
 	if (a->made == 0u) {
 		a->first_ms = now;
 		a->due_ms = now;
+	} else {
+		if (now - a->last_ms > (int64_t)a->max_gap_ms) {
+			a->max_gap_ms = (uint32_t)(now - a->last_ms);
+		}
+		if (now - a->due_ms > EQ_SACC_LATE_MS) {
+			a->late++;
+			a->due_ms = now;
+		}
 	}
 	a->last_ms = now;
 	a->due_ms += EQ_SACC_PERIOD_MS;

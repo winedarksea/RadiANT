@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -16,7 +17,8 @@ import ant_strength_accept as T  # noqa: E402
 FIRST = 37
 
 
-def console(missed=(), lose_line=None, span=T.SPAN_MS, attempts=T.ATTEMPTS):
+def console(missed=(), lose_line=None, span=T.SPAN_MS, attempts=T.ATTEMPTS,
+            gap=520, late=0):
     """A sender's log: one transmission per attempt, none for `missed`."""
     lines = [f"[00:00:01] <inf> equipment: accept: start total=600 "
              f"first={FIRST} period_ms=500 set=10"]
@@ -30,7 +32,8 @@ def console(missed=(), lose_line=None, span=T.SPAN_MS, attempts=T.ATTEMPTS):
                          f"id={FIRST + k} set={k // 10} n={n}")
     lines.append(f"<inf> equipment: accept: done attempts={attempts} "
                  f"first={FIRST} last={FIRST + attempts - 1} span_ms={span} "
-                 f"sends={n} unique={n} missing={attempts - n} dropped=0")
+                 f"sends={n} unique={n} missing={attempts - n} dropped=0 "
+                 f"max_gap_ms={gap} late={late} log_us=31")
     return lines
 
 
@@ -68,6 +71,15 @@ class Judge(unittest.TestCase):
                          T.NO_VERDICT)
         self.assertEqual(verdict(console(attempts=500))[0], T.NO_VERDICT)
 
+    def test_a_rate_not_held_is_no_verdict(self):
+        code, text = verdict(console(gap=1500, late=1))
+        self.assertEqual(code, T.NO_VERDICT, text)
+        self.assertIn("rate was not held", text)
+        self.assertEqual(verdict(console(late=T.MAX_LATE + 1))[0],
+                         T.NO_VERDICT)
+        self.assertEqual(verdict(console(gap=T.MAX_GAP_MS,
+                                         late=T.MAX_LATE))[0], T.PASS)
+
     def test_unfinished_and_aborted(self):
         self.assertEqual(verdict(console()[:-1])[0], T.NO_VERDICT)
         self.assertEqual(verdict(console() + [
@@ -104,6 +116,37 @@ class Run(unittest.TestCase):
             path = Path(d) / "c.log"
             path.write_text(log.getvalue())
             self.assertEqual(T.main(["--judge", str(path)]), T.PASS)
+
+    class Dying:
+        def recv(self):
+            raise OSError("stick unplugged")
+
+    class Lost:
+        lost = True
+
+        def recv(self):
+            return None
+
+    def test_a_failed_listener_is_not_measured(self):
+        for listener in (self.Dying(), self.Lost()):
+            out = []
+            lines, heard = T.run(self.Console(console()), listener,
+                                 out=out.append)
+            self.assertIsNone(heard)
+            self.assertIn("not measured", "\n".join(out))
+            self.assertEqual(verdict(lines, heard)[0], T.PASS)
+
+    def test_the_loss_names_the_component(self):
+        out = []
+        T.judge(console(), set(), out.append, device=4321)
+        self.assertIn("strength #4321", "\n".join(out))
+
+    def test_a_crash_is_no_verdict_never_fail(self):
+        with tempfile.TemporaryDirectory() as d:
+            missing = str(Path(d) / "none.log")
+            self.assertEqual(T.main(["--judge", missing]), T.NO_VERDICT)
+        with mock.patch.dict(sys.modules, {"serial": None}):
+            self.assertEqual(T.main(["--port", "COM0"]), T.NO_VERDICT)
 
     def test_a_silent_console_times_out(self):
         ticks = iter(range(0, 1000))

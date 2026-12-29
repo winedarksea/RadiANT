@@ -1996,6 +1996,32 @@ ZTEST(strength_accept, test_600_attempts_at_120_a_minute)
 	zassert_true(eq_sacc_over(&a, a.last_ms + EQ_SACC_DRAIN_MS));
 }
 
+ZTEST(strength_accept, test_a_stall_is_counted_and_not_caught_up)
+{
+	static struct eq_sacc a;
+	int64_t now = 1000, last = 0, shortest = INT64_MAX;
+
+	eq_sacc_start(&a, 0u, now);
+	while (a.made < 40u) {
+		if (eq_sacc_due(&a, now)) {
+			(void)eq_sacc_made(&a, a.made, now);
+			if (a.made > 1u && now - last < shortest) {
+				shortest = now - last;
+			}
+			last = now;
+			if (a.made == 10u) {
+				now += 5000;    /* the tick stalls */
+				continue;
+			}
+		}
+		now += 20;
+	}
+	zassert_true(shortest >= EQ_SACC_PERIOD_MS - EQ_SACC_LATE_MS,
+		     "a burst: two attempts %lld ms apart", (long long)shortest);
+	zassert_equal(a.late, 1u);
+	zassert_equal(a.max_gap_ms, 5000u);
+}
+
 ZTEST(strength_accept, test_only_this_runs_live_head_pages_count)
 {
 	static struct eq_sacc a;

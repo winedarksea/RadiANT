@@ -11,6 +11,10 @@ It types `eq strength accept` on the component's shell (an image with
 CONFIG_EQUIPMENT_STRENGTH_ACCEPT), reads the console until the run's totals,
 and judges. About 5 minutes.
 
+The run must also have held the rate. The sender counts the attempts it made
+late and the longest time between two, and a run over the limits below is no
+verdict: with fewer attempts for a while, it did not test the stated load.
+
 The gate is what the radio transmitted, as the sender logs it from its
 transmit path. What a receiver missed is radio loss: with --stick an ANT
 stick listens and the loss is printed, but it never fails the run (at this
@@ -31,6 +35,7 @@ import re
 import sys
 import threading
 import time
+import traceback
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -41,6 +46,8 @@ ATTEMPTS = 600
 PERIOD_MS = 500
 SPAN_MS = (ATTEMPTS - 1) * PERIOD_MS
 SPAN_SLACK_MS = 2000
+MAX_GAP_MS = PERIOD_MS + 250
+MAX_LATE = 6                    # 1 % of the attempts
 
 PASS, FAIL, NO_VERDICT = 0, 1, 2
 RUN_TIMEOUT_S = 360.0
@@ -48,7 +55,7 @@ RUN_TIMEOUT_S = 360.0
 SENT = re.compile(r"accept: page2 sent id=(\d+) set=(\d+) n=(\d+)")
 DONE = re.compile(r"accept: done attempts=(\d+) first=(\d+) last=(\d+) "
                   r"span_ms=(\d+) sends=(\d+) unique=(\d+) missing=(\d+) "
-                  r"dropped=(\d+)")
+                  r"dropped=(\d+) max_gap_ms=(\d+) late=(\d+) log_us=(\d+)")
 ABORT = re.compile(r"accept: aborted: (.*)")
 START = re.compile(r"accept: start total=(\d+) first=(\d+)")
 
@@ -62,9 +69,9 @@ def head_id(page):
     return page[1] | page[2] << 8
 
 
-def judge(lines, received=None, out=print) -> int:
+def judge(lines, received=None, out=print, device=None) -> int:
     """The verdict on a console log; `received` is the set of attempt IDs a
-    listener heard, or None for no listener."""
+    listener heard (of component `device`), or None for no listener."""
     start = done = abort = None
     sent = []
     for line in lines:
@@ -87,17 +94,23 @@ def judge(lines, received=None, out=print) -> int:
         return no_verdict("no start line")
     if done is None:
         return no_verdict("no totals line: the run did not finish")
-    attempts, first, last, span, sends, unique, missing, dropped = (
-        int(x) for x in done.groups())
+    (attempts, first, last, span, sends, unique, missing, dropped, gap, late,
+     log_us) = (int(x) for x in done.groups())
     out(f"sender: {attempts} attempts (IDs {first}-{last}) in "
         f"{span / 1000:.1f} s; page 2 transmitted {sends} times for "
         f"{unique} attempts; {missing} never; {dropped} dropped from a queue")
+    out(f"sender: longest gap {gap} ms, {late} attempts late; the longest log "
+        f"call in the radio callback took at most {log_us} us")
     if attempts != ATTEMPTS or last - first != ATTEMPTS - 1 \
             or first != int(start.group(2)):
         return no_verdict(f"not {ATTEMPTS} consecutive attempts")
     if abs(span - SPAN_MS) > SPAN_SLACK_MS:
         return no_verdict(f"not at 120 a minute: {span} ms for "
                           f"{SPAN_MS} ms")
+    if gap > MAX_GAP_MS or late > MAX_LATE:
+        return no_verdict(f"the rate was not held: longest gap {gap} ms "
+                          f"(limit {MAX_GAP_MS}), {late} attempts late "
+                          f"(limit {MAX_LATE})")
     if unique + missing != attempts:
         return no_verdict("the sender's totals do not add up")
 
@@ -107,7 +120,8 @@ def judge(lines, received=None, out=print) -> int:
              and len(logged) == unique and logged <= want)
     if received is not None:
         heard = received & want
-        out(f"radio loss at the listener: {attempts - len(heard)} of "
+        of = "" if device is None else f" of strength #{device}"
+        out(f"radio loss at the listener{of}: {attempts - len(heard)} of "
             f"{attempts} attempts not heard "
             f"({100.0 * (attempts - len(heard)) / attempts:.1f} %)")
         if whole and (heard - logged):
@@ -126,18 +140,26 @@ def judge(lines, received=None, out=print) -> int:
 
 
 def run(console, listener=None, log=None, timeout_s=RUN_TIMEOUT_S,
-        clock=time.monotonic):
+        clock=time.monotonic, out=print):
     """Start the run on `console` (write(bytes), readline() -> bytes) and
     read until its totals. `listener` has recv() -> a page or None. Returns
-    (console lines, IDs heard or None)."""
+    (console lines, IDs heard or None). None also when the listener failed
+    during the run: its loss is then not measured."""
     lines, heard = [], set() if listener else None
     over = threading.Event()
+    failed = []
 
     def listen():
-        while not over.is_set() and not getattr(listener, "lost", False):
-            got = listener.recv()
-            if got is not None and (i := head_id(got[:8])) is not None:
-                heard.add(i)
+        try:
+            while not over.is_set():
+                if getattr(listener, "lost", False):
+                    failed.append("its channel was lost")
+                    return
+                got = listener.recv()
+                if got is not None and (i := head_id(got[:8])) is not None:
+                    heard.add(i)
+        except Exception as e:  # noqa: BLE001 - any failure: not measured
+            failed.append(f"{type(e).__name__}: {e}")
 
     thread = None
     if listener:
@@ -161,10 +183,28 @@ def run(console, listener=None, log=None, timeout_s=RUN_TIMEOUT_S,
         over.set()
         if thread:
             thread.join(10.0)
+            if thread.is_alive():
+                failed.append("it did not stop")
+    if failed:
+        out(f"radio loss: not measured, the listener failed ({failed[0]})")
+        heard = None
     return lines, heard
 
 
 def main(argv=None) -> int:
+    """Exit 1 means FAIL and nothing else: whatever goes wrong in the tool
+    itself is no verdict."""
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:
+        print("NO VERDICT: interrupted")
+    except Exception as e:  # noqa: BLE001
+        traceback.print_exc()
+        print(f"NO VERDICT: {type(e).__name__}: {e}")
+    return NO_VERDICT
+
+
+def _main(argv) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--port", help="the component's console (USB CDC)")
     ap.add_argument("--baud", type=int, default=115200)
@@ -191,6 +231,7 @@ def main(argv=None) -> int:
     import serial
 
     listener = dev = log = None
+    device = None
     try:
         if args.stick or args.stick_port:
             import ant_component as A
@@ -198,7 +239,8 @@ def main(argv=None) -> int:
             dev, reader = C.open_stick(args.stick, args.stick_port)
             listener = C.StickLink(dev, reader, 0, A.KIND_STRENGTH,
                                    args.device)
-            print(f"listening to strength #{listener.devnum}")
+            device = listener.devnum
+            print(f"listening to strength #{device}")
         if args.log:
             log = open(args.log, "w", encoding="utf-8")
         with serial.Serial(args.port, args.baud, timeout=1.0) as console:
@@ -206,9 +248,6 @@ def main(argv=None) -> int:
             print(f"running: {ATTEMPTS} attempts, about "
                   f"{SPAN_MS / 60000:.0f} minutes")
             lines, heard = run(console, listener, log)
-    except (OSError, RuntimeError) as e:
-        print(f"NO VERDICT: {e}")
-        return NO_VERDICT
     finally:
         if log:
             log.close()
@@ -221,7 +260,7 @@ def main(argv=None) -> int:
     if heard is not None and args.received:
         Path(args.received).write_text(
             "".join(f"{i}\n" for i in sorted(heard)))
-    return judge(lines, heard)
+    return judge(lines, heard, device=device)
 
 
 if __name__ == "__main__":

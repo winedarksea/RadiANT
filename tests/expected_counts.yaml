@@ -1037,7 +1037,8 @@ min_scenarios: 138
 # 2026-12-29 (cassandra, wip/rr-t2): +1857, radiant.unit.steer_one.
 # 2026-12-29 (wip/rr-c2, cassandra c2a): equipment.glue and .l4_all +3 (the strength
 # acceptance run's count), radiant.api.bcast_replace +1 (CONFIG_RADIANT_ANT_TX_SENT_HOOK).
-min_testcases: 39556
+# 2026-12-29 (wip/rr-c2 review): equipment.glue and .l4_all +1 (a stalled tick).
+min_testcases: 39558
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2607,7 +2608,7 @@ min_cases.radiant.gate.slrun: 123
 # 2026-12-26 (wip/lr-power-on-standby): +1, the radio's rate after a power-on without a command.
 # 2026-12-26 (wip/lr-standby): +1, the rear keeps the same slot in every standby.
 # Then +1, no Bluetooth interval silences the thinned beacon.
-min_cases.equipment.glue: 52
+min_cases.equipment.glue: 53
 # equipment.glue.l4_all (2026-12-19, m6m1, wip/ec-6m): the same suite built with
 # CONFIG_RADIANT_BLE_ECOMP_L4_ALL (review finding 14: the app declares level 4).
 # +1 (2026-12-21, wip/ec-8c): the same ruling 66 case.
@@ -2624,7 +2625,7 @@ min_cases.equipment.glue: 52
 # 2026-12-26 (wip/lr-power-on-standby): +1, as equipment.glue.
 # 2026-12-26 (wip/lr-standby): +1, as equipment.glue.
 # Then +1, as equipment.glue.
-min_cases.equipment.glue.l4_all: 52
+min_cases.equipment.glue.l4_all: 53
 # equipment.fwd (2026-12-19, bluefin gcx1, wip/ec-gcx): the gear changer's forwarding link
 # (src/eq_fwd.c) between a primary rear and its front member over a simulated channel - the
 # session and control learnt, a forwarded press, no session, lost answers resent and run

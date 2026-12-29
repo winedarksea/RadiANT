@@ -133,6 +133,12 @@ static void attempt_hold(struct radiant_act_core *c, radiant_act_ms_t now,
 static struct eq_sacc acc;
 static uint32_t acc_session;
 static uint32_t acc_dropped;
+static uint32_t acc_log_cyc;   /* the longest log call in the radio callback */
+
+/* The callback below logs from the radio's interrupt. Deferred logging only
+ * copies the arguments there; the log thread formats them later. */
+BUILD_ASSERT(IS_ENABLED(CONFIG_LOG_MODE_DEFERRED),
+	     "the acceptance run logs from the radio callback");
 
 /* From the radio callback: what a slot really carried. */
 void radiant_ant_on_broadcast_sent(uint8_t channel, const uint8_t *payload)
@@ -144,8 +150,14 @@ void radiant_ant_on_broadcast_sent(uint8_t channel, const uint8_t *payload)
 	}
 	id = eq_sacc_sent(&acc, payload);
 	if (id >= 0) {
+		uint32_t t0 = k_cycle_get_32();
+
 		LOG_INF("accept: page2 sent id=%d set=%u n=%u", (int)id,
 			payload[3] | (payload[4] << 8), acc.sends);
+		t0 = k_cycle_get_32() - t0;
+		if (t0 > acc_log_cyc) {
+			acc_log_cyc = t0;
+		}
 	}
 }
 
@@ -188,10 +200,13 @@ static void accept_tick(struct radiant_act_core *c)
 			}
 		}
 		LOG_INF("accept: done attempts=%u first=%u last=%u span_ms=%u "
-			"sends=%u unique=%u missing=%u dropped=%u",
+			"sends=%u unique=%u missing=%u dropped=%u "
+			"max_gap_ms=%u late=%u log_us=%u",
 			acc.made, acc.first, (uint16_t)(acc.first + acc.made - 1u),
 			(uint32_t)(acc.last_ms - acc.first_ms), acc.sends, acc.unique,
-			acc.made - acc.unique, st.dropped - acc_dropped);
+			acc.made - acc.unique, st.dropped - acc_dropped,
+			acc.max_gap_ms, acc.late,
+			(uint32_t)k_cyc_to_us_ceil32(acc_log_cyc));
 	}
 }
 #endif /* CONFIG_EQUIPMENT_STRENGTH_ACCEPT */
@@ -505,6 +520,7 @@ static int cmd_accept(const struct shell *sh, size_t argc, char **argv)
 	first = (uint16_t)st.next_attempt;
 	acc_session = g->core.session_id;
 	acc_dropped = st.dropped;
+	acc_log_cyc = 0u;
 	LOG_INF("accept: start total=%u first=%u period_ms=%u set=%u", EQ_SACC_TOTAL,
 		first, EQ_SACC_PERIOD_MS, EQ_SACC_SET);
 	eq_sacc_start(&acc, first, eq_now());

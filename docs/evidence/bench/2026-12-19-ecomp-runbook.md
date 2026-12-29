@@ -402,8 +402,13 @@ bike-cadence --profile sdm --seconds 420`.
      every one of the 600 attempts. The sender logs each from its transmit
      path, not from what it queued.
    - **Fail** (exit 1): an attempt whose page 2 never went on the air.
-   - **No verdict** (exit 2): the run did not finish or was not at 120 a
-     minute, or the console log lost lines. Run it again.
+   - **No verdict** (exit 2): the run did not finish or did not hold 120 a
+     minute (a gap over 750 ms between two attempts, or more than 6 attempts
+     late by 150 ms), the console log lost lines, or the tool itself failed.
+     Run it again.
+
+   The totals also give `log_us`, the longest log call in the radio
+   callback (30 us steps). Record it.
 
    What the Garmin did not hear is **radio loss**, printed apart and not
    gated: at this rate a head page can go out only once. Record the figure.
@@ -421,12 +426,25 @@ bike-cadence --profile sdm --seconds 420`.
    component and run `history:...` again with the same key file (without
    `pair:app`): the component no longer knows the key, so no record comes
    back. Pair it on the dongle again if a later step needs it.
-3. **History over Bluetooth** (MPSL set; **HANDS**: the phone, bonded).
-   Subscribe to Attempt Data, Set Data and RACP, and write `01 01 10` to
-   RACP (report all attempts), then `01 01 11` (all sets). The store holds
-   at most 64 attempts, so these are the run's last ones: IDs without a
-   gap, ending at `<last>`, and RACP answers *success*. Before bonding the
-   RACP write is refused.
+3. **History over Bluetooth** (MPSL set, `mpsl\` images; **HANDS**: the
+   phone).
+
+   **First without a bond.** `eq forget` removes the component's bonds (step
+   2 ran it). Remove the component from the phone's paired devices too, and
+   do not open the app window. If a PC is used instead, remove it in Windows
+   Bluetooth settings and check that `Get-PnpDevice` lists no
+   `BTHLE\DEV_<address>` for it: Windows keeps a bond when the board has
+   lost its keys, and that shows as *Unreachable*, which is not this check.
+   Connect, subscribe to Attempt Data, Set Data and RACP, and write
+   `01 01 10` to RACP. The write is refused (and any pairing the phone then
+   offers fails), and no record arrives.
+
+   **Then bonded** (`eq pair app`, pair the phone). Subscribe again and write
+   `01 01 10` to RACP (report all attempts), then `01 01 11` (all sets). The
+   store holds at most 64 attempts, so these are the run's last ones: IDs
+   without a gap, ending at `<last>`, and RACP answers *success*. An
+   encrypted link with no bond cannot be made from a phone; the host suite
+   `ble_ecomp` covers it (RACP answers *op code not supported*, no record).
 4. **MTU 23** (MPSL set; **HANDS**). Leave the phone's MTU at 23. After
    `eq strength rep`, the Attempt record arrives in more than one
    notification (flags bit 0 *more data*, then the last without it); after
