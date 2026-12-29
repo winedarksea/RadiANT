@@ -194,6 +194,41 @@ ZTEST(radiant_light_sync, test_schedule_burst_then_fixed)
 	}
 }
 
+/* The window after one that heard a domain to join comes 3 s after it, once:
+ * one whose phase jumps never gets two of them in a row. */
+ZTEST(radiant_light_sync, test_schedule_second_look_comes_soon)
+{
+	uint32_t at[5];
+
+	setup();
+	open_window(LEAD); /* the first minute starts here */
+	close_window(LEAD, 0u, false);
+	now += 100000u;
+	open_window(LEAD);
+	for (int i = 0; i < 4; i++) {
+		at[i] = now;
+		hear(200u, 200u, 40u, false, (int16_t)(1000 * i));
+		close_window(LEAD, 0u, false);
+		open_window(LEAD);
+	}
+	at[4] = now;
+	zassert_equal(at[1] - at[0], RADIANT_LIGHT_SYNC_CONFIRM_PERIOD_MS);
+	zassert_equal(at[2] - at[1], RADIANT_LIGHT_SYNC_PERIOD_MS);
+	zassert_equal(at[3] - at[2], RADIANT_LIGHT_SYNC_PERIOD_MS);
+	zassert_equal(at[4] - at[3], RADIANT_LIGHT_SYNC_PERIOD_MS);
+	zassert_equal(s.stats.switches, 0u);
+	/* A window without it: the next time it is heard counts as new. */
+	at[0] = now;
+	close_window(LEAD, 0u, false);
+	open_window(LEAD);
+	zassert_equal(now - at[0], RADIANT_LIGHT_SYNC_PERIOD_MS);
+	at[0] = now;
+	hear(200u, 200u, 40u, false, 100);
+	close_window(LEAD, 0u, false);
+	open_window(LEAD);
+	zassert_equal(now - at[0], RADIANT_LIGHT_SYNC_CONFIRM_PERIOD_MS);
+}
+
 ZTEST(radiant_light_sync, test_off_role_scans_nothing_and_restarts_burst)
 {
 	uint16_t d;

@@ -621,6 +621,8 @@ bool radiant_light_sync_step(struct radiant_light_sync *s, uint32_t now_ms,
 		}
 	}
 	if (s->in_window) {
+		bool had = s->n_cand > 0u;
+
 		if (!reached(now_ms, s->window_start_ms + RADIANT_LIGHT_SYNC_WINDOW_MS)) {
 			return true;
 		}
@@ -632,9 +634,12 @@ bool radiant_light_sync_step(struct radiant_light_sync *s, uint32_t now_ms,
 			s->n_cand = 0u;
 			evaluate_follow(s, main_dev);
 		}
+		/* The second look at a domain to join comes soon, but once: a
+		 * sender whose phase jumps gets no more tries out of it. */
 		s->next_window_ms = s->window_start_ms +
-				    (within(s->window_start_ms, s->start_ms,
-					    RADIANT_LIGHT_SYNC_BURST_MS)
+				    (!had && s->n_cand > 0u ? RADIANT_LIGHT_SYNC_CONFIRM_PERIOD_MS
+				     : within(s->window_start_ms, s->start_ms,
+					      RADIANT_LIGHT_SYNC_BURST_MS)
 					     ? RADIANT_LIGHT_SYNC_BURST_PERIOD_MS
 					     : RADIANT_LIGHT_SYNC_PERIOD_MS);
 		return false;

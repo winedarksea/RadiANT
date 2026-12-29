@@ -17,6 +17,10 @@ endif()
 set_source_files_properties(src/steady.c PROPERTIES
   COMPILE_DEFINITIONS "STEADY_KCONFIG_BUTTON_MODES=${CMAKE_MATCH_1}"
   INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/stub;${CMAKE_CURRENT_SOURCE_DIR}/../../../../radiant/port/light")
+# -DLIGHT_SYNC_MANY=10: ten times the seeds of group.c's test_many_seeds.
+if(DEFINED LIGHT_SYNC_MANY)
+  target_compile_definitions(app PRIVATE MANY=${LIGHT_SYNC_MANY}u)
+endif()
 # light_glue.h runs radiant_light_master: the light and what it links against.
 target_sources(app PRIVATE
   ../../../../radiant/src/profiles/radiant_light_master.c

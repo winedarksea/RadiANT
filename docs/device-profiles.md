@@ -2538,7 +2538,7 @@ light is the main light, and `mode:N@I` goes through it to light index I.
 | Beacon level | High for tail and side lights, medium for a headlight, so oncoming traffic is not dazzled. Configurable. | |
 | Network clock | Page `0xF8` on the shared channel, address 0, about once a second (every 8th shared message; a forwarded command delays it by a message, never drops it). Bytes 5-6 carry the **network count**: the main's message count, modulo 65 536, of the message that carries the marker. Every RadiANT secondary takes its pattern phase from it, whatever mode either light runs. Byte 4 bits 0-5 carry the main's mode, for sniffers only; bit 7 is "group sync off" (a rider's `0xFA` said off: the secondaries stop too). Byte 7 is the main's sub-message offset in 1/256 of a message, non-zero once group sync has moved its phase by part of a message. | The spec shares a clock but no phase origin. Lights in the same mode flash at the same instant, one strong flash instead of scattered blinks, even when a controller sets their modes one light at a time (an Edge does). Lights in different modes still flash on shared edges: every standard and Beacon period divides 2 s. Recognised by page, signature `0x52` and version 1. Other lights ignore an unknown page. |
 
-| Group sync across riders | A beacon about once a second on a channel ID every light shares (device type `0x68`), page `0x01`: `[01][pos lo][pos hi][domain lo][domain hi][sender lo][sender hi][age, bit 7 relay]`. `pos` is the light's place in the 2 s cycle at the frame's transmission, in 1/32768 s. A background scan hears the other riders' lights. Page `0xFA` on `0x23` (`[FA][index][52][01][seq][bit 0 on][FF][FF]`, bytes 0 and 1 swapped on `0x24`) turns it off or on for a rider; page 1 echoes `seq`. Details below. | Riders in a group blink together, whoever made the lights, without a leader and without a controller. Sync is strictly below lighting: it never darkens a light for longer than its mode does. |
+| Group sync across riders | A beacon about every 0.6 s, at a random time, on a channel ID every light shares (device type `0x68`), page `0x01`: `[01][pos lo][pos hi][domain lo][domain hi][sender lo][sender hi][age, bit 7 relay]`. `pos` is the light's place in the 2 s cycle at the frame's transmission, in 1/32768 s. A background scan hears the other riders' lights. Page `0xFA` on `0x23` (`[FA][index][52][01][seq][bit 0 on][FF][FF]`, bytes 0 and 1 swapped on `0x24`) turns it off or on for a rider; page 1 echoes `seq`. Details below. | Riders in a group blink together, whoever made the lights, without a leader and without a controller. Sync is strictly below lighting: it never darkens a light for longer than its mode does. |
 | Brake light and overrides | Page 34's Brake Override (byte 5 bits 2-3: 1 force, 2 cancel) lights a light that advertises Synchronous Brake Light (page 2 byte 6 bit 7) at HIGH until a cancel, or 5 s after the last force (`brake_timeout_ms`); page 1 reports intensity `0xFD` meanwhile. Auto Intensity (bits 0-1: 1 off, 2 on; 0 and 3 no change) is reported as `0xFE` and handed to the maker's `apply()`; a chosen percentage ends it. A light in mode 0 is truly off and stays dark; one in mode 61 is dark until the brake. A maker adds its own sources (an IMU brake, a find-my-light flash) through `radiant_light_master_override()`. | 7.18.7 has a heading and no text, so the spec gives a force no length: the cap means a lost cancel (index-0 commands are broadcast, unacknowledged) cannot leave a brake light on. An override is a layer on the output, never a mode: it moves neither the phase, the mode page 1 reports, the turn-signal timer nor sync, so the pattern runs on beneath it and is still in step when it ends. |
 
 Modes 62 and 63 are plain custom modes to any controller, and page 5
@@ -2626,24 +2626,35 @@ its phase) and the domain's age code (0 under a minute, else 1 + 8 x log2
 of the minutes rounded down, so eight steps per doubling, at most 72, about
 7.8 h). Every 20 s, every 5 s in the first minute, the light
 scans for 1.1 s at the lowest radio priority and places each beacon it hears
-by the radio's RX timestamp.
+by the radio's RX timestamp. The next scan comes after 3 s when this one heard
+a domain to join and the one before did not.
 - **The beacon.** A second master channel, transmit only: device type
   `0x68`, device number `0x5247` and transmission type 5 on every light, RF
-  57, the ANT+ key, period 32672 counts (0.997 s, eight messages of `0x23`).
-  The sender's own device number is in the page. One ID for all, because
-  some radios (PHY62xx, CH572) match one full address at a time and could not
-  search for every light's own number. Other ANT receivers do not see these
-  frames unless they search for this type.
-- **Its slot** lies in the middle of the larger gap between the light's own
-  `0x23` and `0x24` slots. The slots drift; when the beacon comes nearer than
-  an eighth of a message period (16 ms) to one of them, the light closes and
-  reopens the channel. The channel is open only while the light has a
-  position to share. Two lights whose beacons land on each other hear neither
-  until their crystals have drifted apart, or one of them has moved.
+  57, the ANT+ key, channel period 12252 counts (374 ms). The sender's own
+  device number is in the page. One ID for all, because some radios (PHY62xx,
+  CH572) match one full address at a time and could not search for every
+  light's own number. An ANT receiver that searches for its own sensors does
+  not report these frames. One in continuous scan mode, or one that searches
+  for any device type, does, as a device of type `0x68` with the number
+  `0x5247` (21063): every light under one number.
+- **Its place.** The light opens the channel for each beacon and closes it
+  after, so beacons are 0.4-0.7 s apart and each falls at a random place in the
+  message period, an eighth of a period (16 ms) clear of the light's own `0x23`
+  and `0x24` slots. With a fixed period, two lights whose beacons, or whose own
+  slots, met would not hear each other until their crystals had drifted apart,
+  which takes minutes. The time alone tells the light when a beacon is over: it
+  waits for no radio event, which a full queue could drop.
+- **When it is silent.** With nothing to share: in mode 0 (the light is on but
+  its LED is dark, so it has no flash to share), while it holds, after a rider's
+  `0xFA` off, and while the breaker is open. Lit again, it starts with the first
+  minute's scans. A light that switches off sends its last beacon before it
+  tells its secondaries, and one whose own `0x23` frames have stopped for a
+  second stops too.
 - **Roles.** A light on its own and a main light lead. A secondary under a
   RadiANT main follows: it relays its main's domain with the relay bit and
   never moves on its own, since the marker sets its phase. A secondary
-  under a foreign main (no marker within 10 s of connecting) leads. Off:
+  under a foreign main (no marker within 10 s of connecting) leads, and so does
+  one whose RadiANT main has been silent for 40 s. Off:
   mode 0, a rider's `0xFA` off, or its main's marker saying off.
 - **Election.** A light joins an established domain (a minute or more) over
   a new one; otherwise a domain at least twice as old (8 codes higher) as
@@ -2692,9 +2703,25 @@ radio range, a lone and an oncoming rider, secondaries under a foreign
 main, `0xFA`, a flipping spoofer, a buggy member and 0-90 % loss. It checks
 every light's flashes every millisecond throughout. With groups of 2, 5, 10
 and 20 riders at 30 % loss and 28 other frames a second from each rider, all
-lights were in step after 25, 32, 43 and 80 s on average (five runs each; the
-slowest took 42, 39, 57 and 227 s). That is a model: no beacon has been sent on
-the air yet.
+lights were in step after 17, 22, 32 and 33 s on average (five runs each; the
+slowest took 46 s). A light switched on beside two others joined within 15 s in
+400 of 400 runs, and two groups that met again after an hour apart were in step
+within 90 s in 50 of 50. A chain of four, each in range of the next only, was
+within 4 ms from 240 s on in 198 of 200; in the other two all four had joined
+one domain and the ends were 4-5 ms apart
+([seeds and results](evidence/bench/2026-12-29-light-sync-simulation.md)). That
+is a model: no beacon has been sent on the air yet.
+
+**What a stranger can do.** A beacon has no authentication, by design: there is
+nothing to pair, and its 8 bytes are full. Anyone near can send one. A light
+takes nothing from it but a position, a domain and an age, so a stranger can
+shift when it flashes, by holds of at most 250 ms per flash; keep it out of step
+with its group; and trip the breaker, which turns group sync off for 30 min at a
+time. A domain that keeps coming back with another phase also costs battery: one
+more scan of 1.1 s in every 23 s. It cannot reach the mode, the brightness, the brake,
+overrides or the light's network, and it cannot darken a light for longer than
+its mode does. `test_a_stranger_moves_only_the_timing` checks this over an hour
+of three kinds of false beacons.
 
 The beacon's page map:
 

@@ -23,7 +23,7 @@ No status here means that a product is certified, qualified or legal to sell.
 | Bike light on CH572 | **Preview** | [Networks, and a Garmin Edge](evidence/bench/2026-12-25-ch572.md), on USB power only. Flash timing and range not measured |
 | Button and off mode on the CH572 light | **Not ready** | Not built |
 | Bike light on PB-03F | **Preview** | [Networks, and a Garmin Edge](../radiant/port/phy62xx/README.md#tested). Going off passed from the console, up to the chip's last step. The chip's off mode itself, a wired button and flash timing are not tried. It receives less well than a Garmin stick |
-| Flash sync between riders, on the cheap chips (CH572, PB-03F) | **Not ready** | Not built. Lights in one network share a clock (page `0xF8`), but how closely their flashes match is not measured yet. The [nRF light](../apps/bike_light/README.md) has sync between riders, with no bench record |
+| Flash sync between riders, on the cheap chips (CH572, PB-03F) | **Not ready** | Built, off by default, and tested [in simulation](evidence/bench/2026-12-29-light-sync-simulation.md) only: no such image has run on a chip. The [nRF light](../apps/bike_light/README.md) has the same sync, with no bench record either. Lights in one network share a clock (page `0xF8`), but how closely their flashes match is not measured yet |
 | Trainer on CH572, ANT+ and Bluetooth at once | **Demo** | [Simulated brake and rider](../radiant/port/ch572/README.md#the-trainer). Not a qualified Bluetooth stack; anyone near can take control |
 | Trainer on PB-03F | **Not ready** | Not built |
 | Sensor, trainer and treadmill examples in [`apps/`](../apps/) | **Demo** | Readings are simulated. A product adds its own sensor |

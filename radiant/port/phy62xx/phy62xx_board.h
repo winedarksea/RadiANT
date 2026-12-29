@@ -61,8 +61,9 @@ void phy62xx_reset_wait(void);
  * leaves (phy62xx.ld), and interrupts share it. */
 uint32_t phy62xx_stack_unused(void);
 #if PHY62XX_ROM_RAM_CHECK
-/* A check build (phy62xx.cmake): words of the ROM's data the light would use
- * that something changed since the start, and the first one's address. */
+/* A check build (phy62xx.cmake): the 64-byte blocks of the ROM's data the light
+ * would use whose contents changed since the start, and the first one's
+ * address. README.md (RAM) says what that does not show. */
 uint32_t phy62xx_rom_ram_touched(uint32_t *first);
 #endif
 

@@ -26,10 +26,12 @@ static uint32_t bs_n;
 static uint32_t bs_at;
 static uint8_t bs_page[8];
 
-/* On to `t`, noting each beacon that goes out. */
-static void bs_run_to(radiant_time_t t)
+/* On to `at` (32 bits of the radio's clock, which wrap in this case), noting
+ * each beacon that goes out. */
+static void bs_run_to(uint32_t at)
 {
 	static uint32_t seen;
+	radiant_time_t t = radiant_radio_now() + (at - (uint32_t)radiant_radio_now());
 
 	while (radiant_radio_now() < t) {
 		k_sched_lock();
@@ -57,7 +59,7 @@ static void bs_run_to(radiant_time_t t)
 	}
 }
 
-ZTEST(radiant_api, test_light_beacon_send)
+ZTEST(api, test_light_beacon_send)
 {
 	static const uint8_t key[8] = {0xB9u, 0xA5u, 0x21u, 0xFBu, 0xBDu, 0x72u, 0xC3u, 0x45u};
 	struct light_beacon b = {0};

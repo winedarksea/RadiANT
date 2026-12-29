@@ -21,7 +21,8 @@
  * member is heard).
  *
  * A light listens in a background scan of 1.1 s every 20 s (every 5 s for
- * the first minute) and places each beacon by its radio RX timestamp. The
+ * the first minute, 3 s after one that heard a domain to join, so that the
+ * second look comes soon) and places each beacon by its radio RX timestamp. The
  * caller turns that into an offset: own position minus the sender's, signed,
  * in counts (wrapped to (-1 s, 1 s]).
  *
@@ -77,6 +78,7 @@ extern "C" {
 #define RADIANT_LIGHT_SYNC_PERIOD_MS    20000u
 #define RADIANT_LIGHT_SYNC_BURST_PERIOD_MS 5000u
 #define RADIANT_LIGHT_SYNC_BURST_MS     60000u
+#define RADIANT_LIGHT_SYNC_CONFIRM_PERIOD_MS 3000u /* a domain to join heard */
 #define RADIANT_LIGHT_SYNC_LEASE_MS     300000u  /* 5 min */
 #define RADIANT_LIGHT_SYNC_MEMORY_MS    600000u  /* 10 min */
 #define RADIANT_LIGHT_SYNC_TRIP_MS      1800000u /* 30 min */

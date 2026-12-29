@@ -1690,8 +1690,8 @@ config RADIANT_LIGHT_GROUP_SYNC
 	  other riders in one blink phase (radiant_light_sync.h): a beacon
 	  on one shared channel ID (radiant_light_beacon.h), a background
 	  scan of 1.1 s every 20 s, and page 0xFA from a controller turns
-	  it off until the light is next switched on. Off: the light never scans, sends no beacon and
-	  ignores 0xFA; it still follows its own network's 0xF8 marker.
+	  it off until the light is next switched on. Off: the light never
+	  scans, sends no beacon and ignores 0xFA; it still follows its own network's 0xF8 marker.
 	  radiant itself reads nothing from it: the application passes it on
 	  as radiant_light_master_cfg.group_sync.
 

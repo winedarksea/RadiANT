@@ -61,23 +61,46 @@ static void fill(uint32_t *p, const uint32_t *end, uint32_t v)
 }
 
 #if PHY62XX_ROM_RAM_CHECK
-/* The two parts of the ROM's data that phy62xx.ld can give an image. */
-static uint32_t *const rom_ram[] = {(uint32_t *)0x1fff0b88, (uint32_t *)0x1fff0ffc,
-				    (uint32_t *)0x1fff1088, (uint32_t *)0x1fff1838};
+/* The two parts of the ROM's data that phy62xx.ld can give an image, in blocks
+ * of 64 bytes: a sum of each as the ROM left it at the start. Nothing is
+ * written there, so the ROM's functions find the values they set. */
+#define ROM_RAM_BLOCK  16u /* words */
+#define ROM_RAM_BLOCKS 49u
+static const struct {
+	uint32_t at;
+	uint32_t words;
+} rom_ram[] = {{0x1fff0b88u, 0x474u / 4u}, {0x1fff1088u, 0x7b0u / 4u}};
+static uint32_t rom_ram_sum[ROM_RAM_BLOCKS];
 
-uint32_t phy62xx_rom_ram_touched(uint32_t *first)
+/* Notes the sums, or counts the blocks that differ from them. */
+static uint32_t rom_ram_scan(bool note, uint32_t *first)
 {
 	uint32_t n = 0u;
+	uint32_t b = 0u;
 
-	*first = 0u;
-	for (unsigned int i = 0u; i < 4u; i += 2u) {
-		for (const uint32_t *p = rom_ram[i]; p < rom_ram[i + 1u]; p++) {
-			if (*p != STACK_PAINT && n++ == 0u) {
-				*first = (uint32_t)(uintptr_t)p;
+	for (uint32_t i = 0u; i < 2u; i++) {
+		const volatile uint32_t *p = (const volatile uint32_t *)rom_ram[i].at;
+
+		for (uint32_t w = 0u; w < rom_ram[i].words; w += ROM_RAM_BLOCK, b++) {
+			uint32_t sum = 0u;
+
+			for (uint32_t k = w; k < w + ROM_RAM_BLOCK && k < rom_ram[i].words; k++) {
+				sum = ((sum << 5) | (sum >> 27)) + p[k];
+			}
+			if (note) {
+				rom_ram_sum[b] = sum;
+			} else if (sum != rom_ram_sum[b] && n++ == 0u) {
+				*first = rom_ram[i].at + 4u * w;
 			}
 		}
 	}
 	return n;
+}
+
+uint32_t phy62xx_rom_ram_touched(uint32_t *first)
+{
+	*first = 0u;
+	return rom_ram_scan(false, first);
 }
 #endif
 
@@ -89,8 +112,7 @@ __attribute__((used)) static void c_start(void)
 	fill(&_sbss_rom1, &_ebss_rom1, 0u);
 	fill(&_sbss_rom2, &_ebss_rom2, 0u);
 #if PHY62XX_ROM_RAM_CHECK
-	fill(rom_ram[0], rom_ram[1], STACK_PAINT);
-	fill(rom_ram[2], rom_ram[3], STACK_PAINT);
+	(void)rom_ram_scan(true, NULL);
 #endif
 	/* Paint the stack below this frame, for phy62xx_stack_unused(). */
 	__asm volatile("mov %0, sp" : "=r"(sp));

@@ -54,7 +54,7 @@ set(PHY62XX_ROM_FEW_LD "${CMAKE_BINARY_DIR}/phy62xx_rom_few.ld")
 file(WRITE "${PHY62XX_ROM_FEW_LD}" "${_rom_few}")
 
 set(PHY62XX_ROM_RAM OFF CACHE STRING
-	"Zeroed data in RAM the ROM's Bluetooth link layer would use: OFF, ON, or CHECK to only count what the ROM changes there (the light's console, c)")
+	"Zeroed data in RAM the ROM's Bluetooth link layer would use: OFF, ON, or CHECK to only count the blocks that change there (the light's console, c)")
 if(NOT PHY62XX_ROM_RAM MATCHES "^(OFF|ON|CHECK)$")
 	message(FATAL_ERROR "PHY62XX_ROM_RAM is OFF, ON or CHECK, not '${PHY62XX_ROM_RAM}'")
 endif()

@@ -1570,7 +1570,8 @@ enum radiant_light_sync_role radiant_light_master_group_role(const struct radian
 		return RADIANT_LIGHT_SYNC_OFF;
 	}
 	if (m->role == RADIANT_LIGHT_SECONDARY &&
-	    m->tick - m->marker_tick < RADIANT_LIGHT_FOREIGN_MSGS) {
+	    m->tick - m->marker_tick < (m->marker_heard ? RADIANT_LIGHT_SILENT_MSGS
+							: RADIANT_LIGHT_FOREIGN_MSGS)) {
 		/* Following its RadiANT main; or just connected, waiting to
 		 * learn whether the main sends markers. */
 		return !m->marker_heard || m->main_sync_off ? RADIANT_LIGHT_SYNC_OFF

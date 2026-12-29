@@ -6440,6 +6440,7 @@ _LGT_MSG_US_DEN = 32768
 LGT_MSG_COUNTS = 4084              # one message in counts of 1/32768 s
 _LGT_MSG_US = 124634               # a message, rounded to the microsecond
 LGT_FOREIGN_MSGS = 80              # 10 s without a marker: a foreign main
+LGT_SILENT_MSGS = 320              # 40 s: a RadiANT main that is gone
 LGT_MARKER_JITTER = 33             # counts (1 ms): a marker set, not held
 LGT_HOLD_BUDGET = 8192             # counts (250 ms) a flash may be held
 LGT_HOLD_CYCLE_MSGS = 16           # messages before the budget comes back
@@ -6499,6 +6500,7 @@ LGT_SYNC_WINDOW_MS = 1100
 LGT_SYNC_PERIOD_MS = 20000
 LGT_SYNC_BURST_PERIOD_MS = 5000
 LGT_SYNC_BURST_MS = 60000
+LGT_SYNC_CONFIRM_PERIOD_MS = 3000  # a domain to join heard
 LGT_SYNC_LEASE_MS = 300000
 LGT_SYNC_MEMORY_MS = 600000
 LGT_SYNC_TRIP_MS = 1800000
@@ -6956,6 +6958,7 @@ class LightSync:
                 return True
             self.in_window = False
             self.stats["windows"] += 1
+            had = bool(self.cand)
             if role == LGT_SYNC_LEAD:
                 self._evaluate_lead(busy or self.win_busy)
             else:
@@ -6963,7 +6966,8 @@ class LightSync:
                 self._evaluate_follow(main_dev)
             burst = self._within(self.window_start_ms, self.start_ms, LGT_SYNC_BURST_MS)
             self.next_window_ms = _u32(self.window_start_ms + (
-                LGT_SYNC_BURST_PERIOD_MS if burst else LGT_SYNC_PERIOD_MS))
+                LGT_SYNC_CONFIRM_PERIOD_MS if self.cand and not had
+                else LGT_SYNC_BURST_PERIOD_MS if burst else LGT_SYNC_PERIOD_MS))
             return False
         if self._reached(now_ms, self.next_window_ms):
             self.in_window = True
@@ -7829,7 +7833,8 @@ class LightMaster:
         if not self._group_on() or self.mode == 0:
             return LGT_SYNC_OFF
         if (self.role == LGT_SECONDARY
-                and _u32(self.tick_n - self.marker_tick) < LGT_FOREIGN_MSGS):
+                and _u32(self.tick_n - self.marker_tick)
+                < (LGT_SILENT_MSGS if self.marker_heard else LGT_FOREIGN_MSGS)):
             # Following its RadiANT main; or just connected, waiting to
             # learn whether the main sends markers.
             return (LGT_SYNC_OFF if not self.marker_heard or self.main_sync_off

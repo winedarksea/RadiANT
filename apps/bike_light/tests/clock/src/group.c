@@ -25,8 +25,9 @@
  *
  * Checked throughout, on every light: no dark interval longer than its
  * mode's (+2 ms of sampling), no flash longer than its mode's + 250 ms,
- * none cut by more than 20 ms, and no beacon sent twice. And per scenario: when the lights come into
- * step (within 4 ms of cycle position), and which of them moved.
+ * none cut by more than 20 ms, and no beacon sent twice. And per scenario:
+ * when the lights come into step (within 4 ms of cycle position), and which of
+ * them moved.
  */
 
 #include <zephyr/ztest.h>
@@ -1035,6 +1036,55 @@ ZTEST(light_group, test_spoofer_flipping_domains)
 	check_levels("spoofer");
 }
 
+/* What a stranger's beacons can do: move the flash timing within the rules, or
+ * turn sync off for a while. An hour of three kinds: a new domain each frame;
+ * one domain with a jumping phase; the light's own domain, 92 ms out. A light's
+ * mode, role and network stay, and a brake shows at once. */
+ZTEST(light_group, test_a_stranger_moves_only_the_timing)
+{
+	uint8_t ids[3];
+
+	sim_reset(10u, 0x64u);
+	all_in_range();
+	ids[0] = add(K_MAIN, 0u, 5001u, RADIANT_PROFILE_LIGHT_MODE_SLOW_FLASH);
+	ids[1] = add(K_SEC, 0u, 5002u, RADIANT_LIGHT_MODE_BEACON);
+	G[ids[1]].main = ids[0];
+	G[ids[1]].index = 2u;
+	ids[2] = add(K_SOLO, 1u, 3001u, RADIANT_LIGHT_MODE_BEACON);
+	for (uint8_t i = 0u; i < 3u; i++) {
+		power_on(ids[i]);
+	}
+	spoof_on = true;
+	spoof_rider = 2u;
+	for (uint32_t s = 0u; s < 3600u; s++) {
+		spoof_flip_domain = s < 1200u;
+		spoof_target = s < 2400u ? -1 : ids[2];
+		run_until(now_ns + 1u * SEC + rnd_range(0u, 100u) * MS);
+		for (uint8_t i = 0u; i < 3u; i++) {
+			struct gl *l = &G[ids[i]];
+			uint32_t us = light_clock_since(&l->clk, local_us(l, now_ns));
+
+			zassert_equal(l->lm.mode, l->mode);
+			zassert_equal(l->lm.role, i == 0u   ? RADIANT_LIGHT_MAIN
+						  : i == 1u ? RADIANT_LIGHT_SECONDARY
+							    : RADIANT_LIGHT_UNCONNECTED);
+			zassert_equal(l->lm.n_secondaries, i == 0u ? 1u : l->lm.n_secondaries);
+			zassert_equal(radiant_light_master_overrides(&l->lm), 0u);
+			zassert_ok(radiant_light_master_override(&l->lm,
+								 RADIANT_LIGHT_OVR_BRAKE_LOCAL,
+								 RADIANT_PROFILE_LIGHT_LEVEL_HIGH,
+								 RADIANT_LIGHT_OVR_UNTIL_CLEARED));
+			zassert_equal(radiant_light_master_output(&l->lm, us),
+				      RADIANT_PROFILE_LIGHT_LEVEL_HIGH, "no brake");
+			zassert_ok(radiant_light_master_override(
+				&l->lm, RADIANT_LIGHT_OVR_BRAKE_LOCAL,
+				RADIANT_PROFILE_LIGHT_LEVEL_OFF, 0u));
+		}
+	}
+	zassert_true(G[ids[2]].sy.stats.trips > 0u, "the last kind ends in the breaker");
+	check_levels("stranger");
+}
+
 /* Two riders in step split, then meet again: after 3 min (one domain, up to
  * 18 ms apart) they average back; after 60 min (each a new domain, up to
  * ~360 ms apart) the younger moves once, by holding. */
@@ -1401,7 +1451,7 @@ ZTEST(light_group, test_crowds)
 }
 
 /* The beacons of a main, its secondary and a light on its own, for 6 h (the
- * secondary's slot drifts through its main's, and moves): each keeps clear of
+ * secondary's slot drifts through its main's): each keeps clear of
  * the light's own slots, falls anywhere else in the message period, and comes
  * 0.3-0.75 s after the last, so that every scan window of 1.1 s has one. Each
  * carries its sender's number, whether it relays a main's phase, and the
@@ -1423,14 +1473,22 @@ ZTEST(light_group, test_beacon_slot_and_page)
 	ids[1] = add(K_SEC, 0u, 5002u, RADIANT_LIGHT_MODE_BEACON);
 	G[ids[1]].main = ids[0];
 	G[ids[1]].index = 2u;
+	/* 100 ppm: one slot goes through the other every 21 min. */
+	for (uint8_t i = 0u; i < 2u; i++) {
+		G[ids[i]].ppm = i == 0u ? 50 : -50;
+		G[ids[i]].period_ns = MSG_NS(1) * 1000000u / (uint64_t)(1000000 + G[ids[i]].ppm);
+	}
 	ids[2] = add(K_SOLO, 1u, 3001u, RADIANT_LIGHT_MODE_BEACON);
 	for (uint8_t i = 0u; i < 3u; i++) {
 		power_on(ids[i]);
 		run_until(now_ns + 90u * SEC); /* a group, then a joiner that holds */
 	}
 	while (now_ns < 6u * 3600u * SEC) {
+		static const uint8_t alive[8] = {RADIANT_PROFILE_LIGHT_PAGE_MAIN_ID};
 		uint32_t before[3];
 
+		/* A controller that stays, or the main lets its secondary go. */
+		(void)radiant_light_master_rx(&G[ids[0]].lm, alive);
 		for (uint8_t i = 0u; i < 3u; i++) {
 			before[i] = G[ids[i]].n_bcn;
 		}
@@ -1445,7 +1503,8 @@ ZTEST(light_group, test_beacon_slot_and_page)
 			}
 			zassert_equal(radiant_light_beacon_decode(l->fb, &g, &from), 0);
 			zassert_equal(from, l->dev);
-			zassert_equal(g.relay, i == 1u, "light %u", i);
+			zassert_equal(g.relay, i == 1u, "light %u at %llu ms", i,
+				      (unsigned long long)(now_ns / MS));
 			zassert_within((int16_t)(uint16_t)(l->pos_sent - g.pos), 0,
 				       RADIANT_LIGHT_SYNC_SMALL + 33, "light %u at %llu ms", i,
 				       (unsigned long long)(now_ns / MS));
@@ -1519,6 +1578,116 @@ ZTEST(light_group, test_no_beacon_from_a_light_that_stops)
 		zassert_equal(G[ids[i]].n_bcn, sent, "light %u sends on its way off", i);
 		zassert_false(G[ids[i]].scan);
 	}
+}
+
+/* The three scenarios with a time limit, over many seeds: how often the limit
+ * is met, not only for the seed the cases above run. MANY 10 gives the
+ * numbers in docs/evidence/bench/2026-12-29-light-sync-simulation.md. */
+#ifndef MANY
+#define MANY 1u
+#endif
+#define MANY_CHAIN (20u * MANY)
+#define MANY_ON    (40u * MANY)
+#define MANY_SPLIT (20u * MANY)
+
+struct many {
+	uint32_t n, late, sum, worst;
+};
+
+static void many_note(struct many *m, uint64_t from, uint64_t start)
+{
+	uint32_t ms = (uint32_t)((from - start) / MS);
+
+	m->n++;
+	if (from == NONE) {
+		m->late++;
+		return;
+	}
+	m->sum += ms;
+	m->worst = MAX(m->worst, ms);
+}
+
+static void many_print(const char *what, const struct many *m)
+{
+	uint32_t met = MAX(m->n - m->late, 1u);
+
+	TC_PRINT("many: %s: %u of %u seeds late; the others %u.%u s (mean), %u.%u s (worst)\n",
+		 what, m->late, m->n, m->sum / met / 1000u, m->sum / met / 100u % 10u,
+		 m->worst / 1000u, m->worst / 100u % 10u);
+}
+
+ZTEST(light_group, test_many_seeds)
+{
+	struct many chain = {0};
+	struct many on = {0};
+	struct many split[2] = {{0}, {0}};
+
+	for (uint32_t s = 0u; s < MANY_CHAIN; s++) {
+		uint8_t ids[4];
+		uint64_t t;
+
+		sim_reset(30u, 0x10001u + 7919u * s);
+		for (uint8_t i = 0u; i < 4u; i++) {
+			if (i > 0u) {
+				set_range((uint8_t)(i - 1u), i, true);
+			}
+			ids[i] = add(K_SOLO, i, (uint16_t)(800u + i), RADIANT_LIGHT_MODE_BEACON);
+			power_on(ids[i]);
+			run_until(now_ns + 1u * SEC);
+		}
+		t = now_ns;
+		many_note(&chain, in_step_from(ids, 4u, now_ns + 240u * SEC), t);
+	}
+	many_print("chain of four, in step within 240 s", &chain);
+	for (uint32_t s = 0u; s < MANY_ON; s++) {
+		uint8_t ids[3];
+		uint64_t t;
+
+		sim_reset(30u, 0x20001u + 7919u * s);
+		all_in_range();
+		for (uint8_t i = 0u; i < 3u; i++) {
+			ids[i] = add(K_SOLO, i, (uint16_t)(700u + i), RADIANT_LIGHT_MODE_BEACON);
+		}
+		power_on(ids[0]);
+		power_on(ids[1]);
+		run_until(now_ns + 120u * SEC);
+		power_on(ids[2]);
+		t = now_ns;
+		while (switches(ids[2]) == 0u && now_ns < t + 15u * SEC) {
+			run_until(now_ns + 100u * MS);
+		}
+		many_note(&on, switches(ids[2]) == 0u ? NONE : now_ns, t);
+	}
+	many_print("switched on beside two, joined within 15 s", &on);
+	for (uint32_t s = 0u; s < MANY_SPLIT; s++) {
+		for (uint32_t k = 0u; k < 2u; k++) {
+			uint8_t ids[2];
+			uint64_t t;
+
+			if (k == 1u && s % 4u != 0u) {
+				continue;
+			}
+			sim_reset(30u, 0x30001u + 7919u * s + k);
+			all_in_range();
+			for (uint8_t i = 0u; i < 2u; i++) {
+				ids[i] = add(K_SOLO, i, (uint16_t)(401u + i), RADIANT_LIGHT_MODE_BEACON);
+				G[ids[i]].ppm = i == 0u ? 50 : -50;
+				G[ids[i]].period_ns =
+					MSG_NS(1) * 1000000u / (uint64_t)(1000000 + G[ids[i]].ppm);
+				power_on(ids[i]);
+			}
+			run_until(now_ns + 120u * SEC);
+			set_range(0u, 1u, false);
+			run_until(now_ns + (k == 0u ? 180u : 3600u) * SEC);
+			set_range(0u, 1u, true);
+			t = now_ns;
+			many_note(&split[k], in_step_from(ids, 2u, now_ns + 90u * SEC), t);
+		}
+	}
+	many_print("apart for 3 min, in step again within 90 s", &split[0]);
+	many_print("apart for 60 min, in step again within 90 s", &split[1]);
+	zassert_equal(on.late + split[0].late + split[1].late, 0u);
+	zassert_true(chain.late * 50u <= chain.n, "%u of %u", chain.late, chain.n);
 }
 
 ZTEST_SUITE(light_group, NULL, NULL, NULL, NULL, NULL);

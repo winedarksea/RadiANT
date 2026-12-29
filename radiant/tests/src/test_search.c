@@ -1891,6 +1891,7 @@ ZTEST(radiant_search, test_a_beacon_scan_does_not_hold_up_a_lost_main)
 		uint32_t ms;
 
 		fake_radio_reset();
+		fake_radio_caps_preset_nrf_long_match();
 		fake_radio_caps_mut()->max_filters = 1u;
 		bring_up(false);
 		zassert_equal(256u, radiant_search_sets(&g_s));

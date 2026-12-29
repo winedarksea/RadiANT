@@ -198,12 +198,13 @@ two-hour drift run). `light counts` shows the moves.
 
 **Group sync across riders** (`CONFIG_RADIANT_LIGHT_GROUP_SYNC=y` in
 `prj.conf`, `docs/device-profiles.md` §3.21). Channel `BEACON_CH`
-sends the sync beacon about once a second, on a channel ID that every light
-shares (device type `0x68`). `src/light_beacon.h` decides when it is open,
-where its slot lies and what the page says. radiant copies a master's page
-when it books the next slot, right after the last one, so the app writes the
-page for the slot after the booked one at every `0x23` frame. Channel
-`SCAN_CH` is a receive-only background scan for the same ID with RX
+sends the sync beacon on a channel ID that every light shares (device type
+`0x68`), 0.4-0.7 s after the last one and at a random place clear of the light's
+own slots. `src/light_beacon.h` decides when, and what the page says. The channel
+is opened for each beacon and closed after it: radiant books a master's first
+frame as the channel opens, with the page written last, so
+`src/light_beacon_radio.h` opens it once to write the page and once more to send
+it. Channel `SCAN_CH` is a receive-only background scan for the same ID with RX
 timestamps, opened for 1.1 s every 20 s (every 5 s in the
 first minute) at the lowest search priority. `light_group_step()` runs every
 100 ms: it opens and closes the scan, and passes the sync module's

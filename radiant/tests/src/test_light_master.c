@@ -1515,8 +1515,9 @@ ZTEST(radiant_light_master, test_group_cmd)
 	zassert_not_equal(b[4], 0x44u, "no echo: the controller reports failed");
 }
 
-/* A secondary follows its RadiANT main while markers come; 10 s without
- * one means a foreign main, and it leads; a marker saying off turns it off. */
+/* A secondary that never heard a marker for 10 s has a foreign main, and it
+ * leads; under a RadiANT main it follows through 40 s without one; a marker
+ * saying off turns it off. */
 ZTEST(radiant_light_master, test_group_role_of_a_secondary)
 {
 	struct radiant_light_phase ph = {.mode = RADIANT_LIGHT_MODE_BEACON, .net_count = 9u};
@@ -1534,12 +1535,12 @@ ZTEST(radiant_light_master, test_group_role_of_a_secondary)
 	zassert_equal(radiant_light_phase_encode(&ph, b), 0);
 	zassert_equal(radiant_light_master_rx_shared(&lm, b), 0);
 	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_FOLLOW);
-	for (uint32_t i = 0u; i < RADIANT_LIGHT_FOREIGN_MSGS - 1u; i++) {
+	for (uint32_t i = 0u; i < RADIANT_LIGHT_SILENT_MSGS - 1u; i++) {
 		radiant_light_master_tick(&lm);
 	}
 	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_FOLLOW);
 	radiant_light_master_tick(&lm);
-	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_LEAD, "10 s");
+	zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_LEAD, "40 s");
 	ph.sync_off = true;
 	(void)radiant_light_phase_encode(&ph, b);
 	zassert_equal(radiant_light_master_rx_shared(&lm, b), 0);

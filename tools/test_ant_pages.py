@@ -4688,11 +4688,11 @@ class TestLightMaster(unittest.TestCase):
         self.assertEqual(m.group_role(), ap.LGT_SYNC_LEAD, "10 s without one: a foreign main")
         self.assertTrue(m.rx_shared(ap.encode_lgt_phase(ap.LGT_MODE_BEACON, 9)))
         self.assertEqual(m.group_role(), ap.LGT_SYNC_FOLLOW)
-        for _ in range(ap.LGT_FOREIGN_MSGS - 1):
+        for _ in range(ap.LGT_SILENT_MSGS - 1):
             m.tick()
         self.assertEqual(m.group_role(), ap.LGT_SYNC_FOLLOW)
         m.tick()
-        self.assertEqual(m.group_role(), ap.LGT_SYNC_LEAD, "10 s")
+        self.assertEqual(m.group_role(), ap.LGT_SYNC_LEAD, "40 s")
         self.assertTrue(m.rx_shared(ap.encode_lgt_phase(ap.LGT_MODE_BEACON, 9, True)))
         self.assertEqual(m.group_role(), ap.LGT_SYNC_OFF)
 
@@ -5249,6 +5249,22 @@ class TestLightSync(unittest.TestCase):
         self.close_window()
         self.open_window()
         self.assertEqual(self.now - a, ap.LGT_SYNC_PERIOD_MS)
+
+    def test_schedule_second_look_comes_soon(self):
+        """3 s after a window that heard a domain to join, once."""
+        self.open_window()
+        self.close_window()
+        self.now += 100000
+        self.open_window()
+        gaps = []
+        for i in range(4):
+            a = self.now
+            self.hear(200, 200, 40, False, 1000 * i)
+            self.close_window()
+            self.open_window()
+            gaps.append(self.now - a)
+        self.assertEqual(gaps, [ap.LGT_SYNC_CONFIRM_PERIOD_MS] + [ap.LGT_SYNC_PERIOD_MS] * 3)
+        self.assertEqual(self.s.stats["switches"], 0)
 
     def test_off_role_scans_nothing_and_restarts_burst(self):
         self.now += 200000

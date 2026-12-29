@@ -68,9 +68,9 @@ much of the RAM they use.
 **The whole image runs from RAM.** The boot ROM copies it from flash at reset.
 That keeps the flash cache out of the radio's timing, but the RAM is only about
 58 KB. With link-time optimisation, which the build turns on, the light uses
-53,844 B and leaves 5,492 B for the stack; without the console 51,116 B and
-8,220 B (GCC 14.3, 2026-12-29). With group sync and no console it uses 56,748 B
-and leaves 2,588 B. The link refuses less than 2 KB of stack; the
+53,868 B and leaves 5,468 B for the stack; without the console 51,148 B and
+8,188 B (GCC 14.3, 2026-12-29). With group sync and no console it uses 56,888 B
+and leaves 2,448 B. The link refuses less than 2 KB of stack; the
 2026-12-18 light used about 1.7 KB of it on the bench. To fit, the light has two
 channels (four with group sync), a 16-entry event queue, one search filter and no noise log
 (`../light/light_radiant_config.h`, `light/CMakeLists.txt`). A bigger product would need
@@ -82,26 +82,38 @@ done yet.
 The chip's boot ROM keeps variables of its own in the 6 KB below the image, at
 0x1fff0800-0x1fff1838. Most of them belong to the ROM's Bluetooth link layer,
 which no image here runs. A build with `-DPHY62XX_ROM_RAM=ON` puts 3,108 B of its
-zeroed data there, in two parts:
+zeroed data there, in two parts. They hold variables the ROM names; the light
+never calls the functions that are known to use them:
 
 | Range | The ROM's use (the SDK's symbol list) | Here |
 |---|---|---|
-| 0x1fff0800-0x1fff0b84 | clocks, timers, flash and radio set-up | left alone |
-| 0x1fff0b88-0x1fff0ffc | link layer: `syncInfo` to `g_llResolvinglist` | the image's data |
+| 0x1fff0800-0x1fff0b88 | clocks, timers, flash and radio set-up; from 0x1fff0b84 the first 4 bytes of `syncInfo` | left alone |
+| 0x1fff0b88-0x1fff0ffc | link layer: the rest of `syncInfo`, then `scanSyncInfo` to `g_llResolvinglist` | the image's data |
 | 0x1fff0ffc-0x1fff1084 | `g_pmCounters`, which `ll_hw_rst_rfifo()` and others count in | left alone |
-| 0x1fff1088-0x1fff1838 | link layer packet buffers up to 0x1fff159c, then nothing named; the SDK runs the ROM's download mode with its stack there | the image's data |
+| 0x1fff1088-0x1fff1838 | link layer: `rfCounters` (0x1fff10e0), `ext_adv_hdr`, `dataPkt` (0x1fff1118), `cachedTRNGdata`, `whiten_seed` (0x1fff1144), then packet buffers from `g_tx_adv_buf` (0x1fff116c) to `g_rx_adv_buf` (0x1fff1490). After those nothing is named; the SDK runs the ROM's download mode with its stack there | the image's data |
 
 What this rests on: the symbol list, and the SDK's source of the `ll_hw_*`
-functions, which use no other variable there. Seven of the ROM functions the light
+functions, which use no other variable there. The list gives addresses, not
+sizes, and it need not be complete. Seven of the ROM functions the light
 calls have no source in the SDK (`clk_init`, `spif_config` and others), so for them it is
 an inference until the check below has run on a chip. Such an image can
 only call the ROM functions listed in `phy62xx.cmake`; any other fails the link.
 
-**The check.** It is off by default because this has not been run yet. Build with
-`-DPHY62XX_ROM_RAM=CHECK`: the light then leaves
-that RAM alone, fills it with a pattern at the start, and `c` prints how many
-words have changed since. It must stay 0 after presses, mode changes, a stored
-mode and a time in a network.
+**The check.** `PHY62XX_ROM_RAM` is off by default because no such image has
+run on a chip. Two builds together say whether it can be used:
+
+1. `-DPHY62XX_ROM_RAM=CHECK`: the light keeps out of that RAM and writes nothing
+   to it. It notes a sum of each 64-byte block at the start, and `c` prints how
+   many blocks have changed since. A change means that the ROM still writes
+   there, and the RAM cannot be used. It must stay 0 after presses, mode
+   changes, a stored mode, off and on, and a time in a network.
+2. `-DPHY62XX_ROM_RAM=ON`: the light's own data are there. It must then do all of
+   the same. This is what shows that the ROM does not need the values it had
+   there.
+
+A 0 in the first does not show that the ROM never *reads* that RAM, that it did
+not write back a value that was there already, or that a path the test did not
+take leaves it alone.
 
 With `PHY62XX_ROM_RAM=ON`, an image that is too big can stop the linker with
 "ld returned 5 exit status" and nothing else.
@@ -167,7 +179,7 @@ Off loses the RAM: a light that was loaded into RAM wakes as the image in flash.
 **Group sync across riders** (`LIGHT_GROUP_SYNC=1`, off by default): the light
 flashes in step with the RadiANT lights of other riders, as `apps/bike_light` does
 ([device-profiles.md 3.21](../../../docs/device-profiles.md)). It takes two more
-channels: a beacon about once a second, and a receiver that is on 1.1 s in every
+channels: a beacon about every 0.6 s, and a receiver that is on 1.1 s in every
 20 s. With the console it only fits with `PHY62XX_ROM_RAM=ON` (above); the link
 fails otherwise. In such a console image `s` also prints the sync state. No image with
 it has run on a chip yet.

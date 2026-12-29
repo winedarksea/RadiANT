@@ -41,7 +41,7 @@ void lb_print_radio(void)
 		uint32_t first;
 		uint32_t n = phy62xx_rom_ram_touched(&first);
 
-		phy62xx_uart_printf("ROM RAM touched %u words, first 0x%08x, ", (unsigned int)n,
+		phy62xx_uart_printf("ROM RAM changed in %u blocks, first 0x%08x, ", (unsigned int)n,
 				    (unsigned int)first);
 	}
 #endif

@@ -105,6 +105,10 @@ extern "C" {
 /* A secondary that has heard no marker for this many messages (10 s) has a
  * foreign main: it takes part in group sync on its own. */
 #define RADIANT_LIGHT_FOREIGN_MSGS    80u
+/* And one whose RadiANT main has fallen silent this long (40 s): its main is
+ * gone. A shorter wait lets heavy loss part a network, and the main's next
+ * marker then cuts a flash. */
+#define RADIANT_LIGHT_SILENT_MSGS     320u
 /* Holds: at most this many counts (250 ms) per flash, given back once the
  * pattern has been dark and at least this many messages (~2 s) passed. */
 #define RADIANT_LIGHT_HOLD_BUDGET     8192u
@@ -472,9 +476,9 @@ uint8_t radiant_light_master_overrides(const struct radiant_light_master *m);
  * cfg.group_sync, after a rider's 0xFA off, in mode 0, or as a secondary
  * whose RadiANT main says off, or in its first RADIANT_LIGHT_FOREIGN_MSGS
  * messages as a secondary with no marker yet; FOLLOW for a secondary that
- * heard its main's marker in the last RADIANT_LIGHT_FOREIGN_MSGS messages;
- * LEAD otherwise (a secondary that has heard none for that long has a
- * foreign main).
+ * heard its main's marker in the last RADIANT_LIGHT_SILENT_MSGS messages;
+ * LEAD otherwise (a secondary that has never heard one has a foreign main, one
+ * that no longer does has lost its main).
  */
 enum radiant_light_sync_role radiant_light_master_group_role(const struct radiant_light_master *m);
 /* What the beacon carries (radiant_light_sync_advert()); domain 0: none. */
