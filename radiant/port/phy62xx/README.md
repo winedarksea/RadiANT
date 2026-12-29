@@ -118,7 +118,8 @@ with `-DLIGHT_DEFINES="LIGHT_DEVICE_NUMBER=1234;LIGHT_TYPE=0"` at configure time
 | `LIGHT_LAST_MODE` | 1 | Start in the last lit mode, kept in flash |
 | `LIGHT_BUTTON_GPIO` | 9 (pin P15) | The button, in the SDK's numbering; -1 for none |
 | `LIGHT_BUTTON_ACTIVE_LOW` | 0 | 1 for a button to ground (the pull follows it) |
-| `LIGHT_BUTTON_MODES` | `1, 3, 5, 6, 7` | The modes a press steps through |
+| `LIGHT_BUTTON_MODES` | `1, 3, 5, 6, 7` (`1, 3, 5` steady only) | The modes a press steps through |
+| `LIGHT_STEADY_ONLY` | 0 | 1: no flash or Beacon mode, for a market that forbids a flashing bicycle light ([maker guide](../../../docs/radiant-light-maker-guide.md#europe)) |
 | `LIGHT_BRAKE_TIMEOUT_MS` | 5000 | How long a brake signal holds |
 | `LIGHT_LED_GPIO` | 4 | The LED's GPIO number, in the SDK's numbering (on the PB-03F kit, 4 is the red LED on pin P7) |
 | `LIGHT_TX_POWER_LEVEL` | 3 (0 dBm) | ANT power level 0-4: -20, -12, -4, 0, +4 dBm (+5 on this chip). Stay at or below what the module was tested at |

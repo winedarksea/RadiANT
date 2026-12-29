@@ -269,6 +269,9 @@ It is `port/light/`, as on the PB-03F, with these differences:
 - **Group sync across riders** (`-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1`, off by
   default) works as on the [PB-03F](../phy62xx/README.md#what-the-light-does).
   It has not run on a chip yet.
+- For a market that forbids a flashing bicycle light, build with
+  `-DLIGHT_DEFINES="LIGHT_STEADY_ONLY=1"`
+  ([maker guide](../../../docs/radiant-light-maker-guide.md#europe)).
 - The last mode is kept in flash. The CPU stops while the flash is written, so
   that waits for a gap between two radio slots.
 - **For a certified module:** `-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1

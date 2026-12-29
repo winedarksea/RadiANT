@@ -181,11 +181,13 @@ struct radiant_light_master_cfg {
 	/* Beacon pulse level: 0 = the default (HIGH; MED for a headlight, to
 	 * limit dazzle), else RADIANT_PROFILE_LIGHT_LEVEL_*. */
 	uint8_t  beacon_level;
-	/* Offer mode 61: no pattern, overrides (a brake) still show. Needs
-	 * beacon_modes, so that the numbers have no gap (5.3). */
+	/* Offer mode 61: no pattern, overrides (a brake) still show. Without
+	 * beacon_modes it is still 61, so 62 and 63 are a gap in the numbers
+	 * (5.3 counts custom modes down from 63 with none): a controller that
+	 * only counts down does not find it. */
 	bool     brake_only_mode;
 	/* Maker custom modes, numbered down from 63, or from 61 with
-	 * beacon_modes, or from 60 with brake_only_mode too. */
+	 * beacon_modes, or from 60 with brake_only_mode. */
 	struct radiant_profile_light_mode_desc custom[RADIANT_LIGHT_MAX_CUSTOM];
 	uint8_t  n_custom;
 	bool     radar_supported;
@@ -338,8 +340,7 @@ struct radiant_light_master {
 };
 
 /* -EINVAL for a NULL argument, a reserved light type, more custom modes
- * than fit, a custom mode that does not encode, brake_only_mode without
- * beacon_modes, an initial mode the light
+ * than fit, a custom mode that does not encode, an initial mode the light
  * does not support, a battery level outside 1-7 (Table 7-6), a beacon level
  * above HIGH, or device number 0. */
 int radiant_light_master_init(struct radiant_light_master *m,

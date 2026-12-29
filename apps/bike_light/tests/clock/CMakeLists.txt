@@ -4,8 +4,19 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(bike_light_clock)
 
 target_sources(app PRIVATE src/main.c src/glue.c src/net.c src/group.c src/duty.c src/slot.c
-  src/button.c src/devnum.c)
+  src/button.c src/devnum.c src/steady.c)
 target_include_directories(app PRIVATE ../../src ../../../../radiant/include)
+# steady.c tests the default button lists of a steady-only light: the ports'
+# from their light_config.h (stub/ stands in for a chip's config), the Zephyr
+# build's from its Kconfig.
+file(STRINGS ../../Kconfig modes_line
+  REGEX "default \"[0-9,]+\" if BIKE_LIGHT_PWM && BIKE_LIGHT_STEADY_ONLY")
+if(NOT modes_line MATCHES "\"([0-9,]+)\"")
+  message(FATAL_ERROR "no steady-only BIKE_LIGHT_BUTTON_MODES default in ../../Kconfig")
+endif()
+set_source_files_properties(src/steady.c PROPERTIES
+  COMPILE_DEFINITIONS "STEADY_KCONFIG_BUTTON_MODES=${CMAKE_MATCH_1}"
+  INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/stub;${CMAKE_CURRENT_SOURCE_DIR}/../../../../radiant/port/light")
 # light_glue.h runs radiant_light_master: the light and what it links against.
 target_sources(app PRIVATE
   ../../../../radiant/src/profiles/radiant_light_master.c
