@@ -265,7 +265,9 @@ static bool steer_here(const struct radiant_search *s, uint8_t i)
 
 static void steer_drop(struct radiant_search *s, uint8_t i)
 {
-	for (; i + 1u < s->n_steer; i++) {
+	/* n_steer is never above the array size (push_steer()); the second
+	 * bound lets the compiler see it, also where the array has one entry. */
+	for (; i + 1u < s->n_steer && i + 1u < RADIANT_SEARCH_STEER_ENTRIES; i++) {
 		s->steer[i] = s->steer[i + 1u];
 		s->steer_rf[i] = s->steer_rf[i + 1u];
 #if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
