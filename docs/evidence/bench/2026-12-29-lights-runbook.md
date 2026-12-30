@@ -342,6 +342,20 @@ more than 2.44 ms late, so the old page goes out again and the new one a slot la
 - About one in 10 min is expected with sync on. **A 124 ms step without such a marker refutes the suspected cause.**
 - Once there is an image with a fix, the same log is taken again with it.
 
+**Added after test 6 missed its limit** (6 of 111 lights needed the mode sent again after 2 s, and 3 of 40 starts formed no network):
+**6b**, the same joins in blocks of 8, rider sync on, off, off, on, on, off on all lights, their phases left alone. It has no pass
+limit. It is to say whether sync is the cause: late lights, starts without a network and the time to connect, on against off.
+
+**The fix for the late marker** is 1404daea (`wip/rr-marker`), one commit on f7c3ec04. It changes the CH572's and the Zephyr light, not
+the PB-03F's. Set before any run with it:
+
+- **9a** may stop early, once two old markers are matched to steps of both secondaries.
+- **9c** the log of 9a with the CH572's image of 1404daea, sync on, 60 min. Limit: no marker that is one message old, no page in two
+  slots running unless the light built it twice, no 124 ms step. At the 6.5 faults an hour estimated before, 60 min without
+  one would be luck in about 0.2 % of cases.
+- **10** With that CH572 image: 4a and 4b with the CH572 as main, modes 6, 7 and 63, and its stack peak, limits as before. With the nRF52 DK's image of
+  1404daea: one run of 4a with 4b as main, mode 7.
+
 **Not covered:** two nRF lights, the PB-03F image without a console, a head unit, distance, more than
 three riders, wake from off with a sync image.
 
