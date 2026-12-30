@@ -9,10 +9,12 @@ only connection to the PC is its USB-C socket.
 **State, 2026-12-25: RadiANT runs on it.** A heart-rate sensor and a bike light
 work with a Garmin Edge 1040 and with a RadiANT dongle on an nRF5340. The light
 runs a light network or joins one, also with the Zephyr light
-([bench record](../../../docs/evidence/bench/2026-12-25-ch572.md)). Not yet
-tried: a Garmin stick or watch, range, the trainer's pairing button, a wired
-button on the light, the light's off mode and its wake (built 2026-12-29, not
-run on a board), and running from anything but USB power. A smart trainer runs over ANT+ and Bluetooth
+([bench record](../../../docs/evidence/bench/2026-12-25-ch572.md)). On
+2026-12-30 the light's off mode and wake and the trainer's pairing button worked
+on one board, with a wire to ground as the button
+([record](../../../docs/evidence/bench/2026-12-30-hands-on.md)). Not yet
+tried: a Garmin stick or watch, range, a real push button, the current in off
+mode, and running from anything but USB power. A smart trainer runs over ANT+ and Bluetooth
 at once, on the [same radio](#bluetooth-beside-radiant).
 
 | File | What it is |
@@ -243,7 +245,8 @@ The times, their order and the light are those of
 - The console prints `pairing open`, `pairing closed` and `every pairing erased`. In this build `K 0` does
   what the 15 s do.
 - It costs 2.1 KB of flash and no more static SRAM than the build without. The logic is tested on the PC.
-  **No button and no light have been tried on a board.**
+  Tried on one board (2026-12-30): a wire to ground for the button, an LED on PA4, a Windows PC
+  as the app ([record](../../../docs/evidence/bench/2026-12-30-hands-on.md#h4-the-trainers-pairing-button)). No real button has been tried.
 
 What sharing the radio takes:
 
@@ -292,8 +295,10 @@ It is `port/light/`, as on the PB-03F, with these differences:
   2026-12-29). What it takes from a battery has not been measured. **To turn it
   off:** `-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=0`. A main light without it keeps its whole
   network out of step with other riders. So a steady-only light has it too, though
-  nothing shows on it; for one that is always used alone, turn it off. No image
-  with group sync has a bench record yet.
+  nothing shows on it; for one that is always used alone, turn it off. An image
+  with group sync has run on one CH572 and was
+  [seen by eye](../../../docs/evidence/bench/2026-12-30-hands-on.md#h3-pb-03f-light) in step with a PB-03F and an nRF52 DK;
+  it has not been timed.
 - **The stack with group sync has not been measured.** The compiler's figures come to
   2,912 B, more than the 2,176 B there are, and they leave out the vendor's radio library. But
   that is a sum of the deepest call and the deepest interrupts, which rarely or never happen
@@ -317,7 +322,8 @@ It is `port/light/`, as on the PB-03F, with these differences:
 
 ### Off and wake
 
-**Built, not yet run on a board.** Off is the chip's Shutdown mode, entered by
+**Worked on one board** (2026-12-30, a wire from PA5 to ground as the button:
+[record](../../../docs/evidence/bench/2026-12-30-hands-on.md)). Off is the chip's Shutdown mode, entered by
 WCH's `LowPower_Shutdown()`, and the button wakes it through the GPIO wake of
 the datasheet ("Low-power modes": about 0.3 uA for the chip, not measured here).
 Hold the button 2 s, or send `O 1` on the console; the next press of the button
@@ -330,9 +336,11 @@ starts the light again.
   `LowPower_Shutdown()`. So nothing returns from there: if the chip
   does not sleep, it resets. With `LIGHT_GROUP_SYNC=0` that code is in SRAM from the
   start. Try off and wake on a board with the image you ship.
-- **Which wake setting works is not settled.** The datasheet offers any edge,
-  rising edge or level, and gives no polarity for level. `O <n>` picks one for
-  that run; a held button and a build without a console use 1.
+- **Wake setting 1, the default, worked**, six times of six with the console
+  image and once on a charger with the product build. Settings 2 and 3 have not
+  been tried. The datasheet offers any edge, rising edge or level, and gives no
+  polarity for level. `O <n>` picks one for that run; a held button and a build
+  without a console use 1.
 
   | `O <n>` | Wake on | Why it is there |
   |---|---|---|
@@ -369,12 +377,15 @@ that timer.
 **Warning: the timer is then no longer a way back from an image that keeps running
 but whose USB never comes up.** `flash.py` cannot reach such an image. A light
 with a button has one more way: hold the button while plugging in the power, and
-the resident loader stays for 30 s (run `flash.py` then). It was not tried on a
-board, and it needs the image to get as far as setting up the button. Without
+the resident loader stays (run `flash.py` then). It starts the app again after
+30 s with no input; a program that keeps sending lines to the port holds it there.
+The loader was reached this way once, on one board
+([record](../../../docs/evidence/bench/2026-12-30-hands-on.md#h2-ch572-light-the-product-build-on-a-usb-charger)). It needs
+the image to get as far as setting up the button. Without
 that, only DOWNLOAD and `wchisp` are left, so turn the timer off only in an image
 that was tried. With `LIGHT_CONSOLE=0` as well, add `--no-console` to
-`flash.py`. Wake from off by a
-button has to work on the board before this is shipped.
+`flash.py`. Wake from off by your
+button has to work on your board before this is shipped.
 
 ## What we learned about the chip
 
