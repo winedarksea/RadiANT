@@ -6,6 +6,7 @@ to check that its frames are taken by a RadiANT secondary."""
 import ast
 import contextlib
 import io
+import json
 import sys
 import types
 import unittest
@@ -106,11 +107,46 @@ class TestMainLight(unittest.TestCase):
         polls = [b[0] for b in bodies if b[1] == 0x46]
         self.assertEqual(polls[:8], [2, 2, 3, 3, 2, 2, 3, 3])
 
-    def test_a_missed_tx_event_is_counted(self):
+    def test_a_lost_tx_event_is_counted(self):
         main = fl.MainLight(MAIN, [2])
         main.tx_event(10.0)
-        main.tx_event(10.0 + 3 * fl.PERIOD_S)
-        self.assertEqual((main.count, main.missed), (4, 2))
+        n = round(fl.LOST_AFTER_S / fl.PERIOD_S) + 2
+        for k in range(3, 3 + n):               # two events never came
+            main.tx_event(10.0 + k * fl.PERIOD_S)
+        self.assertEqual((main.count, main.missed), (3 + n, 2))
+        main.tx_event(10.0 + (3 + n) * fl.PERIOD_S)
+        self.assertEqual((main.count, main.missed), (4 + n, 2))
+
+    def test_a_stall_of_the_pc_loses_nothing(self):
+        for stall in (0.35, 0.6, 0.9, 1.5, 4.0):
+            main = fl.MainLight(MAIN, [2])
+            for k in range(100):
+                t = k * fl.PERIOD_S
+                late = 5.0 <= t < 5.0 + stall
+                main.tx_event(5.0 + stall + k * 1e-4 if late else max(t, 0.0))
+            self.assertEqual((main.count, main.missed), (100, 0), stall)
+
+    def test_an_event_read_late_is_one_message(self):
+        # Bench, 2026-12-29: a TX event read 78 ms late, the next on time.
+        main = fl.MainLight(MAIN, [2])
+        for k in range(20):
+            main.tx_event(k * fl.PERIOD_S + (0.078 if k in (5, 11, 12) else 0.0))
+        self.assertEqual((main.count, main.missed), (20, 0))
+
+    def test_two_stalls_in_a_row_are_put_right(self):
+        # The second starts before the first is read out: taken for a loss.
+        main = fl.MainLight(MAIN, [2])
+        for k in range(100):
+            t = k * fl.PERIOD_S
+            main.tx_event(7.05 if 5.2 <= t < 7.05 else 5.6 if 5.0 <= t < 5.2 else t)
+        self.assertEqual((main.count, main.missed), (100, 0))
+
+    def test_the_two_crystals_may_differ(self):
+        for ppm in (-200, 200):
+            main = fl.MainLight(MAIN, [2])
+            for k in range(30000):                  # an hour
+                main.tx_event(k * fl.PERIOD_S * (1 + ppm / 1e6))
+            self.assertEqual((main.count, main.missed), (30000, 0))
 
     def test_command_goes_twice_and_delays_the_marker(self):
         main = fl.MainLight(MAIN, [2], mode=1)
@@ -119,6 +155,48 @@ class TestMainLight(unittest.TestCase):
         main.set_mode(6)
         bodies = [main.tx_event(k * fl.PERIOD_S) for k in range(7, 11)]
         self.assertEqual([b[1] for b in bodies], [0x22, 0x22, 0xF8, 0x46])
+
+
+class TestSkippedSlot(unittest.TestCase):
+    P = fl.PERIOD_S
+
+    def marker(self):
+        """A main whose loaded frame is the marker for message 9."""
+        main = fl.MainLight(MAIN, [2])
+        for k in range(8):
+            body = main.tx_event(k * self.P)
+        self.assertEqual((body[1], body[5], main.count), (0xF8, 9, 8))
+        return main, 7 * self.P
+
+    def test_skips_in_a_row(self):
+        main, last = self.marker()
+        first = main.loaded
+        for k in (1, 2, 3):
+            self.assertEqual(main.slot_skipped(), (8 + k, 9 + k))
+            self.assertEqual(main.loaded, first[:5] + bytes([9 + k, 0]) + first[7:])
+        self.assertEqual((main.count, main.missed), (8, 0))
+        main.tx_event(last + 4 * self.P)
+        self.assertEqual((main.count, main.missed), (12, 3))
+
+    def test_a_skip_read_late_is_one_slot(self):
+        main, last = self.marker()
+        self.assertEqual(main.slot_skipped(), (9, 10))
+        body = main.tx_event(last + 3.4 * self.P)      # due at 2
+        self.assertEqual((main.count, main.missed), (10, 1))
+        self.assertEqual(body[1], 0x46)
+
+    def test_other_frames_are_left(self):
+        main, last = self.marker()
+        main.set_mode(6)
+        for k in (8, 9):                    # the two copies of the command
+            body = main.tx_event((2 * k - 8) * self.P)
+            self.assertIsNone(main.slot_skipped())
+            self.assertEqual(main.loaded, body)
+        poll = main.tx_event(12 * self.P)
+        self.assertEqual(poll[1], 0x46)
+        self.assertIsNone(main.slot_skipped())
+        self.assertEqual(main.loaded, poll)
+        self.assertEqual((main.count, main.missed), (13, 2))
 
 
 class TestAgainstRadiantSecondary(unittest.TestCase):
@@ -360,10 +438,13 @@ class TestLookUp(unittest.TestCase):
 
 
 class TestRun(unittest.TestCase):
-    def run_main(self, takes_the_mode):
-        """run() with one made-up secondary on a made-up stick."""
+    def run_main(self, takes_the_mode, skips=0, extra=(), air=None):
+        """run() with one made-up secondary on a made-up stick. The stick
+        skips each marker's slot `skips` times, keeping what is loaded; `air`
+        gets (message number, frame) for every shared message it sends."""
         clock = [1000.0]
         light = {"index": 0, "mode": 1, "n": 0}
+        stick = {"loaded": None, "slot": 0, "skipped": 0}
 
         class Dev:
             stalls = 0
@@ -372,6 +453,8 @@ class TestRun(unittest.TestCase):
                 msg, body = data[2], bytes(data[4:12])
                 if msg == fl.MESG_ACKNOWLEDGED_DATA_ID and body[0] == fl.PAGE_CONNECT:
                     light["index"] = body[1]
+                if msg == fl.MESG_BROADCAST_DATA_ID and data[3] == fl.CH_SHARED:
+                    stick["loaded"] = body
                 if data[3] == fl.CH_SHARED and body[1] == fl.PAGE_SETTINGS and takes_the_mode:
                     light["mode"] = body[6] >> 2
 
@@ -383,6 +466,14 @@ class TestRun(unittest.TestCase):
                                light["mode"] << 2, 100])
                 which = light["n"] % 3
                 if which == 0:
+                    stick["slot"] += 1
+                    if stick["loaded"][1] == fl.PAGE_PHASE and stick["skipped"] < skips:
+                        stick["skipped"] += 1
+                        return fl.MESG_RESPONSE_EVENT_ID, bytes(
+                            [fl.CH_SHARED, fl.MESG_EVENT_ID, fl.EVENT_COLLISION])
+                    stick["skipped"] = 0
+                    if air is not None:
+                        air.append((stick["slot"], stick["loaded"]))
                     return fl.MESG_RESPONSE_EVENT_ID, bytes(
                         [fl.CH_SHARED, fl.MESG_EVENT_ID, fl.EVENT_TX])
                 if which == 1:
@@ -396,8 +487,37 @@ class TestRun(unittest.TestCase):
                 mock.patch.object(fl, "close_stick", lambda *a: None), \
                 mock.patch.object(fl.time, "monotonic", lambda: clock[0]), \
                 contextlib.redirect_stdout(out):
-            status = fl.main(["run", "--lights", "111", "--schedule", "6:6,7:6"])
+            status = fl.main(["run", "--lights", "111", "--schedule", "6:6,7:6", *extra])
         return status, out.getvalue()
+
+    def skipped_run(self, skips, *extra):
+        air = []
+        status, out = self.run_main(True, skips, extra, air)
+        self.assertEqual(status, 0, out)
+        events = [json.loads(x) for x in out.splitlines()]
+        skipped = [e for e in events if e["event"] == "marker_skipped"]
+        end = events[-1]
+        self.assertEqual(end.get("markers_skipped", 0), len(skipped))
+        # The run can end in a skip, with no TX event left to count it.
+        uncounted = end["collisions"][str(fl.CH_SHARED)] - end["missed_tx_events"]
+        self.assertIn(uncounted, range(skips + 1))
+        wrong = [int.from_bytes(f[5:7], "little") - n
+                 for n, f in air if f[1] == fl.PAGE_PHASE]
+        self.assertGreater(len(wrong), 3)
+        return set(wrong), skipped
+
+    def test_a_skipped_marker_goes_out_with_its_own_count(self):
+        for skips in (1, 3):
+            wrong, skipped = self.skipped_run(skips)
+            self.assertEqual(wrong, {0})
+            self.assertEqual({(e["new"] - e["old"], e["reloaded"]) for e in skipped},
+                             {(1, True)})
+
+    def test_no_marker_reload_shows_the_fault(self):
+        wrong, skipped = self.skipped_run(1, "--no-marker-reload")
+        self.assertEqual(wrong, {-1})
+        self.assertEqual({(e["new"] - e["old"], e["reloaded"]) for e in skipped},
+                         {(1, False)})
 
     def test_a_light_that_follows_passes(self):
         status, out = self.run_main(True)

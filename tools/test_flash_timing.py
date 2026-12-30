@@ -119,6 +119,14 @@ class TestAnalyse(unittest.TestCase):
         self.assertEqual((p["p50"], p["p99"], p["max"], p["fixed"]), (3000, 3000, 3000, 3000))
         self.assertEqual(r["pairs"]["d3-d4"]["fixed"], -5000)
 
+    def test_a_skipped_marker_event_is_ignored(self):
+        t = self.three()
+        plain = session(t)
+        r = session(t, {"t": 120.0, "event": "marker_skipped", "old": 9, "new": 10,
+                        "reloaded": True})
+        self.assertEqual(r["fail"], [])
+        self.assertEqual(r, plain)
+
     def test_pwm_is_one_flash(self):
         # The CH572's 1.96 kHz and the PB-03F's 500 Hz, dimmed.
         r = run(self.three(40), pwm={1: (510, 170), 2: (2000, 600)})
@@ -475,6 +483,50 @@ class TestAnalyse(unittest.TestCase):
             open(path, "w").close()
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 self.cli(self.three(20), "--events", path, "--seconds", "5")
+
+
+class TestEdgeWhileTheLevelsPrint(unittest.TestCase):
+    """The board prints the levels at the start with its interrupt on: an edge in
+    those 3 ms is already in the level printed (bench 2026-12-29)."""
+
+    def setUp(self):
+        patch = mock.patch.dict(ft.PATTERNS, {7: (PERIOD, ON)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    @staticmethod
+    def printed_after(lines, input_):
+        """The capture with that input's printed level read after its first edge."""
+        k = next(k for k, l in enumerate(lines) if l.split()[1] == "I" and l.split()[3] == str(input_))
+        w = lines[k].split()
+        w[4] = str(1 - int(w[4]))
+        return lines[:k] + [" ".join(w) + "\n"] + lines[k + 1:]
+
+    def test_a_first_edge_to_lit(self):
+        traces = {i: flashes(200) for i in range(3)}
+        for input_ in range(3):
+            lines = self.printed_after(capture(traces), input_)
+            self.assertEqual(ft.analyse(ft.parse(lines), None, (), expect=7)["fail"], [])
+            got = ft.segments(ft.parse(lines), input_, 1 if input_ == 2 else 0)
+            self.assertEqual((got["order"], len(got["lit"]), got["lit"][0][0]), (0, 200, SECOND))
+
+    def test_a_first_edge_to_dark(self):
+        # Lit before the capture: the first record is the end of that flash.
+        lines = capture({2: flashes(3)})
+        hit = [k for k, l in enumerate(lines) if l.split()[1] in "BE"][:2]
+        lines = [l for k, l in enumerate(lines) if k not in hit]
+        self.assertEqual(lines[3].split()[1:], ["I", "2", "2", "0"])
+        got = ft.segments(ft.parse(lines), 2, 1)
+        self.assertEqual((got["order"], [s for s, _ in got["lit"]]),
+                         (0, [SECOND + PERIOD, SECOND + 2 * PERIOD]))
+
+    def test_the_same_level_twice_later_is_a_fault(self):
+        lines = capture({2: flashes(3)})
+        k = [k for k, l in enumerate(lines) if l.split()[1] == "B"][2]
+        w = lines[k].split()
+        w[4] = "0"
+        lines[k] = " ".join(w) + "\n"
+        self.assertGreater(ft.segments(ft.parse(lines), 2, 1)["order"], 0)
 
 
 class TestPattern(unittest.TestCase):

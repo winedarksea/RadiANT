@@ -12,7 +12,7 @@ tools/flash_timing_fw (nRF5340 DK) and analyse it.
     python tools/flash_timing.py analyse build/s.log --inputs d2 --steady d3 \
         --mode 6 --seconds 100
     python tools/flash_timing.py capture --port COM6 --mode t --seconds 40 --out build/st.log
-    python tools/flash_timing.py analyse build/st.log
+    python tools/flash_timing.py analyse build/st.log --seconds 30
 
 capture asserts DTR (the DK's VCOM sends nothing without it), prefixes each
 line with the host's time and stops after --seconds or Ctrl-C.
@@ -165,7 +165,15 @@ def segments(log: dict, i: int, active: int) -> dict:
     chopped = False
     # Lit at the capture's start: the segment's start is unknown, so it is
     # not used.
-    unknown = log["init"].get(i) == active
+    init = log["init"].get(i)
+    first = next((r for r in log["records"] if r["input"] == i), None)
+    # The board prints the levels with its edge interrupt already on (about 3 ms).
+    # An edge in that time is in the printed level, and its B record follows with the
+    # same level: before it the input was at the other one. Not a missed edge: the
+    # board counts those itself ("lost").
+    if first is not None and first["kind"] == "B" and first["level"] == init:
+        init = 1 - init
+    unknown = init == active
     for r in log["records"]:
         if r["input"] != i:
             continue
