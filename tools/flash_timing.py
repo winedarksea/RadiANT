@@ -78,10 +78,6 @@ EVENT_LEAD_US = 2_000_000
 # Every mode under test flashes at least once a second. A longer time without a
 # flash is a light that stopped, also when all stop together.
 MAX_GAP_US = 3_000_000
-# The most a reset may take, from the light's last answer to its reconnection
-# (the main looks a light up after 5 s without an answer, then connects it),
-# and the most that is excused before the reconnection. Chosen before the
-# counted runs, not measured.
 # The start-to-start period and the lit time of each mode, as
 # radiant_light_master.c sends them. Mode 6 was 2 s with 1 s lit until
 # 2026-12-29: a capture of an older image fails here.

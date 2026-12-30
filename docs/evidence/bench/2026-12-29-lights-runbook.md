@@ -192,7 +192,7 @@ Changed 2026-12-29, before the run: no hand is needed. The nRF52 DK is reset thr
 its debugger (`nrfutil device reset`) after 60 s, the CH572 by its console's `R`
 after 120 s. Both restart the whole chip, as the button does. The PB-03F is left
 alone: its image runs from RAM and a reset would bring back an older one. The
-limits are unchanged.
+limits were unchanged then; one was dropped later, see "A light that left".
 Analyse with:
 
     python tools/flash_timing.py analyse build/reset.log --events build/reset.jsonl \
