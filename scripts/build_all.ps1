@@ -681,12 +681,15 @@ $lightNoSyncAsserts = @('# CONFIG_RADIANT_LIGHT_GROUP_SYNC is not set', 'CONFIG_
 # Zephyr. Both need a vendor's SDK, which is never in this repository.
 # `pairing`: whether BLE_SECURITY's code must be in the image. `expect_fail`:
 # the build must be refused and the log must say this. `sync`: whether the light
-# has group sync (LIGHT_GROUP_SYNC), read back from the image's symbols.
+# has group sync (LIGHT_GROUP_SYNC), read back from the image's symbols. `off`: $false
+# for a CH572 light without a button, which has no off mode.
 $bareTargets = @(
     @{ dir='ch572_light';        port='ch572';   app='light';   elf='ch572_light'; sync=$true }
     # As a product: no console, and no way to the loader without a USB host.
     @{ dir='ch572_light_product'; port='ch572';  app='light';   elf='ch572_light'; sync=$true; extra=@('-DLIGHT_DEFINES=LIGHT_CONSOLE=0;CH572_RESCUE_USB_MS=0') }
     @{ dir='ch572_light_nosync'; port='ch572';   app='light';   elf='ch572_light'; sync=$false; extra=@('-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=0') }
+    # No button: no off mode, so no code of it lies over .bss.
+    @{ dir='ch572_light_nobutton'; port='ch572'; app='light';   elf='ch572_light'; sync=$true; off=$false; extra=@('-DLIGHT_DEFINES=LIGHT_BUTTON_GPIO=-1') }
     @{ dir='ch572_hr';           port='ch572';   app='hr';      elf='ch572_hr' }
     @{ dir='ch572_trainer';      port='ch572';   app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_SECURITY=ON');  pairing=$true }
     @{ dir='ch572_trainer_open'; port='ch572';   app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_SECURITY=OFF'); pairing=$false }
@@ -1992,7 +1995,7 @@ try {
             }
             if ($t.ContainsKey('sync')) {
                 # Its state, in light_main.c. On the CH572 off mode's code must
-                # agree: it lies over .bss only with group sync.
+                # agree: it lies over .bss only with group sync, if there is an off mode.
                 $syms = & "${prefix}nm.exe" $elf
                 $has = [bool]($syms | Where-Object { $_ -cmatch ' gsync$' })
                 if ($has -ne $t.sync) { throw "$($t.dir): group sync in the image is $has, expected $($t.sync)" }
@@ -2001,7 +2004,8 @@ try {
                         "$($syms | Where-Object { $_ -cmatch " $s`$" })".Split(' ')[0]
                     }
                     if (-not $at[0] -or -not $at[1]) { throw "$($t.dir): no _bss_start or _offcode_end" }
-                    if (($at[0] -ne $at[1]) -ne $t.sync) { throw "$($t.dir): off mode's code over .bss is $($at[0] -ne $at[1]), expected $($t.sync)" }
+                    $want = $t.sync -and $t.off -ne $false
+                    if (($at[0] -ne $at[1]) -ne $want) { throw "$($t.dir): off mode's code over .bss is $($at[0] -ne $at[1]), expected $want" }
                 }
             }
             if ($t.app -eq 'trainer') {
