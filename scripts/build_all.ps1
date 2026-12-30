@@ -705,6 +705,8 @@ $bareTargets = @(
     @{ dir='pb03f_light_nocon';  port='phy62xx'; app='light';   elf='radiant_light'; sync=$true; extra=@('-DLIGHT_DEFINES=LIGHT_CONSOLE=0;LIGHT_DEVICE_NUMBER=23199') }
     @{ dir='pb03f_light_nocon_nosync'; port='phy62xx'; app='light'; elf='radiant_light'; sync=$false; extra=@('-DLIGHT_DEFINES=LIGHT_CONSOLE=0;LIGHT_DEVICE_NUMBER=23199;LIGHT_GROUP_SYNC=0') }
     @{ dir='pb03f_light_rom_ram'; port='phy62xx'; app='light';  elf='radiant_light'; sync=$true; extra=@('-DPHY62XX_ROM_RAM=ON') }
+    # As a product with it: 5 KB of stack. Not the default, see README.md, "RAM".
+    @{ dir='pb03f_light_nocon_rom_ram'; port='phy62xx'; app='light'; elf='radiant_light'; sync=$true; extra=@('-DPHY62XX_ROM_RAM=ON', '-DLIGHT_DEFINES=LIGHT_CONSOLE=0;LIGHT_DEVICE_NUMBER=23199') }
     # ANT+ only. The link refuses less than 2 KB of stack.
     @{ dir='pb03f_trainer';      port='phy62xx'; app='trainer'; elf='phy62xx_trainer'; radio='ant' }
     # Bluetooth only, and the bench image that times its answers. Not run yet.
