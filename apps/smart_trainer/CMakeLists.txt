@@ -79,6 +79,7 @@ if(CONFIG_SMART_TRAINER_BLE_PROVENANCE)
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../common/sources.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/radiant_workq_stack.cmake")
 
 # radiant/src/profiles: the FE-C master and what the slot engine needs - the
 # same list apps/treadmill and apps/trainer link.

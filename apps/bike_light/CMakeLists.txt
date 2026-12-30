@@ -43,6 +43,7 @@ endif()
 
 # The radiant_ant_* adapter, as every radiant application uses it.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../common/sources.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/radiant_workq_stack.cmake")
 
 # radiant/src/profiles: the light and what it links against.
 target_sources(app PRIVATE

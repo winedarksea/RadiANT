@@ -77,6 +77,7 @@ target_sources(app PRIVATE src/main.c)
 # apps/common/ant_uart_transport.c actually compiles out of the transport
 # trio.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../common/sources.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/radiant_workq_stack.cmake")
 
 # ── The hostless node's identity (compat-C6) ────────────────────────────────
 #
