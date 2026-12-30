@@ -250,8 +250,9 @@ void ch572_board_poll(void)
 
 	/* As a fault, not ch572_reset(): one at every start counts as a failed
 	 * start, and the third leaves the chip in the loader. */
-	if (radiant_port_stack_painted(_stack_low, RADIANT_PORT_STACK_GUARD, PAINT) !=
-	    RADIANT_PORT_STACK_GUARD) {
+	if (radiant_port_stack_spent(
+		    radiant_port_stack_painted(_stack_low, RADIANT_PORT_STACK_GUARD, PAINT), 0u,
+		    0u)) {
 		ch572_fault(CH572_FAULT_STACK, 0u, (uint32_t)_stack_low, 0u, 0u);
 	}
 	if (ch572_usb_touched()) {

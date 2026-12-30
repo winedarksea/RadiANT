@@ -1054,8 +1054,8 @@ min_scenarios: 142
 # 2026-12-29 (wip/rr-l4): +13, a main's shared slot with a beacon booked: each radiant.api scenario.
 # 2026-12-29 (wip/rr-deaf): +4, bike_light.join 3 (new) and bike_light.clock 1.
 # 2026-12-29 (wip/rr-l4): +4, bike_light.join.sync (new).
-# 2026-12-29 (wip/rr-l4-def): +3, the end of a bare-metal port's stack: radiant.radio_simple.
-min_testcases: 42001
+# 2026-12-30 (wip/rr-l4-def): +4, the end of a bare-metal port's stack: radiant.radio_simple.
+min_testcases: 42002
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2913,8 +2913,8 @@ min_cases.radiant.phy62xx_ble: 22
 min_cases.radiant.phy62xx_loader: 12
 # radiant.radio_simple (2026-12-25, cassandra rssimple, wip/ch572): radiant/tests/radio_simple -
 # port/baremetal/radiant_radio_simple.c against the radio HAL contract, on a fake chip.
-# 2026-12-29 (wip/rr-l4-def): +3, radiant_port_stack.h.
-min_cases.radiant.radio_simple: 48
+# 2026-12-30 (wip/rr-l4-def): +4, radiant_port_stack.h.
+min_cases.radiant.radio_simple: 49
 # radiant.ch572_store (2026-12-25, wip/ch572): radiant/tests/ch572_store - the CH572 light's
 # flash writer against a model of the flash.
 min_cases.radiant.ch572_store: 9

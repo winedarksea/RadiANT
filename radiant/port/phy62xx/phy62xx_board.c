@@ -142,17 +142,24 @@ uint32_t phy62xx_stack_unused(void)
 	return 4u * stack_painted(((uintptr_t)&_stack_top - (uintptr_t)&_ebss) / 4u);
 }
 
-static void reset_as(uint32_t why);
+/* SLEEP_R[2] keeps its value over a reset. Other firmware may use it (THB2 keeps
+ * the time of day there), so only this value counts: phy62xx_board_init() makes
+ * it PHY62XX_START_STACK, and anything else 0. */
+#define STACK_MAGIC 0x4B415453u
+/* An image that fails at every start must still answer ramload.py. In wraps of
+ * TIM3, 4.2 s each. Two: the first may come at once, because an image loaded
+ * into RAM finds the timer running. */
+#define STACK_GRACE 2u
+
 
 /* phy62xx.ld keeps the loader's window above these words: PHY62XX_STACK_MIN is
  * more than the window's distance from the top. */
 void phy62xx_stack_check(void)
 {
-	/* Not in the first 2^24 ticks, 4.2 s: an image that fails at every start
-	 * must still answer ramload.py. */
-	if (stack_painted(RADIANT_PORT_STACK_GUARD) != RADIANT_PORT_STACK_GUARD &&
-	    (uint32_t)(phy62xx_ticks() >> 24) != 0u) {
-		reset_as(PHY62XX_START_STACK);
+	if (radiant_port_stack_spent(stack_painted(RADIANT_PORT_STACK_GUARD),
+				     (uint32_t)(phy62xx_ticks() >> 24), STACK_GRACE)) {
+		AP_AON->SLEEP_R[2] = STACK_MAGIC;
+		phy62xx_reset();
 	}
 }
 
@@ -167,22 +174,14 @@ __attribute__((weak)) void phy62xx_reset_wait(void)
 {
 }
 
-/* SLEEP_R[2] is free: nothing else here and no source file of the SDK writes it.
- * SLEEP_R[0] keeps a value the boot ROM knows. */
-static void reset_as(uint32_t why)
+void phy62xx_reset(void)
 {
 	phy62xx_reset_wait();
-	AP_AON->SLEEP_R[2] = why;
 	AP_AON->SLEEP_R[0] = 4u;
 	AP_AON->SLEEP_R[1] = 0u;
 	AP_PCR->SW_RESET1 = 0u;
 	for (;;) {
 	}
-}
-
-void phy62xx_reset(void)
-{
-	reset_as(0u);
 }
 
 static void settle(void)
@@ -571,7 +570,6 @@ void phy62xx_power_off(uint8_t wake_gpio, bool active_low)
 	} else {
 		AP_AON->REG_S10 |= BIT(d->p - 32u);
 	}
-	AP_AON->SLEEP_R[2] = 0u;
 	AP_AON->SLEEP_R[1] = 0u;
 	AP_AON->SLEEP_R[0] = 2u;
 	AP_AON->PWROFF = 0x5A5AA5A5u;
@@ -620,6 +618,8 @@ void phy62xx_board_init(void)
 	DCDC_CONFIG_SETTING(0x0a);
 	DCDC_REF_CLK_SETTING(1);
 	DIG_LDO_CURRENT_SETTING(1);
+
+	AP_AON->SLEEP_R[2] = (AP_AON->SLEEP_R[2] == STACK_MAGIC) ? PHY62XX_START_STACK : 0u;
 
 	radiant_phy62xx_timebase_start();
 	wdt_init();

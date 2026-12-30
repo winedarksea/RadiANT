@@ -62,7 +62,8 @@ void phy62xx_reset_wait(void);
  * leaves (phy62xx.ld), and interrupts share it. */
 uint32_t phy62xx_stack_unused(void);
 /* Once a main loop: resets the chip if the stack's lowest 64 bytes were used,
- * so if it may have run over the variables below it. Not in the first 4 s. */
+ * so if it may have run over the variables below it. Not in the first 4 to 8 s
+ * after the start. */
 void phy62xx_stack_check(void);
 #if PHY62XX_ROM_RAM_CHECK
 /* A check build (phy62xx.cmake): the 64-byte blocks of the ROM's data the light

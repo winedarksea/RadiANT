@@ -49,6 +49,20 @@ ZTEST(port_stack, test_any_word_of_the_guard)
 	}
 }
 
+/* A reset needs both: a guard written to, and the grace over. */
+ZTEST(port_stack, test_spent_after_the_grace)
+{
+	zassert_false(radiant_port_stack_spent(guard(), 0u, 0u));
+	zassert_false(radiant_port_stack_spent(guard(), 1000u, 100u));
+	stack[GUARD] = 0u;
+	zassert_false(radiant_port_stack_spent(guard(), 1000u, 100u));
+	stack[GUARD - 1u] = 0u;
+	zassert_true(radiant_port_stack_spent(guard(), 0u, 0u));
+	zassert_false(radiant_port_stack_spent(guard(), 99u, 100u));
+	zassert_true(radiant_port_stack_spent(guard(), 100u, 100u));
+	zassert_true(radiant_port_stack_spent(guard(), UINT32_MAX, 100u));
+}
+
 /* Never looks outside the words it was given. */
 ZTEST(port_stack, test_stays_inside)
 {
