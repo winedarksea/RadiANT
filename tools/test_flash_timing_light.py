@@ -107,11 +107,28 @@ class TestMainLight(unittest.TestCase):
         polls = [b[0] for b in bodies if b[1] == 0x46]
         self.assertEqual(polls[:8], [2, 2, 3, 3, 2, 2, 3, 3])
 
-    def test_a_missed_tx_event_is_counted(self):
+    def test_a_lost_tx_event_is_counted(self):
         main = fl.MainLight(MAIN, [2])
         main.tx_event(10.0)
-        main.tx_event(10.0 + 3 * fl.PERIOD_S)
-        self.assertEqual((main.count, main.missed), (4, 2))
+        for k in range(3, 3 + fl.LOST_TX):      # two events never came
+            main.tx_event(10.0 + k * fl.PERIOD_S)
+        self.assertEqual((main.count, main.missed), (3 + fl.LOST_TX, 2))
+        main.tx_event(10.0 + (3 + fl.LOST_TX) * fl.PERIOD_S)
+        self.assertEqual((main.count, main.missed), (4 + fl.LOST_TX, 2))
+
+    def test_an_event_read_late_is_one_message(self):
+        # Bench, 2026-12-29: a TX event read 78 ms late, the next on time.
+        main = fl.MainLight(MAIN, [2])
+        for k in range(20):
+            main.tx_event(k * fl.PERIOD_S + (0.078 if k in (5, 11, 12) else 0.0))
+        self.assertEqual((main.count, main.missed), (20, 0))
+
+    def test_the_two_crystals_may_differ(self):
+        for ppm in (-200, 200):
+            main = fl.MainLight(MAIN, [2])
+            for k in range(30000):                  # an hour
+                main.tx_event(k * fl.PERIOD_S * (1 + ppm / 1e6))
+            self.assertEqual((main.count, main.missed), (30000, 0))
 
     def test_command_goes_twice_and_delays_the_marker(self):
         main = fl.MainLight(MAIN, [2], mode=1)
@@ -137,31 +154,31 @@ class TestSkippedSlot(unittest.TestCase):
         main, last = self.marker()
         first = main.loaded
         for k in (1, 2, 3):
-            self.assertEqual(main.slot_skipped(last + k * self.P + 0.01), (8 + k, 9 + k))
+            self.assertEqual(main.slot_skipped(), (8 + k, 9 + k))
             self.assertEqual(main.loaded, first[:5] + bytes([9 + k, 0]) + first[7:])
         self.assertEqual((main.count, main.missed), (8, 0))
         main.tx_event(last + 4 * self.P)
         self.assertEqual((main.count, main.missed), (12, 3))
 
-    def test_an_event_with_no_slot_skipped(self):
+    def test_a_skip_read_late_is_one_slot(self):
         main, last = self.marker()
-        self.assertIsNone(main.slot_skipped(last + 0.01))
-        # A second report of one slot, and one read late, count it once.
-        self.assertEqual(main.slot_skipped(last + self.P), (9, 10))
-        main, last = self.marker()
-        self.assertEqual(main.slot_skipped(last + 1.6 * self.P), (9, 10))
+        self.assertEqual(main.slot_skipped(), (9, 10))
+        body = main.tx_event(last + 3.4 * self.P)      # due at 2
+        self.assertEqual((main.count, main.missed), (10, 1))
+        self.assertEqual(body[1], 0x46)
 
     def test_other_frames_are_left(self):
         main, last = self.marker()
         main.set_mode(6)
         for k in (8, 9):                    # the two copies of the command
-            body = main.tx_event(k * self.P)
-            self.assertIsNone(main.slot_skipped((k + 1) * self.P))
+            body = main.tx_event((2 * k - 8) * self.P)
+            self.assertIsNone(main.slot_skipped())
             self.assertEqual(main.loaded, body)
-        poll = main.tx_event(10 * self.P)
+        poll = main.tx_event(12 * self.P)
         self.assertEqual(poll[1], 0x46)
-        self.assertIsNone(main.slot_skipped(11 * self.P))
+        self.assertIsNone(main.slot_skipped())
         self.assertEqual(main.loaded, poll)
+        self.assertEqual((main.count, main.missed), (13, 2))
 
 
 class TestAgainstRadiantSecondary(unittest.TestCase):
