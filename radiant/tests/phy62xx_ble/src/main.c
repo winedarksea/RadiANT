@@ -289,8 +289,9 @@ ZTEST(phy62xx_ble, test_answer_is_150_us_after_the_end)
 		ARRAY_FOR_EACH(starts, k) {
 			uint32_t end = starts[k] + BLE_T(80u + 8u * lens[i]);
 			uint32_t done = end + BLE_T(BLE_DONE_US);
-			/* The real preamble follows the extra byte. */
-			uint32_t air = ble_answer_trigger(done) + BLE_T(BLE_SETTLE_US + 8u);
+			/* The real preamble follows the extra byte, and 5 us that were
+			 * measured on the bench (2026-12-30). */
+			uint32_t air = ble_answer_trigger(done) + BLE_T(BLE_SETTLE_US + 13u);
 
 			zassert_equal(air - end, BLE_T(150u));
 			zassert_equal(ble_packet_start(done, lens[i]), starts[k]);

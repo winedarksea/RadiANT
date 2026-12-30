@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * ble_radio.c - see ble_radio.h. NOT RUN ON A CHIP YET.
+ * ble_radio.c - see ble_radio.h.
  *
  * Ours (Apache-2.0). It drives the radio as radiant_radio_phy62xx.c does, one
  * send or one receive at a time through the ROM's ll_hw_* helpers, with BLE's own
@@ -221,11 +221,12 @@ static enum ble_took take(void)
 	return ble_take(rx_words, sizeof(rx_words) / sizeof(rx_words[0]), have, rfifo);
 }
 
-/* How long after a packet's end, by the radio's anchor, we were entered. */
-static void irq_time(uint32_t now, uint8_t len)
+/* How long after a packet's end, by the radio's anchor, we were entered: `took`
+ * from the listen's trigger to the interrupt. It has a division, which is slow
+ * here, so it runs after the answer is on its way. */
+static void irq_time(uint32_t took, uint32_t anchor, uint8_t len)
 {
-	int32_t t = (int32_t)(now - from -
-			      ll_hw_get_anchor() / (PHY62XX_HCLK_MHZ / BLE_TICKS_PER_US) -
+	int32_t t = (int32_t)(took - anchor / (PHY62XX_HCLK_MHZ / BLE_TICKS_PER_US) -
 			      BLE_T(8u * (2u + len + 3u)));
 
 	if (ble_radio_stats.irq_n == 0u || t < ble_radio_stats.irq_min) {
@@ -268,8 +269,11 @@ static void radio_isr(void)
 	}
 	end = ble_end_of((st & LIRQ_COK) != 0u, (st & LIRQ_CERR) != 0u, took);
 	if (end == BLE_END_GOOD) {
-		irq_time(now, pdu[1]);
-		ble_link_heard(pdu, true, ble_packet_start(now, pdu[1]));
+		uint32_t anchor = ll_hw_get_anchor(), since = now - from;
+		uint8_t len = pdu[1];
+
+		ble_link_heard(pdu, true, ble_packet_start(now, len));
+		irq_time(since, anchor, len);
 	} else if (end == BLE_END_BROKEN) {
 		ble_link_heard(pdu, false, now);
 	} else {

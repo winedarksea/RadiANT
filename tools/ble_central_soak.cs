@@ -176,14 +176,13 @@ static partial class BleCentral
         var cycles = new List<Cycle>();
         List<DateTime> gapTimes;
 
-        var adv = new AdvTracker(needle);
+        var adv = new AdvTracker(needle, o.Address);
         adv.Start();
         try
         {
             Say("reconnect-soak: {0} cycle(s) against '{1}', notify {2}, watcher {3} during connect",
                 o.Cycles, needle, label, o.WatchWhileConnecting ? "ON" : "paused");
-            var first = await adv.WaitWhere(x => x.Name != null &&
-                                            x.Name.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0,
+            var first = await adv.WaitWhere(x => IsWanted(x.Name, x.Addr, needle, o.Address),
                                             o.ScanSeconds * 1000);
             if (first == null)
             {

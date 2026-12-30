@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The smart trainer (port/trainer/) on a PHY62xx module over Bluetooth only (FTMS):
-# no RadiANT in it. NOT RUN ON A CHIP YET. No pairing: any app may connect and
-# control it (port/phy62xx/README.md).
+# no RadiANT in it. Run for an hour on one bench, from RAM (2026-12-30). No
+# pairing: any app may connect and control it (port/phy62xx/README.md).
 
 cmake_minimum_required(VERSION 3.20)
 project(phy62xx_trainer_ble C)

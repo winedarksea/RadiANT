@@ -123,6 +123,8 @@ void trainer_equip_tick(struct trainer_equip *e, uint32_t dt_ms)
 
 	e->event_count++;
 	e->acc_power_w = (uint16_t)(e->acc_power_w + p);
+	e->event_power_w = p;
+	e->event_power_valid = e->rep.power_valid;
 	if (e->run == TRAINER_RUN_RUNNING) {
 		e->elapsed_ms += dt_ms;
 		if (e->rep.speed_valid) {
@@ -198,8 +200,8 @@ void trainer_equip_pages(const struct trainer_equip *e,
 	t->cadence_rpm = e->rep.cadence_rpm;
 	t->cadence_valid = e->rep.cadence_valid;
 	t->acc_power_w = e->acc_power_w;
-	t->inst_power_w = e->rep.power_w;
-	t->power_valid = e->rep.power_valid;
+	t->inst_power_w = e->event_power_w;
+	t->power_valid = e->event_power_valid;
 	t->trainer_status = 0u;
 	/* Table 8-28's target-power limits mean something only in ERG. */
 	t->flags = (e->mode == TRAINER_EQUIP_ERG && e->rep.erg_speed_low)

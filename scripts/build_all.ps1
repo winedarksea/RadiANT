@@ -710,7 +710,7 @@ $bareTargets = @(
     @{ dir='pb03f_light_nocon_rom_ram'; port='phy62xx'; app='light'; elf='radiant_light'; sync=$true; extra=@('-DPHY62XX_ROM_RAM=ON', '-DLIGHT_DEFINES=LIGHT_CONSOLE=0;LIGHT_DEVICE_NUMBER=23199') }
     # ANT+ only. The link refuses less than 2 KB of stack.
     @{ dir='pb03f_trainer';      port='phy62xx'; app='trainer'; elf='phy62xx_trainer'; radio='ant' }
-    # Bluetooth only, and the bench image that times its answers. Not run yet.
+    # Bluetooth only, and the bench image that times its answers.
     @{ dir='pb03f_trainer_ble';  port='phy62xx'; app='trainer_ble'; elf='phy62xx_trainer_ble'; pairing=$false; radio='ble' }
     @{ dir='pb03f_ble_bench';    port='phy62xx'; app='ble_bench'; elf='ble_bench' }
     # LIGHT_CERTIFIED_MODULE (port/light/light_config.h): what builds and what is refused.
