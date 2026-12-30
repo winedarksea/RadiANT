@@ -3,9 +3,9 @@
 The limits were written first, in [2026-12-29-lights-runbook.md](2026-12-29-lights-runbook.md), "Rider sync". The test numbers
 are the ones there. **In step** means within 4 ms, judged on the wires from the end of each flash.
 
-**Result.** The runs found two faults in rider sync, both now fixed, and one stack that is too small in the nRF52 light with or without
-sync. On the fixed images (11944d86) three lights came in step, held it and kept their places in the network in every run. Missed
-limits there: the nRF52 DK's work queue has 40 B of stack left (limit 128 B), the CH572 and PB-03F count some late or missed frames, and
+**Result.** The runs found two faults in rider sync, both now fixed, and one stack that was too small in the nRF52 light with or without
+sync, now larger and measured again. On the fixed images (11944d86) three lights came in step, held it and kept their places in the network in every run. Missed
+limits there: the nRF52 DK's work queue had 40 B of stack left (limit 128 B; 1,064 B with the larger one), the CH572 and PB-03F count some late or missed frames, and
 the ride-like run steps while a network is being connected. Tests 1, 4c, 5a and 7 passed on earlier images and were not repeated on the fixed ones.
 
 ## Setup
@@ -25,6 +25,7 @@ crowd, and other 2.4 GHz traffic was not controlled.
 | B | f7c3ec04 (`wip/rr-l4-def`), CH572 and PB-03F; the nRF52 DK's from A, its code is the same | 3, 4, 5a, 5b, 6, 7, 9a |
 | C | 1404daea (`wip/rr-marker`), CH572 only; the others from B | 9c |
 | D | 11944d86 (`wip/rr-step`), all three; contains C's fix | 5b, 5c, 11, 6b, 4a, 4b, 2a-2d shortened, 3, 8 |
+| E | built from the working tree just before e69c272e (`wip/rr-wq`), with the same Kconfig value (`.config` checked: 2048); nRF52 DK only, the others from D | the nRF part of 3 again |
 | without sync | e712c859, all three | the other half of 8 |
 
 ## Images A
@@ -132,9 +133,26 @@ may not be all of it.
 The level of `late` and `missed` is accepted by the owner as a known limit.
 
 **The nRF52 DK's work queue (3).** `sysworkq` had 40 B of 1,024 B never used, 32 min after start, with networks, mode changes and brakes. The image without sync had 56 B left in test 8, 22 min after start. So
-rider sync is not the main reason; the light without it misses the limit too. The other threads with sync: `radiant_event` 336 B,
+rider sync is not the main reason; the light without it misses the limit too, and the version already pushed has the same 1,024 B. The other threads with sync: `radiant_event` 336 B,
 `led_thread` 792 B, `shell_uart` 1,012 B, `logging` 568 B, `idle` 256 B, interrupts 1,092 B. No crash or restart was seen. On images B the list was cut
 off before this thread, so it was missed there.
+
+**The repeat with a larger queue: pass.** The FAIL above stands for 11944d86. Image E has 2,048 B for this queue and is otherwise 11944d86. It ran
+for 31 min from its start: 8 networks, each light as main at least twice, with mode changes, brakes and presses. The lowest figures of nine readings:
+
+| Thread | Stack | Never used |
+|---|---|---|
+| `sysworkq` | 2,048 B | 1,064 B (984 B used, as before) |
+| `radiant_event` | 1,280 B | 336 B |
+| `led_thread` | 1,024 B | 792 B |
+| `shell_uart` | 2,048 B | 1,012 B |
+| `logging` | 768 B | 568 B |
+| `idle` | 320 B | 256 B |
+| interrupts (`IRQ 00`) | 2,048 B | 936 B |
+
+The queue's figure was the same from the second network on. The interrupt stack went from 1,092 to 980 to 936 B, the lowest seen on it with sync;
+the image without sync had 988 B. No breaker opened. The PB-03F joined the fifth network over 35 s late and the head unit script ended with an
+error; its log was overwritten, so the reason is not known. The CH572's edges were not captured: its output now drives the board's LED.
 
 **Test 8, mode 7, about 6 min for each light as main.** "Without" is the older light without rider sync, e712c859.
 
