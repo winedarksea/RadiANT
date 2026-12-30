@@ -160,7 +160,11 @@ int radiant_light_master_mode_desc(const struct radiant_light_master *m, uint8_t
 		out->pattern = RADIANT_PROFILE_LIGHT_PATTERN_STEADY;
 		out->seg[0] = lv[mode - 1u];
 	} else if (mode == RADIANT_PROFILE_LIGHT_MODE_SLOW_FLASH) {
-		defined2(out, 100u); /* Table 5-1: ~1000 ms */
+		/* 0.5 s off, 0.5 s on: 60 flashes a minute. Table 5-1 fixes the
+		 * levels; it says ~1000 ms a segment, but calls the times an
+		 * indication. That is 30 a minute and dark for a whole second. The
+		 * UK wants 60-240 equal flashes a minute from a flashing cycle lamp. */
+		defined2(out, 50u);
 	} else if (mode == RADIANT_PROFILE_LIGHT_MODE_FAST_FLASH) {
 		defined2(out, 25u);  /* ~250 ms */
 	} else if (mode == RADIANT_PROFILE_LIGHT_MODE_RANDOM_FLASH ||

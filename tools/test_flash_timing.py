@@ -530,7 +530,7 @@ class TestEdgeWhileTheLevelsPrint(unittest.TestCase):
 
 
 class TestPattern(unittest.TestCase):
-    """The real patterns: mode 6 is 2 s with 1 s lit, 7 is 500/250 ms, 63 is
+    """The real patterns: mode 6 is 1 s with 500 ms lit, 7 is 500/250 ms, 63 is
     1 s with 100 ms lit."""
 
     def three(self, period, on, seconds=60):
@@ -543,13 +543,16 @@ class TestPattern(unittest.TestCase):
         self.assertTrue(any(text in f for f in r["fail"]), r["fail"])
 
     def test_each_mode_passes_with_its_pattern(self):
-        for m, (period, on) in ((6, (2_000_000, 1_000_000)), (7, (500_000, 250_000)),
+        for m, (period, on) in ((6, (1_000_000, 500_000)), (7, (500_000, 250_000)),
                                 (63, (1_000_000, 100_000))):
             self.assertEqual(self.analyse(self.three(period, on), m)["fail"], [])
 
     def test_three_lights_in_the_wrong_pattern_fail(self):
-        t = self.three(1_000_000, 500_000)       # the 500 ms segments of a turn signal
+        t = self.three(2_000_000, 1_000_000)     # mode 6 before 2026-12-29
         for m in (6, 7, 63):
+            self.assert_fails(self.analyse(t, m), f"d2: not the pattern of mode {m}")
+        t = self.three(1_000_000, 500_000)       # mode 6
+        for m in (7, 63):
             self.assert_fails(self.analyse(t, m), f"d2: not the pattern of mode {m}")
 
     def test_the_mode_is_required_without_events(self):
