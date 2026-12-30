@@ -671,7 +671,8 @@ $lightTargets = @(
     @{ dir='light_nrf52dk_nosync'; board='nrf52dk/nrf52832'; nosync=$true }
 )
 $lightAsserts = @('CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_BIKE_LIGHT_PRODUCT=y', 'CONFIG_BIKE_LIGHT_CERTIFIED_MODULE=y',
-    'CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y', '# CONFIG_SHELL is not set', '# CONFIG_SERIAL is not set')
+    'CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y', '# CONFIG_SHELL is not set', '# CONFIG_SERIAL is not set',
+    'CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=2048')
 $lightSyncAsserts = @('CONFIG_RADIANT_LIGHT_GROUP_SYNC=y', 'CONFIG_RADIANT_MAX_CHANNELS=4')
 $lightNoSyncAsserts = @('# CONFIG_RADIANT_LIGHT_GROUP_SYNC is not set', 'CONFIG_RADIANT_MAX_CHANNELS=2')
 
