@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - radiant
+    - bike_light
 tests:
-  bike_light.join:
-    platform_allow:
-      - native_sim
-    integration_platforms:
-      - native_sim
-    tags:
-      - radiant
-      - bike_light
+  bike_light.join: {}
+  bike_light.join.sync:
+    extra_args:
+      - LIGHT_GROUP_SYNC=1
+      - CONFIG_RADIANT_MAX_CHANNELS=4

@@ -10,7 +10,9 @@
  *   lights whose frames, or whose own slots, met would stay deaf to each other
  *   until their crystals had drifted apart, which takes minutes.
  * - The place keeps clear of the light's own 0x23 slot and of the shared 0x24
- *   slot.
+ *   slot. It cannot know a place the 0x23 slot is about to move to
+ *   (light_slot.h): a beacon booked before the move may meet the first frame
+ *   there, and is then lost (tests/join).
  * - Nothing here waits for the beacon's EVENT_TX, which a full event queue can
  *   drop: the time alone says when the frame has gone out.
  * - It stops with the light's own 0x23 frames, and while the light has no

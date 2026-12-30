@@ -7,6 +7,7 @@
  *
  * The question is the light's own 0x23 slot. While it sends there and listens
  * for a reply, it does not hear a main whose 0x24 slot is at the same time.
+ * bike_light.join.sync builds the light with group sync: a beacon and a scan too.
  *
  * Provenance: original work.
  */
@@ -258,5 +259,61 @@ ZTEST(join, test_a_main_that_starts_on_the_new_slot)
 	zassert_equal(rephases - m0, 2u);
 	part();
 }
+
+#if LIGHT_GROUP_SYNC
+/* A beacon booked before the 0x23 slot moves can be on the first frame at the new
+ * place: it was planned round the old one. The light's own frame goes first, and at
+ * most the beacon is lost. The light hears its main all the time. */
+ZTEST(join, test_a_beacon_on_the_new_slot)
+{
+	static const int32_t delta[] = {-3000, -1000, 0, 1000, 3000};
+	const uint32_t p = LIGHT_CLOCK_PERIOD_US;
+
+	for (uint8_t i = 0u; i < ARRAY_SIZE(delta); i++) {
+		unsigned int tx, rx, moves;
+		uint8_t page[8];
+		uint32_t at;
+
+		main_start(-28000, 3u);
+		run(400000u);
+		connect(3u);
+		/* Its main sends no markers: after 10 s it takes part by itself. */
+		run(12000000u);
+		zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_LEAD);
+
+		at = (uint32_t)shared_rx_at + light_slot_place_us(3u);
+		while ((int32_t)(at - now_us() - LIGHT_BEACON_PERIOD_US - LIGHT_BEACON_LEAD_US) < 5000) {
+			at += p;
+		}
+		(void)radiant_ant_channel_close(BEACON_CH);
+		bcn.slot_us = at + (uint32_t)delta[i];
+		zassert_true(light_beacon_body(&bcn, &lm, &clk, now_us(), page));
+		zassert_true(light_beacon_send(BEACON_CH, bcn.slot_us, page));
+		bcn.open = true;
+
+		/* As phase_check() does it, in time for a first frame at `at`. */
+		run(at - now_us() - p - p * 7u / 10u);
+		moves = rephases;
+		zassert_ok(radiant_ant_channel_close(LIGHT_CH));
+		rephasing = true;
+		reopen_due = radiant_radio_now() + 2000000u;
+		run(at - now_us() - 5000u);
+		zassert_equal(rephases, moves + 1u);
+		zassert_within((int32_t)((uint32_t)radiant_channel_next_slot(LIGHT_CH) - at), 0, 500,
+			       "the first frame is not where the beacon is");
+		zassert_true(bcn.open, "%d: no beacon there", delta[i]);
+
+		tx = counts.light_tx;
+		rx = counts.shared_rx;
+		run(8u * p);
+		zassert_equal(counts.light_tx - tx, 8u, "%d: %u 0x23 frames of 8", delta[i],
+			      counts.light_tx - tx);
+		zassert_equal(counts.shared_rx - rx, 8u, "%d: heard %u of 8", delta[i],
+			      counts.shared_rx - rx);
+		zassert_equal(rephases, moves + 1u);
+		part();
+	}
+}
+#endif
 
 ZTEST_SUITE(join, NULL, setup, NULL, NULL, NULL);

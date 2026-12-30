@@ -15,6 +15,11 @@ target_sources(app PRIVATE src/main.c
   ${R}/src/profiles/radiant_profile_common.c
   ${R}/src/profiles/radiant_profile_bits.c
 )
+# As a light with group sync: a beacon and a scan on two channels more.
+if(LIGHT_GROUP_SYNC)
+  target_compile_definitions(app PRIVATE LIGHT_GROUP_SYNC=1)
+  target_sources(app PRIVATE ${R}/src/profiles/radiant_light_beacon.c)
+endif()
 target_include_directories(app PRIVATE stub ../../src ${R}/port/light ${R}/tests)
 # Without the console, light_main.c has a function that nothing calls.
 set_source_files_properties(src/main.c PROPERTIES COMPILE_OPTIONS -Wno-unused-function)
