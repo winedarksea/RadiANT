@@ -210,11 +210,11 @@ class MainLight:
                 self._late = None
             elif lost > 0:
                 lost = 0
-            # None is ever read early: then one too many was taken for lost.
+            # Early by a slot: an event read late was taken for a lost one.
             step += lost
             self._due += lost * PERIOD_S
             # The two crystals differ by CRYSTALS at most.
-            pull = PERIOD_S * CRYSTALS
+            pull = max(1, step) * PERIOD_S * CRYSTALS
             self._due += max(-pull, min(pull, now - self._due))
             self.missed += step - 1
         self.skips = 0
