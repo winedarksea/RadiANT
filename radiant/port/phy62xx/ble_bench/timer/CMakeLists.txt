@@ -6,9 +6,12 @@ target_sources(app PRIVATE src/main.c)
 
 # The trainer to ask: its device number, which its address carries.
 set(TIMER_TRAINER_NUMBER "" CACHE STRING "Like 23199; empty: the default number")
-if(TIMER_TRAINER_NUMBER)
-  if(NOT TIMER_TRAINER_NUMBER MATCHES "^[0-9]+$" OR TIMER_TRAINER_NUMBER GREATER 65535)
-    message(FATAL_ERROR "TIMER_TRAINER_NUMBER: 1 to 65535")
+# Not if(TIMER_TRAINER_NUMBER): a 0 would count as "not given" and ask for the
+# default trainer.
+if(NOT "${TIMER_TRAINER_NUMBER}" STREQUAL "")
+  if(NOT "${TIMER_TRAINER_NUMBER}" MATCHES "^[1-9][0-9]*$" OR
+     "${TIMER_TRAINER_NUMBER}" GREATER 65535)
+    message(FATAL_ERROR "TIMER_TRAINER_NUMBER: 1 to 65535, with no 0 in front")
   endif()
   target_compile_definitions(app PRIVATE TIMER_TRAINER_NUMBER=${TIMER_TRAINER_NUMBER})
 endif()

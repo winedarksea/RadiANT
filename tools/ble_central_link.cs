@@ -134,13 +134,15 @@ static partial class BleCentral
     class AdvTracker
     {
         readonly string needle;
+        readonly ulong only; // 0 = any address
         readonly List<AdvEvent> events = new List<AdvEvent>();
         readonly HashSet<ulong> known = new HashSet<ulong>();
         BluetoothLEAdvertisementWatcher watcher;
 
-        public AdvTracker(string needle)
+        public AdvTracker(string needle, ulong only)
         {
             this.needle = needle;
+            this.only = only;
         }
 
         public void Start()
@@ -171,8 +173,7 @@ static partial class BleCentral
         void OnReceived(BluetoothLEAdvertisementWatcher w, BluetoothLEAdvertisementReceivedEventArgs e)
         {
             string name = e.Advertisement.LocalName;
-            bool nameHit = !string.IsNullOrEmpty(name) &&
-                           name.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0;
+            bool nameHit = IsWanted(name, e.BluetoothAddress, needle, only);
             byte[] sd = null;
             foreach (var sec in e.Advertisement.DataSections)
             {

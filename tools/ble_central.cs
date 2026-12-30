@@ -78,9 +78,10 @@ static partial class BleCentral
             Console.Error.WriteLine("       ble_central connect <name-substring> <seconds>");
             Console.Error.WriteLine("       ble_central hold <name-substring> <seconds>");
             Console.Error.WriteLine("       ble_central ftms-conformance <name-substring> [--machine treadmill|bike]");
+            Console.Error.WriteLine("           [--address AA:BB:CC:DD:EE:FF]   (this device only, and <name> is then its exact name)");
             Console.Error.WriteLine("           [--json PATH] [--skip-unencrypted | --no-encryption] [--unpair-at-end] [--strict]");
             Console.Error.WriteLine("           [--scan-seconds N] [--cp-timeout S] [--readv-timeout S]");
-            Console.Error.WriteLine("       ble_central reconnect-soak <name-substring> [--cycles N]");
+            Console.Error.WriteLine("       ble_central reconnect-soak <name-substring> [--cycles N] [--address ...]");
             Console.Error.WriteLine("           [--notify hrs|treadmill|bike|SSSS:CCCC] [--json PATH] [--uncached]");
             Console.Error.WriteLine("           [--no-probe] [--strict] [--scan-seconds N] [--data-timeout S] [--readv-timeout S]");
             Console.Error.WriteLine("           [--device-log CONSOLE.log] [--gap-seconds N] [--watch-while-connecting]");

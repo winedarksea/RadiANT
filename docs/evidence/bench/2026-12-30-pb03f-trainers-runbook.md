@@ -4,6 +4,10 @@ Written before any counted run, so the limits below are fixed. Results go in a
 dated record next to this file, failures included. A limit changed later is
 changed here first, with its reason, and the old result stays on record.
 
+A review before the first run found checks that could pass without data, and
+limits that hid their own doubt. They are changed below; the last section lists
+what was changed and why. No board had been touched by then.
+
 ## What is measured
 
 The two trainer images of the PB-03F
@@ -27,27 +31,31 @@ and the 2 s watchdog.
 |---|---|
 | PB-03F, COM17 | under test |
 | nRF52 DK, 1050377268, COM15 | the timer for A (`ble_bench/timer`) |
-| CH572 | in A its own trainer, which checks the timer; in B its light, which shows what the room loses |
+| CH572 | in A its own trainer, which checks the timer; in B its light, which shows what the room loses; in the hour of C its trainer again, on a second Bluetooth link, for the same purpose |
 | Garmin stick, serial 006 | the bicycle computer of B |
 | This PC's Bluetooth | the app of C |
 
 The nRF5340 DK (1050006310) is not used: no flashing, no debugger.
 
-**Only our own devices.** A real trainer is in this house. Bluetooth tools take
-the device by the address `D2:41:44:52:5A:9F` and also check the exact name
-`RadiANT Trainer 23199`; only the conformance program goes by name, after a
-check that the address carries it. They never pair. ANT channels are opened with
-the full channel ID, never with a wildcard.
+**Only our own devices.** A real trainer is in this house. The scripts connect to
+two addresses and no others: `D2:41:44:52:5A:9F` (`RadiANT Trainer 23199`, under
+test) and `D2:41:44:52:9D:56` (`RadiANT Trainer 40278`, the CH572). The address
+and the exact name must both fit before the connection, and the serial number in
+the device's own information before anything is written. The conformance program
+now takes the address too (`-Address`) and ignores every other device. Nothing is
+paired, and no pairing is removed. ANT channels are opened with the full channel
+ID, never with a wildcard.
 
 ## Images
 
 Built from `wip/rr-t1-bench`. Both trainers have `TRAINER_DEVICE_NUMBER=23199`,
-because the default number is also the CH572 trainer's.
+because the default number is also the CH572 trainer's. In PowerShell, from the
+NCS workspace, with the quotes:
 
     cmake ... -DTRAINER_DEFINES=TRAINER_DEVICE_NUMBER=23199
     west build --no-sysbuild -b nrf52dk/nrf52832 \
         -s <tree>/radiant/port/phy62xx/ble_bench/timer -d <tree>/build/ble_timer \
-        -- -DTIMER_TRAINER_NUMBER=23199 -DTIMER_CHECK_ADDR=D2:41:44:52:9D:56
+        -- "-DTIMER_TRAINER_NUMBER=23199" "-DTIMER_CHECK_ADDR=D2:41:44:52:9D:56"
 
 The timer knows all three addresses at once (`ble_bench` has a fixed one), so it
 is flashed once and not rebuilt.
@@ -55,24 +63,33 @@ is flashed once and not rebuilt.
 ## Steps
 
 The scripts are in `build/rr_t1` (not in git). Each writes its raw log and judges
-it by the limits below. They refuse to run without `RR_T1_BENCH=1`.
+it by the limits below. An answer that is missing from a log is a FAIL, and so is
+a script that broke off. Exit 0 is a PASS, 1 a FAIL, 2 "does not count" or "not
+decided". They refuse to run without `RR_T1_BENCH=1` or beside each other, and
+each has a deadline after which it is interrupted.
 
 | # | Command | Time |
 |---|---|---|
 | 1 | `preflight.py`: every board answers | 2 min |
-| 2 | `nrf.py save`, then `nrf.py timer` | 2 min |
+| 2 | `nrf.py save` (the DK's 512 KB, read twice and compared), then `nrf.py timer` | 3 min |
 | 3 | `fec.py smoke` | 3 min |
-| 4 | the CH572 trainer on the CH572; `timer.py ruler` | 5 min |
-| 5 | `timer.py gate`: **stop rule for C** | 10 min |
+| 4 | `ch572.py trainer`, `timer.py ruler` | 5 min |
+| 5 | `timer.py gate`: **stop rule for C** | 5 to 20 min |
 | 6 | `timer.py trainer`, `ble.py smoke` | 6 min |
-| 7 | the CH572 light back on the CH572 | 1 min |
-| 8 | `fec.py func`, then `fec.py hour --running` | 95 min |
-| 9 | `ble.py conformance`, then `func`, `cycles`, `hour`, all `--running` | 95 min |
-| 10 | `nrf.py restore`; reset the PB-03F: its light answers | 2 min |
+| 7 | `ch572.py light`, `fec.py func hour` | 95 min |
+| 8 | `ch572.py trainer`, `ble.py conformance func cycles hour` | 100 min |
+| 9 | `ch572.py light`, `nrf.py restore`, `preflight.py` | 5 min |
 
 B and C use the same board, so they cannot run at once. Every load is made from
-the light in flash, a way proven on 2026-12-29. If the light does not come back
-after a reset command, **the PB-03F's tests end** until somebody can replug it.
+the light in flash, a way proven on 2026-12-29, and every script puts that light
+back when it ends, also after an error. If the light does not come back, **the
+PB-03F's tests end** until somebody can replug it: a mark stops every later load.
+`pb.py restore` tries once more.
+
+**The stop rule is in the scripts.** `ble.py` and `timer.py trainer` load nothing
+unless the last gate did not fail, was run without a trim, and was run with the
+radio code that is in the tree now.
+
 A smoke run is not counted: it shows that the scripts and the image work.
 
 ## Limits
@@ -81,22 +98,46 @@ A smoke run is not counted: it shows that the scripts and the image work.
 
 | Figure | Limit |
 |---|---|
-| The timer itself: the CH572 trainer's answers | at least 300, mean 147 to 153 µs |
-| `ble_bench`, idle and with the model's load (`U 1`), each | at least 1000 answers, **every one** 148 to 152 µs, mean 148.6 to 151.4 µs |
-| Its own counters `late` and `lost` | 0 more |
+| The timer's own requests, sent by its radio's hardware at 150 µs | at least 300, mean within 1.5 µs of 150 |
+| The CH572 trainer's answers | at least 300, mean 147 to 153 µs |
+| `ble_bench`, idle and with the model's load (`U 1`), each | at least 1000 answers, mean 148 to 152 µs, **every one** 148 to 152 µs with the timer's doubt `u` held against it (below) |
+| The trainer itself, while it advertises | the same, at least 300 answers |
+| The board's own counters `late` and `lost`, read at both ends | 0 more |
 | Requests answered | at least 99 %; reported, **not** a stop |
 
-- **148 to 152 µs** is Bluetooth's own rule (150 ± 2 µs). The timer is wrong by
-  up to about 0.6 µs, so the mean must be that far inside. A single answer within
-  0.6 µs of an edge is not decided by this timer.
+- **148 to 152 µs** is Bluetooth's own rule (150 ± 2 µs).
+- **How sure the timer is.** It subtracts 48.8 µs, of which 8.8 µs are the delays
+  of its own radio: 9.4 on receive, 0.6 on send. Zephyr uses the same numbers, but
+  its code applies the 0.6 with both signs in different places, and we could not
+  read Nordic's own table of them (its page came without the electrical figures).
+  So the timer now also times **its own requests**. The nRF52832 sends them itself
+  150 µs after the advertisement, by a register that Nordic defines from the end
+  of the last bit received to the start of the first bit sent. If 8.8 is right,
+  that row reads 150. If it reads 150 + d, the constant is d too small or that
+  register is off by d; Nordic states no tolerance, so this is a check and **not a
+  calibration**, and nothing is corrected by it.
+- **The doubt** is `u` = the larger of 1.0 µs and (the own mean's distance from
+  150, plus 0.6 µs).
+
+  | Every answer | Verdict |
+  |---|---|
+  | in 148 + u to 152 - u | PASS |
+  | any one outside 148 - u to 152 + u, or the mean outside 148 to 152 | FAIL: C stops |
+  | else | **not decided**: C goes on, and the record says "150 ± 2 µs not shown" |
+
+- C goes on after "not decided" because the timer then cannot say that the radio
+  is wrong, and a real central tests the link in the smoke run. Such a result is
+  never reported as a pass of the 150 µs rule.
+- The difference between the PB-03F's mean and the CH572's is free of the
+  constant. It is reported.
 - **147 to 153 µs** for the CH572 finds only a gross fault of the timer. That
   board works with Windows and Android phones, which is all that is known about
-  its exact figure.
+  its exact figure. It is **not** evidence for the 0.6 µs.
 - **99 %** is the figure in the bench's README, but it also counts packets lost
   on the air. A miss is compared with the bench's own counters and the CH572.
 - One correction is allowed: `I <n>` shifts the answer by quarter microseconds.
   If that passes, the value goes into `BLE_EXTRA_US`, the images are rebuilt, and
-  a new run is counted. The first FAIL stays on record.
+  a new gate is run without a trim; only that one opens C. The first FAIL stays on record.
 
 ### B. FE-C
 
@@ -112,7 +153,8 @@ A smoke run is not counted: it shows that the scripts and the image work.
 | Commands delivered | all, in 8 tries | |
 | Page 71 after each | right page, status, data and sequence; none missing | the profile |
 | Commands the trainer heard but the stick did not see acknowledged | at most the page loss + 3 points | an acknowledgement is lost like a page |
-| Page 99 asked for, page 55 sent | no answer, and no new page 71 | the profile |
+| Page 99 asked for, page 55 sent | no answer, and page 71 as after the command before; that command must have been answered | the profile |
+| Page 17: no cycle length, the grade, the resistance, "in use" | exact; resistance ± 0.5 %, and in power mode only in range | the source and `model.py` |
 | 2500 W | held at 2000 W | the trainer's limit |
 | Brake, road and resistance modes, steady rider at 200 W | speed ± 1 mm/s of `model.py`, power ± 1 W | the same integers on both sides |
 | Brake, power mode, from 30 s after the command | ± 3 W | `model.py`: within 3 W after 14 s at most |
@@ -138,21 +180,35 @@ A smoke run is not counted: it shows that the scripts and the image work.
 
 | Figure | Limit | From |
 |---|---|---|
-| `ftms-conformance`, bike, without encryption | no FAIL | the CH572: 20 pass, 0 fail, 3 skipped |
-| Service table, device information, power range | exact | the source |
+| `ftms-conformance -Strict`, bike, without encryption | the 20 named cases PASS and only the 3 known ones are skipped, on the right address; "inconclusive" is not decided, never a pass | the CH572: 20 pass, 0 fail, 3 skipped |
+| Service table, device information, Feature, power and resistance ranges, Training Status | exact | the source |
 | Control Point: without control `05`, 2001 W or a short value `03`, unknown or undeclared request `02`, otherwise `01` | every answer, in 2 s | FTMS 1.0 |
-| Brake over FTMS, steady rider | as in B | |
+| Resistance, wheel circumference (0 is refused), Stop, Pause, Start, Reset | the right answer, and exactly the right Machine Status and Training Status notifications in 2 s | the source |
+| Power while paused, while stopped, and after Start | 0 W, 0 W, 200 ± 1 W | |
+| Brake over FTMS, steady rider | power ± 3 W in each of the last 9 values, speed ± 1 mm/s | as in B |
 | 20 connections: first value | 10 s | the project's reconnect test |
 | Advertising again, from the device's own end of the link | 2 s | the same |
 | Links ended by the peer | 20, none by timeout | |
-| Interval of 15, 30 to 60, 90 to 180 ms, and 15 ms again, asked for through Windows | reached in 10 s, held for 60 s, no gap over 3 s | Windows' three presets |
+| Interval of 15, 30 to 60, 90 to 180 ms, and 15 ms again, asked for through Windows | reached in 10 s, then at **every** one of at least 20 readings in 60 s, no gap over 3 s | Windows' three presets |
 | The hour: link | held, no reset | the CH572 held it 3606 s |
 | Seconds with a value; longest gap | 99 %; 3 s | one value a second; CH572: 1.16 s |
-| Every target is followed, 28 s later | within 40 W or 25 % | the simulated rider varies; the CH572's test |
+| Every target (at least 100): the mean of the last 10 s before the next one, of at least 8 values | within 10 W + 2 % | `spread.py`, below |
+| All targets of the hour together | mean error within 1 % | the same |
 | `late`, `lost` | 0 | |
-| Events skipped; missed or broken | 0.1 %; 5 % | skipped ones are ours, missed ones are the air's |
+| Events skipped | 0.1 % | they are ours |
+| Events missed or broken | 5 %, **and** at most 3 points more than the CH572's link in the same minutes | the air, or our receiver |
+| The link | the same one at both ends, no timeout | |
 | Stack never used | at least 1024 B | as in B |
 
+- **Power.** The simulated rider varies on purpose. `spread.py` runs `model.py`
+  with that variation: in 80 simulated hours the largest error of one 10 s mean
+  was 9 W at 106 W and 14 W above 400 W, and the mean of an hour was off by at
+  most 0.34 %. The limits are a little above that.
+- **Events.** 5 % alone cannot tell a deaf receiver from a bad room, or from a
+  Windows that skipped an event. So the CH572's trainer has a link of its own at
+  the same time. Without a whole one a passing hour does not count. The two links
+  share one radio in the PC, which may cost either of them events. The 3 points
+  are the same allowance as in B; no measurement is behind them.
 - Windows ends a link up to 9 s after it is asked. So "advertising again" is
   counted from the moment the device's console shows the end.
 - The polls are 0.1 s or more apart: the 2 s limit is well above that.
@@ -171,5 +227,34 @@ An owner must still do these by hand:
 - range beyond this desk;
 - flash each image, start it from power-on, and press reset.
 
+Also not tested:
+
+- **an encrypted Control Point.** This image has no pairing and no encryption at
+  all, so an app that insists on them cannot use it;
+- Bluetooth inside a connection against the 150 µs: the timer can only time the
+  advertising trainer. There, only `late`, the handler's spread and the events
+  lost speak for it;
+- whether a central other than this PC's keeps the link;
+- the exact 150 µs, if the gate ends "not decided": that needs a radio tester.
+
 A hang with all interrupts off is not tested either. And both ends of FE-C and
 FTMS were read against the profiles by this project: it is not a certification.
+
+## What was changed before the first run
+
+| Before | Now | Why |
+|---|---|---|
+| Two missing answers were "the same" | a missing one is a FAIL | nothing acknowledged could pass the page 55 and 99 checks |
+| A speed of 1 mm/s, or any speed at all, passed | the model's speed ± 1 mm/s, and a number is never "true" | a mistake in the script |
+| Counters that could not be read were -1 at both ends, so "0 more" | they must be read, at both ends | the same |
+| Conformance: exit code only, not strict | strict, and every case by name | an inconclusive case passed |
+| The mean of A 148.6 to 151.4 µs | `u`, and "not decided" | the doubt was in the mean only and rested on 0.6 µs, which nothing measured |
+| FTMS power within 40 W or 25 % | 10 W + 2 %, and 1 % over the hour | 25 % would have hidden a wrong brake |
+| Bluetooth events lost: 5 % | also against a second link | see C |
+| An interval held: the last reading | every reading of 60 s | |
+
+**Stricter and looser at once: the limit of A.** For a PASS it is stricter: every
+answer in 149 to 151 µs at best, where 148 to 152 was enough. For the stop it is
+**looser**: one answer between 152 and 153 µs (or 147 and 148) stopped C before,
+and now ends "not decided". The timer cannot tell on which side of the edge such
+an answer lies, so the old stop was no finding either. Nothing else was loosened.

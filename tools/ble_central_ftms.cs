@@ -240,7 +240,7 @@ static partial class BleCentral
             Cache = BluetoothCacheMode.Uncached,
         };
 
-        var adv = new AdvTracker(needle);
+        var adv = new AdvTracker(needle, o.Address);
         string address = "";
         adv.Start();
         try
@@ -295,12 +295,12 @@ static partial class BleCentral
         var o = run.O;
         bool bike = run.Bike;
         Say("ftms-conformance: machine={0}, looking for '{1}' (up to {2} s)", o.Machine, needle, o.ScanSeconds);
-        var first = await adv.WaitWhere(x => x.Name != null &&
-                                        x.Name.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0,
+        var first = await adv.WaitWhere(x => IsWanted(x.Name, x.Addr, needle, o.Address),
                                         o.ScanSeconds * 1000);
         if (first == null)
         {
-            throw new Exception("no advertiser named '" + needle + "' within " + o.ScanSeconds +
+            throw new Exception("no advertiser named '" + needle + "'" +
+                                (o.Address != 0 ? " at " + Addr(o.Address) : "") + " within " + o.ScanSeconds +
                                 " s (the name is in the scan response; the host scanner surfaces ~1 in 7 packets)");
         }
         ulong addr = first.Addr;
@@ -327,6 +327,13 @@ static partial class BleCentral
             try
             {
                 wasPaired = pd.DeviceInformation.Pairing.IsPaired;
+                if (wasPaired && o.NoEncryption)
+                {
+                    // The device keeps no bond, so this one is stale or not
+                    // its own. Not ours to remove.
+                    throw new Exception("--no-encryption, but Windows is paired with " + Addr(addr) +
+                                        ": remove that pairing yourself, then run again");
+                }
                 if (wasPaired && !o.SkipUnencrypted)
                 {
                     // Windows encrypts a bonded link on its own, so the only

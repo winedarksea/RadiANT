@@ -21,9 +21,18 @@
  *   lll/lll_adv.c:1210-1212: a response's address is awaited at
  *   END + 150 + 40 + 9.4 - 0.6). Nordic's nRF52840 specification says the same
  *   in words: the last bit is on the air just before the END event.
- * So gap = CC1 - CC0 - 40 - (9.4 - 0.6) = CC1 - CC0 - 48.8 us. What is left
- * uncertain is how well 9.4 and 0.6 hold for this chip, to about 0.6 us, and the
- * timer's 1/16 us. No ruler of another make has checked them.
+ * So gap = CC1 - CC0 - 40 - (9.4 - 0.6) = CC1 - CC0 - 48.8 us.
+ *
+ * The check of those two delays: our own request. The radio sends it by its TIFS
+ * register, in the one mode that the nRF52832's specification qualifies it for
+ * (Ble_1Mbit, default ramp-up; RADIO chapter, "Interframe spacing"), 150 us after
+ * the last bit of the advertisement, on the air. Its two events have the same two
+ * delays the other way round: request's ADDRESS - advertisement's END =
+ * gap + 40 - 8.8. So its row reads 150 if 8.8 is right, and 150 + d if the true
+ * figure is 8.8 - d; a board's true gap is then its row + d. The two ways lean on
+ * different things: published delays, and the radio's own spacing. How exact that
+ * spacing is, the specification does not say, so this is a check and not a
+ * calibration. The timer adds 1/16 us at each event.
  *
  * Every 5 s: a row for each board it has asked.
  */
@@ -38,7 +47,9 @@
 
 #define US 16 /* timer ticks */
 /* Preamble and access address, and the two delays' difference, to a tick. */
-#define FIXED ((40 * US) + ((88 * US + 5) / 10))
+#define DELAYS ((88 * US + 5) / 10)
+#define FIXED ((40 * US) + DELAYS)
+#define FIXED_OWN ((40 * US) - DELAYS) /* for our own request */
 
 /* The trainer's address carries its device number (trainer_ble.c). */
 #ifndef TIMER_TRAINER_NUMBER
@@ -72,6 +83,13 @@ static struct row {
 	int64_t sum;
 	uint32_t low, high, bin[BINS];
 } rows[BOARDS];
+
+/* Our own requests' gap, by the same two delays. */
+static struct {
+	uint32_t n;
+	int32_t min, max;
+	int64_t sum;
+} own;
 
 static uint32_t now(void)
 {
@@ -169,7 +187,8 @@ static void count(struct row *r, int32_t gap)
 static void ask(void)
 {
 	struct row *r;
-	uint32_t end, from, i;
+	uint32_t end, from, i, heard_end;
+	int32_t gap;
 
 	/* Ramp-up as usual, for the request: the radio then keeps TIFS by itself.
 	 * No DISABLED_TXEN yet: nothing may be sent. */
@@ -204,6 +223,7 @@ static void ask(void)
 		return;
 	}
 	r = &rows[i];
+	heard_end = NRF_TIMER0->CC[0]; /* the request's END comes 0.3 ms later */
 	request[0] = 0x43u | 0x80u; /* both addresses random */
 	memcpy(&request[8], board[i], 6);
 	NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk | RADIO_SHORTS_END_DISABLE_Msk;
@@ -215,6 +235,11 @@ static void ask(void)
 	}
 	end = NRF_TIMER0->CC[0];
 	r->asked++;
+	gap = (int32_t)(NRF_TIMER0->CC[1] - heard_end) - FIXED_OWN;
+	own.min = own.n == 0u ? gap : MIN(own.min, gap);
+	own.max = own.n == 0u ? gap : MAX(own.max, gap);
+	own.sum += gap;
+	own.n++;
 
 	/* Listening again must be quick: the fast ramp-up, 40 us. */
 	NRF_RADIO->MODECNF0 = RADIO_MODECNF0_RU_Fast << RADIO_MODECNF0_RU_Pos;
@@ -293,6 +318,13 @@ int main(void)
 			irq_unlock(key);
 		}
 		printk("gap, us (150 +/- 2 wanted); bins of 0.25 us by their lower edge\n");
+		if (own.n != 0u) {
+			printk("own requests %u", own.n);
+			print_us("min", own.min);
+			print_us("mean", (int32_t)(own.sum / (int64_t)own.n));
+			print_us("max", own.max);
+			printk("\n");
+		}
 		for (int i = 0; i < BOARDS; i++) {
 			if (rows[i].asked != 0u) {
 				print_row(i);

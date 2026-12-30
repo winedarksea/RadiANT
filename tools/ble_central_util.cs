@@ -31,6 +31,7 @@ static partial class BleCentral
     {
         public string Name = "";
         public string Machine = "treadmill"; // treadmill | bike
+        public ulong Address;                // 0 = any; else this device and no other
         public int Cycles = 50;
         public string Notify = "hrs";        // hrs | treadmill | bike | SSSS:CCCC
         public string Json;                  // null = no JSON
@@ -76,6 +77,7 @@ static partial class BleCentral
                         throw new ArgumentException("--machine is treadmill or bike");
                     }
                     break;
+                case "--address": o.Address = ParseAddress(next()); break;
                 case "--cycles": o.Cycles = ParsePositive(next(), a); break;
                 case "--notify":
                     o.Notify = next().ToLowerInvariant();
@@ -104,6 +106,34 @@ static partial class BleCentral
             }
         }
         return o;
+    }
+
+    static ulong ParseAddress(string s)
+    {
+        ulong v;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(s, "^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$") ||
+            !ulong.TryParse(s.Replace(":", ""), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out v) ||
+            v == 0)
+        {
+            throw new ArgumentException("--address needs six hex bytes like D2:41:44:52:5A:9F, got '" + s + "'");
+        }
+        return v;
+    }
+
+    // Is this advertiser the device asked for? Without an address, any name that
+    // holds the text. With one, that address and exactly that name: no other
+    // device is ever connected to, written to or unpaired.
+    static bool IsWanted(string name, ulong addr, string needle, ulong only)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            return false;
+        }
+        if (only != 0)
+        {
+            return addr == only && string.Equals(name, needle, StringComparison.Ordinal);
+        }
+        return name.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
     static int ParseNonNegative(string s, string what)
@@ -809,7 +839,24 @@ static partial class BleCentral
         check(o.DeviceLog == "c.log" && o.GapSeconds == 0 && o.WatchWhileConnecting, "soak diagnostic options");
         check(new Options().GapSeconds == 15 && !new Options().WatchWhileConnecting,
               "defaults: 15 s gap calibration, watcher paused while connecting");
+        ulong ours = 0xD24144525A9F;
+        o = ParseOptions(new[] { "--address", "d2:41:44:52:5a:9F" }, 0);
+        check(o.Address == ours && new Options().Address == 0, "--address parsed; none by default");
+        check(IsWanted("RadiANT Trainer 23199", ours, "RadiANT Trainer 23199", ours), "address and name right: taken");
+        check(!IsWanted("RadiANT Trainer 23199", ours + 1, "RadiANT Trainer 23199", ours), "same name, other address: refused");
+        check(!IsWanted("KICKR", ours, "RadiANT Trainer 23199", ours), "right address, other name: refused");
+        check(!IsWanted("RadiANT Trainer 231990", ours, "RadiANT Trainer 23199", ours), "with an address the name is exact");
+        check(!IsWanted(null, ours, "RadiANT Trainer 23199", ours), "no name yet: refused");
+        check(IsWanted("My RadiANT Trainer 7", 5, "radiant trainer", 0), "without an address: part of the name, as before");
         bool threw = false;
+        foreach (var wrong in new[] { "", "D2:41:44:52:5A", "00:00:00:00:00:00", "D2-41-44-52-5A-9F", "0xD24144525A9F" })
+        {
+            threw = false;
+            try { ParseOptions(new[] { "--address", wrong }, 0); }
+            catch (ArgumentException) { threw = true; }
+            check(threw, "--address '" + wrong + "' rejected");
+        }
+        threw = false;
         try { ParseOptions(new[] { "--cycle", "5" }, 0); }
         catch (ArgumentException) { threw = true; }
         check(threw, "unknown option is an error, not ignored");

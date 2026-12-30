@@ -50,8 +50,9 @@
               the unencrypted case) and then pairs Just Works, so the
               device's pairing window must be open. -SkipUnencrypted keeps an
               existing bond instead. -NoEncryption is for a device that
-              has none (radiant/port/ble): it never pairs, and skips the
-              two encryption cases.
+              has none (radiant/port/ble): it never pairs or unpairs, stops
+              if Windows is paired with the device, and skips the two
+              encryption cases.
     reconnect-soak
             - -Cycles cycles of connect -> subscribe (-Notify) -> first
               notification -> disconnect. Prints connect, data, teardown and
@@ -74,6 +75,12 @@
     advertises "RadiANT Treadmill" and needs -Name to say so. (That fragment
     was strap_ble.conf before the strap/ -> hrm_ble/ rename; no file of that
     name exists in the repo any more.)
+
+.PARAMETER Address
+    ftms-conformance / reconnect-soak: the one device to use, like
+    D2:41:44:52:5A:9F. -Name must then be its whole name, and every other
+    device is refused. Give it wherever other people's equipment is in range:
+    these modes connect, write commands, and may unpair.
 
 .PARAMETER Seconds
     Scan duration, or how long to hold the connection.
@@ -138,6 +145,7 @@ param(
     [ValidateSet('scan', 'connect', 'hold', 'ftms-conformance', 'reconnect-soak', 'selftest', 'device-log')]
     [string]$Mode = 'scan',
     [string]$Name = 'RadiANT HR',
+    [string]$Address,
     [int]$Seconds = 10,
     [ValidateSet('treadmill', 'bike')]
     [string]$Machine = 'treadmill',
@@ -250,6 +258,10 @@ if ($needBuild) {
     }
 }
 
+if ($Address -and $Mode -notin 'ftms-conformance', 'reconnect-soak') {
+    throw "-Address works with ftms-conformance and reconnect-soak; -Mode $Mode would ignore it."
+}
+
 if ($Mode -eq 'scan') {
     $a = @('scan', $Seconds)
 } elseif ($Mode -eq 'hold') {
@@ -265,6 +277,7 @@ if ($Mode -eq 'scan') {
         $Name = if ($Machine -eq 'bike') { 'RadiANT Trainer' } else { 'RadiANT Treadmill' }
     }
     $a = @('ftms-conformance', $Name, '--machine', $Machine, '--scan-seconds', $ScanSeconds)
+    if ($Address) { $a += @('--address', $Address) }
     if ($Json) { $a += @('--json', $Json) }
     if ($SkipUnencrypted) { $a += '--skip-unencrypted' }
     if ($NoEncryption) { $a += '--no-encryption' }
@@ -272,6 +285,7 @@ if ($Mode -eq 'scan') {
     if ($Strict) { $a += '--strict' }
 } elseif ($Mode -eq 'reconnect-soak') {
     $a = @('reconnect-soak', $Name, '--cycles', $Cycles, '--notify', $Notify, '--scan-seconds', $ScanSeconds)
+    if ($Address) { $a += @('--address', $Address) }
     if ($Json) { $a += @('--json', $Json) }
     if ($Uncached) { $a += '--uncached' }
     if ($NoProbe) { $a += '--no-probe' }
