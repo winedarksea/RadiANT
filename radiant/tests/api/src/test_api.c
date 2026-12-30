@@ -407,8 +407,10 @@ static uint32_t count_tx_with_ctrl(uint8_t ctrl)
 	for (i = 0u; i < n; i++) {
 		const struct fake_radio_arm *a = fake_radio_arm(i);
 
+		/* Not one that a later write replaced before it ran. */
 		if (a == NULL || a->kind != FAKE_RADIO_ARM_TX ||
-		    a->rc != RADIANT_RADIO_OK_RC) {
+		    a->rc != RADIANT_RADIO_OK_RC ||
+		    (a->terminated && a->terminal_status == RADIANT_RADIO_STATUS_ABORTED)) {
 			continue;
 		}
 		if (a->body[BODY_CTRL] == ctrl) {
@@ -1585,8 +1587,10 @@ ZTEST(api, test_a_constant_transmit_offset_does_not_move_the_grid)
 		for (uint32_t i = 0u; i < 5u; i++, n++) {
 			const radiant_time_t         t_tx = run_one_quiet_period();
 			const struct fake_radio_arm *turn = last_arm_of(FAKE_RADIO_ARM_RX);
-			/* The slot after a change was armed before it. */
-			const int32_t                off = (i != 0u) ? offset_us[k]
+			/* The slot after a change was armed before it, unless the
+			 * write armed it again. */
+			const int32_t                off = (i != 0u || IS_ENABLED(CONFIG_RADIANT_MASTER_LATE_WRITE))
+							   ? offset_us[k]
 						   : (k != 0u) ? offset_us[k - 1u] : 0;
 
 			if (n == 0u) {
@@ -10368,7 +10372,9 @@ ZTEST(api, test_a_late_host_write_leaves_the_booked_slot_after_a_burst)
 /*
  * The replacement is for the slot after a transfer only: an ordinary write
  * with a slot booked keeps its timing (the booked slot sends what it was
- * booked with), with the option or without.
+ * booked with), with the option or without. CONFIG_RADIANT_MASTER_LATE_WRITE
+ * is the option for an ordinary write: then the booked slot carries it, unless
+ * it comes too close to the slot.
  */
 ZTEST(api, test_an_ordinary_host_write_does_not_rebook_the_slot)
 {
@@ -10391,23 +10397,144 @@ ZTEST(api, test_an_ordinary_host_write_does_not_rebook_the_slot)
 	zassert_not_null(booked);
 	zassert_false(booked->terminated, "no slot is booked");
 
+	t_tx = booked->t_sync_at;
 	arms = fake_radio_arm_count();
 	memcpy(buf, fresh, sizeof(buf));
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
 		      radiant_ant_broadcast_message_tx(CH, 8u, buf));
-	zassert_equal(arms, fake_radio_arm_count(),
-		      "an ordinary write re-armed the booked slot");
+	if (!IS_ENABLED(CONFIG_RADIANT_MASTER_LATE_WRITE)) {
+		zassert_equal(arms, fake_radio_arm_count(),
+			      "an ordinary write re-armed the booked slot");
+	} else {
+		/* And one 1.5 ms before the slot leaves it as it is. */
+		fake_radio_advance_to(t_tx - 1500u);
+		drain();
+		arms = fake_radio_arm_count();
+		buf[7] ^= 0xFFu;
+		zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+			      radiant_ant_broadcast_message_tx(CH, 8u, buf));
+		zassert_equal(arms, fake_radio_arm_count(), "re-armed 1.5 ms before the slot");
+	}
 
-	fake_radio_advance_past_tx(booked->t_sync_at);
-	sent = tx_sent_at(booked->t_sync_at);
+	fake_radio_advance_past_tx(t_tx);
+	sent = tx_sent_at(t_tx);
 	zassert_not_null(sent);
-	zassert_mem_equal(&sent->body[BODY_D0], bcast_payload, 8u,
-			  "the booked slot changed under an ordinary write");
+	zassert_mem_equal(&sent->body[BODY_D0],
+			  IS_ENABLED(CONFIG_RADIANT_MASTER_LATE_WRITE) ? fresh : bcast_payload, 8u,
+			  "the booked slot carries the wrong write");
 
-	fake_radio_advance_past_close(booked->t_sync_at + RADIANT_TRANSFER_SLOT_REPLY_US +
+	fake_radio_advance_past_close(t_tx + RADIANT_TRANSFER_SLOT_REPLY_US +
 				      RADIANT_TRANSFER_ACK_GUARD_US + 9u);
 	end_of_test();
 }
+
+#if defined(CONFIG_RADIANT_MASTER_LATE_WRITE)
+/* A master with its host's page from before booked in the slot at the instant
+ * returned, half a period away. */
+static radiant_time_t late_write_booked(void)
+{
+	const struct fake_radio_arm *booked;
+	radiant_time_t               t_tx;
+
+	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
+	(void)run_one_quiet_period();
+	t_tx = run_one_quiet_period();
+	fake_radio_advance_to(t_tx + (PERIOD_US / 2u));
+	drain();
+	if (fake_radio_is_idle()) {
+		run_housekeeping();
+	}
+	booked = last_tx_with_ctrl(RADIANT_CTRL_BROADCAST);
+	zassert_not_null(booked);
+	zassert_false(booked->terminated, "no slot is booked");
+	return booked->t_sync_at;
+}
+
+/*
+ * The limit of CONFIG_RADIANT_MASTER_LATE_WRITE: a write replaces the booked
+ * page up to API_BCAST_REPLACE_MARGIN_US and the arm lead before the slot. One
+ * microsecond either side of it, and as late as a write can come: every slot
+ * sends one frame, with one whole page, and gives one EVENT_TX.
+ */
+ZTEST(api, test_a_late_write_at_its_limit)
+{
+	static const uint8_t fresh[8] = { 0x01u, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu };
+	const uint32_t limit = 3000u + radiant_radio_caps_get()->min_arm_lead_us;
+	const uint32_t before[] = { limit + 1u, limit, 1u };
+
+	for (uint32_t i = 0u; i < ARRAY_SIZE(before); i++) {
+		const radiant_time_t         t = late_write_booked();
+		const struct fake_radio_arm *sent;
+		uint32_t                     tx_events;
+		uint8_t                      buf[8];
+
+		fake_radio_advance_to(t - before[i]);
+		drain();
+		tx_events = count_channel_events(CH, (uint8_t)RADIANT_WIRE_EVENT_TX);
+		memcpy(buf, fresh, sizeof(buf));
+		zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+			      radiant_ant_broadcast_message_tx(CH, 8u, buf));
+		for (uint32_t n = 0u; n < 2u; n++) {
+			const radiant_time_t t_n = t + (radiant_time_t)n * PERIOD_US;
+			const bool           is_new = n > 0u || before[i] > limit;
+			uint32_t             frames = 0u;
+
+			fake_radio_advance_past_close(t_n + RADIANT_TRANSFER_SLOT_REPLY_US +
+						      RADIANT_TRANSFER_ACK_GUARD_US + 9u);
+			drain();
+			if (fake_radio_is_idle()) {
+				run_housekeeping();
+			}
+			sent = tx_sent_at(t_n);
+			zassert_not_null(sent, "%u us: slot %u sent nothing", before[i], n);
+			zassert_mem_equal(&sent->body[BODY_D0], is_new ? fresh : bcast_payload, 8u,
+					  "%u us: slot %u", before[i], n);
+			for (uint32_t k = 0u; k < fake_radio_arm_count(); k++) {
+				const struct fake_radio_arm *a = fake_radio_arm(k);
+
+				if (a != NULL && a->kind == FAKE_RADIO_ARM_TX &&
+				    a->rc == RADIANT_RADIO_OK_RC && a->t_sync_at == t_n &&
+				    a->terminated &&
+				    a->terminal_status == RADIANT_RADIO_STATUS_OK) {
+					frames++;
+				}
+			}
+			zassert_equal(1u, frames, "%u us: slot %u", before[i], n);
+			zassert_equal(tx_events + n + 1u,
+				      count_channel_events(CH, (uint8_t)RADIANT_WIRE_EVENT_TX),
+				      "%u us: slot %u", before[i], n);
+		}
+		end_of_test();
+		api_reset(true);
+	}
+}
+
+/*
+ * An acknowledged page written late has the booked slot already, with the
+ * option or without. A broadcast written on top of it is refused, so it does
+ * not take that slot.
+ */
+ZTEST(api, test_a_late_write_leaves_an_acknowledged_page)
+{
+	static const uint8_t ack[8] = { 0x22u, 1u, 2u, 3u, 4u, 5u, 6u, 7u };
+	static const uint8_t fresh[8] = { 0x01u, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu, 0x5Eu };
+	const radiant_time_t         t = late_write_booked();
+	const struct fake_radio_arm *sent;
+	uint8_t                      buf[8];
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_acknowledge_message_tx(CH, 8u, ack));
+	memcpy(buf, fresh, sizeof(buf));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_TRANSFER_IN_PROGRESS,
+		      radiant_ant_broadcast_message_tx(CH, 8u, buf));
+	fake_radio_advance_past_tx(t);
+	sent = tx_sent_at(t);
+	zassert_not_null(sent);
+	zassert_not_equal(RADIANT_CTRL_BROADCAST, sent->body[BODY_CTRL]);
+	zassert_mem_equal(&sent->body[BODY_D0], ack, 8u, "the acknowledged page was replaced");
+	end_of_test();
+}
+#endif
 
 /* 1.7: the capabilities form of 0x78 advertises no frequency hopping,
  * because nothing in RadiANT hops. */

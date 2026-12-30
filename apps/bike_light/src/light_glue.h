@@ -7,10 +7,17 @@
  * Order on a main's EVENT_TX (ANT's buffered model: the frame loaded on an
  * event goes out a period later): tick for the message that just went, THEN
  * build the next one; a marker carries the count of the message it goes out
- * in. Order on a secondary's received frame: count the message first, THEN
+ * in. A marker a message late makes every secondary hold its flash for 125 ms,
+ * and the next one, a second later, puts it right. Two things would make it late: the event
+ * handled after the next slot was booked (CONFIG_RADIANT_MASTER_LATE_WRITE
+ * still changes that slot), and a slot that did not run
+ * (light_main_shared_skipped(), which needs that option too). A slot refused by
+ * another radio user (MPSL) is not reported, so it is not covered.
+ *
+ * Order on a secondary's received frame: count the message first, THEN
  * the frame, so a marker sets the count of the message it came in. Its
  * timer and the frame land at nearly the same moment, in either order; both
- * orders give the same lock (light_clock_event() does not count a message
+ * orders give the same lock (light_clock.h does not count a message
  * twice).
  */
 
@@ -75,11 +82,19 @@ static inline bool light_mode_kept(uint8_t mode)
 	return mode != 0u && BIKE_LIGHT_MODE_ADVERTISED(mode);
 }
 
-/* A transmission of the reference channel: the ticks it owes. */
-static inline void light_tx_ticks(struct radiant_light_master *lm, struct light_clock *clk,
-				  uint32_t now_us)
+/* A message of the reference channel, sent or received: the ticks it owes, and on
+ * a new grid the part of a period on top. A group correction waits for the last
+ * tick, which is now: from an earlier one it would change what was already shown. */
+static inline void light_event_ticks(struct radiant_light_master *lm, struct light_clock *clk,
+				     uint32_t now_us)
 {
-	for (uint32_t n = light_clock_tx(clk, now_us); n > 0u; n--) {
+	uint32_t rest;
+	uint32_t n = light_clock_event(clk, now_us, &rest);
+	bool corr = lm->corr_set;
+
+	radiant_light_master_run_on(lm, rest);
+	for (; n > 0u; n--) {
+		lm->corr_set = corr && n == 1u;
 		radiant_light_master_tick(lm);
 	}
 }
@@ -89,8 +104,23 @@ static inline void light_tx_ticks(struct radiant_light_master *lm, struct light_
 static inline int light_main_shared_tx(struct radiant_light_master *lm, struct light_clock *clk,
 				       uint32_t now_us, uint8_t *body, bool *acked)
 {
-	light_tx_ticks(lm, clk, now_us);
+	light_event_ticks(lm, clk, now_us);
 	return radiant_light_master_next_shared(lm, body, acked);
+}
+
+/* A main light's shared slot did not run (EVENT_CHANNEL_COLLISION), and `body`,
+ * the frame for it, goes out a period later. True when it is a marker: then it
+ * carries the later message's count now, and the caller writes it again. The
+ * ticks need nothing: the next EVENT_TX owes two. */
+static inline bool light_main_shared_skipped(uint8_t *body)
+{
+	if (body[1] != RADIANT_LIGHT_PAGE_PHASE) {
+		return false;
+	}
+	if (++body[5] == 0u) { /* the count, 16 bits, low byte first */
+		body[6]++;
+	}
+	return true;
 }
 
 /* A secondary's received shared frame: its message counted first (unless
@@ -98,9 +128,7 @@ static inline int light_main_shared_tx(struct radiant_light_master *lm, struct l
 static inline int light_secondary_rx(struct radiant_light_master *lm, struct light_clock *clk,
 				     uint32_t now_us, const uint8_t *frame)
 {
-	if (light_clock_event(clk, now_us, true)) {
-		radiant_light_master_tick(lm);
-	}
+	light_event_ticks(lm, clk, now_us);
 	return radiant_light_master_rx_shared(lm, frame);
 }
 

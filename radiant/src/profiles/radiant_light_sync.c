@@ -543,10 +543,15 @@ static void evaluate_lead(struct radiant_light_sync *s, bool busy)
 	}
 }
 
+/* The main's domain, if this light has the main's phase. After a main was switched
+ * off and on, it may not: it searches for the main with the old phase, and the main
+ * founds a domain. Under its ID the old phase would count as a member far off. */
 static void evaluate_follow(struct radiant_light_sync *s, uint16_t main_dev)
 {
 	for (uint8_t i = 0u; i < s->n_heard; i++) {
-		if (s->heard[i].dev == main_dev) {
+		if (s->heard[i].dev == main_dev &&
+		    (uint32_t)(s->heard[i].off + RADIANT_LIGHT_SYNC_SMALL) <=
+			    2u * RADIANT_LIGHT_SYNC_SMALL) {
 			s->domain = s->heard[i].domain;
 			s->born_ms = s->now_ms - radiant_light_sync_age_floor_ms(s->heard[i].age);
 			s->follow_known = true;

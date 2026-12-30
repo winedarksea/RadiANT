@@ -8,8 +8,9 @@ common:
     - radiant
     - bike_light
 tests:
+  # The ports' default light, which has group sync.
   bike_light.join: {}
-  bike_light.join.sync:
+  bike_light.join.no_sync:
     extra_args:
-      - LIGHT_GROUP_SYNC=1
-      - CONFIG_RADIANT_MAX_CHANNELS=4
+      - LIGHT_GROUP_SYNC=0
+      - CONFIG_RADIANT_MAX_CHANNELS=2

@@ -221,13 +221,16 @@ every starting phase and over two hours of drift.
 A light can join with its `0x23` slot already on the main's shared slot. It then does
 not hear the main at all, because its radio sends and listens for a reply at that
 moment, so it cannot measure the gap either. In a simulation that is so for 3.5 % of
-the phases with a CH572's radio timing; on the bench a CH572 light once took 17 s to
+the phases with a CH572's radio timing; on the bench a CH572 light once took 18 s to
 get in step (2026-12-29). A light that hears no shared frame for 1.5 s after joining
 therefore moves its slot as if the shared slot were on it. If it still hears nothing it
 moves again every 8 s: four moves at most before its 30 s search ends.
 A controller that follows the light's own channel has to find it again after each.
-`tests/join` runs the ports' whole light, without and with group sync, against a main at every phase, on a
-simulated radio; the fix has not run on the bench yet.
+`tests/join` runs the ports' whole light, without and with group sync, against a main at every
+phase, on a simulated radio. [On the bench](../../docs/evidence/bench/2026-12-29-lights.md#joining) (three lights), without the
+fix 2 of 50 network starts formed no network in 90 s and 1 of 144 joins was 8 s or more late;
+with it, 0 of 180 joins in 60 starts. That is too few to show a difference: the evidence for the
+fix is the simulation.
 
 Lights that are not connected yet keep whatever phase they were switched on with, as
 all ANT masters do, so now and then two overlap and a controller takes 15-30 s
@@ -238,11 +241,16 @@ to find one of them.
 from before the command gets it again, up to four times ([device-profiles.md](../../docs/device-profiles.md)
 section 3.21).
 
-**Group sync across riders** (`CONFIG_RADIANT_LIGHT_GROUP_SYNC=y` in
-`prj.conf`, `docs/device-profiles.md` §3.21). **It has only run in simulation: no
-beacon has been sent on the air yet.** Build with
-`-DCONFIG_RADIANT_LIGHT_GROUP_SYNC=n` for a light without it: two channels, no
-beacon and no scan. Channel `BEACON_CH`
+**Group sync across riders** (`docs/device-profiles.md` §3.21) is on by default, on
+every board (`CONFIG_RADIANT_LIGHT_GROUP_SYNC=y` in `prj.conf`), and on the CH572 and
+PB-03F lights where it fits. **It has only run in simulation: no beacon has been sent
+on the air yet.** It costs two more radio channels, one for a beacon about every
+0.6 s and one for a receiver that is on 1.1 s in every 20 s; what that takes from a
+battery has not been measured. **To turn it off**, build with
+`-DCONFIG_RADIANT_LIGHT_GROUP_SYNC=n`: two channels, no beacon and no scan. A main
+light without it keeps its whole network out of step with other riders. So a
+steady-only light has it too, though nothing shows on it: as a main light it passes
+the group's timing on. For one that is always used alone, turn it off. Channel `BEACON_CH`
 sends the sync beacon on a channel ID that every light shares (device type
 `0x68`), 0.4-0.7 s after the last one and at a random place clear of the light's
 own slots. `src/light_beacon.h` decides when, and what the page says. The channel

@@ -82,7 +82,7 @@ bool lb_button_down(void)
  * slows the clock to 4 MHz, by SetSysClock(). Both are supplied here, for that
  * one caller. From SRAM: the flash cannot be read while its port is in use.
  *
- * With LIGHT_GROUP_SYNC there is no SRAM left for them and LowPower_Shutdown():
+ * With LIGHT_GROUP_SYNC, the default, there is no SRAM left for them and LowPower_Shutdown():
  * they lie over .bss (ch572.ld, .offcode), and lb_power_off() puts them there.
  */
 #if LIGHT_GROUP_SYNC
@@ -227,7 +227,14 @@ void lb_power_off(void)
 				    RB_SLP_GPIO_EDGE_MODE,
 			    Fsys_Delay_4096);
 	PWR_PeriphWakeUpCfg(ENABLE, RB_SLP_GPIO_WAKE | mode, Fsys_Delay_4096);
-	LowPower_Shutdown(0); /* does not return */
+	LowPower_Shutdown(0);
+	/* It ends in a reset, slept or not. Should that not come, not back into a
+	 * light whose variables are gone: ask again, with the watchdog on. */
+	sys_safe_access_enable();
+	R8_RST_WDOG_CTRL |= RB_WDOG_RST_EN | RB_SOFTWARE_RESET;
+	sys_safe_access_disable();
+	for (;;) {
+	}
 }
 #endif
 

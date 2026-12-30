@@ -5,7 +5,7 @@
 	 * small ones fill what is left (a name that is not there costs nothing). */
 	.bss_rom1 (NOLOAD) : {
 		_sbss_rom1 = .;
-		*(.bss.g.lto_priv.* .bss.api_search)
+		*(.bss.g.lto_priv.* .bss.api_search .bss.rxwords)
 		*(.bss .bss.* COMMON)
 	} > rom1
 	_ebss_rom1 = ALIGN(4);

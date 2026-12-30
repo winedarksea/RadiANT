@@ -68,6 +68,7 @@ function(phy62xx_image target)
 		target_compile_definitions(${target} PRIVATE PHY62XX_ROM_RAM_CHECK=1)
 	elseif(PHY62XX_ROM_RAM)
 		set(_rom_ld "${PHY62XX_ROM_FEW_LD}")
+		target_compile_definitions(${target} PRIVATE PHY62XX_ROM_RAM_USED=1)
 		# Each variable in a section of its own, to be placed in the parts.
 		target_link_options(${target} PRIVATE -fdata-sections -Wl,--defsym=PHY62XX_ROM_RAM=1
 			-Wl,--enable-non-contiguous-regions)

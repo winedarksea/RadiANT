@@ -20,8 +20,8 @@
  * does everything else here: no locks are needed. What bike_light does in a
  * work item or a timer is a due time checked each time round.
  *
- * Group sync across riders is a build option (LIGHT_GROUP_SYNC); without it
- * the light keeps its own network's timing.
+ * Group sync across riders is on by default where it fits (LIGHT_GROUP_SYNC,
+ * light_config.h); without it the light keeps its own network's timing.
  */
 
 #include <stdbool.h>
@@ -30,6 +30,7 @@
 
 #include <radiant/radiant_ant.h>
 #include <radiant/radiant_light_master.h>
+#include <radiant/radiant_own_frame.h>
 #include <radiant/radiant_port.h>
 #include <radiant/radiant_profile_light.h>
 #include <radiant/radiant_radio_hal.h>
@@ -65,6 +66,8 @@
 #define SHARED_CH 1u
 #define BEACON_CH 2u /* LIGHT_GROUP_SYNC */
 #define SCAN_CH   3u
+_Static_assert(CONFIG_RADIANT_MAX_CHANNELS == (LIGHT_GROUP_SYNC ? SCAN_CH : SHARED_CH) + 1u,
+	       "the stack and the light disagree about LIGHT_GROUP_SYNC");
 #define ANT_NETWORK 0u
 /* Slave search before a secondary gives the main light up: 30 s. */
 #define SHARED_SEARCH_TIMEOUT 12u
@@ -151,6 +154,13 @@ static bool closed_seen;
 static uint8_t close_waits;
 static bool kick_wanted;
 
+/* Which channel the pattern clock runs on changes with it. */
+static void set_open_kind(enum shared_kind kind)
+{
+	open_kind = kind;
+	light_clock_new_grid(&clk);
+}
+
 /* bike_light's work item and timer, as due times on the radio clock. */
 static radiant_time_t shared_due = NEVER;
 static radiant_time_t secondary_due = NEVER;
@@ -215,6 +225,13 @@ static void on_scan_rx(const uint8_t *d, uint8_t len)
 
 static radiant_time_t group_due;
 
+/* A call of its own: its arrays are off the stack again before group_step()
+ * opens or closes a channel. */
+static RADIANT_OWN_FRAME bool group_scan_wanted(uint32_t now_ms)
+{
+	return light_group_step(&lm, &gsync, now_ms);
+}
+
 static void group_step(radiant_time_t now)
 {
 	uint8_t page[8];
@@ -224,7 +241,7 @@ static void group_step(radiant_time_t now)
 		return;
 	}
 	group_due = now + GROUP_STEP_US;
-	want = light_group_step(&lm, &gsync, (uint32_t)(now / 1000u));
+	want = group_scan_wanted((uint32_t)(now / 1000u));
 	if (want && !scan_open) {
 		scan_open = radiant_ant_channel_open(SCAN_CH) == RADIANT_WIRE_RESPONSE_NO_ERROR;
 	} else if (!want && scan_open) {
@@ -286,11 +303,19 @@ static void kick(void)
 	}
 }
 
+#if defined(CONFIG_RADIANT_MASTER_LATE_WRITE)
+/* The last frame written to the shared channel: on_shared_skipped() mends a
+ * main's. */
+static uint8_t shared_page[8];
+#endif
+
 static int shared_open(enum shared_kind kind, const struct radiant_light_action_args *a)
 {
 	uint8_t type = kind == SH_MASTER ? RADIANT_WIRE_CHANNEL_TYPE_SHARED_MASTER :
 					   RADIANT_WIRE_CHANNEL_TYPE_SHARED_SLAVE;
-	uint8_t body[8];
+#if !defined(CONFIG_RADIANT_MASTER_LATE_WRITE)
+	uint8_t shared_page[8];
+#endif
 	bool acked = false;
 	bool have;
 
@@ -313,11 +338,11 @@ static int shared_open(enum shared_kind kind, const struct radiant_light_action_
 	}
 	/* The first frame once it is open: a master's first message, a
 	 * slave's reply buffer. */
-	have = radiant_light_master_next_shared(&lm, body, &acked) == 0;
+	have = radiant_light_master_next_shared(&lm, shared_page, &acked) == 0;
 	take_action();
-	open_kind = kind;
+	set_open_kind(kind);
 	if (have) {
-		(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, body);
+		(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, shared_page);
 	}
 	kick();
 	lb_printf("shared %s open: #%u tt 0x%02x\r\n",
@@ -340,7 +365,7 @@ static void shared_work(void)
 
 			closing = true;
 			close_waits = 0u;
-			open_kind = SH_NONE;
+			set_open_kind(SH_NONE);
 			secondary_due = NEVER;
 			shared_rx_at = 0u; /* the old main's grid is not the next one's */
 			if (!lost) {
@@ -431,13 +456,14 @@ static void light_reopen(void)
 	}
 	rephasing = false;
 	light_tx_at = 0u;
+	light_clock_new_grid(&clk); /* the reference, if the main has gone meanwhile */
 	rephases++;
 	/* A page for the first frame, as at start-up (main()). */
 	radiant_light_master_next(&lm, body);
 	take_action();
 	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
 	kick();
-	lb_puts("0x23 moved from the main's slots\r\n");
+	lb_puts("0x23 moved\r\n");
 }
 
 /* Once a second, or less often while no shared frame came (light_slot.h): a
@@ -488,7 +514,7 @@ static void on_light_tx(void)
 	 * (a secondary has its own timer). The tick first: light_glue.h. */
 	light_tx_at = radiant_radio_now();
 	if (open_kind == SH_NONE) {
-		light_tx_ticks(&lm, &clk, now_us());
+		light_event_ticks(&lm, &clk, now_us());
 	}
 	radiant_light_master_next(&lm, body);
 	take_action();
@@ -501,7 +527,9 @@ static void on_light_tx(void)
 
 static void on_shared_master_tx(void)
 {
-	uint8_t body[8];
+#if !defined(CONFIG_RADIANT_MASTER_LATE_WRITE)
+	uint8_t shared_page[8];
+#endif
 	bool acked = false;
 
 	if (open_kind != SH_MASTER) {
@@ -510,15 +538,25 @@ static void on_shared_master_tx(void)
 #if LIGHT_GROUP_SYNC
 	bcn.shared_us = now_us();
 #endif
-	if (light_main_shared_tx(&lm, &clk, now_us(), body, &acked) == 0) {
+	if (light_main_shared_tx(&lm, &clk, now_us(), shared_page, &acked) == 0) {
 		take_action();
-		(void)(acked ? radiant_ant_acknowledge_message_tx(SHARED_CH, 8u, body)
-			     : radiant_ant_broadcast_message_tx(SHARED_CH, 8u, body));
+		(void)(acked ? radiant_ant_acknowledge_message_tx(SHARED_CH, 8u, shared_page)
+			     : radiant_ant_broadcast_message_tx(SHARED_CH, 8u, shared_page));
 	} else {
 		take_action();
 	}
 	kick();
 }
+
+#if defined(CONFIG_RADIANT_MASTER_LATE_WRITE)
+/* The shared slot did not run: its frame goes a period later (light_glue.h). */
+static void on_shared_skipped(void)
+{
+	if (open_kind == SH_MASTER && light_main_shared_skipped(shared_page)) {
+		(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, shared_page);
+	}
+}
+#endif
 
 static void on_shared_rx(const uint8_t *frame)
 {
@@ -580,6 +618,10 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 				counts.shared_tx++;
 			}
 			on_shared_master_tx();
+#if defined(CONFIG_RADIANT_MASTER_LATE_WRITE)
+		} else if (ch == SHARED_CH && code == RADIANT_WIRE_EVENT_CHANNEL_COLLISION) {
+			on_shared_skipped();
+#endif
 		} else if (ch == LIGHT_CH && code == RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
 			light_closed = true;
 			light_reopen();
@@ -588,7 +630,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 				/* Not closed by us: its search timed out, the main
 				 * light is gone (5.2.5). */
 				lb_puts("shared slave lost the main light\r\n");
-				open_kind = SH_NONE;
+				set_open_kind(SH_NONE);
 				secondary_due = NEVER;
 				shared_rx_at = 0u;
 				radiant_light_master_shared_lost(&lm);
@@ -1071,7 +1113,7 @@ static void console_line(const char *l)
 #if HAVE_BUTTON
 	help:
 #endif
-		lb_puts("s c k m b p O X R q" LB_CONSOLE_HELP " (README.md)\r\n");
+		lb_puts("s c k m b p O X R q" LB_CONSOLE_HELP "\r\n");
 		break;
 	}
 }
@@ -1108,10 +1150,14 @@ static void start_refused(void)
 	}
 }
 
-int main(void)
+/* The start in two calls of their own, or the compiler would keep what only they
+ * need on the stack: the settings while the radio opens, both for good. */
+static RADIANT_OWN_FRAME void start_light(void)
 {
 	struct radiant_light_master_cfg cfg;
+#if LIGHT_DEVICE_NUMBER == 0
 	uint8_t body[8];
+#endif
 
 	lb_init();
 #if LIGHT_DEVICE_NUMBER == 0
@@ -1146,6 +1192,11 @@ int main(void)
 		start_refused();
 	}
 	shown_intensity = lm.intensity;
+}
+
+static RADIANT_OWN_FRAME void start_radio(void)
+{
+	uint8_t body[8];
 
 	if (radiant_ant_init() != RADIANT_WIRE_RESPONSE_NO_ERROR ||
 	    radiant_ant_network_address_set(ANT_NETWORK, ant_plus_key) !=
@@ -1175,7 +1226,12 @@ int main(void)
 	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
 	kick();
 	lb_puts("0x23 open\r\n");
+}
 
+int main(void)
+{
+	start_light();
+	start_radio();
 	for (;;) {
 		radiant_time_t now;
 		radiant_time_t t_poll = radiant_radio_now();
@@ -1205,7 +1261,7 @@ int main(void)
 		}
 		/* A secondary's pattern clock between the frames it hears. */
 		if (open_kind == SH_SLAVE && secondary_due <= now) {
-			if (light_clock_event(&clk, (uint32_t)now, false)) {
+			if (light_clock_timer(&clk, (uint32_t)now)) {
 				radiant_light_master_tick(&lm);
 			}
 			secondary_due += LIGHT_CLOCK_PERIOD_US;

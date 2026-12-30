@@ -885,7 +885,13 @@ ZTEST(radiant_light_sync, test_follower_relays_its_mains_domain)
 	setup();
 	zassert_true(radiant_light_sync_step(&s, now, FOLLOW, 777u, false));
 	zassert_false(radiant_light_sync_advert(&s, &d, &a), "nothing to relay yet");
+	/* The main far from its place: restarted, and this light still searches
+	 * for it with the old phase. Not a domain to advertise with that. */
 	hear(777u, 4242u, 5u, false, 3000);
+	close_window(FOLLOW, 777u, false);
+	zassert_false(radiant_light_sync_advert(&s, &d, &a), "not in the main's phase");
+	open_window(FOLLOW);
+	hear(777u, 4242u, 5u, false, 300);
 	hear(888u, 1u, 9u, false, 0); /* a better domain: not a follower's call */
 	close_window(FOLLOW, 777u, false);
 	zassert_true(radiant_light_sync_advert(&s, &d, &a));

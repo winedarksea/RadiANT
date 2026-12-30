@@ -930,7 +930,9 @@ jobs:
           fi
           echo "CH572_SDK_DIR=${sdk}/EVT" >> "${GITHUB_ENV}"
 
-      # The trainer with and without Bluetooth encryption, and with a pairing
+      # The light with group sync (the default, also in a product and without a
+      # button) and without it;
+      # the trainer with and without Bluetooth encryption, and with a pairing
       # button and its light, and `ble_smp_rx` or `ble_pair_button` read back from each: a misspelt CMake option changes nothing and says so
       # only in a warning.
       - name: Build the light, the heart-rate sensor and the trainer
@@ -945,11 +947,35 @@ jobs:
             test -s "${out}/ch572_${app}.elf"
             test -s "${out}/ch572_${app}.bin"
           }
+          has_sync() {  # group sync's state, in light_main.c
+            "${RISCV_GCC_PREFIX}nm" "${RUNNER_TEMP}/build/$1/ch572_light.elf" | grep ' gsync$'
+          }
+          has_off() {  # off mode's code, which lies over .bss (ch572.ld)
+            local at
+            at="$("${RISCV_GCC_PREFIX}nm" "${RUNNER_TEMP}/build/$1/ch572_light.elf" |
+              awk '$3 == "_bss_start" { b = $1 } $3 == "_offcode_end" { e = $1 } END { print b, e }')"
+            [[ "${at}" =~ ^[0-9a-f]+\ [0-9a-f]+$ ]] || { echo "::error::no _bss_start or _offcode_end in $1"; exit 1; }
+            [[ "${at% *}" != "${at#* }" ]]
+          }
           has_pairing() {
             "${RISCV_GCC_PREFIX}nm" "${RUNNER_TEMP}/build/$1/ch572_trainer.elf" | grep ' ble_smp_rx$'
           }
           build light light
-          build light_sync light -DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1
+          build light_product light '-DLIGHT_DEFINES=LIGHT_CONSOLE=0;CH572_RESCUE_USB_MS=0'
+          build light_nosync light -DLIGHT_DEFINES=LIGHT_GROUP_SYNC=0
+          build light_nobutton light -DLIGHT_DEFINES=LIGHT_BUTTON_GPIO=-1
+          has_sync light
+          has_sync light_product
+          has_sync light_nobutton
+          has_off light
+          if has_off light_nobutton; then
+            echo "::error::LIGHT_BUTTON_GPIO=-1 left off mode in the image"
+            exit 1
+          fi
+          if has_sync light_nosync; then
+            echo "::error::LIGHT_GROUP_SYNC=0 left group sync in the image"
+            exit 1
+          fi
           build hr hr
           build trainer trainer -DBLE_SECURITY=ON
           build trainer_open trainer -DBLE_SECURITY=OFF
@@ -964,7 +990,7 @@ jobs:
       # LIGHT_CERTIFIED_MODULE and LIGHT_STEADY_ONLY (a flash mode on its
       # button): the settings that build, and those that must be refused. A
       # refusal counts only with its own message in the log. The PB-03F's
-      # light cannot be built here (its SDK), so the certified rule is
+      # light cannot be built here (its SDK), so its rules are
       # compiled from the two config headers alone.
       - name: A certified or steady-only light refuses other settings
         run: |
@@ -997,6 +1023,8 @@ jobs:
           pb03f
           pb03f -DLIGHT_TX_POWER_LEVEL=4 -DRADIANT_PHY62XX_POWER_TSOP16
           refused 'above +4 dBm' pb03f -DLIGHT_TX_POWER_LEVEL=4
+          refused 'LIGHT_GROUP_SYNC does not fit beside the console' pb03f -DLIGHT_GROUP_SYNC=1
+          pb03f -DLIGHT_GROUP_SYNC=1 -DPHY62XX_ROM_RAM_USED=1
           light steady LIGHT_STEADY_ONLY=1
           refused 'LIGHT_BUTTON_MODES: a mode the light does not advertise' \
             light steady_button 'LIGHT_STEADY_ONLY=1;LIGHT_BUTTON_MODES=1,3,6'

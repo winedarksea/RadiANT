@@ -35,6 +35,7 @@
 #include <radiant/radiant_channel.h> /* RADIANT_CHANNEL_COUNT, for the depth rule */
 #include <radiant/radiant_count.h>
 #include <radiant/radiant_event.h>
+#include <radiant/radiant_own_frame.h>
 
 /* ---------------------------------------------------------------------------
  * Compile-time checks (_Static_assert, not Zephyr's BUILD_ASSERT, since this
@@ -705,7 +706,7 @@ static bool event_filtered(const struct radiant_event_slot *s)
 }
 
 /* Returns false when the filter swallowed the message. */
-static bool deliver(const struct radiant_event_slot *s)
+static RADIANT_OWN_FRAME bool deliver(const struct radiant_event_slot *s)
 {
 	uint8_t         out[RADIANT_EVENT_MSG_MAX];
 	struct radiant_msg msg;

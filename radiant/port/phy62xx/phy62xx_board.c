@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include <radiant/radiant_port.h>
+#include <radiant/radiant_port_stack.h>
 #include <radiant/radiant_radio_hal.h>
 
 #include "phy62xx_board.h"
@@ -131,14 +132,34 @@ __attribute__((naked, used)) void phy62xx_start(void)
 		       ".ltorg");
 }
 
+static __attribute__((noinline)) uint32_t stack_painted(uint32_t words)
+{
+	return radiant_port_stack_painted(&_ebss, words, STACK_PAINT);
+}
+
 uint32_t phy62xx_stack_unused(void)
 {
-	const uint32_t *p = &_ebss;
+	return 4u * stack_painted(((uintptr_t)&_stack_top - (uintptr_t)&_ebss) / 4u);
+}
 
-	while (p < &_stack_top && *p == STACK_PAINT) {
-		p++;
+/* SLEEP_R[2] keeps its value over a reset. Other firmware may use it (THB2 keeps
+ * the time of day there), so only this value counts: phy62xx_board_init() makes
+ * it PHY62XX_START_STACK, and anything else 0. */
+#define STACK_MAGIC 0x4B415453u
+/* An image that fails at every start must still answer ramload.py. In wraps of
+ * TIM3, 4.2 s each. Two: the first may come at once, because an image loaded
+ * into RAM finds the timer running. */
+#define STACK_GRACE 2u
+
+/* phy62xx.ld keeps the loader's window above these words: PHY62XX_STACK_MIN is
+ * more than the window's distance from the top. */
+void phy62xx_stack_check(void)
+{
+	if (radiant_port_stack_spent(stack_painted(RADIANT_PORT_STACK_GUARD),
+				     (uint32_t)(phy62xx_ticks() >> 24), STACK_GRACE)) {
+		AP_AON->SLEEP_R[2] = STACK_MAGIC;
+		phy62xx_reset();
 	}
-	return (uint32_t)((uintptr_t)p - (uintptr_t)&_ebss);
 }
 
 /* ── Watchdog and reset ─────────────────────────────────────────────────── */
@@ -557,7 +578,7 @@ void phy62xx_power_off(uint8_t wake_gpio, bool active_low)
 
 uint32_t phy62xx_start_cause(void)
 {
-	return AP_AON->SLEEP_R[0];
+	return AP_AON->SLEEP_R[0] | AP_AON->SLEEP_R[2];
 }
 
 /* ── Fault ──────────────────────────────────────────────────────────────── */
@@ -596,6 +617,8 @@ void phy62xx_board_init(void)
 	DCDC_CONFIG_SETTING(0x0a);
 	DCDC_REF_CLK_SETTING(1);
 	DIG_LDO_CURRENT_SETTING(1);
+
+	AP_AON->SLEEP_R[2] = (AP_AON->SLEEP_R[2] == STACK_MAGIC) ? PHY62XX_START_STACK : 0u;
 
 	radiant_phy62xx_timebase_start();
 	wdt_init();
