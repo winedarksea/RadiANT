@@ -150,7 +150,10 @@ each part is: [status table](docs/status.md).
   off mode and wake [worked on one kit](docs/evidence/bench/2026-12-30-hands-on.md);
   the current is not measured. A light built without a console needs its own
   `LIGHT_DEVICE_NUMBER`.
-  <!-- TRAINER-RESULT: what the two trainers did on the bench, and what was not run -->
+  Each trainer [ran for an hour on one bench](docs/evidence/bench/2026-12-30-pb03f-trainers.md),
+  loaded into RAM: the ANT+ one with a Garmin stick, the Bluetooth one with a
+  Windows PC. Not tried: an Edge, a phone, Zwift, or a start from flash. The
+  Bluetooth trainer's own answer time was not shown to be within 2 µs of 150.
 - The CH572 apps, and the PB-03F's light and trainers, reset if their stack is used
   up, instead of running on with damaged data (tested on the PC; no board has
   needed it yet).
@@ -245,9 +248,11 @@ each part is: [status table](docs/status.md).
 - MQTT: the pairing window reaches the whole profile table, and `bridge.conf`
   enables `CONFIG_OPENTHREAD_SLAAC`, so a broker off the Thread mesh is reached.
 
-<!-- TRAINER-RESULT: FE-C page 25 showed a new power before the accumulated power
-     had it (every simulated smart trainer); Bluetooth answer time on the PB-03F.
-     Neither fix is merged yet. -->
+- Smart trainer, FE-C page 25: the accumulated power now grows by the power shown
+  in the same page. The CH572 and PB-03F trainers always had this fault, the
+  Zephyr one for a moment after a command.
+- PB-03F Bluetooth answers start about 150 µs after a packet, as the standard
+  asks; they came at 156 µs.
 - `apps/coex154` links again with `rx_ant.conf`.
 
 ### Known issues

@@ -38,11 +38,9 @@ Checks and decisions left over from work that has otherwise landed.
 - [ ] **Release notes.** `publish` takes the body from the version's section of
   `CHANGELOG.md` (`scripts/changelog_section.py`). Read the dispatch run's
   `release-notes` step summary, and date the heading in the tagging commit.
-- [ ] **`TRAINER-RESULT` placeholders** in `CHANGELOG.md`, here and in the
-  [readiness review](docs/release-readiness-2026-12-28.md): fill them from the
-  bench record before the tag.
 - [ ] **Know what the zero-cost check cannot see.** `treadmill` and `smart_trainer`
-  grew by 2 KB of RAM on purpose (work queue stack). The job compares with the
+  grew by 2 KB of RAM on purpose (work queue stack), and both, the dongle and its
+  security build by 148 B of flash (sensor search). The job compares with the
   merge base, so on `master` it compares the image with itself and passes.
 
 ## Before v1.4.0 and hand checks
@@ -50,8 +48,12 @@ Checks and decisions left over from work that has otherwise landed.
 - [ ] **Thread dongle bench test with ADR 0021 decisions 14 and 15** (needs the
   Linux machine's border router). Must pass before v1.4.0 is tagged (owner
   ruling 99).
-- [ ] **PB-03F trainers** (ANT+ and Bluetooth). <!-- TRAINER-RESULT: what the bench
-  run left open --> A phone, an Edge and Zwift are not tried.
+- [ ] **PB-03F trainers** (ANT+ and Bluetooth), not tested
+  ([record](docs/evidence/bench/2026-12-30-pb03f-trainers.md)): an Edge, a phone and
+  Zwift; each image from flash with a power-on; range; commands while two lights
+  send at the same moment (a Garmin stick then held one message and refused the
+  rest, not explained); an exact reading of the Bluetooth answer time, which needs a
+  radio tester.
 - [ ] **Lever's first press after its link ended:** run the
   [bench](docs/evidence/bench/2026-12-29-first-press-runbook.md) (details under
   Equipment Component Service).
