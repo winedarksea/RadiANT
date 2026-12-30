@@ -68,8 +68,9 @@ console and logs. Built for the Feather, the nRF52 DK and the nRF54L15 DK
 (`bike_light.light`).
 
 - **Button** (`sw0`, `src/light_button.h`). A press is the next mode:
-  `CONFIG_BIKE_LIGHT_BUTTON_MODES`, by default steady 100, 60 and 20 %, slow
-  flash, fast flash (`1,3,5,6,7`), without dimming `1,6,7`. It changes only the
+  `CONFIG_BIKE_LIGHT_BUTTON_MODES`, by default steady 100, 60 and 20 %, Beacon +
+  steady, Beacon, fast flash (`1,3,5,62,63,7`), without dimming steady, slow
+  flash, Beacon, fast flash (`1,6,63,7`). It changes only the
   light it is on and holds until a controller asks for something else; the rule
   and its one limit are in `docs/device-profiles.md` §3.21. On a light a
   controller switched off, a press brings back the last lit mode.
@@ -121,7 +122,7 @@ With `CONFIG_BIKE_LIGHT_PWM` the light dims: the board's `pwm-led0` alone
 shows it, at a 1 kHz duty cycle set by `src/light_duty.h`. Off is dark. A
 brake (page 34's or `light brake on`) is full bright whatever the intensity.
 In the steady modes 1–5 the duty is 255 × intensity %. Anything else is
-255 × intensity % × the level's weight (LOW ⅓, MED ⅔, HIGH 1). Both are
+255 × intensity % × the level's weight (LOW 15 %, MED ⅔, HIGH 1). Both are
 linear and never round a lit level to dark. Intensity is the
 mode's (steady 80/60/40/20 % for modes 2–5, which the light then
 advertises) or a controller's Light Settings adjustment; the auto and
@@ -216,6 +217,17 @@ stayed, which neither can tell: a
 controller then hears those two lights' own channels badly for a while, and the
 network goes on. `src/light_slot.h` holds the rule; `tests/clock` covers it from
 every starting phase and over two hours of drift.
+
+A light can join with its `0x23` slot already on the main's shared slot. It then does
+not hear the main at all, because its radio sends and listens for a reply at that
+moment, so it cannot measure the gap either. In a simulation that is so for 3.5 % of
+the phases with a CH572's radio timing; on the bench a CH572 light once took 17 s to
+get in step (2026-12-29). A light that hears no shared frame for 1.5 s after joining
+therefore moves its slot as if the shared slot were on it. If it still hears nothing it
+moves again every 8 s: four moves at most before its 30 s search ends.
+A controller that follows the light's own channel has to find it again after each.
+`tests/join` runs the ports' whole light against a main at every phase, on a
+simulated radio; the fix has not run on the bench yet.
 
 Lights that are not connected yet keep whatever phase they were switched on with, as
 all ANT masters do, so now and then two overlap and a controller takes 15-30 s

@@ -74,7 +74,7 @@ PAIR_US = 100_000         # starts further apart are not the same flash
 MAX_LATENCY_US = 200      # firmware: under half the fastest PWM period
 # A flash under way at a mode change may end differently on each light.
 EVENT_LEAD_US = 2_000_000
-# Every mode under test flashes at least once in 2 s. A longer time without a
+# Every mode under test flashes at least once a second. A longer time without a
 # flash is a light that stopped, also when all stop together.
 MAX_GAP_US = 3_000_000
 # The most a reset may take, from the light's last answer to its reconnection
@@ -82,9 +82,10 @@ MAX_GAP_US = 3_000_000
 # and the most that is excused before the reconnection. Chosen before the
 # counted runs, not measured.
 LEAVE_MAX_US = 20_000_000
-# The lit time and the start-to-start period of each mode (Table 5-1's segment
-# times, as radiant_light_master.c sends them).
-PATTERNS = {6: (2_000_000, 1_000_000), 7: (500_000, 250_000), 63: (1_000_000, 100_000)}
+# The start-to-start period and the lit time of each mode, as
+# radiant_light_master.c sends them. Mode 6 was 2 s with 1 s lit until
+# 2026-12-29: a capture of an older image fails here.
+PATTERNS = {6: (1_000_000, 500_000), 7: (500_000, 250_000), 63: (1_000_000, 100_000)}
 # The medians of both over each window must be this close to the mode's. Lights
 # that correct their phase shorten or hold single flashes, so single flashes
 # are not judged. Chosen before the counted runs.

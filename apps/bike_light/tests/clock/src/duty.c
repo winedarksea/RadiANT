@@ -34,7 +34,7 @@ ZTEST(light_duty, test_full)
 {
 	zassert_equal(light_duty(FLASH, HIGH, 100u, 0u), 255u);
 	zassert_equal(light_duty(FLASH, MED, 100u, 0u), 170u);
-	zassert_equal(light_duty(FLASH, LOW, 100u, 0u), 85u);
+	zassert_equal(light_duty(FLASH, LOW, 100u, 0u), 38u);
 	zassert_equal(light_duty(FLASH, HIGH, 50u, 0u), 128u);
 }
 
@@ -132,10 +132,12 @@ ZTEST(light_duty, test_other_modes_keep_the_weights)
 	static const uint8_t modes[] = {6u, 7u, 8u, 62u, 63u};
 
 	for (size_t k = 0u; k < ARRAY_SIZE(modes); k++) {
-		zassert_equal(light_duty(modes[k], LOW, 100u, 0u), 85u);
+		zassert_equal(light_duty(modes[k], LOW, 100u, 0u), 38u);
 		zassert_equal(light_duty(modes[k], MED, 100u, 0u), 170u);
 		zassert_equal(light_duty(modes[k], HIGH, 100u, 0u), 255u);
 	}
+	/* Mode 62's glow: at least a tenth of the flash. */
+	zassert_true(10u * light_duty(62u, LOW, 100u, 0u) >= light_duty(62u, HIGH, 100u, 0u));
 }
 
 ZTEST_SUITE(light_duty, NULL, NULL, NULL, NULL, NULL);
