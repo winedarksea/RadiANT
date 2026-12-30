@@ -201,7 +201,11 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   callbacks and a hardware check, both still documented. Neither reached
   `radiant/**` link-layer code.
 - **Evidence:** none beyond this record; the policy is enforced by how work is
-  handed out. Related: [third-party.md](third-party.md).
+  handed out. `scripts/check_workq_stack.py`, which the apps' builds run on the
+  linked image, stays out of closed code: the linker's map tells it which bytes
+  come from objects the build compiled or from the toolchain's open libraries,
+  and the disassembler gets a copy in which all other code is zero.
+  Related: [third-party.md](third-party.md).
 
 <a id="adr-0003"></a>
 ## ADR 0003 — Naming, trademark and USB identity
