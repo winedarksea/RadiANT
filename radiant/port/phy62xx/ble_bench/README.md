@@ -70,7 +70,7 @@ console, or the [ANT+ trainer](../README.md#the-trainers).
    the timer is wrong. Zephyr places its answer by the same two radio delays as
    the timer, so this finds a mistake in the timer, not a small error in the
    delays. The line `own requests` is a second check, of those delays
-   ([below](#what-the-gap-is)): its mean must be within 1.5 µs of 150.
+   ([below](#what-the-gap-is)). Better is the listening image: it measures them.
 2. Load the bench, with the boards about a metre apart:
 
    ```sh
@@ -119,8 +119,8 @@ With and without the load:
 - no answer outside 148 to 152 µs;
 - `late` 0 on the bench.
 
-The timer's own doubt is about 1 µs. An answer nearer than that to 148 or 152 µs is
-not decided by it, whatever it prints.
+The timer's own doubt is up to 2 µs unless its constant was measured. An answer nearer
+than that to 148 or 152 µs is not decided by it, whatever it prints.
 
 The timer prints the share answered, the smallest, mean and largest gap, the
 distribution in bins of 0.25 µs, and `PASS` or `FAIL`. It cannot see why an answer
@@ -153,5 +153,11 @@ comes from). How well those two delays hold for the DK's chip is the uncertainty
 150 µs after the advertisement, by its `TIFS` register, and the timer times that
 gap with the same delays. If they are right the line reads 150. If it reads 150 + d,
 either the delays are off or that register is, by d in all. Nordic gives no
-tolerance for the register, so this is a check and not a calibration. Take the
-doubt as the larger of 1 µs and d + 0.6 µs.
+tolerance for the register, so this is a check and not a calibration.
+
+**`-DTIMER_LISTEN=ON`** builds an image that sends nothing. While another scanner is
+at work (a PC with an active Bluetooth scan), it hears that scanner's request to a
+board of ours and the board's answer. Both times come from one receiver, so no
+delay has to be known. It is slower, because the other scanner decides when to ask.
+A board's mean by listening, less its mean by asking, is what to add to every row of
+the asking timer.

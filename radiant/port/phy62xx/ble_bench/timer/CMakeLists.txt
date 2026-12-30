@@ -4,6 +4,12 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(ble_answer_timer)
 target_sources(app PRIVATE src/main.c)
 
+# The image that only listens (src/main.c, "listen").
+option(TIMER_LISTEN "Send nothing; time other scanners' requests" OFF)
+if(TIMER_LISTEN)
+  target_compile_definitions(app PRIVATE TIMER_LISTEN)
+endif()
+
 # The trainer to ask: its device number, which its address carries.
 set(TIMER_TRAINER_NUMBER "" CACHE STRING "Like 23199; empty: the default number")
 # Not if(TIMER_TRAINER_NUMBER): a 0 would count as "not given" and ask for the

@@ -34,6 +34,9 @@
  * spacing is, the specification does not say, so this is a check and not a
  * calibration. The timer adds 1/16 us at each event.
  *
+ * With -DTIMER_LISTEN=ON it sends nothing and needs neither figure: "listen"
+ * below.
+ *
  * Every 5 s: a row for each board it has asked.
  */
 
@@ -84,7 +87,8 @@ static struct row {
 	uint32_t low, high, bin[BINS];
 } rows[BOARDS];
 
-/* Our own requests' gap, by the same two delays. */
+/* Our own requests' gap, by the same two delays; when listening, the length of
+ * the requests heard. */
 static struct {
 	uint32_t n;
 	int32_t min, max;
@@ -183,6 +187,84 @@ static void count(struct row *r, int32_t gap)
 	}
 }
 
+#ifdef TIMER_LISTEN
+/*
+ * listen: another scanner asks, and we hear both the request and the answer. Both
+ * events of the gap come from this one receiver, so its delay cancels out, and no
+ * transmitter of ours is in it: gap = answer's ADDRESS - request's END - 40 us.
+ * What is left is a possible difference between how late ADDRESS and END come. The
+ * request itself shows it: from its ADDRESS to its END there must be 136 us (the
+ * header, two addresses and the CRC: 17 bytes).
+ */
+static void ask(void)
+{
+	uint32_t i, from, begin, end;
+	int32_t length;
+
+	NRF_RADIO->MODECNF0 = RADIO_MODECNF0_RU_Fast << RADIO_MODECNF0_RU_Pos;
+	NRF_RADIO->TIFS = 0;
+	NRF_RADIO->PACKETPTR = (uint32_t)heard;
+	NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk | RADIO_SHORTS_END_DISABLE_Msk;
+	clear();
+	NRF_RADIO->TASKS_RXEN = 1;
+	from = now();
+	while (NRF_RADIO->EVENTS_DEVMATCH == 0u) {
+		if (NRF_RADIO->EVENTS_DISABLED != 0u || now() - from > 50000u * US) {
+			off();
+			return;
+		}
+	}
+	if (!wait(&NRF_RADIO->EVENTS_DISABLED, 1000)) {
+		off();
+		return;
+	}
+	i = NRF_RADIO->DAI;
+	if (NRF_RADIO->CRCSTATUS == 0u || i >= (uint32_t)BOARDS || heard[1] < 6u ||
+	    ((heard[0] & 15u) != 0u && (heard[0] & 15u) != 6u) ||
+	    memcmp(&heard[2], board[i], 6) != 0) {
+		return;
+	}
+	NRF_RADIO->PACKETPTR = (uint32_t)request;
+	clear();
+	NRF_RADIO->TASKS_RXEN = 1;
+	if (!wait(&NRF_RADIO->EVENTS_ADDRESS, 300) || !wait(&NRF_RADIO->EVENTS_DISABLED, 1000)) {
+		off(); /* nobody asked */
+		return;
+	}
+	begin = NRF_TIMER0->CC[1];
+	end = NRF_TIMER0->CC[0];
+	if (NRF_RADIO->CRCSTATUS == 0u || (request[0] & 15u) != 3u || request[1] != 12u ||
+	    memcmp(&request[8], board[i], 6) != 0) {
+		return;
+	}
+	NRF_RADIO->PACKETPTR = (uint32_t)answer;
+	clear();
+	NRF_RADIO->TASKS_RXEN = 1;
+	length = (int32_t)(end - begin);
+	own.min = own.n == 0u ? length : MIN(own.min, length);
+	own.max = own.n == 0u ? length : MAX(own.max, length);
+	own.sum += length;
+	own.n++;
+	rows[i].asked++;
+	if (!wait(&NRF_RADIO->EVENTS_ADDRESS, 1500)) {
+		off();
+		rows[i].none++;
+		return;
+	}
+	from = NRF_TIMER0->CC[1];
+	if (!wait(&NRF_RADIO->EVENTS_DISABLED, 1000)) {
+		off();
+		rows[i].broken++;
+		return;
+	}
+	if (NRF_RADIO->CRCSTATUS == 0u || (answer[0] & 15u) != 4u ||
+	    memcmp(&answer[2], board[i], 6) != 0) {
+		rows[i].broken++;
+		return;
+	}
+	count(&rows[i], (int32_t)(from - end) - 40 * US);
+}
+#else
 /* One advertisement of ours, one question, one answer. */
 static void ask(void)
 {
@@ -266,6 +348,7 @@ static void ask(void)
 	}
 	count(r, (int32_t)(from - end) - FIXED);
 }
+#endif
 
 static void print_us(const char *name, int32_t ticks)
 {
@@ -320,7 +403,11 @@ int main(void)
 		}
 		printk("gap, us (150 +/- 2 wanted); bins of 0.25 us by their lower edge\n");
 		if (own.n != 0u) {
+#ifdef TIMER_LISTEN
+			printk("listening: requests of 136 us, heard %u", own.n);
+#else
 			printk("own requests %u", own.n);
+#endif
 			print_us("min", own.min);
 			print_us("mean", (int32_t)(own.sum / (int64_t)own.n));
 			print_us("max", own.max);

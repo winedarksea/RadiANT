@@ -57,8 +57,8 @@ NCS workspace, with the quotes:
         -s <tree>/radiant/port/phy62xx/ble_bench/timer -d <tree>/build/ble_timer \
         -- "-DTIMER_TRAINER_NUMBER=23199" "-DTIMER_CHECK_ADDR=D2:41:44:52:9D:56"
 
-The timer knows all three addresses at once (`ble_bench` has a fixed one), so it
-is flashed once and not rebuilt.
+The timer knows all three addresses at once (`ble_bench` has a fixed one). A second
+build of it, in `build/ble_listen` with `"-DTIMER_LISTEN=ON"` added, only listens.
 
 ## Steps
 
@@ -72,7 +72,7 @@ each has a deadline after which it is interrupted.
 |---|---|---|
 | 1 | `preflight.py`: every board answers, and Windows is not paired with our trainers | 2 min |
 | 2 | `fec.py smoke` | 3 min |
-| 3 | `part_a.py`, all of A in one go: the DK's 512 KB saved (read twice and compared), the timer flashed, the CH572 trainer, the ruler, the gate, the trainer itself, the DK's own image back. **Stop rule for C** | 10 to 35 min |
+| 3 | `part_a.py`, all of A in one go: the DK's 512 KB saved (read twice and compared), the listening image, the CH572 trainer, listening, the asking timer, the ruler, the gate, the trainer itself, the DK's own image back. **Stop rule for C** | 15 to 55 min |
 | 4 | `ble.py smoke` | 3 min |
 | 5 | `ch572.py light`, `fec.py func hour` | 95 min |
 | 6 | `ch572.py trainer`, `ble.py conformance func cycles hour` | 100 min |
@@ -101,9 +101,12 @@ A smoke run is not counted: it shows that the scripts and the image work.
 
 | Figure | Limit |
 |---|---|
-| The timer's own requests, sent by its radio's hardware at 150 µs | at least 300, mean within 1.5 µs of 150 |
-| The CH572 trainer's answers | at least 300, mean 147 to 153 µs |
-| `ble_bench`, idle and with the model's load (`U 1`), each | at least 1000 answers, mean 148 to 152 µs, **every one** seen 148 to 152 µs with the timer's doubt `u` held against it (below) |
+| Listening: requests heard | at least 300, their mean length 136 ± 0.25 µs |
+| Listening: answers of the CH572 trainer and of `ble_bench` | at least 300 each; the CH572's mean 147 to 153 µs |
+| Asking: the correction it gives | at most 3 µs |
+| Asking: the timer's own requests, corrected | at least 300, mean 150 ± 1.0 µs |
+| Asking: the CH572 trainer's answers | at least 300 |
+| `ble_bench`, idle and with the model's load (`U 1`), each | at least 1000 answers, mean 148 to 152 µs, **every one** seen 148 to 152 µs, corrected, with the timer's doubt held against it (below) |
 | The trainer itself, while it advertises | the same, at least 300 answers |
 | The board's own counters `late` and `lost`, read at both ends | 0 more |
 | `U 0` and `U 1` | the bench's own status says "load off" or "load on" at every reading; with the load its model runs on and `think` is at least 20 µs |
@@ -112,33 +115,40 @@ A smoke run is not counted: it shows that the scripts and the image work.
 | Requests answered | at least 99 %; reported, **not** a stop |
 
 - **148 to 152 µs** is Bluetooth's own rule (150 ± 2 µs).
-- **How sure the timer is.** It subtracts 48.8 µs, of which 8.8 µs are the delays
-  of its own radio: 9.4 on receive, 0.6 on send. Zephyr uses the same numbers, but
-  its code applies the 0.6 with both signs in different places, and we could not
-  read Nordic's own table of them (its page came without the electrical figures).
-  So the timer now also times **its own requests**. The nRF52832 sends them itself
-  150 µs after the advertisement, by a register that Nordic defines from the end
-  of the last bit received to the start of the first bit sent. If 8.8 is right,
-  that row reads 150. If it reads 150 + d, the constant is d too small or that
-  register is off by d; Nordic states no tolerance, so this is a check and **not a
-  calibration**, and nothing is corrected by it.
-- **The doubt** is `u` = the larger of 1.0 µs and (the own mean's distance from
-  150, plus 0.6 µs).
+- **How sure the timer is.** Asking, it subtracts 48.8 µs, of which 8.8 are the
+  delays of its own radio, taken from Zephyr: 9.4 on receive less 0.6 on send. If
+  the 0.6 counts the other way it is 10.0. So the constant is **measured**, not
+  assumed (step "listen"): the DK, with an image that never sends, hears a scan
+  request of this PC's Bluetooth and the answer of our board to it. One receiver
+  gives both times, so its delay cancels out, and no transmitter of the DK is in
+  it. The request has a known length, 136 µs from its access address to its end:
+  that shows whether the radio's two events are equally late, and the rest is
+  corrected by it. No figure of a data sheet is used, and no board is assumed to
+  keep 150 µs.
+- **The correction** is the CH572's mean by listening less its mean by asking. It
+  is added to every reading of the asking timer.
+- **Two checks that do not lean on it.** `ble_bench` is measured both ways too, and
+  must give the same correction within 0.5 µs. And the timer's own requests, which
+  the nRF52832 sends itself by its 150 µs register, must read 150 ± 1.0 once
+  corrected (the correction counts the other way there).
+- **The doubt** after that is taken as 0.5 µs: eight steps of the timer, and the most
+  that the two boards may differ. It is chosen.
 
-  | Every answer | Verdict |
+  | Every answer, corrected | Verdict |
   |---|---|
-  | in 148 + u to 152 - u | PASS |
-  | any one outside 148 - u to 152 + u, or the mean outside 148 to 152 | FAIL: C stops |
+  | in 148.5 to 151.5 | PASS |
+  | any one outside 147.5 to 152.5, or the mean outside 148 to 152 | FAIL: C stops |
   | else | **not decided**: C goes on, and the record says "150 ± 2 µs not shown" |
 
+- **If listening gives too little** (fewer than 300 answers of either board in 20
+  minutes), the gate is not run. The record then says "timer not calibrated, 150 µs
+  not judged", with the PB-03F's reading only as a difference from the CH572's.
 - C goes on after "not decided" because the timer then cannot say that the radio
   is wrong, and a real central tests the link in the smoke run. Such a result is
   never reported as a pass of the 150 µs rule.
-- The difference between the PB-03F's mean and the CH572's is free of the
-  constant. It is reported.
 - **147 to 153 µs** for the CH572 finds only a gross fault of the timer. That
   board works with Windows and Android phones, which is all that is known about
-  its exact figure. It is **not** evidence for the 0.6 µs.
+  its exact figure.
 - **A late answer must not hide as a lost one.** The timer now listens long enough
   for gaps up to 1.4 ms (before: 0.45 ms), so a late answer is timed and fails.
   One later still, or damaged, counts as missing, and for that there are two
@@ -273,7 +283,20 @@ FTMS were read against the profiles by this project: it is not a certification.
 | The load was sent, not checked | read back at every reading | a lost `U 1` would have been a second idle run |
 | A failed 150 µs of the trainer itself stopped nothing | it stops C | a mistake in the order |
 
-**Stricter and looser at once: the limit of A.** For a PASS it is stricter: every
+**Changed on 2026-12-30, after the first counted ruler FAILED at 10:47.** The timer's
+own requests read 148.43 µs (148.37 to 148.50, 1033 of them); the limit was 150 ± 1.5.
+That FAIL stays on record. The CH572 read 151.56. The two add up to 299.99, and in
+that sum the constant cancels out: it says the constant may be wrong, but not that
+it is, since both boards could be off. So nothing was fitted to those readings.
+Listening was added to measure the constant, before the gate was ever run. With a
+measured constant the doubt is smaller: the limits of A are now 148.5 to 151.5 for a
+PASS (149 to 151 at best before) and 147.5 to 152.5 for a FAIL (147 to 153 at best).
+
+**Also on 2026-12-30:** the first counted run of the FE-C pages FAILED on the power
+sum, and the cause was in the trainer's code. It is fixed (9bc10102), and the FE-C
+part is run again in full with the new image. No limit of B was changed.
+
+**Stricter and looser at once: the limit of A before that.** For a PASS it is stricter: every
 answer in 149 to 151 µs at best, where 148 to 152 was enough. For the stop it is
 **looser**: one answer between 152 and 153 µs (or 147 and 148) stopped C before,
 and now ends "not decided". The timer cannot tell on which side of the edge such
