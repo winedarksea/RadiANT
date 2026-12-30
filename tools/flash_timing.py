@@ -38,8 +38,8 @@ silence's end or the reconnection. The silence itself is judged. --resets is
 how many times a light was reset on purpose; any other light leaving fails the
 run. A light that left is left out from 2 s before its last answer until it is
 connected again, and only in the pairs that contain it: --light says which
-input it is on. How long it was away is printed, not judged: that is the light's
-restart and then mostly how long the main took to find it.
+input it is on. How long it was away is printed, not judged: that covers the
+light's restart and, mostly, how long the main took to find it again.
 
 --steady names inputs that must be lit the whole capture and never dark.
 

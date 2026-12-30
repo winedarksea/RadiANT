@@ -140,13 +140,14 @@ per pair:
   **Limit dropped after a FAIL (owner, 2026-12-29).** Until then a light had to be
   connected again within 20 s, a figure chosen before any reset was timed. The
   counted run `reset2` failed it: the CH572 was away 20.2 s. In 24 more resets
-  (uncounted) the lights restarted, and the CH572, asked while it was away, sent every
-  message. 17 were back in 4-10 s, but the stick took 14 and 28 s for two, and
-  98-192 s for three in a row; the run ended before the last two. It is main light and controller in one radio, and in the long cases
-  its own channels collided and it lost the other lights too. So this time says how
-  the stick searches, not how the light restarts. It is printed, and the FAIL
-  stands in the record. The nRF52 DK's image is set to start switched off, so it is
-  dark until it is connected again; the other two start in their last mode.
+  (uncounted) the lights restarted, and the CH572, asked while it was away, sent
+  every message. 16 were back in 4-10 s, but the stick took 14 and 28 s for two,
+  and 98-192 s for three in a row (three more have no time of their own). It is
+  main light and controller in one radio, and in the long cases its own channels
+  collided and it lost the other lights too. So this time says how the stick
+  searches, not how the light restarts. It is printed, and the FAIL stands in the
+  record. The nRF52 DK's image is set to start switched off, so it is dark until
+  it is connected again; the other two start in their last mode.
 - A lock needs 8 flashes, about 8 s in mode 63: the last step of a schedule must
   be at least 15 s longer than the relock limit.
 - The **fixed offset** (median of second minus first) is reported per pair. It
