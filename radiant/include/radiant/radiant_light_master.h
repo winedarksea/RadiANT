@@ -27,7 +27,8 @@
  * - Custom mode 61 ("Brake only"), optional (cfg.brake_only_mode): dark until
  *   a brake lights it, then dark again. Mode 0 is truly off: no brake and no
  *   other override lights it.
- * - Standard flash modes always run at the spec's nominal segment times.
+ * - Standard flash modes always run at fixed segment times: the spec's
+ *   nominal ones, but 500 ms for slow flash (60 flashes a minute).
  * - A network clock: page 0xF8 on the shared channel at address 0 carries
  *   the main light's message count, and every RadiANT light of the network
  *   takes its pattern phase from it, whatever mode it runs. Lights in one

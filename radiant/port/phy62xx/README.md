@@ -143,7 +143,7 @@ with `-DLIGHT_DEFINES="LIGHT_DEVICE_NUMBER=1234;LIGHT_TYPE=0"` at configure time
 | `LIGHT_LAST_MODE` | 1 | Start in the last lit mode, kept in flash |
 | `LIGHT_BUTTON_GPIO` | 9 (pin P15) | The button, in the SDK's numbering; -1 for none |
 | `LIGHT_BUTTON_ACTIVE_LOW` | 0 | 1 for a button to ground (the pull follows it) |
-| `LIGHT_BUTTON_MODES` | `1, 3, 5, 6, 7` (`1, 3, 5` steady only) | The modes a press steps through |
+| `LIGHT_BUTTON_MODES` | `1, 3, 5, 62, 63, 7` (`1, 3, 5` steady only) | The modes a press steps through |
 | `LIGHT_STEADY_ONLY` | 0 | 1: no flash or Beacon mode, for a market that forbids a flashing bicycle light ([maker guide](../../../docs/radiant-light-maker-guide.md#europe)) |
 | `LIGHT_BRAKE_TIMEOUT_MS` | 5000 | How long a brake signal holds |
 | `LIGHT_LED_GPIO` | 4 | The LED's GPIO number, in the SDK's numbering (on the PB-03F kit, 4 is the red LED on pin P7) |
@@ -173,7 +173,8 @@ The rest is `apps/bike_light`'s starter light, from the same headers:
   radio stays on.
 - **Last mode.** The light starts in the last mode it was lit in, written 5 s
   after a change and at off.
-- **Dimming.** The steady modes 2-5 run at 80, 60, 40 and 20 %.
+- **Dimming.** The steady modes 2-5 run at 80, 60, 40 and 20 %, and the glow
+  between the flashes of mode 62 at 15 %.
 - **Watchdog.** The chip resets about 2 s after the main loop stops, or after
   the radio has reported nothing for 20 s.
 
@@ -365,7 +366,8 @@ Not yet tested:
   reopens its 0x23 channel elsewhere when they come within a sixth of a
   period, or when it comes near the main's own 0x23 slot (`phase_check()` in `port/light/light_main.c`, the
   arithmetic in `apps/bike_light/src/light_slot.h`, which the Zephyr light
-  shares).
+  shares). A light that joins with the two slots already on each other hears
+  nothing to measure: after 1.5 s without a shared frame it moves as well.
 - The CPU runs at 48 MHz from the DLL (`PHY62XX_SYS_CLK`). At 16 MHz the stack
   is too slow to acknowledge in ANT's 1.56 ms turnaround.
 - Interrupts go through the ROM's jump table at 0x1fff0000 (entry 224 + IRQ

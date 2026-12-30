@@ -38,6 +38,10 @@ polls on 0x24 for 5 s is looked up on its own channel again. It is logged as
 left, and joined again, only if its page 1 no longer shows its index; else it
 is logged as quiet and left alone. A light that does not show a step's mode at
 the step's end is logged as stuck and fails the run. All 4084 counts, RF 57.
+
+When the stick skips a shared slot, what was loaded goes out a period later. A
+network clock marker is loaded again with that message's count, and each such
+skip is logged as marker_skipped (--no-marker-reload only logs it).
 """
 
 from __future__ import annotations
@@ -81,6 +85,8 @@ ANT_PLUS_KEY = bytes([0xB9, 0xA5, 0x21, 0xFB, 0xBD, 0x72, 0xC3, 0x45])
 RF_FREQ = 57
 PERIOD = 4084                       # 1/32768 s
 PERIOD_S = PERIOD / 32768.0
+CRYSTALS = 300e-6                    # the stick's and the PC's, together
+LOST_AFTER_S = 1.0                   # TX events late for this long: one was lost
 TYPE_LIGHT, TYPE_SHARED = 0x23, 0x24
 TRANS_LIGHT, TRANS_SHARED = 0x05, 0x06
 CH_OWN, CH_SHARED, CH_JOIN = 0, 1, 2
@@ -139,7 +145,7 @@ def state_fields(body: bytes) -> dict:
 
 class MainLight:
     """The pages the main sends, with no I/O. `count` is the number of shared
-    messages so far; the network clock marker carries it (3.21)."""
+    slots so far, sent or skipped; the network clock marker carries it (3.21)."""
 
     def __init__(self, device: int, indices, controller_id: int = 0x52, mode: int = 1):
         self.device = device
@@ -156,14 +162,19 @@ class MainLight:
         self.poll = 0                 # polls made, two per light
         self.events = 0               # page 1 repeats on 0x23
         self.slot = 0
-        self.missed = 0               # EVENT_TX the host did not see
-        self._last_tx = None
+        self.missed = 0               # slots with no EVENT_TX: skipped or lost
+        self._due = None              # when the last TX event was due
+        self._late = None             # since when they come a period late, least
         self._gap = False
+        self.loaded = None            # the last shared frame built
+        self.skips = 0                # collision events since the last TX event
 
     def restart(self) -> None:
         """The shared channel was closed: the next TX event counts the time
         that passed, but none of it as missed."""
-        self._gap = self._last_tx is not None
+        self.skips = 0
+        self._late = None
+        self._gap = self._due is not None
 
     def answered(self, body: bytes) -> None:
         """A secondary's page 1, in broadcast layout."""
@@ -179,12 +190,34 @@ class MainLight:
 
     def tx_event(self, now: float) -> bytes:
         """A shared message went out: the next one."""
-        step = 1
-        if self._last_tx is not None:
-            step = max(1, round((now - self._last_tx) / PERIOD_S))
-        self._last_tx = now
-        if not self._gap:
+        if self._due is None:
+            step, self._due = 1, now
+        elif self._gap:
+            step = max(1, round((now - self._due) / PERIOD_S))
+            self._due = now
+        else:
+            # The stick gives one event per slot, TX or collision. The PC may
+            # read one late, so the clock does not count: it only finds an
+            # event that was lost, when all are late for LOST_AFTER_S (those
+            # that waited out a stall of the PC are read at once, not over 1 s).
+            step = 1 + self.skips
+            self._due += step * PERIOD_S
+            lost = round((now - self._due) / PERIOD_S)
+            since, least = self._late or (now, lost)
+            self._late = (since, min(least, lost)) if lost > 0 else None
+            if lost > 0 and now - since >= LOST_AFTER_S:
+                lost = self._late[1]
+                self._late = None
+            elif lost > 0:
+                lost = 0
+            # Early by a slot: an event read late was taken for a lost one.
+            step += lost
+            self._due += lost * PERIOD_S
+            # The two crystals differ by CRYSTALS at most.
+            pull = max(1, step) * PERIOD_S * CRYSTALS
+            self._due += max(-pull, min(pull, now - self._due))
             self.missed += step - 1
+        self.skips = 0
         self._gap = False
         before = self.count
         self.count += step
@@ -192,7 +225,27 @@ class MainLight:
             self.marker_due = True
         return self.shared_body()
 
+    def slot_skipped(self, reload: bool = True):
+        """A collision event on the shared channel. If the loaded frame is a
+        marker, give it the count of the message it now goes out in (`reload`
+        False: leave it) and return (count it had, that count), else None.
+        `count` is not moved: the next TX event counts the skipped slots."""
+        if self._due is None or self._gap:
+            return None
+        self.skips += 1
+        if self.loaded[1] != PAGE_PHASE:
+            return None
+        old = int.from_bytes(self.loaded[5:7], "little")
+        new = (self.count + self.skips + 1) & 0xFFFF
+        if reload:
+            self.loaded = self.loaded[:5] + new.to_bytes(2, "little") + self.loaded[7:]
+        return old, new
+
     def shared_body(self) -> bytes:
+        self.loaded = self._next_shared()
+        return self.loaded
+
+    def _next_shared(self) -> bytes:
         if self.commands:
             self.commands -= 1
             return shared(settings_page(0, self.seq, self.cid, self.mode))
@@ -432,6 +485,7 @@ def run(args) -> int:
     waiting = list(members)         # to be joined, in order
     shared_open = [False]
     collisions = {}
+    markers_skipped = [0]
 
     def send(msg_id, ch, body):
         dev.write(EP_OUT, frame(msg_id, bytes([ch]) + body))
@@ -445,6 +499,14 @@ def run(args) -> int:
         if msg_id == MESG_RESPONSE_EVENT_ID and len(body) >= 3 and body[1] == MESG_EVENT_ID:
             if body[2] == EVENT_COLLISION:
                 collisions[body[0]] = collisions.get(body[0], 0) + 1
+                if body[0] == CH_SHARED and shared_open[0]:
+                    skip = main.slot_skipped(args.marker_reload)
+                    if skip:
+                        if args.marker_reload:
+                            send(MESG_BROADCAST_DATA_ID, CH_SHARED, main.loaded)
+                        markers_skipped[0] += 1
+                        log("marker_skipped", old=skip[0], new=skip[1],
+                            reloaded=args.marker_reload)
             elif body[2] == EVENT_TX and body[0] == CH_SHARED and shared_open[0]:
                 send(MESG_BROADCAST_DATA_ID, CH_SHARED, main.tx_event(now))
             elif body[2] == EVENT_TX and body[0] == CH_OWN:
@@ -554,7 +616,7 @@ def run(args) -> int:
                 stuck = True
                 log("stuck", mode=mode, behind=behind)
         log("end", missed_tx_events=main.missed, collisions=collisions,
-            write_stalls=dev.stalls,
+            write_stalls=dev.stalls, markers_skipped=markers_skipped[0],
             not_connected=[m.index for m in members if not m.joined or m.left])
         return 0 if all(m.joined and not m.left for m in members) and not stuck else 1
     finally:
@@ -734,6 +796,8 @@ def main(argv=None) -> int:
             p.add_argument("--schedule", required=True, help="mode:seconds,...")
             p.add_argument("--device", type=int, default=4242, help="the main's device number")
             p.add_argument("--controller-id", type=int, default=0x52)
+            p.add_argument("--no-marker-reload", dest="marker_reload", action="store_false",
+                           help="leave a skipped marker's old count (shows the fault)")
         else:
             p.add_argument("--device", type=int, required=True)
             p.add_argument("--blocks", type=int, default=16)

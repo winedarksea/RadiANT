@@ -91,6 +91,20 @@ In the build command, replace the `EXTRA_CONF_FILE` line with these two:
 The Feather's red LED then stays dark, as it should. Pin 6 gives a 1 kHz on/off signal for an LED driver; it cannot power
 a bright LED. The driver, its power and the battery wiring are yours to design. We built this example but did not run it.
 
+**Which modes to offer.** The button steps through steady 100, 60 and 20 %, glow + blink (62), airplane-style blink (63) and
+fast flash (7) unless you set another list. A bike computer can pick any mode the light has. In your manual, suggest:
+
+| When | Mode |
+|---|---|
+| Day | 7 fast flash, or 63 airplane-style blink to save battery |
+| Night, alone | 62 glow + blink |
+| Group ride | 5 steady 20 % ([what the Edge's Peloton setting sends](evidence/bench/2026-12-25-light-press.md)) |
+| Two rear lights | one steady, one flashing |
+
+Mode 63 is dark 90 % of the time, so it should not be the only light at night. Modes 5 and 62 need a light that dims. The glow
+of mode 62 is 15 % of full, [a judgement](device-profiles.md#321-bike-lights-device-types-0x23-and-0x24), not a measured optimum: `LIGHT_DUTY_WEIGHT_LOW` in
+[`light_duty.h`](../apps/bike_light/src/light_duty.h) sets it. It also dims any mode of your own that uses the low level.
+
 ## 4. Check the finished light
 
 Use the final enclosure, battery, cable and firmware.
@@ -165,6 +179,11 @@ A US grant does not count in the EU, and neither does the exemption.
 - **Cyber Resilience Act.** Since 11 September 2026 you must
   [report exploited vulnerabilities and severe incidents](eu/vulnerability-handling.md#reporting-to-authorities-article-14), also
   for lights already sold. The rest applies from 11 December 2027. [`docs/eu/`](eu/README.md) has forms and a bike light risk assessment.
+
+**Flash rate.** The UK allows a flashing cycle lamp if it gives 60 to 240 equal flashes a minute
+([guidance](https://www.gov.uk/government/publications/pedal-cycles-lighting/pedal-cycles-lighting) on the Road Vehicles Lighting
+Regulations 1989, as amended). Modes 6, 62 and 63 flash 60 times a minute, and mode 7 120 times. The guidance has more
+conditions than the rate; this project has not checked a light against them.
 
 **Flashing.** Some markets forbid a flashing light on a bicycle. One example is Germany:
 [StVZO §67](https://www.gesetze-im-internet.de/stvzo_2012/__67.html) says flashing headlights and tail lights are not permitted.

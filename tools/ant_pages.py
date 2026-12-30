@@ -7162,7 +7162,7 @@ class LightMaster:
             d["seg"][0] = (LGT_LEVEL_HIGH, LGT_LEVEL_HIGH, LGT_LEVEL_MED,
                            LGT_LEVEL_LOW, LGT_LEVEL_LOW)[mode - 1]
         elif mode in (6, 7):
-            d.update(pattern=LGT_PATTERN_DEFINED, segment_10ms=100 if mode == 6 else 25)
+            d.update(pattern=LGT_PATTERN_DEFINED, segment_10ms=50 if mode == 6 else 25)
             d["seg"][1] = LGT_LEVEL_HIGH
         elif mode in (8, 9):
             d["pattern"] = LGT_PATTERN_RANDOM

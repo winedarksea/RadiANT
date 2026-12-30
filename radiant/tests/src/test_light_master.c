@@ -482,10 +482,16 @@ ZTEST(radiant_light_master, test_beacon_descriptions)
 		      -ENOTSUP);
 }
 
-/* The pattern clock: slow flash is off for the first second and lit for
- * the second; Beacon is lit only for its last 100 ms. */
+/* The pattern clock: slow flash is off for the first half second and lit
+ * for the next; Beacon is lit only for its last 100 ms. Each mode that
+ * flashes does so once a period, 60-240 times a minute (the UK's range),
+ * and its period divides the 2 s cycle, which the sync needs. */
 ZTEST(radiant_light_master, test_pattern_clock_levels)
 {
+	static const uint8_t modes[] = {RADIANT_PROFILE_LIGHT_MODE_SLOW_FLASH,
+					RADIANT_PROFILE_LIGHT_MODE_FAST_FLASH,
+					RADIANT_LIGHT_MODE_BEACON_STEADY,
+					RADIANT_LIGHT_MODE_BEACON};
 	struct radiant_light_master_cfg c = tail_cfg();
 	uint8_t seg;
 
@@ -494,12 +500,12 @@ ZTEST(radiant_light_master, test_pattern_clock_levels)
 	zassert_equal(radiant_light_master_level(&lm, 0u, &seg),
 		      RADIANT_PROFILE_LIGHT_LEVEL_OFF);
 	zassert_equal(seg, 0u);
-	zassert_equal(radiant_light_master_level(&lm, 999999u, NULL),
+	zassert_equal(radiant_light_master_level(&lm, 499999u, NULL),
 		      RADIANT_PROFILE_LIGHT_LEVEL_OFF);
-	zassert_equal(radiant_light_master_level(&lm, 1000000u, &seg),
+	zassert_equal(radiant_light_master_level(&lm, 500000u, &seg),
 		      RADIANT_PROFILE_LIGHT_LEVEL_HIGH);
 	zassert_equal(seg, 1u);
-	zassert_equal(radiant_light_master_level(&lm, 2000000u, NULL),
+	zassert_equal(radiant_light_master_level(&lm, 1000000u, NULL),
 		      RADIANT_PROFILE_LIGHT_LEVEL_OFF, "the pattern repeats");
 
 	c.initial_mode = RADIANT_LIGHT_MODE_BEACON;
@@ -519,6 +525,24 @@ ZTEST(radiant_light_master, test_pattern_clock_levels)
 		      RADIANT_PROFILE_LIGHT_LEVEL_OFF);
 	zassert_equal(radiant_light_master_level(&lm, 903000u, NULL),
 		      RADIANT_PROFILE_LIGHT_LEVEL_HIGH);
+
+	for (size_t i = 0u; i < ARRAY_SIZE(modes); i++) {
+		struct radiant_profile_light_mode_desc d;
+		uint32_t flashes = 0u;
+		uint32_t period_ms;
+		uint8_t n;
+
+		zassert_equal(radiant_light_master_mode_desc(&lm, modes[i], &d), 0);
+		n = radiant_profile_light_mode_segments(&d);
+		for (uint8_t s = 0u; s < n; s++) {
+			flashes += d.seg[s] > d.seg[(s + n - 1u) % n] ? 1u : 0u;
+		}
+		period_ms = d.segment_10ms * 10u * n;
+		zassert_equal(flashes, 1u, "mode %u", modes[i]);
+		zassert_true(period_ms >= 250u && period_ms <= 1000u, "mode %u: %u ms", modes[i],
+			     period_ms);
+		zassert_equal(2000u % period_ms, 0u, "mode %u: %u ms", modes[i], period_ms);
+	}
 }
 
 /* A shared network in the header's order: the main's frame goes out; each

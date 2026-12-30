@@ -4199,9 +4199,9 @@ class TestLightMaster(unittest.TestCase):
     def test_pattern_clock_levels(self):
         m = self.tail(initial_mode=6)
         self.assertEqual(m.level(0), (0, 0))
-        self.assertEqual(m.level(999999)[0], 0)
-        self.assertEqual(m.level(1000000), (3, 1))
-        self.assertEqual(m.level(2000000)[0], 0)
+        self.assertEqual(m.level(499999)[0], 0)
+        self.assertEqual(m.level(500000), (3, 1))
+        self.assertEqual(m.level(1000000)[0], 0)
         m = self.tail(initial_mode=63)
         self.assertEqual(m.level(899999)[0], 0)
         self.assertEqual(m.level(900000)[0], 3)
@@ -4210,6 +4210,15 @@ class TestLightMaster(unittest.TestCase):
         self.assertEqual(m.level(0)[0], 3)
         self.assertEqual(m.level(3000)[0], 0)
         self.assertEqual(m.level(903000)[0], 3)
+        # As the C case: one flash a period, 60-240 a minute, and a period
+        # that divides the 2 s cycle.
+        for mode in (6, 7, 62, 63):
+            d = m.mode_desc(mode)
+            segs = d["seg"][:ap.lgt_mode_segments(d["seg"])]
+            period_ms = d["segment_10ms"] * 10 * len(segs)
+            self.assertEqual(sum(s > segs[i - 1] for i, s in enumerate(segs)), 1, mode)
+            self.assertTrue(60 <= 60000 / period_ms <= 240, (mode, period_ms))
+            self.assertEqual(2000 % period_ms, 0, mode)
 
     def test_init_validation_and_battery(self):
         for kw in (dict(battery=0), dict(battery=8), dict(beacon_level=4),
@@ -4847,7 +4856,7 @@ class TestLightMaster(unittest.TestCase):
 
         Differs from the C helper on purpose: that one takes 125 samples per
         message at us = 0, 1000, ... 124000, so (1) every run reads 0.3 %
-        long (a 1000 ms slow-flash segment reads 1003, over its own
+        long (a 1000 ms segment reads 1003, over its own
         dark_ms + 2 bound with no hold at all), and (2) the us = 0 sample
         lands on the few-us dark blip a hold leaves at each tick
         (test_hold_leaves_no_dark_blip_at_a_tick)."""
@@ -5025,7 +5034,7 @@ class TestLightMaster(unittest.TestCase):
         self.assertEqual(m.mode, 6, "a brake is no mode")
         self.assertEqual(m.output(0), ap.LGT_LEVEL_HIGH)
         self.assertEqual(m.level(0), (0, 0), "the pattern runs on beneath it")
-        self.assertEqual(m.output(1000000), ap.LGT_LEVEL_HIGH)
+        self.assertEqual(m.output(500000), ap.LGT_LEVEL_HIGH)
         self.assertEqual(m.overrides(), 1 << ap.LGT_OVR_BRAKE)
         self.assertEqual(m.event_left, ap.LGT_EVENT_REPEATS)
         self.assertEqual(ap.decode_lgt_state(m.next())["intensity"], ap.LGT_INTENSITY_BRAKE)
@@ -5136,7 +5145,7 @@ class TestLightMaster(unittest.TestCase):
         self.assertEqual(m.event_left, 0, "page 1 shows only a brake")
         self.assertEqual(self.intensity(m), 100)
         self.assertEqual((m.level(0)[0], m.output(0)), (0, ap.LGT_LEVEL_MED))
-        self.assertEqual(m.output(1000000), ap.LGT_LEVEL_HIGH, "the brighter of the two")
+        self.assertEqual(m.output(500000), ap.LGT_LEVEL_HIGH, "the brighter of the two")
         self.assertEqual(m.overrides(), 1 << ap.LGT_OVR_MAKER)
         for _ in range(8):                       # 1000 ms: 9 messages
             m.tick()
@@ -5164,7 +5173,7 @@ class TestLightMaster(unittest.TestCase):
         m.override(2, ap.LGT_LEVEL_HIGH, ap.LGT_OVR_UNTIL_CLEARED)
         m.override(ap.LGT_OVR_BRAKE_LOCAL, ap.LGT_LEVEL_HIGH, ap.LGT_OVR_UNTIL_CLEARED)
         m.rx(self.settings(self.OFF_ALL, 0, beam=ap.LGT_BEAM_OFF, index=0))
-        self.assertEqual((m.output(0), m.output(1000000), m.overrides()), (0, 0, 0))
+        self.assertEqual((m.output(0), m.output(500000), m.overrides()), (0, 0, 0))
         m.override(3, ap.LGT_LEVEL_HIGH, 500)
         self.assertEqual((m.output(0), m.overrides()), (0, 0))
         m.rx(self.settings(self.OFF_ALL, 6, index=0))

@@ -250,6 +250,13 @@ reads.
   moves around it. Effort and cadence also vary a little in the other modes;
   `rider vary=0` (console `v 0`) makes them steady. `trainer_source.h` now says
   that a driver reports measured power, never the target.
+- Bike lights: slow flash (mode 6) flashes 60 times a minute instead of 30, dark for
+  half a second instead of a whole one, as the UK asks for 60 to 240. **A light on
+  older firmware flashes at half the rate beside a new one in this mode.** The low
+  level is 15 % of full instead of a third, so mode 62's flash stands out more from
+  its glow; a maker's own mode that uses the low level gets dimmer too. Both Beacon
+  modes are on the button by default (`1,3,5,62,63,7`, without dimming `1,6,63,7`).
+  Steady-only lights and the brake are unchanged. [Which mode when](docs/device-profiles.md#321-bike-lights-device-types-0x23-and-0x24).
 - The dimmable bike light no longer dims its steady modes twice: 100, 80, 60,
   40 and 20 % are now those duties. `apps/bike_light` on the Feather and the
   Pro Micro has `light uf2` only with the shell.

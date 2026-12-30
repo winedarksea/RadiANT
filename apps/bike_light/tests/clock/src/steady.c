@@ -55,7 +55,7 @@ static void start(struct radiant_light_master *m, uint8_t initial_mode)
 	zassert_equal(radiant_light_master_init(m, &c), 0);
 }
 
-/* The output, sampled for 4 s (two of the slow flash's periods), is one level. */
+/* The output, sampled for 4 s (four of the slow flash's periods), is one level. */
 static void assert_steady(struct radiant_light_master *m, const char *how, int v)
 {
 	uint8_t first = radiant_light_master_output(m, 0u);

@@ -224,7 +224,8 @@
 # 2026-12-29 (wip/rr-t2): 138, radiant.unit.steer_one (a one-entry steer queue).
 # 2026-12-29 (wip/rr-t1): 139, radiant.phy62xx_ble (the PB-03F's Bluetooth link).
 # 2026-12-29 (wip/rr-t1): 140, radiant.phy62xx_loader (the PB-03F's RAM loader).
-min_scenarios: 140
+# 2026-12-29 (wip/rr-deaf): 141, bike_light.join (a light joins a main at every phase).
+min_scenarios: 141
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -1049,7 +1050,8 @@ min_scenarios: 140
 # scenario (test_search.c 3, test_search_rf.c 1), +1 more in multi_addr and steer_one.
 # 2026-12-29 (wip/rr-c1): +1, first presses against the gear changer's scan windows: remote.ble_thread.
 # 2026-12-29 (wip/rr-l4): +13, a main's shared slot with a beacon booked: each radiant.api scenario.
-min_testcases: 41990
+# 2026-12-29 (wip/rr-deaf): +4, bike_light.join 3 (new) and bike_light.clock 1.
+min_testcases: 41994
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1858,7 +1860,11 @@ min_cases.dongle_thread.light_ctrl: 9
 # steady modes dimmed once).
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +2, a USB cable is no start; a press while going off.
 # 2026-12-26 (cassandra, wip/sp-light): +3, devnum.c, the device number from the chip's ID.
-min_cases.bike_light.clock: 71
+# 2026-12-29 (wip/rr-deaf): +1, slot.c: a light that hears no main moves its slot.
+min_cases.bike_light.clock: 72
+# bike_light.join (2026-12-29, cassandra, wip/rr-deaf): the ports' whole light (light_main.c) on the
+# radiant stack and the fake radio joins a main light whose shared slot is at any phase, or silent.
+min_cases.bike_light.join: 3
 # power_meter.idle (2026-12-05, battery mode stream C): what is motion in TIME
 # and CRANK mode, sleep 0 never sleeps, exactly N s of continuous idle, motion
 # restarting the count, the provenance hold, the uptime wrap, the hour ceiling,
