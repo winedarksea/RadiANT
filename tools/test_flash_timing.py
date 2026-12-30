@@ -119,6 +119,14 @@ class TestAnalyse(unittest.TestCase):
         self.assertEqual((p["p50"], p["p99"], p["max"], p["fixed"]), (3000, 3000, 3000, 3000))
         self.assertEqual(r["pairs"]["d3-d4"]["fixed"], -5000)
 
+    def test_a_skipped_marker_event_is_ignored(self):
+        t = self.three()
+        plain = session(t)
+        r = session(t, {"t": 120.0, "event": "marker_skipped", "old": 9, "new": 10,
+                        "reloaded": True})
+        self.assertEqual(r["fail"], [])
+        self.assertEqual(r, plain)
+
     def test_pwm_is_one_flash(self):
         # The CH572's 1.96 kHz and the PB-03F's 500 Hz, dimmed.
         r = run(self.three(40), pwm={1: (510, 170), 2: (2000, 600)})
