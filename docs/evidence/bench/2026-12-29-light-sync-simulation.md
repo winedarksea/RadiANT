@@ -81,12 +81,22 @@ and 227 s at worst. That is why each beacon now has a random place.
 moving in and out of range, half the seeds with
 a sender of false beacons or a light that reports random positions. In 300 seeds:
 
-- 287 pairs of lights could be judged at the end; the median error was 0.27 ms.
+- 293 pairs of lights could be judged at the end; the median error was 0.27 ms or less.
 - No light turned its sync off in a seed without a bad sender.
-- **In 5 seeds (66, 69, 81, 158, 217), all with a bad sender, some lights were not in
+- **In 5 seeds (35, 54, 66, 69, 158), all with a bad sender, some lights were not in
   step at the end.** The design before had 6 such seeds of 300, one of them without a
   bad sender. A bad sender can keep a group out of step
   ([what a stranger can do](../../device-profiles.md#321-bike-lights-device-types-0x23-and-0x24)).
+
+These are with the slow flash of 1 s (mode 6: half a second dark, half a second lit). With the
+shorter one it had until 2026-12-29, the failing seeds were 66, 69, 81, 158 and 217. The tables above
+came out the same with either.
+
+A longer run, seeds 1 to 2600, has rarer failures too: 37 seeds failed, 33 with the old slow flash.
+Five of the 37 had no bad sender (five of the 33 too). In four of these, 331, 754, 1690 and 2332, a light turned its own sync off for
+30 minutes, after two large corrections or two returns to a group it had left within 10 minutes; it goes on
+blinking its own pattern. In 2410 the two ends of a chain of five were 5.07 ms apart; the limit is 4.
+The checks of how long a light is lit and dark failed in no seed.
 
 ## Not covered
 
