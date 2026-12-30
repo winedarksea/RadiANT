@@ -10511,7 +10511,8 @@ ZTEST(api, test_a_late_write_at_its_limit)
 
 /*
  * An acknowledged page written late has the booked slot already, with the
- * option or without. A broadcast written on top of it does not take that slot.
+ * option or without. A broadcast written on top of it is refused, so it does
+ * not take that slot.
  */
 ZTEST(api, test_a_late_write_leaves_an_acknowledged_page)
 {
@@ -10524,7 +10525,8 @@ ZTEST(api, test_a_late_write_leaves_an_acknowledged_page)
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
 		      radiant_ant_acknowledge_message_tx(CH, 8u, ack));
 	memcpy(buf, fresh, sizeof(buf));
-	(void)radiant_ant_broadcast_message_tx(CH, 8u, buf);
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_TRANSFER_IN_PROGRESS,
+		      radiant_ant_broadcast_message_tx(CH, 8u, buf));
 	fake_radio_advance_past_tx(t);
 	sent = tx_sent_at(t);
 	zassert_not_null(sent);

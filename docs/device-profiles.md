@@ -2607,7 +2607,9 @@ out, then builds the next (which goes out a period later); a marker carries
 the count of the message it goes out in, one more than the main's count when
 it builds it. An event handled more than 2.4 ms after the frame is too late for the
 next slot: the last page goes out again, and if it is a marker its count is one too low, unless
-`CONFIG_RADIANT_MASTER_LATE_WRITE` is on (the Zephyr and CH572 lights). A secondary first counts the message a frame came in (the timer
+`CONFIG_RADIANT_MASTER_LATE_WRITE` is on (the Zephyr and CH572 lights). A slot that did not run
+does the same. The PB-03F light has the option off, to save stack: there one skipped slot can still
+make the secondaries hold for one message, until the next marker about a second later. A secondary first counts the message a frame came in (the timer
 may already have fired for it: `light_clock.h` never counts one message
 twice), then passes the frame to `radiant_light_master_rx_shared()`, which
 sets the phase from any marker. The timer and the frame arrive at nearly the
@@ -2633,8 +2635,9 @@ lost their main jumped by 42 and 50 ms. The first event on the new
 place may itself be handled late. The next eight show that, and the light corrects the
 place, not the pattern. What stays is the difference between the most punctual events
 before and after: at most 0.5 ms in 4800 simulated changes with events up to 5 ms late
-(`apps/bike_light/tests/clock/src/step.c`, which fails above 1 ms). A light that handles
-every event late for many seconds, with none on time, falls behind by that lateness:
+(`apps/bike_light/tests/clock/src/step.c`, which fails above 1 ms left, or a step of 0.5 ms at
+one event). A light that handles
+every event late for many seconds, with none on time (not a case of that test), falls behind by that lateness:
 each event moves the place by up to 25 us, so that the light can follow another
 crystal. The first event on time puts it right. A secondary still takes the phase of
 its main at the first marker: that step is meant.
