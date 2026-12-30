@@ -1640,7 +1640,8 @@ uint8_t radiant_light_master_level(const struct radiant_light_master *m, uint32_
 		 * every period that divides 2 s, so the pattern runs on across
 		 * the wrap. A hold keeps a lit segment on for longer. */
 		q = (uint32_t)(base_us(m) % p->period_us);
-		q = (q + us - (m->hold_left > 0u ? held_us(m, p, us) : 0u)) % p->period_us;
+		us -= m->hold_left > 0u ? held_us(m, p, us) : 0u;
+		q = (q + us % p->period_us) % p->period_us;
 	}
 	s = (uint8_t)(q / p->seg_us);
 	if (segment != NULL) {
