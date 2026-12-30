@@ -100,6 +100,10 @@ ZTEST(light_clock, test_wrap)
 	zassert_equal(light_clock_since(&c, 0x00000020u), 0x30u);
 	zassert_true(light_clock_timer(&c, 0x00000010u + P));
 	zassert_equal(light_clock_event(&c, 0xFFFFFFF0u + 2u * P, &rest), 1u);
+	/* Before the last boundary: no ticks, not 2^32 of them. */
+	light_clock_new_grid(&c);
+	zassert_equal(light_clock_event(&c, 0xFFFFFFF0u + 2u * P - 900u, &rest), 0u);
+	zassert_equal(rest, 0u);
 	zassert_equal(rest, 0u);
 }
 

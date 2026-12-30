@@ -92,9 +92,7 @@ static inline void light_event_ticks(struct radiant_light_master *lm, struct lig
 	uint32_t n = light_clock_event(clk, now_us, &rest);
 	bool corr = lm->corr_set;
 
-	if (rest != 0u) {
-		radiant_light_master_run_on(lm, rest);
-	}
+	radiant_light_master_run_on(lm, rest);
 	for (; n > 0u; n--) {
 		lm->corr_set = corr && n == 1u;
 		radiant_light_master_tick(lm);
