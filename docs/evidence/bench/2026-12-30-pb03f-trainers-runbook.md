@@ -173,6 +173,14 @@ A smoke run is not counted: it shows that the scripts and the image work.
 
 ### B. FE-C
 
+**The nRF52 DK's light is silent during part B.** On 2026-12-30 at 12:14 the stick lost
+the control light for 17 s, searched for it, lost pages of the trainer to that search,
+and then refused every new command ("transfer in progress"): that run is a FAIL. The
+cause was measured afterwards. The two lights on the desk, #27782 and #65409, drift past
+each other by 0.032 ms a second, so they send at the same moment once in 65 minutes, and
+12:14:39 was such a moment. So the DK gets the listening image, which never sends, before
+part B, and its own image after it. No limit changed, and the whole of part B is run again.
+
 | Figure | Limit | From |
 |---|---|---|
 | Message period | 8192 counts ± 100 ppm | two crystals of 50 ppm |
