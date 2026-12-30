@@ -447,8 +447,8 @@ static void overflow_fn(struct k_work *item)
  */
 static int crash(const char *how, uint32_t arg)
 {
-	/* initialised here, so scripts/check_workq_stack.py does not size the
-	 * queue for the overflow */
+	/* scripts/check_workq_stack.py knows overflow_fn by name and does not
+	 * size the queue for it */
 	static struct k_work item;
 	struct k_work_q *queue = NULL;
 
