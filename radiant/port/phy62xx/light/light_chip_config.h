@@ -17,8 +17,9 @@
 #define LIGHT_BUTTON_ACTIVE_LOW 0
 #endif
 
-/* Group sync does not fit beside the console, unless zeroed data may go in the
- * ROM's RAM (phy62xx.cmake sets this for PHY62XX_ROM_RAM=ON; README.md, "RAM"). */
+/* Group sync does not fit beside the console (3 KB short), unless zeroed data may
+ * go in the ROM's RAM (phy62xx.cmake sets this for PHY62XX_ROM_RAM=ON; README.md,
+ * "RAM"). light_config.h refuses it then. */
 #if !PHY62XX_ROM_RAM_USED
 #define LIGHT_CHIP_SYNC_OR_CONSOLE 1
 #endif

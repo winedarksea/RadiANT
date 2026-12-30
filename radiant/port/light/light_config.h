@@ -116,14 +116,17 @@ _Static_assert(LIGHT_TX_POWER_LEVEL >= 0 && LIGHT_TX_POWER_LEVEL <= LIGHT_CERTIF
  * (docs/device-profiles.md 3.21, "Group sync across riders"). It costs two more
  * radio channels, and a receiver that is on 1.1 s in every 20 s. 0: with the
  * lights of its own network only. On by default wherever it fits: a chip without
- * the RAM for it beside the console says so (light_chip_config.h). Setting it to
- * 1 there stops the link. */
+ * the RAM for it beside the console says so (light_chip_config.h), and 1 is
+ * refused there. */
 #ifndef LIGHT_GROUP_SYNC
 #if LIGHT_CONSOLE && defined(LIGHT_CHIP_SYNC_OR_CONSOLE)
 #define LIGHT_GROUP_SYNC 0
 #else
 #define LIGHT_GROUP_SYNC 1
 #endif
+#endif
+#if LIGHT_GROUP_SYNC && LIGHT_CONSOLE && defined(LIGHT_CHIP_SYNC_OR_CONSOLE)
+#error "LIGHT_GROUP_SYNC does not fit beside the console on this chip: LIGHT_CONSOLE=0, or its README"
 #endif
 
 #endif /* LIGHT_CONFIG_H_ */
