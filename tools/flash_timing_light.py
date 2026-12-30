@@ -38,6 +38,10 @@ polls on 0x24 for 5 s is looked up on its own channel again. It is logged as
 left, and joined again, only if its page 1 no longer shows its index; else it
 is logged as quiet and left alone. A light that does not show a step's mode at
 the step's end is logged as stuck and fails the run. All 4084 counts, RF 57.
+
+When the stick skips a shared slot, what was loaded goes out a period later. A
+network clock marker is loaded again with that message's count, and each such
+skip is logged as marker_skipped (--no-marker-reload only logs it).
 """
 
 from __future__ import annotations
@@ -159,10 +163,13 @@ class MainLight:
         self.missed = 0               # EVENT_TX the host did not see
         self._last_tx = None
         self._gap = False
+        self.loaded = None            # the last shared frame built
+        self.skips = 0                # collision events since the last TX event
 
     def restart(self) -> None:
         """The shared channel was closed: the next TX event counts the time
         that passed, but none of it as missed."""
+        self.skips = 0
         self._gap = self._last_tx is not None
 
     def answered(self, body: bytes) -> None:
@@ -183,6 +190,7 @@ class MainLight:
         if self._last_tx is not None:
             step = max(1, round((now - self._last_tx) / PERIOD_S))
         self._last_tx = now
+        self.skips = 0
         if not self._gap:
             self.missed += step - 1
         self._gap = False
@@ -192,7 +200,30 @@ class MainLight:
             self.marker_due = True
         return self.shared_body()
 
+    def slot_skipped(self, now: float, reload: bool = True):
+        """A collision event on the shared channel. If the loaded frame is a
+        marker, give it the count of the message it now goes out in (`reload`
+        False: leave it) and return (count it had, that count), else None.
+        `count` is not moved: the next TX event counts the time that passed."""
+        if self._last_tx is None or self._gap or self.loaded[1] != PAGE_PHASE:
+            return None
+        self.skips += 1
+        # No more slots than time has passed for: an event with no slot
+        # skipped changes nothing, and one read late does not count ahead.
+        skipped = min(self.skips, round((now - self._last_tx) / PERIOD_S))
+        old = int.from_bytes(self.loaded[5:7], "little")
+        new = (self.count + skipped + 1) & 0xFFFF
+        if skipped < 1 or new == old:
+            return None
+        if reload:
+            self.loaded = self.loaded[:5] + new.to_bytes(2, "little") + self.loaded[7:]
+        return old, new
+
     def shared_body(self) -> bytes:
+        self.loaded = self._next_shared()
+        return self.loaded
+
+    def _next_shared(self) -> bytes:
         if self.commands:
             self.commands -= 1
             return shared(settings_page(0, self.seq, self.cid, self.mode))
@@ -432,6 +463,7 @@ def run(args) -> int:
     waiting = list(members)         # to be joined, in order
     shared_open = [False]
     collisions = {}
+    markers_skipped = [0]
 
     def send(msg_id, ch, body):
         dev.write(EP_OUT, frame(msg_id, bytes([ch]) + body))
@@ -445,6 +477,14 @@ def run(args) -> int:
         if msg_id == MESG_RESPONSE_EVENT_ID and len(body) >= 3 and body[1] == MESG_EVENT_ID:
             if body[2] == EVENT_COLLISION:
                 collisions[body[0]] = collisions.get(body[0], 0) + 1
+                if body[0] == CH_SHARED and shared_open[0]:
+                    skip = main.slot_skipped(now, args.marker_reload)
+                    if skip:
+                        if args.marker_reload:
+                            send(MESG_BROADCAST_DATA_ID, CH_SHARED, main.loaded)
+                        markers_skipped[0] += 1
+                        log("marker_skipped", old=skip[0], new=skip[1],
+                            reloaded=args.marker_reload)
             elif body[2] == EVENT_TX and body[0] == CH_SHARED and shared_open[0]:
                 send(MESG_BROADCAST_DATA_ID, CH_SHARED, main.tx_event(now))
             elif body[2] == EVENT_TX and body[0] == CH_OWN:
@@ -554,7 +594,7 @@ def run(args) -> int:
                 stuck = True
                 log("stuck", mode=mode, behind=behind)
         log("end", missed_tx_events=main.missed, collisions=collisions,
-            write_stalls=dev.stalls,
+            write_stalls=dev.stalls, markers_skipped=markers_skipped[0],
             not_connected=[m.index for m in members if not m.joined or m.left])
         return 0 if all(m.joined and not m.left for m in members) and not stuck else 1
     finally:
@@ -734,6 +774,8 @@ def main(argv=None) -> int:
             p.add_argument("--schedule", required=True, help="mode:seconds,...")
             p.add_argument("--device", type=int, default=4242, help="the main's device number")
             p.add_argument("--controller-id", type=int, default=0x52)
+            p.add_argument("--no-marker-reload", dest="marker_reload", action="store_false",
+                           help="leave a skipped marker's old count (shows the fault)")
         else:
             p.add_argument("--device", type=int, required=True)
             p.add_argument("--blocks", type=int, default=16)
