@@ -316,6 +316,11 @@ PASS (149 to 151 at best before) and 147.5 to 152.5 for a FAIL (147 to 153 at be
 sum, and the cause was in the trainer's code. It is fixed (9bc10102), and the FE-C
 part is run again in full with the new image. No limit of B was changed.
 
+**And after the 20 connections FAILED** (14:01, advertising again 3.04 s, 21 links
+ended): Windows still held the link of the step before when they began, so the script
+took that link's end for the end of the first of the 20. It now waits until the trainer
+has no link before it starts. The limits did not change.
+
 **Stricter and looser at once: the limit of A before that.** For a PASS it is stricter: every
 answer in 149 to 151 µs at best, where 148 to 152 was enough. For the stop it is
 **looser**: one answer between 152 and 153 µs (or 147 and 148) stopped C before,
