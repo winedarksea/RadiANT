@@ -24,8 +24,7 @@
  *   - Otherwise: the bonded remotes (a BLE slot with the rider role and a
  *     bond) on the filter accept list, and an automatic connection to the
  *     first of them that advertises, while any is not connected. The scan
- *     runs every 500 ms for 31.25 ms (dual-radio 5.4: P95 0.5 s to a press),
- *     and for 1 s after a link that was begun and not made, 30 ms in 60.
+ *     runs every 500 ms for 31.25 ms (dual-radio 5.4: P95 0.5 s to a press).
  *     Reconnecting is not pairing: only bonded remotes, no call needed.
  *
  * Connection parameters: 7.5 ms, latency 0, a 4 s supervision timeout; the
@@ -68,9 +67,6 @@ static struct eq_call call;
 static bool scanning;            /* our call scan */
 static uint16_t scan_interval;   /* its interval, 0.625 ms */
 static bool auto_on;             /* bt_conn_le_create_auto pending */
-static bool auto_fast;           /* and it scans fast (eq_rescan_fast()) */
-static atomic_t unmade;          /* a link with a bonded remote was not made */
-static atomic_t unmade_at;       /* and when that was known, ms */
 static bool create_on;           /* a bt_conn_le_create pending */
 static struct bt_conn *creating;
 static bt_addr_le_t called;      /* the last remote connected for its call */
@@ -313,8 +309,6 @@ static void reconnect_step(void)
 	struct want w = { 0 };
 	struct bt_conn_le_create_param cp =
 		BT_CONN_LE_CREATE_PARAM_INIT(BT_CONN_LE_OPT_NONE, SCAN_INTERVAL, SCAN_WINDOW);
-	bool fast = eq_rescan_fast(k_uptime_get_32(), (uint32_t)atomic_get(&unmade_at),
-				   atomic_get(&unmade) != 0);
 	int rc;
 
 	scan_stop();
@@ -335,10 +329,7 @@ static void reconnect_step(void)
 	bt_foreach_bond(BT_ID_DEFAULT, bond_one, &w);
 	bt_conn_foreach(BT_CONN_TYPE_LE, connected_one, &w);
 	/* the same list as before and already waiting: nothing to do */
-	if (!fast) {
-		atomic_clear(&unmade);  /* before the ms counter comes round */
-	}
-	if (auto_on && fast == auto_fast && w.n == n_listed &&
+	if (auto_on && w.n == n_listed &&
 	    memcmp(w.addr, listed, sizeof(listed[0]) * w.n) == 0) {
 		return;
 	}
@@ -352,11 +343,6 @@ static void reconnect_step(void)
 	for (uint8_t i = 0; i < w.n; i++) {
 		(void)bt_le_filter_accept_list_add(&w.addr[i]);
 	}
-	if (fast) {
-		cp.interval = EQ_CALL_SCAN_INTERVAL_FAST;
-		cp.window = EQ_CALL_SCAN_WINDOW;
-	}
-	auto_fast = fast;
 	rc = bt_conn_le_create_auto(&cp, conn_param());
 	auto_on = rc == 0;
 	if (rc == 0) {
@@ -458,11 +444,7 @@ static void on_connected(struct bt_conn *c, uint8_t err)
 
 static void on_disconnected(struct bt_conn *c, uint8_t reason)
 {
-	if (atomic_test_and_clear_bit(&waiting, bt_conn_index(c)) &&
-	    reason == BT_HCI_ERR_CONN_FAIL_TO_ESTAB) {
-		atomic_set(&unmade_at, (atomic_val_t)k_uptime_get_32());
-		atomic_set(&unmade, 1);
-	}
+	atomic_clear_bit(&waiting, bt_conn_index(c));
 	stamp_ended(reason);
 	(void)eq_lock();
 	eq_again_ended(&again, k_uptime_get(), bt_conn_index(c), reason);

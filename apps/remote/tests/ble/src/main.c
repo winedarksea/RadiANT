@@ -1746,18 +1746,6 @@ ZTEST(rm_ble, test_call_scan_interval)
 	zassert_equal(eq_call_scan_interval(&c), EQ_CALL_SCAN_INTERVAL, "the next window");
 }
 
-/* After a link that was begun and not made, the bonded remotes are scanned for as densely
- * as calls are, and not for long. */
-ZTEST(rm_ble, test_rescan_after_a_link_not_made)
-{
-	zassert_false(eq_rescan_fast(0u, 0u, false), "none yet");
-	zassert_true(eq_rescan_fast(5000u, 5000u, true));
-	zassert_true(eq_rescan_fast(5000u + EQ_RESCAN_MS - 1u, 5000u, true));
-	zassert_false(eq_rescan_fast(5000u + EQ_RESCAN_MS, 5000u, true));
-	zassert_true(eq_rescan_fast(10u, UINT32_MAX - 10u, true), "the counter comes round");
-	zassert_true(EQ_RESCAN_MS <= RM_INPUT_MAX_AGE_MS, "no input lives longer");
-}
-
 ZTEST(rm_ble, test_call_collect)
 {
 	static const uint8_t a1[7] = { 0, 1, 2, 3, 4, 5, 6 };
