@@ -97,6 +97,8 @@ ENDS = {"assert_print"}
 # low-priority work: MPSL_WORK_STACK_SIZE in nrf/subsys/mpsl/init/Kconfig (NCS
 # v3.4.3). That thread's own frames and the open code it calls fit in it too, so
 # one call into a library needs less. Nordic documents no figure for one call.
+# The nRF52840's random numbers come from another closed library (nrf_cc310). For
+# that one the number has no source: it is a guess.
 CLOSED_STACK = 1024
 
 # The toolchain's libraries whose source is open.
