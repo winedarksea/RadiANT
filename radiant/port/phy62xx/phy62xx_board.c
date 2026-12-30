@@ -151,7 +151,6 @@ uint32_t phy62xx_stack_unused(void)
  * into RAM finds the timer running. */
 #define STACK_GRACE 2u
 
-
 /* phy62xx.ld keeps the loader's window above these words: PHY62XX_STACK_MIN is
  * more than the window's distance from the top. */
 void phy62xx_stack_check(void)

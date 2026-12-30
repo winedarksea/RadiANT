@@ -95,7 +95,7 @@ void phy62xx_power_off(uint8_t wake_gpio, bool active_low) __attribute__((noretu
 /* What the software left for the boot ROM before this start: 2 the off mode,
  * 4 a reset (phy62xx_reset()), 0 after power-up. PHY62XX_START_STACK is
  * added after phy62xx_stack_check()'s reset, so that is 12.
- * A watchdog reset and the RAM loader keep the last one. */
+ * A watchdog reset and the RAM loader keep the last one, without that. */
 #define PHY62XX_START_STACK 8u
 uint32_t phy62xx_start_cause(void);
 
