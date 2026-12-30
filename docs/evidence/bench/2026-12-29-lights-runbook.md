@@ -332,6 +332,16 @@ flashed evenly. Both FAILs stand. These two runs are to find the cause.
 
 A fault in 9a and none in 9b points to rider sync, but at about one fault in 6 minutes only if 9a has several.
 
+What is judged, set before both runs. The cause suspected from the code: the CH572's main loop takes the radio's "sent" event
+more than 2.44 ms late, so the old page goes out again and the new one a slot late.
+
+- Every frame of the main on 0x24 is logged, not only `0xF8`. Its slot number is its receive time on a 124.634 ms grid.
+- **The fault** is an `0xF8` whose count less its slot number is 1 lower than its neighbours': the same page twice in a row, or
+  one slot after its due one. It is counted per hour, as are pages of any kind sent twice in a row, and each is matched to a
+  124 ms step of both secondaries.
+- About one in 10 min is expected with sync on. **A 124 ms step without such a marker refutes the suspected cause.**
+- Once there is an image with a fix, the same log is taken again with it.
+
 **Not covered:** two nRF lights, the PB-03F image without a console, a head unit, distance, more than
 three riders, wake from off with a sync image.
 
