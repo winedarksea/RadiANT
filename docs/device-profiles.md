@@ -2633,8 +2633,11 @@ lost their main jumped by 42 and 50 ms. The first event on the new
 place may itself be handled late. The next eight show that, and the light corrects the
 place, not the pattern. What stays is the difference between the most punctual events
 before and after: at most 0.5 ms in 4800 simulated changes with events up to 5 ms late
-(`apps/bike_light/tests/clock/src/step.c`). A secondary still takes the phase of its
-main at the first marker: that step is meant.
+(`apps/bike_light/tests/clock/src/step.c`, which fails above 1 ms). A light that handles
+every event late for many seconds, with none on time, falls behind by that lateness:
+each event moves the place by up to 25 us, so that the light can follow another
+crystal. The first event on time puts it right. A secondary still takes the phase of
+its main at the first marker: that step is meant.
 
 **Brake light and overrides.** `radiant_light_master_output(us)` is what
 the LED shows: the brighter of the pattern (`radiant_light_master_level()`)
