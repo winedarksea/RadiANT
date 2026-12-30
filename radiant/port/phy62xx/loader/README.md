@@ -138,7 +138,8 @@ timer and watchdog do what the SDK's headers say; the bench below shows part of 
 
 ## On the bench (2026-12-29)
 
-On a PB-03F with light #23199 in flash, all built from commit 8495da54:
+On a PB-03F with light #23199 in flash, all built from commit 8495da54
+([record](../../../../docs/evidence/bench/2026-12-29-lights.md#pb-03f-ram-loader)):
 
 - the stage 2 loaded a 55 KB light, and the timing bench
   ([`ble_bench`](../ble_bench/));
