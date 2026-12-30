@@ -277,8 +277,8 @@ The console takes one command per line:
 ### Why the chip started
 
 `start` in `s` is what the software noted before the chip started: 2 before off,
-4 before its own reset, 12 after a [stack](#build) reset, and otherwise 0.
-**On the chip it read `1` both after a wake from off and after the reset button**
+4 before its own reset, and 12 after a [stack](#build) reset. **None of these has
+been seen on the chip: it read `1` both after a wake from off and after the reset button**
 ([record](../../../docs/evidence/bench/2026-12-30-hands-on.md#h3-pb-03f-light)), so it does not tell those two
 apart. Nothing in this repository writes 1; presumably the boot ROM does. What
 it reads after power-up or after the software's own resets has not been checked.

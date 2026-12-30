@@ -245,7 +245,7 @@ The times, their order and the light are those of
 - The console prints `pairing open`, `pairing closed` and `every pairing erased`. In this build `K 0` does
   what the 15 s do.
 - It costs 2.1 KB of flash and no more static SRAM than the build without. The logic is tested on the PC.
-  Tried once on one board (2026-12-30): a wire to ground for the button, an LED on PA4, a Windows PC
+  Tried on one board (2026-12-30): a wire to ground for the button, an LED on PA4, a Windows PC
   as the app ([record](../../../docs/evidence/bench/2026-12-30-hands-on.md#h4-the-trainers-pairing-button)). No real button has been tried.
 
 What sharing the radio takes:
@@ -296,8 +296,8 @@ It is `port/light/`, as on the PB-03F, with these differences:
   off:** `-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=0`. A main light without it keeps its whole
   network out of step with other riders. So a steady-only light has it too, though
   nothing shows on it; for one that is always used alone, turn it off. An image
-  with group sync has run on one board and was
-  [seen by eye](../../../docs/evidence/bench/2026-12-30-hands-on.md#h3-pb-03f-light) in step with two other lights;
+  with group sync has run on one CH572 and was
+  [seen by eye](../../../docs/evidence/bench/2026-12-30-hands-on.md#h3-pb-03f-light) in step with a PB-03F and an nRF52 DK;
   it has not been timed.
 - **The stack with group sync has not been measured.** The compiler's figures come to
   2,912 B, more than the 2,176 B there are, and they leave out the vendor's radio library. But
