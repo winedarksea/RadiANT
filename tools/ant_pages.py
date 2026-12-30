@@ -7616,7 +7616,7 @@ class LightMaster:
         self.sm += 1
         if self.sm % LGT_PHASE_EVERY == 0:
             self.marker_due = True
-        if self.fwd_left:                # the marker waits, never dropped
+        if self.fwd_left:                # the marker waits; lost after an acked one (the .c)
             self.fwd_left -= 1
             return self.fwd, self.fwd_acked
         if self.marker_due:

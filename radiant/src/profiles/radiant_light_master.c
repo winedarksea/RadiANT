@@ -1244,7 +1244,10 @@ int radiant_light_master_next_shared(struct radiant_light_master *m, uint8_t *bo
 		m->marker_due = true;
 	}
 	if (m->fwd_left > 0u) {
-		/* The marker waits a message: delayed, never dropped. */
+		/* The marker waits a message. After an acknowledged forward it is
+		 * lost: the core repeats the command in the slot after it (Rev 5.1
+		 * p.109), and that slot's EVENT_TX loads the next page over the
+		 * marker. The one after it comes a second later. */
 		m->fwd_left--;
 		memcpy(body, m->fwd, 8u);
 		*acked = m->fwd_acked;
