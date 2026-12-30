@@ -90,7 +90,7 @@ per pair:
 - **5 s relock and first lock:** the main sends the network clock about once a
   second (every 8th shared message), and one heard clock corrects a light. At
   30 % loss the chance of losing five in a row is 0.24 %.
-- **3 s without a flash:** every mode tested flashes at least once in 2 s. Do
+- **3 s without a flash:** every mode tested flashes at least once a second. Do
   not put a steady mode in a schedule. It is counted over every flash from the
   first lock to the end, left out or not. A secondary does not go dark when the
   main is silent: it runs its pattern on its own timer and gives the main up
@@ -107,9 +107,14 @@ per pair:
 
   | Mode | Lit | Start to start |
   |---|---|---|
-  | 6 slow flash | 1000 ms | 2000 ms |
+  | 6 slow flash | 500 ms | 1000 ms |
   | 7 fast flash | 250 ms | 500 ms |
   | 63 Beacon | 100 ms | 1000 ms |
+
+  Mode 6 was changed on 2026-12-29, before the next counted run: it was 1000 ms
+  lit and 2000 ms start to start, 30 flashes a minute, and the UK asks for 60 to
+  240. Results of mode 6 from before stay on record; they are of the old timing,
+  and `flash_timing.py` now fails such a capture on its pattern. No limit changed.
 
   For each light, the medians of both over each window of about 20 s must be
   within 20 % of these. This check does not judge single
@@ -140,7 +145,8 @@ per pair:
 
 **What the edges cannot show:** two lights shifted by exactly one period of the
 pattern give the same edges as two lights in step, so this passes. It is not
-visible to the eye either. The network count adds nothing to a result here: the
+visible to the eye either. Since the change of mode 6 this includes a shift of
+1 s in that mode, which its old 2 s period would have shown. The network count adds nothing to a result here: the
 consoles that print it (CH572, nRF52 DK) are not read at one instant, the
 PB-03F has none, and no limit uses it.
 

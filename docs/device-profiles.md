@@ -2530,9 +2530,9 @@ light is the main light, and `mode:N@I` goes through it to light index I.
 
 | Convention | What | Why |
 |---|---|---|
-| Nominal timing | Standard flash modes always run at Table 5-1's segment times: slow flash 1000 ms, fast flash 250 ms, turn signals and hazard 500 ms, self-cancelling turn signals for 4 s. Page 5 says so. | The spec gives "~" values. Lights from different makers blink in step only if they agree on the period. |
+| Nominal timing | Standard flash modes always run at fixed segment times: slow flash 500 ms (60 flashes a minute), fast flash 250 ms, turn signals and hazard 500 ms, self-cancelling turn signals for 4 s. Page 5 says so. All but slow flash are Table 5-1's. | The spec gives "~" values. Lights from different makers blink in step only if they agree on the period. Slow flash was Table 5-1's 1000 ms until 2026-12-29: 30 flashes a minute, dark for a whole second. The table fixes the levels (off, then high) and calls only the times an indication, and the UK asks for 60 to 240 equal flashes a minute from a flashing cycle lamp (Road Vehicles Lighting Regulations 1989, as amended). A light on older RadiANT firmware flashes at half the rate beside a new one in this mode. |
 | Beacon, mode 63 | 1 s period, 100 ms pulse, off between: page 5 `defined`, 10 ms x 10, segments `0,0,0,0,0,0,0,0,0,H`, the pulse last (7.8.6.1). | Attention without annoyance. 1 Hz is inside the aircraft anti-collision range (40-100 flashes/min) and far below the 3-30 Hz photosensitive band. A pulse is seen at about peak x duration below ~100 ms (Bloch, Blondel-Rey), so 100 ms looks about 33 % as bright as steady, against about 5 % for 10 ms. |
-| Beacon + steady, mode 62 | As 63, low between pulses. | For night, group rides, and places where a light must stay lit. |
+| Beacon + steady, mode 62 | As 63, low between pulses. | For night, and places where a light must stay lit. On a light that dims, the glow is 15 % of full, so a tail light's flash is 6.7 times as bright as its glow (`apps/bike_light/src/light_duty.h`; a third until 2026-12-29). |
 | Brake only, mode 61 | Dark until a brake lights it (page 34 or the light's own sensor), then dark again. Optional, off by default (`brake_only_mode`). Page 1 says mode 61, intensity 0 (`0xFD` while a brake shows); page 5 says steady with every level off, since a defined pattern may not be all off (7.8.6.1). The dongle's `mode 61` command picks it, and the dongle reports the light as on, mode 61. | The rider chooses between two dark states (owner ruling 78). Mode 0 is the other: truly off, and no brake or other override lights it. |
 | Steady only | A light's build switch (`CONFIG_BIKE_LIGHT_STEADY_ONLY`, `LIGHT_STEADY_ONLY`), default off: no flash mode 6 or 7 and no Beacon pair. They are absent from pages 2 and 5 and refused as any mode the light lacks (7.18.9). A connect asking for flashing keeps the current mode. A main light still forwards a command for them, and page 1 echoes its sequence number as for any command sent to every light. Send off with mode 0 or a mode the light has: beam "off" with a mode it lacks is ignored too. | Some markets forbid a flashing bicycle light (Germany: StVZO §67). |
 | Beacon level | High for tail and side lights, medium for a headlight, so oncoming traffic is not dazzled. Configurable. | |
@@ -2540,6 +2540,26 @@ light is the main light, and `mode:N@I` goes through it to light index I.
 
 | Group sync across riders | Page `0xF9` in each light's own `0x23` rotation, every 8th message: `[F9][52][01][pos lo][pos hi][domain lo][domain hi][age, bit 7 relay]`. `pos` is the light's place in the 2 s cycle at the frame's transmission, in 1/32768 s. A background scan hears the other riders' lights. Page `0xFA` (`[FA][index][52][01][seq][bit 0 on][FF][FF]`, bytes 0 and 1 swapped on `0x24`) turns it off or on for a rider; page 1 echoes `seq`. Details below. | Riders in a group blink together, whoever made the lights, without a leader and without a controller. Sync is strictly below lighting: it never darkens a light for longer than its mode does. |
 | Brake light and overrides | Page 34's Brake Override (byte 5 bits 2-3: 1 force, 2 cancel) lights a light that advertises Synchronous Brake Light (page 2 byte 6 bit 7) at HIGH until a cancel, or 5 s after the last force (`brake_timeout_ms`); page 1 reports intensity `0xFD` meanwhile. Auto Intensity (bits 0-1: 1 off, 2 on; 0 and 3 no change) is reported as `0xFE` and handed to the maker's `apply()`; a chosen percentage ends it. A light in mode 0 is truly off and stays dark; one in mode 61 is dark until the brake. A maker adds its own sources (an IMU brake, a find-my-light flash) through `radiant_light_master_override()`. | 7.18.7 has a heading and no text, so the spec gives a force no length: the cap means a lost cancel (index-0 commands are broadcast, unacknowledged) cannot leave a brake light on. An override is a layer on the output, never a mode: it moves neither the phase, the mode page 1 reports, the turn-signal timer nor sync, so the pattern runs on beneath it and is still in step when it ends. |
+
+**Which mode when.** Advice, not a rule of the protocol:
+
+| When | Mode |
+|---|---|
+| Day | 7 fast flash, or 63 airplane-style blink to save battery |
+| Night, alone | 62 glow + blink |
+| Group ride | 5 steady 20 % ([what the Edge's Peloton setting sends](evidence/bench/2026-12-25-light-press.md)) |
+| Two rear lights | one steady, one flashing |
+
+Mode 63 is dark 90 % of the time, so it should not be the only light at night.
+Modes 5 and 62 need a light that dims: a single LED that is only on or off shows
+62 as plain steady, so such a light leaves it off its button.
+
+The evidence for a glow is narrow. In a laboratory study people judged better
+how fast a yellow service beacon was coming closer when it dropped to 10 % of
+its peak between flashes instead of going dark (1 Hz, lit half the time;
+[Rea and Bullough 2016](https://doi.org/10.1016/j.trf.2016.09.018)). It did not
+test bicycle lights, 100 ms flashes or less than 10 %. RadiANT's 15 % is a
+judgement, not a measured optimum.
 
 Modes 62 and 63 are plain custom modes to any controller, and page 5
 describes them exactly, so an Edge can list and select them. Mode 61, when
