@@ -11,9 +11,10 @@ when the radio happens to be idle.
 This reads the linked image, except the code of closed libraries, so it needs
 no list that somebody has to keep:
 
-  * every statically defined work item (K_WORK_DEFINE, K_WORK_DELAYABLE_DEFINE:
-    known by its contents, or by a name that ends in `work`) gives its handler,
-    and so does every call of k_work_init() and k_work_init_delayable();
+  * a statically defined work item that is a variable of its own (K_WORK_DEFINE,
+    K_WORK_DELAYABLE_DEFINE: known by its contents, or by a name that ends in
+    `work`) gives its handler, and so does every call of k_work_init() and
+    k_work_init_delayable();
   * handlers in OTHER_QUEUES run on a queue of their own and are left out;
   * the disassembly gives each function's frame and its calls;
   * calls through a pointer are followed for the callbacks in CALLBACKS below;
@@ -29,9 +30,20 @@ has no name. Without a map that fits the image the check fails.
 The need is the deepest handler + the queue thread's own frames + one exception
 frame + the allowance. It is an estimate. It can be too high, because it knows
 which function calls which and not under what condition. It does not see a
-pointer call that is not in CALLBACKS, nor code in a chip's ROM, nor what a
-closed library calls back, nor a handler passed to k_work_init() in
-a variable (counted in the output as "not found").
+pointer call that is not in CALLBACKS (the output counts them), nor code in a
+chip's ROM, nor what a closed library calls back, nor a handler
+passed to k_work_init() in a variable (counted in the output as "not found"),
+nor a k_work_poll item.
+
+It also does not see a work item inside a larger struct that is set up with
+Z_WORK_INITIALIZER. In the image that is a zero, a function's address and two
+more zeros, and so are timers and tables of callbacks (seen in this
+repository's images), so the contents cannot tell them apart. Use
+k_work_init() for such an item. If no handler was found for the system work
+queue but something can put work on it, the check fails.
+
+An image linked with CONFIG_LTO=y fails too: its code comes from objects that
+the link made, so the map no longer says what each byte was compiled from.
 scripts/check_stack_budget.py checks chains named by hand; this finds them.
 """
 
@@ -50,8 +62,10 @@ CALLBACKS = [
     # radiant_sched.c's owner callbacks
     (r"pass|pass_step|notify_done|arm_next|arm_rx_window|arm_tx_op",
      r"api_sched_done|api_sched_armed"),
-    # radiant_transfer.c's io
+    # radiant_transfer.c's io, and radiant_burst.c's own calls of it
     (r"radiant_transfer_\w+|arm_\w+", r"api_xfer_\w+"),
+    (r"finish|release_block", r"api_xfer_done"),
+    (r"retry_packet", r"api_xfer_retry_t_sync"),
     # a kind's operations (struct radiant_act_ops)
     (r"command|op_\w+|act|input_\w+|radiant_act_advance",
      r"radiant_act_(shifting|aero|fan|brake|dropper|tire|suspension|strength)_\w+"),
@@ -67,28 +81,35 @@ CALLBACKS = [
     (r"rand_get|\w*sys_c?s?rand_get", r"entropy_\w+_get_entropy"),
 ]
 
-# Handlers that never run on the system work queue: name -> the .config symbol
-# that must be y for that, or None. Each was read in the source that submits
-# it. A handler that is missing here is counted, so a gap errs on the safe side.
+# Handlers that never run on the system work queue: name -> (the end of the
+# archive(object) it is compiled into, by the linker's map; the .config symbol
+# that must be y for that, or None). Each was read in the source that submits
+# it. A handler that is missing here, or that comes from another object, is
+# counted, so a gap errs on the safe side.
 OTHER_QUEUES = {
     # zephyr/modules/openthread/openthread.c: openthread_work_q
-    "openthread_process": None,
+    "openthread_process": ("libopenthread_utils.a(openthread.c.obj)", None),
     # zephyr/subsys/bluetooth/host: BT RX WQ, bt_long_wq, bt_tx_processor_workq
-    "rx_work_handler": "CONFIG_BT_RECV_WORKQ_BT",
-    "generate_pub_key": "CONFIG_BT_LONG_WQ",
-    "generate_dh_key": "CONFIG_BT_LONG_WQ",
-    "db_hash_process": "CONFIG_BT_LONG_WQ",
-    "tx_processor": "CONFIG_BT_TX_PROCESSOR_THREAD",
+    "rx_work_handler": ("bluetooth__host.a(hci_core.c.obj)", "CONFIG_BT_RECV_WORKQ_BT"),
+    "generate_pub_key": ("bluetooth__host.a(ecc.c.obj)", "CONFIG_BT_LONG_WQ"),
+    "generate_dh_key": ("bluetooth__host.a(ecc.c.obj)", "CONFIG_BT_LONG_WQ"),
+    "db_hash_process": ("bluetooth__host.a(gatt.c.obj)", "CONFIG_BT_LONG_WQ"),
+    "tx_processor": ("bluetooth__host.a(hci_core.c.obj)", "CONFIG_BT_TX_PROCESSOR_THREAD"),
     # nrf/subsys/mpsl/init, nrf/subsys/bluetooth/controller: mpsl_work_submit()
-    "mpsl_low_prio_work_handler": None,
-    "mpsl_calibration_work_handler": None,
-    "receive_work_handler": None,
+    "mpsl_low_prio_work_handler": ("mpsl__init.a(mpsl_init.c.obj)", None),
+    "mpsl_calibration_work_handler": ("mpsl__init.a(mpsl_init.c.obj)", None),
+    "receive_work_handler": ("bluetooth__controller.a(hci_driver.c.obj)", None),
     # radiant/src/radiant_radio_nrf_gate_mpsl.c: gate_wq
-    "request_work_fn": None,
-    "denied_work_fn": None,
+    "request_work_fn": ("radiant.a(radiant_radio_nrf_gate_mpsl.c.obj)", None),
+    "denied_work_fn": ("radiant.a(radiant_radio_nrf_gate_mpsl.c.obj)", None),
     # apps/common/app_restart.c: the bench command that overflows the stack
-    "overflow_fn": None,
+    "overflow_fn": ("libapp.a(app_restart.c.obj)", None),
 }
+
+# The kernel's calls that put work on a queue, and those that always mean the
+# system work queue.
+ANY_SUBMIT = r"[kz]_work_(poll_)?(submit|schedule|reschedule)(_\w+)?"
+SYSTEM_SUBMIT = r"k_work_(poll_submit|submit|schedule|reschedule)"
 
 # A failed assertion ends the image, so what it prints on the way is not work.
 ENDS = {"assert_print"}
@@ -117,14 +138,15 @@ def base(name):
 
 
 class Fn:
-    __slots__ = ("size", "calls", "pointer", "inits")
+    __slots__ = ("size", "calls", "pointer", "inits", "literals")
 
     def __init__(self):
         self.size = 0
         self.calls = set()
-        self.pointer = False
+        self.pointer = 0    # calls through a pointer
         self.inits = []     # handlers given to k_work_init*(): where the
                             # address is stored, or None if it is not a constant
+        self.literals = set()   # where the constants it loads are stored
 
 
 def _regs(text):
@@ -168,8 +190,10 @@ def parse_disassembly(text, left_out=lambda address: None):
             m = re.search(r"\[sp, #-(\d+)\]!", args)
             if m:
                 fn.size += int(m[1])
+        m = re.search(r"\[pc, #\d+\].*\(([0-9a-f]+) <", args)
+        if m:
+            fn.literals.add(int(m[1], 16))
         if re.match(r"r1\b", args) and not op.startswith(("cmp", "cb", "tst", "str")):
-            m = re.search(r"\[pc, #\d+\].*\(([0-9a-f]+) <", args)
             r1 = int(m[1], 16) if m and op.startswith("ldr") else None
         elif op.startswith(("ldrd", "ldm")) and re.search(r"\br1\b", args):
             r1 = None
@@ -178,7 +202,7 @@ def parse_disassembly(text, left_out=lambda address: None):
         if op.startswith("bl"):         # a call may change r1
             r1 = None
         if op.startswith("blx") and "<" not in args:
-            fn.pointer = True
+            fn.pointer += 1
         elif op.startswith("b"):        # bl, and b or b.w as a tail call
             m = re.match(r"([0-9a-f]+)\b", args)
             library = m and left_out(int(m[1], 16))
@@ -189,21 +213,38 @@ def parse_disassembly(text, left_out=lambda address: None):
             elif m and m[1] != name:
                 fn.calls.add(m[1])
         elif op.startswith("bx") and "lr" not in args:
-            fn.pointer = True
+            fn.pointer += 1
     return fns
 
 
 def add_callbacks(fns, table=None):
+    """Follow the pointer calls in the table. What is left in Fn.pointer is the
+    calls that are not followed. A function that the table matches counts as
+    followed, whatever number of pointer calls it has."""
     for fn_name, fn in fns.items():
         if base(fn_name) in ENDS:
             fn.calls.clear()
+            fn.pointer = 0
             continue
         if not fn.pointer:
             continue
         for caller, callee in CALLBACKS if table is None else table:
             if re.fullmatch(caller, base(fn_name)):
-                fn.calls.update(n for n in fns if n != fn_name and
-                                re.fullmatch(callee, base(n)))
+                callees = {n for n in fns if n != fn_name and
+                           re.fullmatch(callee, base(n))}
+                fn.calls |= callees
+                if callees:
+                    fn.pointer = 0
+
+
+def reachable(fns, roots):
+    seen, todo = set(), list(roots)
+    while todo:
+        name = todo.pop()
+        if name in fns and name not in seen:
+            seen.add(name)
+            todo += fns[name].calls
+    return seen
 
 
 def components(fns):
@@ -331,22 +372,43 @@ class Elf32:
 
 def compiled_here(build, objdump):
     """A function that says whether the code of an input file named in the map
-    may be read: an object of this build, or an open toolchain library. An
-    object counts as this build's only if its file is in the build folder, so
-    a closed one that was copied into an archive there does not."""
+    may be read: an object of this build, or an open toolchain library. A member
+    of an archive counts as this build's only if the folder where the build
+    puts that archive's own objects has a file of that name, so neither a
+    closed archive in the build folder nor a closed object that was put into
+    one of our archives does. (The one thing this cannot tell: a closed object
+    added to a target that also compiles a source of the same name.)"""
     @functools.lru_cache(None)
     def real(path):
         return os.path.normcase(os.path.realpath(path))
 
     build = real(build)
     toolchain = os.path.dirname(os.path.dirname(real(objdump)))
-    objects = {f for _, _, files in os.walk(build) for f in files
+    objects = {os.path.normcase(os.path.join(folder, f))
+               for folder, _, files in os.walk(build) for f in files
                if f.endswith((".o", ".obj"))}
+
+    @functools.lru_cache(None)
+    def compiled_for(archive):
+        """The names of the objects that were compiled for an archive."""
+        place, name = os.path.split(archive)
+        target = re.sub(r"^lib|\.(a|lib)$", "", name)
+        if os.path.relpath(archive, build) == os.path.join("app", "libapp.a"):
+            place = build               # Zephyr puts this one in a folder of its own
+        folder = os.path.join(place, "CMakeFiles", target + ".dir")
+        chip = os.path.join(build, "modules", "connectedhomeip")
+        if place == os.path.normcase(os.path.join(chip, "lib")):      # Matter is not built by CMake
+            folder = os.path.join(chip, "obj")
+        return {os.path.basename(o) for o in objects
+                if o.startswith(os.path.normcase(folder) + os.sep)}
 
     def allowed(path, member):
         file = real(os.path.join(build, path.replace("\\", "/")))
         if file.startswith(build + os.sep):
-            return (member or os.path.basename(path)) in objects
+            if member:
+                return os.path.normcase(member) in compiled_for(file)
+            return file in objects and re.search(
+                r"[/\\]cmakefiles[/\\][^/\\]+\.dir[/\\]", file, re.I) is not None
         return (member is not None and file.startswith(toolchain + os.sep) and
                 os.path.basename(file) in OPEN_LIBRARIES)
     return allowed
@@ -366,6 +428,7 @@ class CodeMap:
         self.open = {s: bytearray(s[5]) for s in elf.sections
                      if s[2] & 4 and s[5]}              # SHF_EXECINSTR
         self.closed = []    # (first address, end, library)
+        self.sources = []   # (first address, end, input file) of open code
         sections = {elf.section_name(s): s for s in elf.sections
                     if s[2] & 2 and s[5]}               # SHF_ALLOC
         placed = {}
@@ -394,6 +457,7 @@ class CodeMap:
                     continue
             if section in self.open:
                 self._mark(section, start, size, 1)
+                self.sources.append((start, start + size, file))
         if any(placed.get(s) != (s[3], s[5]) for s in self.open):
             raise ValueError("the map is not this image's")
         for start, end, _ in self.closed:
@@ -421,6 +485,11 @@ class CodeMap:
                 return None
         return next((library for start, end, library in self.closed
                      if start <= address < end), "code of unknown origin")
+
+    def source(self, address):
+        """The input file that open code at an address comes from, or ""."""
+        return next((file for start, end, file in self.sources
+                     if start <= address < end), "")
 
     def readable_elf(self):
         """The image for objdump: code that may not be read is zero, and a
@@ -454,15 +523,30 @@ class CodeMap:
                 f"closed code not read: {', '.join(sorted({c[2] for c in code}))}")
 
 
-def work_handlers(elf, fns, config):
+def on_other_queue(name, source, config):
+    end, symbol = OTHER_QUEUES.get(base(name), (None, None))
+    return (end is not None and source.endswith(end) and
+            (symbol is None or config_value(config, symbol) == "y"))
+
+
+def work_handlers(elf, fns, config, source):
     """(handler name -> the work item's name or the function that initialises
     it, how many initialisations have a handler that is not a constant, how
-    many handlers run on another queue)."""
+    many handlers run on another queue). source(address) names the input file
+    that the code at an address comes from."""
     functions = {}
     for name, value, _, kind in elf.symbols:
         if kind == 2:
             functions.setdefault(value & ~1, name)
-    found = {}
+    found, elsewhere = {}, set()
+
+    def add(address, item):
+        handler = functions[address]
+        if on_other_queue(handler, source(address), config):
+            elsewhere.add(address)
+        else:
+            found[handler] = item
+
     for name, value, size, kind in elf.symbols:
         if kind != 1 or size < 16 or name == "__stdout":
             continue
@@ -470,26 +554,30 @@ def work_handlers(elf, fns, config):
         # queue are 0 and flags is 0, or K_WORK_DELAYABLE. The handler is 0
         # until k_work_init() runs.
         node, handler, queue, flags = (elf.word(value + n) for n in (0, 4, 8, 12))
-        handler = functions.get((handler or 0) & ~1)
-        if handler in fns and (
+        handler = (handler or 0) & ~1
+        if functions.get(handler) in fns and (
                 re.search(r"work(\.\d+)?$", name) or
                 elf.writable(value) and node == queue == 0 and
                 (flags == 0x100 or flags == 0 and size == 16)):
-            found[handler] = name
+            add(handler, name)
     unknown = 0
     for name, fn in fns.items():
         for at in fn.inits:
-            handler = functions.get((elf.word(at) or 0) & ~1) if at else None
-            if handler in fns:
-                found[handler] = name
+            handler = (elf.word(at) or 0) & ~1 if at else None
+            if functions.get(handler) in fns:
+                add(handler, name)
             else:
                 unknown += 1
-    every = len(found)
-    for handler in list(found):
-        symbol = OTHER_QUEUES.get(base(handler), "")
-        if symbol is None or (symbol and config_value(config, symbol) == "y"):
-            del found[handler]
-    return found, unknown, every - len(found)
+    return found, unknown, len(elsewhere)
+
+
+def system_queue_users(elf, fns):
+    """The functions that can put work on the system work queue: the kernel's
+    own, and any other that loads the queue's address."""
+    queue = {value for name, value, _, _ in elf.symbols if name == "k_sys_work_q"}
+    return sorted(n for n, fn in fns.items() if re.fullmatch(SYSTEM_SUBMIT, base(n)) or
+                  base(n) != "k_sys_work_q_init" and
+                  any(elf.word(at) in queue for at in fn.literals))
 
 
 def config_value(text, symbol):
@@ -514,6 +602,12 @@ def main(argv=None):
     limit = int(config_value(config, "CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE") or 0)
     exception = 104 if config_value(config, "CONFIG_FPU") == "y" else 32
 
+    if config_value(config, "CONFIG_LTO") == "y":
+        print("workq stack: FAIL - this image is linked with CONFIG_LTO=y, so the "
+              "linker's map does not say which code is a closed library's. Nothing "
+              "was checked. Turn CONFIG_LTO off to have the stack checked")
+        return 1
+
     with open(args.elf, "rb") as f:
         elf = Elf32(f.read())
     map_file = args.map or os.path.splitext(args.elf)[0] + ".map"
@@ -534,14 +628,21 @@ def main(argv=None):
     code.drop_closed_symbols()
     fns = parse_disassembly(text, code.left_out)
     print(f"workq stack: {code.summary()}")
-    handlers, unknown, elsewhere = work_handlers(elf, fns, config)
+    handlers, unknown, elsewhere = work_handlers(elf, fns, config, code.source)
     if ("z_cstart" in fns and not handlers and not unknown and not elsewhere and
-            not any(re.match(r"[kz]_work_(submit|schedule|reschedule)", n) for n in fns)):
+            not any(re.fullmatch(ANY_SUBMIT, base(n)) for n in fns)):
         print("workq stack: ok - nothing in the image is put on a work queue")
         return 0
     if elsewhere and not handlers and not unknown:
-        print(f"workq stack: ok - all {elsewhere} handlers run on other queues")
-        return 0
+        users = system_queue_users(elf, fns)
+        if not users:
+            print(f"workq stack: ok - all {elsewhere} handlers run on other queues")
+            return 0
+        print(f"workq stack: FAIL - all {elsewhere} handlers that were found run on "
+              f"other queues, but {', '.join(users)} can put work on the system "
+              "work queue. A work item inside a struct is only seen if "
+              "k_work_init() or k_work_init_delayable() sets it up")
+        return 1
     if not handlers or "work_queue_main" not in fns:
         print("workq stack: FAIL - no work items or no work_queue_main in the "
               "image, so nothing was checked")
@@ -553,6 +654,9 @@ def main(argv=None):
                       key=lambda d: d[0])
     need = depth + fns["work_queue_main"].size + exception + args.allowance
     verdict = "ok" if need <= limit else "FAIL"
+    pointers = sum(fns[n].pointer for n in reachable(fns, handlers))
+    print(f"workq stack: not seen: what {pointers} calls through a pointer lead to, "
+          "and any work item inside a struct that Z_WORK_INITIALIZER sets up")
     print(f"workq stack: {verdict} - needs {need} of {limit} bytes "
           f"({len(handlers)} handlers, {unknown} not found, deepest {depth} + queue "
           f"{fns['work_queue_main'].size} + exception {exception} + allowance "

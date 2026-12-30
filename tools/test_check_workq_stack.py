@@ -87,6 +87,15 @@ class FakeElf:
         return address >= 0x2000
 
 
+HCI_CORE = "zephyr/x/libsubsys__bluetooth__host.a(hci_core.c.obj)"
+
+
+def fake_fn(size=0, calls=(), pointer=0):
+    fn = cws.Fn()
+    fn.size, fn.calls, fn.pointer = size, set(calls), pointer
+    return fn
+
+
 class WorkqStack(unittest.TestCase):
     def setUp(self):
         self.fns = cws.parse_disassembly(DUMP)
@@ -97,8 +106,8 @@ class WorkqStack(unittest.TestCase):
             "notify_done.isra.0": 4, "leaf": 16, "api_sched_done": 8,
             "init": 0, "k_work_init_delayable": 0, "tx_processor": 0,
             "checks": 8, "assert_print": 16})
-        self.assertTrue(self.fns["notify_done.isra.0"].pointer)
-        self.assertFalse(self.fns["leaf"].pointer, "a return is no call")
+        self.assertEqual(self.fns["notify_done.isra.0"].pointer, 1)
+        self.assertEqual(self.fns["leaf"].pointer, 0, "a return is no call")
 
     def test_deepest_path_with_a_tail_call_and_a_loop(self):
         depth, path = cws.Deepest(self.fns)("lst_fn")
@@ -135,15 +144,70 @@ class WorkqStack(unittest.TestCase):
         cws.add_callbacks(self.fns)
         self.assertEqual(cws.Deepest(self.fns)("checks")[0], 8 + 16)
 
+    def test_the_callbacks_of_settings_and_of_a_transfer(self):
+        for caller, callee in (("settings_save_one", "settings_zms_save"),
+                               ("zms_flash_write", "nrf_rram_write"),
+                               ("nvs_flash_wrt_entry", "flash_nrf_write"),
+                               ("z_impl_flash_erase", "flash_nrf_erase"),
+                               ("finish", "api_xfer_done"),
+                               ("release_block", "api_xfer_done"),
+                               ("retry_packet", "api_xfer_retry_t_sync")):
+            fns = {caller: fake_fn(8, pointer=1), callee: fake_fn(100)}
+            cws.add_callbacks(fns)
+            self.assertEqual(cws.Deepest(fns)(caller)[0], 108, caller)
+
+    def test_pointer_calls_that_are_not_followed_are_left(self):
+        fns = {"finish": fake_fn(pointer=1), "api_xfer_done": fake_fn(pointer=2),
+               "release_block": fake_fn(), "other": fake_fn(pointer=4),
+               "handler": fake_fn(calls={"finish", "gone"})}
+        cws.add_callbacks(fns)
+        near = cws.reachable(fns, {"handler"})
+        self.assertEqual(near, {"handler", "finish", "api_xfer_done"})
+        self.assertEqual(sum(fns[n].pointer for n in near), 2)
+        fns = {"finish": fake_fn(pointer=1)}
+        cws.add_callbacks(fns)
+        self.assertEqual(fns["finish"].pointer, 1, "nothing in the image to follow")
+
+    def test_a_function_that_loads_the_system_queue_can_put_work_on_it(self):
+        elf = types.SimpleNamespace(symbols=[("k_sys_work_q", 0x3000, 100, 1)],
+                                    word={0x50: 0x3000, 0x60: 0x3004}.get)
+        fns = {n: fake_fn() for n in ("k_sys_work_q_init", "mine", "other",
+                                      "k_work_submit_to_queue")}
+        fns["k_sys_work_q_init"].literals = fns["mine"].literals = {0x50}
+        fns["other"].literals = {0x60}
+        self.assertEqual(cws.system_queue_users(elf, fns), ["mine"])
+        self.assertEqual(self.fns["init"].literals, {0x614, 0x618, 0x61c})
+
+    def test_a_handler_is_on_another_queue_only_if_it_is_the_known_one(self):
+        config = "CONFIG_BT_TX_PROCESSOR_THREAD=y\n"
+        for source in ("", "app/libapp.a(main.c.obj)", "app/libapp.a(hci_core.c.obj)"):
+            found, _, elsewhere = cws.work_handlers(FakeElf(), self.fns, config,
+                                                    lambda address: source)
+            self.assertIn("tx_processor", found, source)
+            self.assertEqual(elsewhere, 0)
+
+    def test_two_handlers_of_one_name_are_told_apart(self):
+        elf = FakeElf()
+        elf.symbols = elf.symbols + [("tx_processor", 0xb01, 4, 2),
+                                     ("my_work", 0x2400, 16, 1)]
+        elf.words = {**elf.words, 0x2404: 0xb01}
+        found, _, elsewhere = cws.work_handlers(
+            elf, self.fns, "CONFIG_BT_TX_PROCESSOR_THREAD=y\n",
+            {0x800: HCI_CORE, 0xb00: "app/libapp.a(main.c.obj)"}.get)
+        self.assertEqual(found.get("tx_processor"), "my_work")
+        self.assertEqual(elsewhere, 1)
+
     def test_handlers(self):
         config = "CONFIG_BT_TX_PROCESSOR_THREAD=y\n"
-        found, unknown, elsewhere = cws.work_handlers(FakeElf(), self.fns, config)
+        found, unknown, elsewhere = cws.work_handlers(FakeElf(), self.fns, config,
+                                                      lambda address: HCI_CORE)
         # tick by its contents, leaf by the k_work_init_delayable() call; not
         # run_time_work (no handler yet) nor a_struct (its flags are no item's)
         self.assertEqual(found, {"lst_fn": "tick", "leaf": "init"})
         self.assertEqual(unknown, 1, "the second call's r1 is not known")
         self.assertEqual(elsewhere, 1)
-        found, _, elsewhere = cws.work_handlers(FakeElf(), self.fns, "")
+        found, _, elsewhere = cws.work_handlers(FakeElf(), self.fns, "",
+                                                lambda address: HCI_CORE)
         self.assertIn("tx_processor", found, "on the system queue without its own")
         self.assertEqual(elsewhere, 0)
 
@@ -219,8 +283,7 @@ datas           0x20000000       0x20 load address 0x00000160
         self.root = Path(folder.name).resolve()
         self.build = self.root / "build"
         (self.build / "zephyr").mkdir(parents=True)
-        (self.build / "app").mkdir()
-        (self.build / "app" / "own.c.obj").write_bytes(b"")
+        self.add_object("CMakeFiles/app.dir/src/own.c.obj")
         self.elf = self.build / "zephyr" / "zephyr.elf"
         self.elf.write_bytes(make_elf(
             [("text", 6, 0x100, self.CODE), ("datas", 3, 0x20000000, self.DATA)],
@@ -230,6 +293,20 @@ datas           0x20000000       0x20 load address 0x00000160
         self.write_map(self.MAP)
         (self.build / "zephyr" / ".config").write_text(
             "CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=2048\n")
+
+    def add_object(self, path):
+        file = self.build / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b"")
+
+    def write_config(self, text):
+        (self.build / "zephyr" / ".config").write_text(text)
+
+    def closed_bytes_given(self, input_file):
+        """What objdump gets of the closed library's code if the map says it
+        comes from input_file."""
+        self.write_map(self.MAP.replace("SDK/lib/libclosed.a(own.c.obj)", input_file))
+        return self.code_given(self.run_check()[2])[0][0x20:0x40]
 
     def write_map(self, text):
         text = text.replace("SDK", (self.root / "sdk").as_posix())
@@ -306,6 +383,28 @@ datas           0x20000000       0x20 load address 0x00000160
         code, _ = self.code_given(self.run_check()[2])
         self.assertEqual(code[0x20:0x40], bytes(0x20))
 
+    def test_a_closed_archive_in_the_build_with_our_object_name_is_left_out(self):
+        self.add_object("modules/lib/CMakeFiles/lib.dir/own.c.obj")
+        self.add_object("modules/connectedhomeip/obj/src/own.c.obj")
+        for archive in ("app/libvendor.a", "libvendor.a", "vendor/libapp.a",
+                        "app/liblib.a", "modules/liblib.a", "modules/lib/vendor.a",
+                        "modules/connectedhomeip/libx.a"):
+            self.assertEqual(self.closed_bytes_given(f"{archive}(own.c.obj)"),
+                             bytes(0x20), archive)
+
+    def test_a_closed_object_in_the_build_is_left_out(self):
+        self.add_object("vendor/own.c.obj")
+        for path in ("vendor/own.c.obj", "own.c.obj", "CMakeFiles/app.dir/own.c.obj"):
+            self.assertEqual(self.closed_bytes_given(path), bytes(0x20), path)
+
+    def test_objects_of_this_build_are_read(self):
+        self.add_object("modules/lib/CMakeFiles/lib.dir/deep/er/own.c.obj")
+        self.add_object("modules/connectedhomeip/obj/src/own.c.obj")
+        for path in ("app/libapp.a(own.c.obj)", "modules/lib/liblib.a(own.c.obj)",
+                     "modules/connectedhomeip/lib/libCHIP.a(own.c.obj)",
+                     "CMakeFiles/app.dir/./src/own.c.obj"):
+            self.assertEqual(self.closed_bytes_given(path), b"\xcc" * 0x20, path)
+
     def test_a_closed_library_beside_libc_is_left_out(self):
         self.write_map(self.MAP.replace("SDK/lib/libclosed.a", "TOOLS/lib/libvendor.a"))
         code, _ = self.code_given(self.run_check()[2])
@@ -329,6 +428,93 @@ datas           0x20000000       0x20 load address 0x00000160
         self.assertIn("no closed code in the image", out)
         self.assertIn(f"needs {8 + 40 + 8 + 32 + 256} of 1024", out)
         self.assertEqual(code, 0)
+
+    def test_code_that_the_map_gives_nobody_costs_the_allowance(self):
+        dump = self.LISTING.replace("120 <TARGET>", "15c <memcpy+0x1c>")
+        self.write_config("CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=1024\n")
+        code, out, _ = self.run_check(dump)
+        self.assertEqual(code, 1)
+        self.assertIn(f"lst_fn 8 > code of unknown origin {cws.CLOSED_STACK}", out)
+
+    def test_an_interrupt_saves_the_fpu_registers_too(self):
+        self.write_config("CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=2048\nCONFIG_FPU=y\n")
+        need = 8 + cws.CLOSED_STACK + 8 + 104 + 256
+        self.assertIn(f"needs {need} of 2048", self.run_check()[1])
+
+    def test_the_output_counts_the_pointer_calls(self):
+        dump = self.LISTING.replace("bl\t140 <memcpy>", "blx\tr3")
+        self.assertIn("not seen: what 1 calls through a pointer lead to",
+                      self.run_check(dump)[1])
+        self.assertIn("not seen: what 0 calls", self.run_check()[1])
+
+    def test_an_image_linked_with_lto_is_not_checked(self):
+        self.write_config("CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=2048\nCONFIG_LTO=y\n")
+        code, out, given = self.run_check()
+        self.assertEqual((code, given), (1, None))
+        self.assertIn("CONFIG_LTO=y", out)
+        self.assertIn("Nothing was checked", out)
+
+    def verdict(self, functions, handlers=(), unknown=0, elsewhere=0):
+        """(exit code, output) for an image with these functions, in which
+        work_handlers() finds this."""
+        listing = "".join(f"\n00000100 <{n}>:\n     100:\tbx\tlr\n" for n in functions)
+        found = dict.fromkeys(handlers, "item"), unknown, elsewhere
+        with mock.patch.object(cws, "work_handlers", return_value=found):
+            return self.run_check(listing)[:2]
+
+    def test_nothing_is_queued(self):
+        code, out = self.verdict(["z_cstart"])
+        self.assertEqual(code, 0)
+        self.assertIn("nothing in the image is put on a work queue", out)
+        for functions, unknown, elsewhere in (
+                (["z_cstart", "k_work_submit"], 0, 0),
+                (["z_cstart", "z_work_submit_to_queue"], 0, 0),
+                (["z_cstart", "k_work_schedule_for_queue"], 0, 0),
+                (["z_cstart", "k_work_reschedule"], 0, 0),
+                (["z_cstart", "k_work_poll_submit"], 0, 0),
+                (["z_cstart"], 1, 0),
+                (["main"], 0, 0)):
+            code, out = self.verdict(functions, (), unknown, elsewhere)
+            self.assertEqual(code, 1, (functions, unknown, elsewhere))
+            self.assertIn("nothing was checked", out)
+        self.assertNotIn("nothing in the image", self.verdict(["z_cstart"], (), 0, 1)[1])
+
+    def test_every_handler_is_on_another_queue(self):
+        kernel = ["z_cstart", "work_queue_main", "k_work_submit_to_queue"]
+        code, out = self.verdict(kernel, (), 0, 2)
+        self.assertEqual(code, 0)
+        self.assertIn("all 2 handlers run on other queues", out)
+        self.assertEqual(self.verdict(kernel, (), 1, 2)[0], 1, "one is not known")
+        self.assertEqual(self.verdict(kernel, (), 0, 0)[0], 1, "none was found")
+        for name in ("k_work_submit", "k_work_schedule", "k_work_reschedule",
+                     "k_work_poll_submit"):
+            code, out = self.verdict(kernel + [name], (), 0, 2)
+            self.assertEqual(code, 1, name)
+            self.assertIn(f"but {name} can put work on the system work queue", out)
+
+    def test_a_work_item_inside_a_struct_does_not_pass(self):
+        """struct { int id; struct k_work work; } with Z_WORK_INITIALIZER, sent
+        with k_work_submit(), beside an item of another queue."""
+        host = "zephyr/x/libsubsys__bluetooth__host.a"
+        self.add_object("zephyr/x/CMakeFiles/subsys__bluetooth__host.dir/ecc.c.obj")
+        self.write_map(self.MAP.replace("SDK/lib/libclosed.a(own.c.obj)",
+                                        f"{host}(ecc.c.obj)")
+                       .replace("0x20000000       0x20", "0x20000000       0x24"))
+        self.elf.write_bytes(make_elf(
+            [("text", 6, 0x100, self.CODE),
+             ("datas", 3, 0x20000000, struct.pack("<9I", 0, 0x121, 0, 0,
+                                                  7, 0, 0x101, 0, 0))],
+            [("lst_fn", 0x101, 16, 2), ("generate_pub_key", 0x121, 16, 2),
+             ("k_work_submit", 0x131, 16, 2), ("pub_key_work", 0x20000000, 16, 1),
+             ("mine", 0x20000010, 20, 1)]))
+        self.write_config("CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=2048\nCONFIG_BT_LONG_WQ=y\n")
+        listing = "".join(f"\n00000{at} <{name}>:\n     {at}:\tbx\tlr\n" for at, name in (
+            ("100", "lst_fn"), ("110", "work_queue_main"), ("120", "generate_pub_key"),
+            ("130", "k_work_submit")))
+        code, out, _ = self.run_check(listing)
+        self.assertEqual(code, 1, out)
+        self.assertIn("all 1 handlers that were found run on other queues, but "
+                      "k_work_submit can", out)
 
 
 if __name__ == "__main__":
