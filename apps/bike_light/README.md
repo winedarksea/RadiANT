@@ -221,13 +221,16 @@ every starting phase and over two hours of drift.
 A light can join with its `0x23` slot already on the main's shared slot. It then does
 not hear the main at all, because its radio sends and listens for a reply at that
 moment, so it cannot measure the gap either. In a simulation that is so for 3.5 % of
-the phases with a CH572's radio timing; on the bench a CH572 light once took 17 s to
+the phases with a CH572's radio timing; on the bench a CH572 light once took 18 s to
 get in step (2026-12-29). A light that hears no shared frame for 1.5 s after joining
 therefore moves its slot as if the shared slot were on it. If it still hears nothing it
 moves again every 8 s: four moves at most before its 30 s search ends.
 A controller that follows the light's own channel has to find it again after each.
-`tests/join` runs the ports' whole light, without and with group sync, against a main at every phase, on a
-simulated radio; the fix has not run on the bench yet.
+`tests/join` runs the ports' whole light, without and with group sync, against a main at every
+phase, on a simulated radio. [On the bench](../../docs/evidence/bench/2026-12-29-lights.md#joining) (three lights), without the
+fix 2 of 50 network starts formed no network in 90 s and 1 of 144 joins was 8 s or more late;
+with it, 0 of 180 joins in 60 starts. That is too few to show a difference: the evidence for the
+fix is the simulation.
 
 Lights that are not connected yet keep whatever phase they were switched on with, as
 all ANT masters do, so now and then two overlap and a controller takes 15-30 s
