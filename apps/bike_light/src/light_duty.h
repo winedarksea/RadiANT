@@ -14,8 +14,9 @@
  * - in the steady modes 1-5 the intensity alone sets the duty: 255 x
  *   intensity %, so that steady 80/60/40/20 % is what its name says. Their
  *   LOW and MED levels, which a page 5 needs, would dim them twice;
- * - otherwise 255 x intensity % x the level's weight (LOW 1/3, MED 2/3,
- *   HIGH 1), rounded. Linear, no gamma: the plain reading of "intensity %".
+ * - otherwise 255 x intensity % x the level's weight (LOW 15 %, MED 2/3,
+ *   HIGH 1), rounded. LOW is the glow between the flashes of mode 62, and
+ *   what a maker's own mode or override shows at LOW. Linear, no gamma: the plain reading of "intensity %".
  *   Intensity 0-100 is taken as is; AUTO, BRAKE, INVALID and anything above
  *   100 count as 100 (this light has no sensor to pick a level by);
  * - a lit level never rounds to dark: the least is 1, so a controller's
@@ -37,6 +38,11 @@
 
 #define LIGHT_DUTY_MAX 255u
 
+/* The levels' weights, out of 255. LOW is a judgement: low enough that mode
+ * 62's flash stands out, high enough that the light never seems to go out. */
+#define LIGHT_DUTY_WEIGHT_LOW 38u
+#define LIGHT_DUTY_WEIGHT_MED 170u
+
 static inline uint8_t light_duty(uint8_t mode, uint8_t level, uint8_t intensity,
 				 uint8_t overrides)
 {
@@ -57,9 +63,11 @@ static inline uint8_t light_duty(uint8_t mode, uint8_t level, uint8_t intensity,
 	     mode <= RADIANT_PROFILE_LIGHT_MODE_STEADY_20)) {
 		level = RADIANT_PROFILE_LIGHT_LEVEL_HIGH;
 	}
-	weight = level;
-	/* 255 x pct/100 x weight/3, rounded to nearest. */
-	d = (LIGHT_DUTY_MAX * pct * weight + 150u) / 300u;
+	weight = level == RADIANT_PROFILE_LIGHT_LEVEL_LOW   ? LIGHT_DUTY_WEIGHT_LOW
+		 : level == RADIANT_PROFILE_LIGHT_LEVEL_MED ? LIGHT_DUTY_WEIGHT_MED
+							    : LIGHT_DUTY_MAX;
+	/* weight x pct/100, rounded to nearest. */
+	d = (pct * weight + 50u) / 100u;
 	return (uint8_t)(d == 0u ? 1u : d);
 }
 
