@@ -673,8 +673,8 @@ radiant_ant_err_t radiant_ant_broadcast_message_tx(uint8_t channel, uint8_t size
 /**
  * A master channel's own broadcast slot went on the air: `payload` is the 8
  * bytes it carried. radiant_ant_broadcast_message_tx() only queues, and a page
- * written after the slot was booked goes in a later one, so this is what says
- * what was sent. A slot that did not run calls nothing. On a secured channel
+ * written after the slot was booked goes in a later one (but see
+ * CONFIG_RADIANT_MASTER_LATE_WRITE), so this is what says what was sent. A slot that did not run calls nothing. On a secured channel
  * the bytes are the ciphertext.
  *
  * Not called for the packets of an acknowledged or burst transfer, in either

@@ -296,11 +296,19 @@ static void kick(void)
 	}
 }
 
+#if defined(CONFIG_RADIANT_MASTER_LATE_WRITE)
+/* The last frame written to the shared channel: on_shared_skipped() mends a
+ * main's. */
+static uint8_t shared_page[8];
+#endif
+
 static int shared_open(enum shared_kind kind, const struct radiant_light_action_args *a)
 {
 	uint8_t type = kind == SH_MASTER ? RADIANT_WIRE_CHANNEL_TYPE_SHARED_MASTER :
 					   RADIANT_WIRE_CHANNEL_TYPE_SHARED_SLAVE;
-	uint8_t body[8];
+#if !defined(CONFIG_RADIANT_MASTER_LATE_WRITE)
+	uint8_t shared_page[8];
+#endif
 	bool acked = false;
 	bool have;
 
@@ -323,11 +331,11 @@ static int shared_open(enum shared_kind kind, const struct radiant_light_action_
 	}
 	/* The first frame once it is open: a master's first message, a
 	 * slave's reply buffer. */
-	have = radiant_light_master_next_shared(&lm, body, &acked) == 0;
+	have = radiant_light_master_next_shared(&lm, shared_page, &acked) == 0;
 	take_action();
 	open_kind = kind;
 	if (have) {
-		(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, body);
+		(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, shared_page);
 	}
 	kick();
 	lb_printf("shared %s open: #%u tt 0x%02x\r\n",
@@ -511,7 +519,9 @@ static void on_light_tx(void)
 
 static void on_shared_master_tx(void)
 {
-	uint8_t body[8];
+#if !defined(CONFIG_RADIANT_MASTER_LATE_WRITE)
+	uint8_t shared_page[8];
+#endif
 	bool acked = false;
 
 	if (open_kind != SH_MASTER) {
@@ -520,15 +530,25 @@ static void on_shared_master_tx(void)
 #if LIGHT_GROUP_SYNC
 	bcn.shared_us = now_us();
 #endif
-	if (light_main_shared_tx(&lm, &clk, now_us(), body, &acked) == 0) {
+	if (light_main_shared_tx(&lm, &clk, now_us(), shared_page, &acked) == 0) {
 		take_action();
-		(void)(acked ? radiant_ant_acknowledge_message_tx(SHARED_CH, 8u, body)
-			     : radiant_ant_broadcast_message_tx(SHARED_CH, 8u, body));
+		(void)(acked ? radiant_ant_acknowledge_message_tx(SHARED_CH, 8u, shared_page)
+			     : radiant_ant_broadcast_message_tx(SHARED_CH, 8u, shared_page));
 	} else {
 		take_action();
 	}
 	kick();
 }
+
+#if defined(CONFIG_RADIANT_MASTER_LATE_WRITE)
+/* The shared slot did not run: its frame goes a period later (light_glue.h). */
+static void on_shared_skipped(void)
+{
+	if (open_kind == SH_MASTER && light_main_shared_skipped(shared_page)) {
+		(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, shared_page);
+	}
+}
+#endif
 
 static void on_shared_rx(const uint8_t *frame)
 {
@@ -590,6 +610,10 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 				counts.shared_tx++;
 			}
 			on_shared_master_tx();
+#if defined(CONFIG_RADIANT_MASTER_LATE_WRITE)
+		} else if (ch == SHARED_CH && code == RADIANT_WIRE_EVENT_CHANNEL_COLLISION) {
+			on_shared_skipped();
+#endif
 		} else if (ch == LIGHT_CH && code == RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
 			light_closed = true;
 			light_reopen();

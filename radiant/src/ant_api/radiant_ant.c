@@ -3351,7 +3351,8 @@ static void api_post_master_tx(uint8_t ch)
 	api_bind_accepted(ch, API_SLOT_MASTER_TX);
 }
 
-#if defined(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT)
+#if defined(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT) ||                                    \
+	defined(CONFIG_RADIANT_MASTER_LATE_WRITE)
 /*
  * How far ahead a booked slot must still be for a host write to replace it,
  * on top of the backend's arm lead. Covers the re-arm a replacement of an
@@ -3368,12 +3369,19 @@ static void api_post_master_tx(uint8_t ch)
  * core booked when the transfer ended, not one period later. From
  * radiant_ant_broadcast_message_tx() under api_lock, with the write already
  * in bcast and last_tx_newer cleared; was_after_xfer is last_tx_newer as it
- * stood before the write, so only the slot after a transfer is re-booked
- * and every other write keeps its timing.
+ * stood before the write. Only the slot after a transfer is re-booked, and
+ * every other write keeps its timing.
+ *
+ * CONFIG_RADIANT_MASTER_LATE_WRITE is for those others: the slot after a
+ * broadcast is booked as the reply window closes, 2.4 ms after the frame, and
+ * a host that answers EVENT_TX later than that still gets it. The slot after a
+ * transfer then keeps the repeat of Rev 5.1 p.109.
  *
  * The post replaces the scheduler's request for the same instant
  * (radiant_sched_request_tx() drops the booked one, aborting it if armed)
- * from a body buffer the booked request does not use. Under the crit
+ * from a body buffer the booked request does not use. (With LATE_WRITE alone
+ * there is one buffer, written again: `lead` keeps this clear of any backend's
+ * reading it.) Under the crit
  * section, so the radio cannot run the booked slot between the checks and
  * the post. Not on a secured channel: its payload is encrypted under the
  * slot's counter, and a second plaintext under one counter must never go
@@ -3386,7 +3394,9 @@ static void api_bcast_replace_booked(uint8_t ch, bool was_after_xfer)
 	radiant_time_t                   t;
 	unsigned int                     key;
 
-	if (!was_after_xfer || !radiant_channel_is_master(ch) ||
+	if (!(was_after_xfer ? IS_ENABLED(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT)
+			     : IS_ENABLED(CONFIG_RADIANT_MASTER_LATE_WRITE)) ||
+	    !radiant_channel_is_master(ch) ||
 	    radiant_sec_channel_is_secured(ch)) {
 		return;
 	}
@@ -4409,7 +4419,7 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 		 * the pump. The payload is snapshotted here, at the turnaround's close,
 		 * rather than when the pump runs a moment later; a write that lands
 		 * after this goes out one period later, as any write after the post
-		 * always has.
+		 * always has (unless CONFIG_RADIANT_MASTER_LATE_WRITE).
 		 *
 		 * MASTER_TX_ONLY has no turnaround and is not posted from its transmit's
 		 * completion: that runs before the event thread delivers EVENT_TX, and
@@ -6254,15 +6264,17 @@ radiant_ant_err_t radiant_ant_broadcast_message_tx(uint8_t channel, uint8_t size
 	api_ch[channel].bcast_pending = true;
 	api_shared_learn(channel, data);
 	api_ch[channel].bcast_gen++;
-#if defined(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT)
+#if defined(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT) ||                                    \
+	defined(CONFIG_RADIANT_MASTER_LATE_WRITE)
 	bool after_xfer = api_ch[channel].last_tx_newer;
 #endif
 	/* A host write supersedes the repeat of the last transfer packet. */
 	api_ch[channel].last_tx_newer = false;
 	radiant_event_crit_exit(key);
 
-#if defined(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT)
-	/* And goes out in the slot already booked after the transfer. */
+#if defined(CONFIG_RADIANT_MASTER_BROADCAST_REPLACES_REPEAT) ||                                    \
+	defined(CONFIG_RADIANT_MASTER_LATE_WRITE)
+	/* And goes out in the slot already booked. */
 	api_bcast_replace_booked(channel, after_xfer);
 #endif
 

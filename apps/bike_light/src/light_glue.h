@@ -7,7 +7,14 @@
  * Order on a main's EVENT_TX (ANT's buffered model: the frame loaded on an
  * event goes out a period later): tick for the message that just went, THEN
  * build the next one; a marker carries the count of the message it goes out
- * in. Order on a secondary's received frame: count the message first, THEN
+ * in. A marker a message late makes every secondary hold its flash for 125 ms,
+ * and the next one, a second later, puts it right. Two things would make it late: the event
+ * handled after the next slot was booked (CONFIG_RADIANT_MASTER_LATE_WRITE
+ * still changes that slot), and a slot that did not run
+ * (light_main_shared_skipped(), which needs that option too). A slot refused by
+ * another radio user (MPSL) is not reported, so it is not covered.
+ *
+ * Order on a secondary's received frame: count the message first, THEN
  * the frame, so a marker sets the count of the message it came in. Its
  * timer and the frame land at nearly the same moment, in either order; both
  * orders give the same lock (light_clock_event() does not count a message
@@ -91,6 +98,21 @@ static inline int light_main_shared_tx(struct radiant_light_master *lm, struct l
 {
 	light_tx_ticks(lm, clk, now_us);
 	return radiant_light_master_next_shared(lm, body, acked);
+}
+
+/* A main light's shared slot did not run (EVENT_CHANNEL_COLLISION), and `body`,
+ * the frame for it, goes out a period later. True when it is a marker: then it
+ * carries the later message's count now, and the caller writes it again. The
+ * ticks need nothing: the next EVENT_TX owes two. */
+static inline bool light_main_shared_skipped(uint8_t *body)
+{
+	if (body[1] != RADIANT_LIGHT_PAGE_PHASE) {
+		return false;
+	}
+	if (++body[5] == 0u) { /* the count, 16 bits, low byte first */
+		body[6]++;
+	}
+	return true;
 }
 
 /* A secondary's received shared frame: its message counted first (unless

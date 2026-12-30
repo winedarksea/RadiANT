@@ -10,6 +10,9 @@
  * The light has group sync, as the ports' default: a beacon and a scan too.
  * bike_light.join.no_sync builds it without.
  *
+ * And the light as the main: the count in its clock message (0xF8) is that of
+ * the slot it goes out in, also when the main loop is late or a slot is skipped.
+ *
  * Provenance: original work.
  */
 
@@ -75,6 +78,48 @@ static void main_queue(void)
 	}
 }
 
+/* The light as the main: its 0x24 frames on the air, and the count in each
+ * marker less the number of the slot it went out in (the first marker is 0). */
+static struct {
+	bool on;
+	radiant_time_t t0; /* the first marker */
+	uint16_t count0;
+	unsigned int frames, markers, wrong;
+	int16_t last_wrong;
+	uint32_t stall_us;     /* the loop stands still this long after */
+	unsigned int stall_nth; /* every n-th frame */
+	bool stall;
+} air24;
+
+/* A broadcast that went out, from the radio's callback as the frame ends. */
+void radiant_ant_on_broadcast_sent(uint8_t channel, const uint8_t *payload)
+{
+	radiant_time_t now = radiant_radio_now();
+	uint16_t count;
+	int16_t late;
+
+	if (!air24.on || channel != SHARED_CH) {
+		return;
+	}
+	air24.frames++;
+	air24.stall = air24.stall_us != 0u && air24.frames % air24.stall_nth == 0u;
+	if (payload[1] != RADIANT_LIGHT_PAGE_PHASE) {
+		return;
+	}
+	count = (uint16_t)(payload[5] | ((uint16_t)payload[6] << 8));
+	if (air24.markers++ == 0u) {
+		air24.t0 = now;
+		air24.count0 = count;
+	}
+	late = (int16_t)(uint16_t)(count - air24.count0 -
+				   (uint16_t)((now - air24.t0 + LIGHT_CLOCK_PERIOD_US / 2u) /
+					      LIGHT_CLOCK_PERIOD_US));
+	if (late != 0) {
+		air24.wrong++;
+		air24.last_wrong = late;
+	}
+}
+
 /* Each time round the light's loop. */
 void lb_drain(void)
 {
@@ -83,6 +128,10 @@ void lb_drain(void)
 	main_queue();
 	k_sched_lock();
 	fake_radio_advance_to(MAX(MIN(fake_radio_next_due(), now + 500u), now + 1u));
+	if (air24.stall) {
+		air24.stall = false;
+		fake_radio_advance_to(radiant_radio_now() + air24.stall_us);
+	}
 	k_sched_unlock();
 	if (radiant_radio_now() >= run_until) {
 		k_sem_give(&sem_done);
@@ -316,5 +365,72 @@ ZTEST(join, test_a_beacon_on_the_new_slot)
 	}
 }
 #endif
+
+/* The light as the main of one secondary, which stays silent. */
+static void be_main(void)
+{
+	connect(1u);
+	run(2000000u);
+	zassert_equal(open_kind, SH_MASTER);
+	memset(&air24, 0, sizeof(air24));
+	air24.on = true;
+}
+
+/* The loop comes back after the next slot is booked, 2.4 ms after the frame: up
+ * to 5 ms is what a CH572 with group sync does (bench, 2026-12-30). Every third
+ * frame, so that both the event that asks for a marker and the one that says it
+ * has gone come late. */
+ZTEST(join, test_marker_count_when_the_loop_is_late)
+{
+	static const uint32_t stall[] = {0u, 1000u, 3000u, 6000u, 30000u};
+
+	for (uint8_t i = 0u; i < ARRAY_SIZE(stall); i++) {
+		be_main();
+		air24.stall_us = stall[i];
+		air24.stall_nth = 3u;
+		run(40000000u);
+		air24.on = false;
+		zassert_true(air24.markers >= 35u, "%u us: %u markers", stall[i], air24.markers);
+		zassert_equal(air24.wrong, 0u, "%u us: %u of %u markers wrong, the last by %d",
+			      stall[i], air24.wrong, air24.markers, air24.last_wrong);
+		part();
+	}
+}
+
+/* The slot of a marker does not run: the marker goes out a period later, with
+ * the count of the slot it then has. */
+ZTEST(join, test_marker_count_after_a_skipped_slot)
+{
+	unsigned int skipped = 0u;
+	bool again = false;
+
+	be_main();
+	lm.rider_sync_off = true; /* no scan: the next arm is known */
+	run(3000000u);
+	for (unsigned int i = 0u; i < 400u; i++) {
+		unsigned int n = counts.light_tx;
+
+		while (counts.light_tx == n) {
+			run(100u);
+		}
+		/* The 0x23 frame is out and its reply window armed: 0x24 is next. */
+		again = !again && shared_page[1] == RADIANT_LIGHT_PAGE_PHASE;
+		if (again) {
+			unsigned int f = air24.frames;
+
+			fake_radio_force_next_arm(RADIANT_RADIO_ETIME);
+			run(LIGHT_CLOCK_PERIOD_US * 3u / 4u);
+			zassert_equal(air24.frames, f, "the slot was not skipped");
+			skipped++;
+		}
+	}
+	air24.on = false;
+	lm.rider_sync_off = false;
+	zassert_true(skipped >= 20u, "%u", skipped);
+	zassert_true(air24.markers >= 20u, "%u", air24.markers);
+	zassert_equal(air24.wrong, 0u, "%u of %u markers wrong, the last by %d", air24.wrong,
+		      air24.markers, air24.last_wrong);
+	part();
+}
 
 ZTEST_SUITE(join, NULL, setup, NULL, NULL, NULL);

@@ -2098,6 +2098,25 @@ config RADIANT_MASTER_BROADCAST_REPLACES_REPEAT
 	  14.3). Leave it off everywhere else. About 30 B of RAM per channel
 	  (a second transmit body).
 
+config RADIANT_MASTER_LATE_WRITE
+	bool "a master's broadcast written late still goes out in the next slot"
+	depends on RADIANT_ANT_API
+	# A booked slot keeps its offset when the grid is thinned; a new booking would not.
+	depends on !RADIANT_FAST_SLOT_OFFSET
+	default n
+	help
+	  A master books its next slot, with the host's page of that moment,
+	  when its reply window closes: 2.44 ms after its frame. A host that
+	  answers EVENT_TX later than that finds the slot booked, so the old
+	  page goes out twice and the new one a period late.
+
+	  With this on, a write replaces the page of the booked slot while
+	  that slot is more than a few milliseconds away. For a host whose
+	  page is only right in one slot, as a bike light's clock message is
+	  (radiant_light_master.h). Costs no RAM. A write after a transfer is
+	  RADIANT_MASTER_BROADCAST_REPLACES_REPEAT's, and a secured channel
+	  keeps its booked slot.
+
 config RADIANT_SEARCH_PAST_UNANSWERED
 	bool "a search goes on past an exchange it cannot acknowledge"
 	depends on RADIANT_ANT_API

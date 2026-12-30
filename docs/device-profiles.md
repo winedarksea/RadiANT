@@ -2605,7 +2605,9 @@ count, `(uint16_t)(tick - phase_origin)` messages, plus the marker's
 sub-message offset. On its `EVENT_TX` a main ticks for the message that went
 out, then builds the next (which goes out a period later); a marker carries
 the count of the message it goes out in, one more than the main's count when
-it builds it. A secondary first counts the message a frame came in (the timer
+it builds it. An event handled more than 2.4 ms after the frame is too late for the
+next slot: the last page goes out again, and if it is a marker its count is one too low, unless
+`CONFIG_RADIANT_MASTER_LATE_WRITE` is on (the Zephyr and CH572 lights). A secondary first counts the message a frame came in (the timer
 may already have fired for it: `light_clock_event()` never counts one message
 twice), then passes the frame to `radiant_light_master_rx_shared()`, which
 sets the phase from any marker. The timer and the frame arrive at nearly the
