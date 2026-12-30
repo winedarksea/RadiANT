@@ -45,6 +45,7 @@ Before you release or sell it:
 | Test and sell a small batch without lab fees | [`radiant-home-emc-testing.md`](radiant-home-emc-testing.md) |
 | Know whether a US exemption applies | [`radiant-fcc-exemptions.md`](radiant-fcc-exemptions.md) |
 | Sell in the EU | [`radiant-eu-review.md`](radiant-eu-review.md) for the reasoning, [`eu/`](eu/README.md) for the documents to fill in |
+| Know what a review found missing before release, and what was done | [`release-readiness-2026-12-28.md`](release-readiness-2026-12-28.md) |
 
 ## Bridge sensors to a smart home
 
