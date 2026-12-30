@@ -120,8 +120,8 @@ must by the same 2 KB floor.
 | Light with the button, off, last mode and watchdog (2026-12-24) | 57176 B | 2160 B |
 | The same without the console, so without the loader (2026-12-24) | 54520 B | 4816 B |
 | Stage 2 (2026-12-29) | 624 of 640 B | top of SRAM |
-| Light with the button and the console (2026-12-29) | 54112 B | 5224 B |
-| The same with group sync and `PHY62XX_ROM_RAM=ON` (2026-12-29) | 57232 B | 2104 B |
+| Light with the button and the console (2026-12-29) | 54128 B | 5208 B |
+| The same with group sync and `PHY62XX_ROM_RAM=ON` (2026-12-29) | 57248 B | 2088 B |
 | spectrum_tx (`../spectrum_tx`), with the BLE reference frame (2026-12-24) | 10260 B | 48 KB |
 
 A `T` test-transmit command in the light itself would have cost about 900 B
