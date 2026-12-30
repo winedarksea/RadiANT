@@ -58,7 +58,7 @@
 #if LIGHT_STEADY_ONLY
 #define LIGHT_BUTTON_MODES 1, 3, 5
 #else
-#define LIGHT_BUTTON_MODES 1, 3, 5, 6, 7
+#define LIGHT_BUTTON_MODES 1, 3, 5, 62, 63, 7
 #endif
 #endif
 

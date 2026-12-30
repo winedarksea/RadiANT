@@ -9,6 +9,7 @@
 
 #include "light_batt.h"
 #include "light_button.h"
+#include "light_config.h"
 #include "light_last.h"
 #include "light_wake.h"
 
@@ -128,20 +129,38 @@ ZTEST(light_button, test_clock_wrap)
 	zassert_equal(presses, 0u);
 }
 
+static void check_list(const uint8_t *list, size_t n, const uint8_t *want, size_t want_n)
+{
+	uint8_t m = list[0];
+
+	zassert_equal(n, want_n, "%zu modes", n);
+	for (size_t i = 0u; i < n; i++) {
+		zassert_equal(list[i], want[i], "mode %u", list[i]);
+	}
+	for (size_t i = 1u; i <= n; i++) {
+		m = light_button_next(list, (uint8_t)n, m, m);
+		zassert_equal(m, want[i % n]);
+	}
+}
+
 ZTEST(light_button, test_next_mode)
 {
-	static const uint8_t dim[] = {1u, 3u, 5u, 6u, 7u};
+	/* The default lists: the ports', and the Zephyr light's with and
+	 * without dimming (CMakeLists.txt reads those from its Kconfig). */
+	static const uint8_t port[] = {LIGHT_BUTTON_MODES};
+	static const uint8_t dim[] = {KCONFIG_BUTTON_MODES_DIM};
+	static const uint8_t plain[] = {KCONFIG_BUTTON_MODES};
+	static const uint8_t want_dim[] = {1u, 3u, 5u, 62u, 63u, 7u};
+	static const uint8_t want_plain[] = {1u, 6u, 63u, 7u};
 	static const uint8_t one[] = {6u};
-	uint8_t m = 1u;
 
-	for (size_t i = 1u; i <= ARRAY_SIZE(dim); i++) {
-		m = light_button_next(dim, ARRAY_SIZE(dim), m, m);
-		zassert_equal(m, dim[i % ARRAY_SIZE(dim)]);
-	}
-	zassert_equal(light_button_next(dim, 5u, 62u, 62u), 1u, "not in the list");
-	zassert_equal(light_button_next(dim, 5u, 0u, 5u), 5u, "off: the last lit");
-	zassert_equal(light_button_next(dim, 5u, 0u, 4u), 4u);
-	zassert_equal(light_button_next(dim, 5u, 0u, 0u), 1u);
+	check_list(port, sizeof(port), want_dim, sizeof(want_dim));
+	check_list(dim, sizeof(dim), want_dim, sizeof(want_dim));
+	check_list(plain, sizeof(plain), want_plain, sizeof(want_plain));
+	zassert_equal(light_button_next(dim, sizeof(dim), 6u, 6u), 1u, "not in the list");
+	zassert_equal(light_button_next(dim, sizeof(dim), 0u, 63u), 63u, "off: the last lit");
+	zassert_equal(light_button_next(dim, sizeof(dim), 0u, 4u), 4u);
+	zassert_equal(light_button_next(dim, sizeof(dim), 0u, 0u), 1u);
 	zassert_equal(light_button_next(one, 1u, 6u, 6u), 6u);
 }
 

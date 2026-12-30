@@ -162,13 +162,14 @@ config BIKE_LIGHT_BUTTON_MODES
 	depends on BIKE_LIGHT_BUTTON
 	default "1,3,5" if BIKE_LIGHT_PWM && BIKE_LIGHT_STEADY_ONLY
 	default "1" if BIKE_LIGHT_STEADY_ONLY
-	default "1,3,5,6,7" if BIKE_LIGHT_PWM
-	default "1,6,7"
+	default "1,3,5,62,63,7" if BIKE_LIGHT_PWM
+	default "1,6,63,7"
 	help
 	  Mode numbers with commas, in the order of the presses. Default:
-	  steady 100, 60 and 20 %, slow flash, fast flash; without dimming
-	  steady, slow flash, fast flash. With BIKE_LIGHT_STEADY_ONLY the
-	  flash modes are left out. The build refuses a mode the light does
+	  steady 100, 60 and 20 %, Beacon + steady, Beacon, fast flash;
+	  without dimming steady, slow flash, Beacon, fast flash (one LED
+	  that is only on or off shows Beacon + steady as plain steady).
+	  With BIKE_LIGHT_STEADY_ONLY only the steady modes are left. The build refuses a mode the light does
 	  not advertise.
 
 config BIKE_LIGHT_LAST_MODE
