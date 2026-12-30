@@ -85,7 +85,8 @@ ANT_PLUS_KEY = bytes([0xB9, 0xA5, 0x21, 0xFB, 0xBD, 0x72, 0xC3, 0x45])
 RF_FREQ = 57
 PERIOD = 4084                       # 1/32768 s
 PERIOD_S = PERIOD / 32768.0
-LOST_TX = 4                          # late TX events in a row: one was lost
+CRYSTALS = 300e-6                    # the stick's and the PC's, together
+LOST_AFTER_S = 1.0                   # TX events late for this long: one was lost
 TYPE_LIGHT, TYPE_SHARED = 0x23, 0x24
 TRANS_LIGHT, TRANS_SHARED = 0x05, 0x06
 CH_OWN, CH_SHARED, CH_JOIN = 0, 1, 2
@@ -144,7 +145,7 @@ def state_fields(body: bytes) -> dict:
 
 class MainLight:
     """The pages the main sends, with no I/O. `count` is the number of shared
-    messages so far; the network clock marker carries it (3.21)."""
+    slots so far, sent or skipped; the network clock marker carries it (3.21)."""
 
     def __init__(self, device: int, indices, controller_id: int = 0x52, mode: int = 1):
         self.device = device
@@ -163,7 +164,7 @@ class MainLight:
         self.slot = 0
         self.missed = 0               # slots with no EVENT_TX: skipped or lost
         self._due = None              # when the last TX event was due
-        self._late = 0                # TX events in a row a period late
+        self._late = None             # since when they come a period late, least
         self._gap = False
         self.loaded = None            # the last shared frame built
         self.skips = 0                # collision events since the last TX event
@@ -172,7 +173,7 @@ class MainLight:
         """The shared channel was closed: the next TX event counts the time
         that passed, but none of it as missed."""
         self.skips = 0
-        self._late = 0
+        self._late = None
         self._gap = self._due is not None
 
     def answered(self, body: bytes) -> None:
@@ -197,17 +198,24 @@ class MainLight:
         else:
             # The stick gives one event per slot, TX or collision. The PC may
             # read one late, so the clock does not count: it only finds an
-            # event that was lost, when LOST_TX events in a row are late.
+            # event that was lost, when all are late for LOST_AFTER_S (those
+            # that waited out a stall of the PC are read at once, not over 1 s).
             step = 1 + self.skips
             self._due += step * PERIOD_S
             lost = round((now - self._due) / PERIOD_S)
-            self._late = self._late + 1 if lost > 0 else 0
-            if self._late >= LOST_TX:
-                step += lost
-                self._due += lost * PERIOD_S
-                self._late = 0
-            # An event is never early; the slow pull follows the two crystals.
-            self._due = min(now, self._due + 0.01 * (now - self._due))
+            since, least = self._late or (now, lost)
+            self._late = (since, min(least, lost)) if lost > 0 else None
+            if lost > 0 and now - since >= LOST_AFTER_S:
+                lost = self._late[1]
+                self._late = None
+            elif lost > 0:
+                lost = 0
+            # None is ever read early: then one too many was taken for lost.
+            step += lost
+            self._due += lost * PERIOD_S
+            # The two crystals differ by CRYSTALS at most.
+            pull = PERIOD_S * CRYSTALS
+            self._due += max(-pull, min(pull, now - self._due))
             self.missed += step - 1
         self.skips = 0
         self._gap = False

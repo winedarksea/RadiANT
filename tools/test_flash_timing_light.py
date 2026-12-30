@@ -110,11 +110,21 @@ class TestMainLight(unittest.TestCase):
     def test_a_lost_tx_event_is_counted(self):
         main = fl.MainLight(MAIN, [2])
         main.tx_event(10.0)
-        for k in range(3, 3 + fl.LOST_TX):      # two events never came
+        n = round(fl.LOST_AFTER_S / fl.PERIOD_S) + 2
+        for k in range(3, 3 + n):               # two events never came
             main.tx_event(10.0 + k * fl.PERIOD_S)
-        self.assertEqual((main.count, main.missed), (3 + fl.LOST_TX, 2))
-        main.tx_event(10.0 + (3 + fl.LOST_TX) * fl.PERIOD_S)
-        self.assertEqual((main.count, main.missed), (4 + fl.LOST_TX, 2))
+        self.assertEqual((main.count, main.missed), (3 + n, 2))
+        main.tx_event(10.0 + (3 + n) * fl.PERIOD_S)
+        self.assertEqual((main.count, main.missed), (4 + n, 2))
+
+    def test_a_stall_of_the_pc_loses_nothing(self):
+        for stall in (0.35, 0.6, 0.9, 1.5, 4.0):
+            main = fl.MainLight(MAIN, [2])
+            for k in range(100):
+                t = k * fl.PERIOD_S
+                late = 5.0 <= t < 5.0 + stall
+                main.tx_event(5.0 + stall + k * 1e-4 if late else max(t, 0.0))
+            self.assertEqual((main.count, main.missed), (100, 0), stall)
 
     def test_an_event_read_late_is_one_message(self):
         # Bench, 2026-12-29: a TX event read 78 ms late, the next on time.
@@ -122,6 +132,14 @@ class TestMainLight(unittest.TestCase):
         for k in range(20):
             main.tx_event(k * fl.PERIOD_S + (0.078 if k in (5, 11, 12) else 0.0))
         self.assertEqual((main.count, main.missed), (20, 0))
+
+    def test_two_stalls_in_a_row_are_put_right(self):
+        # The second starts before the first is read out: taken for a loss.
+        main = fl.MainLight(MAIN, [2])
+        for k in range(100):
+            t = k * fl.PERIOD_S
+            main.tx_event(7.05 if 5.2 <= t < 7.05 else 5.6 if 5.0 <= t < 5.2 else t)
+        self.assertEqual((main.count, main.missed), (100, 0))
 
     def test_the_two_crystals_may_differ(self):
         for ppm in (-200, 200):
