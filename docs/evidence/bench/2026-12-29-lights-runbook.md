@@ -1,7 +1,8 @@
 # Lights sitting 1: runbook
 
 Written before the sitting, so the limits below are fixed. Results go in a
-dated record next to this file, failures included.
+dated record next to this file, failures included:
+[2026-12-29-lights.md](2026-12-29-lights.md).
 
 ## What is measured
 
