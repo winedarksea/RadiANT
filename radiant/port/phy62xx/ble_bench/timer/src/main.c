@@ -76,7 +76,8 @@ static const uint8_t board[][6] = {
 #define BINS 24
 
 static uint8_t heard[64] __aligned(4), answer[64] __aligned(4);
-static uint8_t request[16] __aligned(4) = {
+/* 64 as well: the listening image receives into it, and that may be any packet. */
+static uint8_t request[64] __aligned(4) = {
 	0x43, 12, 0x99, 0, 0x52, 0x44, 0x41, 0xD2, /* type, length, our address */
 };
 
