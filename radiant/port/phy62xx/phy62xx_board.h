@@ -93,9 +93,12 @@ bool phy62xx_button_down(uint8_t gpio, bool active_low);
 void phy62xx_power_off(uint8_t wake_gpio, bool active_low) __attribute__((noreturn));
 
 /* What the software left for the boot ROM before this start: 2 the off mode,
- * 4 a reset (phy62xx_reset()), 0 after power-up. PHY62XX_START_STACK is
- * added after phy62xx_stack_check()'s reset, so that is 12.
- * A watchdog reset and the RAM loader keep the last one, without that. */
+ * 4 a reset (phy62xx_reset()). PHY62XX_START_STACK is
+ * added after phy62xx_stack_check()'s reset, so that is meant to be 12.
+ * A watchdog reset and the RAM loader keep the last one, without that.
+ * On a PB-03F it read 1 both after a wake from off and after the reset button
+ * (bench, 2026-12-30), presumably written by the boot ROM; what it reads after
+ * power-up or phy62xx_reset() has not been checked. */
 #define PHY62XX_START_STACK 8u
 uint32_t phy62xx_start_cause(void);
 

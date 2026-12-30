@@ -2113,7 +2113,8 @@ config RADIANT_MASTER_LATE_WRITE
 	  With this on, a write replaces the page of the booked slot while
 	  that slot is more than a few milliseconds away. For a host whose
 	  page is only right in one slot, as a bike light's clock message is
-	  (radiant_light_master.h). Costs no RAM. A write after a transfer is
+	  (radiant_light_master.h). No static RAM; the write itself then books
+	  the slot, which takes more stack in its caller. A write after a transfer is
 	  RADIANT_MASTER_BROADCAST_REPLACES_REPEAT's, and a secured channel
 	  keeps its booked slot.
 

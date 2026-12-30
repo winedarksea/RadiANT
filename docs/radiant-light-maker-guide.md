@@ -106,7 +106,7 @@ of mode 62 is 15 % of full, [a judgement](device-profiles.md#321-bike-lights-dev
 [`light_duty.h`](../apps/bike_light/src/light_duty.h) sets it. It also dims any mode of your own that uses the low level.
 
 **Flashing in step.** The light flashes in step with other riders' RadiANT lights. That
-[has only run in simulation](../apps/bike_light/README.md). It is on by default on the nRF boards and the CH572, and on a
+[kept three lights in step on one desk](evidence/bench/2026-12-29-rider-sync.md). It is on by default on the nRF boards and the CH572, and on a
 PB-03F built without its console, as a product is; [beside the console](../radiant/port/phy62xx/README.md#group-sync-across-riders)
 it does not fit there. It costs two more radio channels, and a receiver
 that is on 1.1 s in every 20 s, which your battery pays for. To leave it out, add `CONFIG_RADIANT_LIGHT_GROUP_SYNC=n` to
