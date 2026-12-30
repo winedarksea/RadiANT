@@ -106,7 +106,8 @@ Profiles so far: `light`, `hr` and `fec`. Others follow the same pattern: list t
 
 The PHY62xx light, with two channels, the light profile, a console and the
 backend, takes 54,128 B, code and data together, with link-time optimisation
-(`-Os -flto`), and 51,416 B without the console
+(`-Os -flto`). Without the console it has room for group sync across riders: four
+channels and 57,068 B, or 51,416 B with that turned off
 ([GCC 14.3, 2026-12-29](phy62xx/README.md)).
 
 ## A light's battery level

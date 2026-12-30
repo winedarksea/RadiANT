@@ -273,11 +273,16 @@ It is `port/light/`, as on the PB-03F, with these differences:
   comes back inside those 4 ms stays there.
 - **A bench image runs only while a PC is connected.** [A product](#a-product)
   turns that off.
-- **Group sync across riders** (`-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1`, off by
-  default) works as on the [PB-03F](../phy62xx/README.md#what-the-light-does).
-  It has not run on a chip yet. To make room, the code that puts the chip to sleep
-  is then copied to SRAM only as the light goes off, over variables that are no
-  longer used; try off and wake on a board with such an image too.
+- **Group sync across riders is on**, in every build: the light flashes in step with
+  other riders' RadiANT lights
+  ([device-profiles.md 3.21](../../../docs/device-profiles.md)). It costs two more
+  radio channels, one for a beacon about every 0.6 s and one for a receiver that is
+  on 1.1 s in every 20 s (in every 5 s for the first minute), 6.2 KB of flash, and
+  592 B of SRAM: 2,176 B are left for the stack, 2,768 B without it (GCC 12.2,
+  2026-12-29). What it takes from a battery has not been measured. **To turn it
+  off:** `-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=0`. A main light without it keeps its whole
+  network out of step with other riders. So a steady-only light has it too, though
+  nothing shows on it; for one that is always used alone, turn it off.
 - The last mode is kept in flash. The CPU stops while the flash is written, so
   that waits for a gap between two radio slots.
 - The battery level is reported as unknown: there is no sense circuit
@@ -299,6 +304,12 @@ the datasheet ("Low-power modes": about 0.3 uA for the chip, not measured here).
 Hold the button 2 s, or send `O 1` on the console; the next press of the button
 starts the light again.
 
+- **The code for it comes late.** With group sync there is no SRAM to keep the code
+  that puts the chip to sleep, because it has to run from SRAM. The light copies it
+  there as its last act, with interrupts off and the radio and USB stopped, over
+  variables that are no longer used. So nothing returns from there: if the chip
+  does not sleep, it resets. With `LIGHT_GROUP_SYNC=0` that code is in SRAM from the
+  start. Try off and wake on a board with the image you ship.
 - **Which wake setting works is not settled.** The datasheet offers any edge,
   rising edge or level, and gives no polarity for level. `O <n>` picks one for
   that run; a held button and a build without a console use 1.

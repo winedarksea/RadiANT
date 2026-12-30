@@ -2639,8 +2639,11 @@ what the Edge's "auto deceleration" option sends is still to be captured:
 `tools/ant_light_control.py` has `brake:force|cancel` and `auto:on|off`
 steps to compare against it.
 
-**Group sync across riders** (`CONFIG_RADIANT_LIGHT_GROUP_SYNC`,
-`radiant_light_sync.h`). Each light that runs it sends a beacon with its
+**Group sync across riders** (`radiant_light_sync.h`) is on by default in this
+repository's lights: `CONFIG_RADIANT_LIGHT_GROUP_SYNC` in `apps/bike_light`,
+`LIGHT_GROUP_SYNC` on the CH572 and the PB-03F, where only a build with the console
+has no room for it. Set it to `n` or 0 to build a light without. It costs two more
+channels and a receiver that is on 1.1 s in every 20 s. Each light that runs it sends a beacon with its
 cycle position, its **domain** (the device number of the light that founded
 its phase) and the domain's age code (0 under a minute, else 1 + 8 x log2
 of the minutes rounded down, so eight steps per doubling, at most 72, about

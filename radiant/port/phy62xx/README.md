@@ -71,11 +71,17 @@ much of the RAM they use.
 **The whole image runs from RAM.** The boot ROM copies it from flash at reset.
 That keeps the flash cache out of the radio's timing, but the RAM is only about
 58 KB. With link-time optimisation, which the build turns on, the light uses
-54,128 B and leaves 5,208 B for the stack; without the console 51,416 B and
-7,920 B (GCC 14.3, 2026-12-29). With group sync and no console it uses 57,068 B
-and leaves 2,268 B; with group sync, the console and `PHY62XX_ROM_RAM=ON`
-([below](#ram)), 57,248 B and 2,088 B. The link refuses less than 2 KB of stack; the
-2026-12-18 light used about 1.7 KB of it on the bench. To fit, the light has two
+the RAM below, of 59,336 B (GCC 14.3, 2026-12-29). The link refuses less than 2 KB of stack; the
+2026-12-18 light, without group sync, used about 1.7 KB of it on the bench.
+
+| Build | [Group sync](#group-sync-across-riders) | RAM used | Left for the stack |
+|---|---|---|---|
+| The default, with the console | off: no room | 54,128 B | 5,208 B |
+| Without the console (`LIGHT_CONSOLE=0`) | on | 57,068 B | 2,268 B |
+| The same with `LIGHT_GROUP_SYNC=0` | off | 51,416 B | 7,920 B |
+| With the console and `PHY62XX_ROM_RAM=ON` ([below](#ram)) | on | 57,248 B | 2,088 B |
+
+The stack that a light with group sync uses has not been measured. To fit, the light has two
 channels (four with group sync), a 16-entry event queue, one search filter and no noise log
 (`../light/light_radiant_config.h`, `light/CMakeLists.txt`). A bigger product would need
 code in flash run in place (XIP), as the vendor's own images do. That is not
@@ -148,7 +154,7 @@ with `-DLIGHT_DEFINES="LIGHT_DEVICE_NUMBER=1234;LIGHT_TYPE=0"` at configure time
 | `LIGHT_BRAKE_TIMEOUT_MS` | 5000 | How long a brake signal holds |
 | `LIGHT_LED_GPIO` | 4 | The LED's GPIO number, in the SDK's numbering (on the PB-03F kit, 4 is the red LED on pin P7) |
 | `LIGHT_TX_POWER_LEVEL` | 3 (0 dBm) | ANT power level 0-4: -20, -12, -4, 0, +4 dBm (+5 on this chip). Stay at or below what the module was tested at |
-| `LIGHT_GROUP_SYNC` | 0 | 1: in step with other riders' RadiANT lights ([below](#what-the-light-does)) |
+| `LIGHT_GROUP_SYNC` | 1 without the console or with `PHY62XX_ROM_RAM=ON`, else 0 | 1: in step with other riders' RadiANT lights, 0: not ([what it costs](#group-sync-across-riders)) |
 | `LIGHT_CONSOLE` | 1 | A serial console on UART0 (pins P9 TX, P10 RX at 115200) |
 | `LIGHT_CERTIFIED_MODULE` | 0 | 1 stops the build unless the light stays at 2457 MHz and at most +4 dBm: `LIGHT_TX_POWER_LEVEL` 3 or less here (4 on a TSOP16 part). The chip always sends BLE's modulation. It checks the image's settings; whether the module's grant covers these frames is not established |
 
@@ -186,13 +192,26 @@ pin can wake the chip
 ([PHY6202 specification](https://cdn.hackaday.io/files/1674877165763808/PHY6202_BLE_SOC_Datasheet0809.pdf), 3.10).
 Off loses the RAM: a light that was loaded into RAM wakes as the image in flash.
 
-**Group sync across riders** (`LIGHT_GROUP_SYNC=1`, off by default): the light
-flashes in step with the RadiANT lights of other riders, as `apps/bike_light` does
-([device-profiles.md 3.21](../../../docs/device-profiles.md)). It takes two more
-channels: a beacon about every 0.6 s, and a receiver that is on 1.1 s in every
-20 s. With the console it only fits with `PHY62XX_ROM_RAM=ON` (above); the link
-fails otherwise. In such a console image `s` also prints the sync state. No image with
-it has run on a chip yet.
+### Group sync across riders
+
+The light flashes in step with the RadiANT lights of other riders, as
+`apps/bike_light` does ([device-profiles.md 3.21](../../../docs/device-profiles.md)).
+**It is on by default where it fits**, which is in a build without the console:
+
+- **What it costs:** two more radio channels, one for a beacon about every 0.6 s
+  and one for a receiver that is on 1.1 s in every 20 s (in every 5 s for the first
+  minute), and about 5.6 KB of RAM. What that takes from a battery has not been
+  measured.
+- **To turn it off:** `LIGHT_GROUP_SYNC=0` in `LIGHT_DEFINES`. The light then keeps in
+  step with the lights of its own network only. If it is the main light, its
+  whole network then stays out of step with other riders.
+- **With the console it does not fit**, so it is off there. `LIGHT_GROUP_SYNC=1` stops
+  the link with "less than PHY62XX_STACK_MIN of SRAM is left for the stack". It
+  fits with `PHY62XX_ROM_RAM=ON` ([above](#ram)), and is then on by default; `s`
+  also prints the sync state.
+- **A steady-only light has it too.** Nothing shows on such a light, but as a
+  main light it passes the group's timing to the lights of its network that do flash.
+  For a steady light that is always used alone, turn it off.
 
 The console takes one command per line:
 
