@@ -287,6 +287,22 @@ static bool status_asked;               /* on this link; the rm thread's */
 static atomic_t status_waits;           /* its answers are still to come */
 static uint8_t wbuf[RM_BLE_BODY];
 static atomic_t write_pending;
+
+/* The component's handles, so that a press with no link does not wait some 300 ms for them.
+ * They count only for the component that said them and while its table of attributes is the
+ * same: its Database Hash is read first on every link, and any other answer means looking
+ * for them again. In RAM: after a restart the first link looks for them. The host's thread
+ * writes it, and the rm thread asks only whether it is there (`known_have`). */
+static struct {
+	bt_addr_le_t peer;
+	uint8_t hash[16];
+	uint16_t cp;
+	uint16_t ccc;
+} known;
+static atomic_t known_have;
+static bool by_known;                   /* this link uses them: the host's thread's */
+static bool hash_asked;                 /* to keep, on this link; the rm thread's */
+static struct bt_gatt_read_params hash_read;
 static atomic_t pairing_open;           /* pairing_accept takes a bond only now */
 static atomic_t paired_now;             /* this connection began a pairing */
 static atomic_t call_bonded;            /* call_bond is the bond made in this call */
@@ -308,39 +324,43 @@ static uint8_t on_indicate(struct bt_conn *c, struct bt_gatt_subscribe_params *p
 	return BT_GATT_ITER_CONTINUE;
 }
 
+static void discover(struct bt_conn *c);
+
+/* The handles kept are no good: look for them. */
+static void discover_again(struct bt_conn *c)
+{
+	by_known = false;
+	cp_handle = 0u;
+	atomic_set(&known_have, 0);
+	discover(c);
+}
+
 static void on_subscribed(struct bt_conn *c, uint8_t err, struct bt_gatt_subscribe_params *p)
 {
 	ARG_UNUSED(p);
 	if (err != 0u) {
 		LOG_WRN("BLE: subscribe %u", err);
+		if (by_known && c == conn) {
+			discover_again(c);
+		}
 		return;
 	}
 	step_done(c, ST_FOUND);
 	post_type(EV_READY, (uint8_t)atomic_get(&paired_now));
 }
 
-static uint8_t on_discover(struct bt_conn *c, const struct bt_gatt_attr *attr,
-			   struct bt_gatt_discover_params *params)
+/* `ccc` 0: found by the host. */
+static void subscribe_cp(struct bt_conn *c, uint16_t cp, uint16_t ccc)
 {
-	const struct bt_gatt_chrc *chrc;
 	int rc;
 
-	ARG_UNUSED(params);
-	if (attr == NULL) {
-		if (cp_handle == 0u) {
-			LOG_WRN("BLE: no Control Point");
-			(void)bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
-		}
-		return BT_GATT_ITER_STOP;
-	}
-	chrc = attr->user_data;
-	cp_handle = chrc->value_handle;
+	cp_handle = cp;
 	memset(&sub, 0, sizeof(sub));
 	sub.notify = on_indicate;
 	sub.subscribe = on_subscribed;
 	sub.value = BT_GATT_CCC_INDICATE;
-	sub.value_handle = chrc->value_handle;
-	sub.ccc_handle = 0u; /* found by the host */
+	sub.value_handle = cp;
+	sub.ccc_handle = ccc;
 	sub.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE;
 	sub.disc_params = &ccc_disc;
 	/* it ends with the link: the host would else keep it for a bonded
@@ -352,6 +372,23 @@ static uint8_t on_discover(struct bt_conn *c, const struct bt_gatt_attr *attr,
 	} else if (rc == -EALREADY) {
 		post_type(EV_READY, (uint8_t)atomic_get(&paired_now));
 	}
+}
+
+static uint8_t on_discover(struct bt_conn *c, const struct bt_gatt_attr *attr,
+			   struct bt_gatt_discover_params *params)
+{
+	const struct bt_gatt_chrc *chrc;
+
+	ARG_UNUSED(params);
+	if (attr == NULL) {
+		if (cp_handle == 0u) {
+			LOG_WRN("BLE: no Control Point");
+			(void)bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+		}
+		return BT_GATT_ITER_STOP;
+	}
+	chrc = attr->user_data;
+	subscribe_cp(c, chrc->value_handle, 0u);
 	return BT_GATT_ITER_STOP;
 }
 
@@ -366,6 +403,62 @@ static void discover(struct bt_conn *c)
 	if (bt_gatt_discover(c, &disc) != 0) {
 		(void)bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 	}
+}
+
+static int hash_get(struct bt_conn *c, bt_gatt_read_func_t func)
+{
+	memset(&hash_read, 0, sizeof(hash_read));
+	hash_read.func = func;
+	hash_read.handle_count = 0u; /* by its UUID */
+	hash_read.by_uuid.start_handle = BT_ATT_FIRST_ATTRIBUTE_HANDLE;
+	hash_read.by_uuid.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE;
+	hash_read.by_uuid.uuid = BT_UUID_GATT_DB_HASH;
+	return bt_gatt_read(c, &hash_read);
+}
+
+/* The hash of a component whose handles are kept. */
+static uint8_t on_hash(struct bt_conn *c, uint8_t err, struct bt_gatt_read_params *p,
+		       const void *data, uint16_t len)
+{
+	ARG_UNUSED(p);
+	if (c != conn) {
+		return BT_GATT_ITER_STOP;
+	}
+	if (err == 0u && data != NULL && len == sizeof(known.hash) &&
+	    memcmp(data, known.hash, sizeof(known.hash)) == 0) {
+		subscribe_cp(c, known.cp, known.ccc);
+	} else {
+		discover_again(c);
+	}
+	return BT_GATT_ITER_STOP;
+}
+
+/* Encrypted: the Control Point, by the shorter way if there is one. */
+static void find(struct bt_conn *c)
+{
+	by_known = atomic_get(&known_have) != 0 && bt_addr_le_eq(&known.peer, bt_conn_get_dst(c));
+	if (!by_known || hash_get(c, on_hash) != 0) {
+		by_known = false;
+		discover(c);
+	}
+}
+
+/* The hash that belongs to the handles found on this link. A component without one is
+ * searched on every link, as before. */
+static uint8_t on_hash_keep(struct bt_conn *c, uint8_t err, struct bt_gatt_read_params *p,
+			    const void *data, uint16_t len)
+{
+	ARG_UNUSED(p);
+	if (c == conn && err == 0u && data != NULL && len == sizeof(known.hash) &&
+	    cp_handle != 0u && sub.ccc_handle != 0u) {
+		bt_addr_le_copy(&known.peer, bt_conn_get_dst(c));
+		memcpy(known.hash, data, sizeof(known.hash));
+		known.cp = cp_handle;
+		known.ccc = sub.ccc_handle;
+		atomic_set(&known_have, 1);
+	}
+	atomic_set(&status_waits, 0);
+	return BT_GATT_ITER_STOP;
 }
 
 /* Why an input was refused (actuator 15.3). Of the records, only those of a refused
@@ -432,13 +525,28 @@ static uint8_t on_status_found(struct bt_conn *c, const struct bt_gatt_attr *att
 
 /* Once a link, when it is joined and no input waits: the first press after a
  * reconnection does not wait for it. The lever listens until it is done, or a press
- * made meanwhile waits for it. The rm thread, before the tick. */
+ * made meanwhile waits for it. Then the hash, when no handles are kept. The rm thread,
+ * before the tick. */
 static void status_discover(int64_t now)
 {
 	if (atomic_get(&status_waits) == 0) {
 		ble.listen_until = 0;
 	}
-	if (status_asked || conn == NULL || ble.state != RM_BLE_READY || ble.q_n != 0u) {
+	if (conn == NULL || ble.state != RM_BLE_READY || ble.q_n != 0u) {
+		return;
+	}
+	if (status_asked) {
+		if (!hash_asked && atomic_get(&status_waits) == 0) {
+			hash_asked = true;
+			if (atomic_get(&known_have) == 0) {
+				atomic_set(&status_waits, 1);
+				if (hash_get(conn, on_hash_keep) != 0) {
+					atomic_set(&status_waits, 0);
+				} else {
+					ble.listen_until = now + RM_BLE_SECURE_MS;
+				}
+			}
+		}
 		return;
 	}
 	status_asked = true;
@@ -562,7 +670,7 @@ static void on_security(struct bt_conn *c, bt_security_t level, enum bt_security
 	step_done(c, ST_SECURED);
 	/* encrypted: the remote may now sleep through events */
 	(void)bt_conn_le_param_update(c, BT_LE_CONN_PARAM(6, 12, RM_LATENCY, RM_TIMEOUT));
-	discover(c);
+	find(c);
 }
 
 BT_CONN_CB_DEFINE(rm_conn_cb) = {
@@ -941,6 +1049,7 @@ static void rm_thread_fn(void *a, void *b, void *c)
 			break;
 		case EV_CONNECTED:
 			status_asked = false;
+			hash_asked = false;
 			rm_ble_connected(&ble, now);
 			break;
 		case EV_DISCONNECTED:
@@ -956,6 +1065,7 @@ static void rm_thread_fn(void *a, void *b, void *c)
 			}
 			if (ble.state == RM_BLE_IDLE || ble.state == RM_BLE_ADVERTISING) {
 				status_asked = false;
+				hash_asked = false;
 				rm_ble_connected(&ble, now); /* its event was lost */
 			}
 			peer_of(bt_conn_get_dst(conn), peer);

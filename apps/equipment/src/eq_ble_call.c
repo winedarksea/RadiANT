@@ -42,6 +42,11 @@ uint16_t eq_call_scan_interval(const struct eq_call *c)
 	return c->any ? EQ_CALL_SCAN_INTERVAL_FAST : EQ_CALL_SCAN_INTERVAL;
 }
 
+bool eq_rescan_fast(uint32_t now, uint32_t ended, bool any)
+{
+	return any && now - ended < EQ_RESCAN_MS;
+}
+
 void eq_call_reset(struct eq_call *c)
 {
 	memset(c, 0, sizeof(*c));

@@ -53,6 +53,14 @@ struct eq_call {
 #define EQ_CALL_SCAN_WINDOW        48u
 #define EQ_CALL_SCAN_INTERVAL      480u
 #define EQ_CALL_SCAN_INTERVAL_FAST 96u
+
+/* A bonded remote was heard and answered, and never came to the link: it is there, and
+ * advertises for a press that lives 1 s. For this long the scan for it is the fast one
+ * above, in place of a window every 500 ms. A remote that is not there is never heard,
+ * so it costs nothing at rest. */
+#define EQ_RESCAN_MS               1000u
+/* `ended`: when such a link was given up (ms), `any`: whether there was one. */
+bool eq_rescan_fast(uint32_t now, uint32_t ended, bool any);
 uint16_t eq_call_scan_interval(const struct eq_call *c);
 
 void eq_call_reset(struct eq_call *c);

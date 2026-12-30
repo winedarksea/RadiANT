@@ -1061,7 +1061,9 @@ min_scenarios: 143
 # 2026-12-30 (wip/rr-step, cassandra st11): +8, bike_light.clock 6, bike_light.join and .no_sync 1 each.
 # 2026-12-30 (wip/rr-t1-bench, cassandra t1m1 to t1m3): +1, page 25 shows the power that its sum
 # grew by: smart_trainer.glue.
-min_testcases: 42258
+# 2026-12-30 (wip/rr-fp): +2, the Bluetooth lever keeps the component's handles (remote.ble_thread),
+# and the scan after a link that was not made (remote.ble).
+min_testcases: 42260
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -2862,8 +2864,8 @@ min_cases.remote.multi: 14
 # past the press's second still counts.
 # 2026-12-26 (cassandra, wip/sp-levbat): +1, when the lever has nothing to do.
 # past the press's second still counts. Then +4, a tap written late keeps its *released*.
-min_cases.remote.ble: 60
-min_cases.remote.ble_thread: 5
+min_cases.remote.ble: 61
+min_cases.remote.ble_thread: 6
 # dongle_thread.act_ctrl (2026-12-19, bluefin dng, EC plan 5a): the dongle's component
 # kinds (page values, records, gear changer included; commands and page 1 against the
 # tools' own encoder and decoder), the coordinator's group outcome, the brake-light relay

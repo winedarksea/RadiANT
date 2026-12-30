@@ -110,7 +110,12 @@ static struct {
 	int pressed;            /* INPUT writes by action */
 	int held;
 	int released;
-} air;
+	int discovers;          /* for the Control Point */
+	uint16_t cp;            /* the component's table: its handles, */
+	uint8_t hash;           /* its Database Hash (each byte of it), */
+	bool no_hash;           /* or none */
+	bool ccc_fails;         /* the next CCC write by a handle given is refused */
+} air = { .cp = 0x20u, .hash = 0x11u };
 
 static void link_up_fn(struct k_work *w);
 static void secured_fn(struct k_work *w);
@@ -310,16 +315,49 @@ int bt_unpair(uint8_t id, const bt_addr_le_t *addr)
 
 int bt_gatt_discover(struct bt_conn *c, struct bt_gatt_discover_params *params)
 {
-	const struct bt_gatt_chrc chrc = { .uuid = params->uuid, .value_handle = 0x20u };
+	static const struct bt_uuid_128 cp = BT_UUID_INIT_128(BT_UUID_128_ENCODE(
+		0xCCA40003u, 0xD02Fu, 0x4955u, 0x9D18u, 0x249D5C55801Bull));
+	bool is_cp = params->uuid->type == BT_UUID_TYPE_128 &&
+		     memcmp(BT_UUID_128(params->uuid)->val, cp.val, sizeof(cp.val)) == 0;
+	const struct bt_gatt_chrc chrc = {
+		.uuid = params->uuid, .value_handle = is_cp ? air.cp : air.cp + 3u,
+	};
 	const struct bt_gatt_attr attr = { .user_data = (void *)&chrc };
 
+	air.discovers += is_cp;
 	(void)params->func(c, &attr, params);
+	return 0;
+}
+
+/* Only the Database Hash is read, by its UUID. */
+int bt_gatt_read(struct bt_conn *c, struct bt_gatt_read_params *params)
+{
+	uint8_t hash[16];
+
+	zassert_equal(params->handle_count, 0u);
+	zassert_equal(params->by_uuid.uuid->type, BT_UUID_TYPE_16);
+	zassert_equal(BT_UUID_16(params->by_uuid.uuid)->val, BT_UUID_GATT_DB_HASH_VAL);
+	memset(hash, air.hash, sizeof(hash));
+	if (air.no_hash) {
+		(void)params->func(c, BT_ATT_ERR_ATTRIBUTE_NOT_FOUND, params, NULL, 0u);
+	} else {
+		(void)params->func(c, 0u, params, hash, sizeof(hash));
+	}
 	return 0;
 }
 
 int bt_gatt_subscribe(struct bt_conn *c, struct bt_gatt_subscribe_params *params)
 {
 	if (params->value == BT_GATT_CCC_INDICATE) {
+		if (params->ccc_handle == 0u) {
+			params->ccc_handle = air.cp + 1u;       /* the host finds it */
+		} else if (air.ccc_fails) {
+			air.ccc_fails = false;
+			params->subscribe(c, BT_ATT_ERR_INVALID_HANDLE, params);
+			return 0;
+		}
+		zassert_equal(params->value_handle, air.cp, "handles of another table");
+		zassert_equal(params->ccc_handle, air.cp + 1u);
 		indicate = params->notify;
 		indicate_params = params;
 	}
@@ -333,6 +371,7 @@ int bt_gatt_write(struct bt_conn *c, struct bt_gatt_write_params *params)
 	const uint8_t yes[3] = { RADIANT_ACT_CP_RESPONSE, v[0], RADIANT_ACT_CP_SUCCESS };
 
 	zassert_true(air.up);
+	zassert_equal(params->handle, air.cp);
 	if (v[0] == RADIANT_ACT_OP_INPUT) {
 		air.pressed += v[4] == RADIANT_ACT_ACTION_PRESSED;
 		air.held += v[4] == RADIANT_ACT_ACTION_HELD;
@@ -433,6 +472,44 @@ ZTEST(rm_ble_thread, test_a_press_out_of_a_long_sleep)
 		until_the_link_ends();
 	}
 	a_minute("after the last one");
+}
+
+/* The handles found on one link serve the next, for as long as the component's table is the
+ * same one, and a component whose handles changed gets no write to an old one. */
+ZTEST(rm_ble_thread, test_the_handles_are_kept)
+{
+	int was;
+
+	tap_out_of_a_sleep("the first finds them, if no test did");
+	until_the_link_ends();
+	was = air.discovers;
+	tap_out_of_a_sleep("kept");
+	until_the_link_ends();
+	zassert_equal(air.discovers, was, "looked for again");
+
+	air.cp = 0x30u;                 /* new firmware */
+	air.hash = 0x22u;
+	tap_out_of_a_sleep("another table");
+	until_the_link_ends();
+	zassert_equal(air.discovers, was + 1);
+	tap_out_of_a_sleep("kept again");
+	until_the_link_ends();
+	zassert_equal(air.discovers, was + 1);
+
+	air.ccc_fails = true;
+	tap_out_of_a_sleep("the handles are refused");
+	until_the_link_ends();
+	zassert_equal(air.discovers, was + 2);
+
+	air.no_hash = true;
+	for (int i = 0; i < 2; i++) {   /* nothing can be kept */
+		tap_out_of_a_sleep("no hash");
+		until_the_link_ends();
+		zassert_equal(air.discovers, was + 3 + i);
+	}
+	air.no_hash = false;
+	tap_out_of_a_sleep("a hash again");
+	until_the_link_ends();
 }
 
 /* A press while the link of before is going down: it gets a new one. */
