@@ -17,6 +17,12 @@
 #define LIGHT_BUTTON_ACTIVE_LOW 0
 #endif
 
+/* Group sync does not fit beside the console, unless zeroed data may go in the
+ * ROM's RAM (phy62xx.cmake sets this for PHY62XX_ROM_RAM=ON; README.md, "RAM"). */
+#if !PHY62XX_ROM_RAM_USED
+#define LIGHT_CHIP_SYNC_OR_CONSOLE 1
+#endif
+
 /* LIGHT_CERTIFIED_MODULE: the highest level that is +4 dBm or less here. The
  * QFN32 part (PB-03F) has no +4 setting and sends level 4 at +5. */
 #if defined(RADIANT_PHY62XX_POWER_TSOP16)

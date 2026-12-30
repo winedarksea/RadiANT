@@ -20,8 +20,8 @@
  * does everything else here: no locks are needed. What bike_light does in a
  * work item or a timer is a due time checked each time round.
  *
- * Group sync across riders is a build option (LIGHT_GROUP_SYNC); without it
- * the light keeps its own network's timing.
+ * Group sync across riders is on by default where it fits (LIGHT_GROUP_SYNC,
+ * light_config.h); without it the light keeps its own network's timing.
  */
 
 #include <stdbool.h>
@@ -65,6 +65,8 @@
 #define SHARED_CH 1u
 #define BEACON_CH 2u /* LIGHT_GROUP_SYNC */
 #define SCAN_CH   3u
+_Static_assert(CONFIG_RADIANT_MAX_CHANNELS == (LIGHT_GROUP_SYNC ? SCAN_CH : SHARED_CH) + 1u,
+	       "the stack and the light disagree about LIGHT_GROUP_SYNC");
 #define ANT_NETWORK 0u
 /* Slave search before a secondary gives the main light up: 30 s. */
 #define SHARED_SEARCH_TIMEOUT 12u

@@ -3,6 +3,10 @@
  * light_config.h - what a maker sets for their light. Each line can also be
  * given on the build's command line (-DLIGHT_DEVICE_NUMBER=...).
  *
+ * light_radiant_config.h, which is forced into every source, includes it: one
+ * default for all of them. So it goes before an assembler file too, which can
+ * take the macros and nothing else.
+ *
  * The names and defaults follow apps/bike_light's Kconfig.
  */
 
@@ -73,14 +77,6 @@
 #define LIGHT_SYNC_BRAKE (LIGHT_TYPE == 2)
 #endif
 
-/* 1: the light flashes in step with the RadiANT lights of other riders
- * (docs/device-profiles.md 3.21, "Group sync across riders"). Two more radio
- * channels, and a receiver that is on 1.1 s in every 20 s. 0: with the lights of
- * its own network only. */
-#ifndef LIGHT_GROUP_SYNC
-#define LIGHT_GROUP_SYNC 0
-#endif
-
 /* The longest a brake shows without a new command, in ms. */
 #ifndef LIGHT_BRAKE_TIMEOUT_MS
 #define LIGHT_BRAKE_TIMEOUT_MS 5000
@@ -102,7 +98,7 @@
 #ifndef LIGHT_CERTIFIED_MODULE
 #define LIGHT_CERTIFIED_MODULE 0
 #endif
-#if LIGHT_CERTIFIED_MODULE
+#if LIGHT_CERTIFIED_MODULE && !defined(__ASSEMBLER__)
 #include <radiant/radiant_profile_light.h>
 _Static_assert(RADIANT_PROFILE_LIGHT_RF_FREQ == 57,
 	       "LIGHT_CERTIFIED_MODULE: the light only uses 2457 MHz");
@@ -114,6 +110,20 @@ _Static_assert(LIGHT_TX_POWER_LEVEL >= 0 && LIGHT_TX_POWER_LEVEL <= LIGHT_CERTIF
 /* A serial console (status, mode, brake, counts, press): 1 on, 0 off. */
 #ifndef LIGHT_CONSOLE
 #define LIGHT_CONSOLE 1
+#endif
+
+/* 1: the light flashes in step with the RadiANT lights of other riders
+ * (docs/device-profiles.md 3.21, "Group sync across riders"). It costs two more
+ * radio channels, and a receiver that is on 1.1 s in every 20 s. 0: with the
+ * lights of its own network only. On by default wherever it fits: a chip without
+ * the RAM for it beside the console says so (light_chip_config.h). Setting it to
+ * 1 there stops the link. */
+#ifndef LIGHT_GROUP_SYNC
+#if LIGHT_CONSOLE && defined(LIGHT_CHIP_SYNC_OR_CONSOLE)
+#define LIGHT_GROUP_SYNC 0
+#else
+#define LIGHT_GROUP_SYNC 1
+#endif
 #endif
 
 #endif /* LIGHT_CONFIG_H_ */

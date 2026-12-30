@@ -225,7 +225,8 @@
 # 2026-12-29 (wip/rr-t1): 139, radiant.phy62xx_ble (the PB-03F's Bluetooth link).
 # 2026-12-29 (wip/rr-t1): 140, radiant.phy62xx_loader (the PB-03F's RAM loader).
 # 2026-12-29 (wip/rr-deaf): 141, bike_light.join (a light joins a main at every phase).
-# 2026-12-29 (wip/rr-l4): 142, bike_light.join.sync (the same, with group sync).
+# 2026-12-29 (wip/rr-l4): 142, bike_light.join.sync (the same, with group sync). Since wip/rr-l4-def
+# bike_light.join has group sync, the default, and bike_light.join.no_sync has not.
 min_scenarios: 142
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
@@ -1866,10 +1867,10 @@ min_cases.dongle_thread.light_ctrl: 9
 min_cases.bike_light.clock: 72
 # bike_light.join (2026-12-29, cassandra, wip/rr-deaf): the ports' whole light (light_main.c) on the
 # radiant stack and the fake radio joins a main light whose shared slot is at any phase, or silent.
-min_cases.bike_light.join: 3
-# bike_light.join.sync (2026-12-29, cassandra, wip/rr-l4): the same with group sync, and a beacon that
-# meets the 0x23 slot at its new place.
-min_cases.bike_light.join.sync: 4
+# 2026-12-29 (wip/rr-l4): 4, a group sync beacon that meets the 0x23 slot at its new place.
+min_cases.bike_light.join: 4
+# bike_light.join.no_sync (2026-12-29): the light built without group sync.
+min_cases.bike_light.join.no_sync: 3
 # power_meter.idle (2026-12-05, battery mode stream C): what is motion in TIME
 # and CRANK mode, sleep 0 never sleeps, exactly N s of continuous idle, motion
 # restarting the count, the provenance hold, the uptime wrap, the hour ceiling,

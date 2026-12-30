@@ -70,7 +70,7 @@ SECTIONS
 	_stack_top = 0x20000000;
 	PHY62XX_STACK_MIN = 2048;
 	ASSERT(_ebss + PHY62XX_STACK_MIN <= _stack_top,
-	       "phy62xx.ld: less than PHY62XX_STACK_MIN of SRAM is left for the stack")
+	       "phy62xx.ld: less than PHY62XX_STACK_MIN of SRAM is left for the stack (in a light, LIGHT_GROUP_SYNC does not fit beside the console: README.md, RAM)")
 	/* The loader's window: above everything the image holds, with 1 KB of
 	 * stack above it for the frames live while it is taken. */
 	ASSERT(_ebss <= phy62xx_loader_window,

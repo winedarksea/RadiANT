@@ -7,7 +7,8 @@
  *
  * The question is the light's own 0x23 slot. While it sends there and listens
  * for a reply, it does not hear a main whose 0x24 slot is at the same time.
- * bike_light.join.sync builds the light with group sync: a beacon and a scan too.
+ * The light has group sync, as the ports' default: a beacon and a scan too.
+ * bike_light.join.no_sync builds it without.
  *
  * Provenance: original work.
  */

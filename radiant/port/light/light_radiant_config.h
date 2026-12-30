@@ -9,9 +9,11 @@
 #ifndef LIGHT_RADIANT_CONFIG_H_
 #define LIGHT_RADIANT_CONFIG_H_
 
+#include "light_config.h"
+
 /* The light's own 0x23 channel and the 0x24 shared one; with LIGHT_GROUP_SYNC
  * (light_config.h) its beacon and the scan too. */
-#if defined(LIGHT_GROUP_SYNC) && LIGHT_GROUP_SYNC
+#if LIGHT_GROUP_SYNC
 #define CONFIG_RADIANT_MAX_CHANNELS 4
 #else
 #define CONFIG_RADIANT_MAX_CHANNELS 2

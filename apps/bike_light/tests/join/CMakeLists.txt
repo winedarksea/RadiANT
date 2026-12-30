@@ -11,14 +11,14 @@ target_sources(app PRIVATE src/main.c
   ${R}/tests/fake_radio.c
   ${R}/src/profiles/radiant_light_master.c
   ${R}/src/profiles/radiant_light_sync.c
+  ${R}/src/profiles/radiant_light_beacon.c
   ${R}/src/profiles/radiant_profile_light.c
   ${R}/src/profiles/radiant_profile_common.c
   ${R}/src/profiles/radiant_profile_bits.c
 )
-# As a light with group sync: a beacon and a scan on two channels more.
-if(LIGHT_GROUP_SYNC)
-  target_compile_definitions(app PRIVATE LIGHT_GROUP_SYNC=1)
-  target_sources(app PRIVATE ${R}/src/profiles/radiant_light_beacon.c)
+# -DLIGHT_GROUP_SYNC=0: without group sync. Not given: light_config.h's default.
+if(DEFINED LIGHT_GROUP_SYNC)
+  target_compile_definitions(app PRIVATE LIGHT_GROUP_SYNC=${LIGHT_GROUP_SYNC})
 endif()
 target_include_directories(app PRIVATE stub ../../src ${R}/port/light ${R}/tests)
 # Without the console, light_main.c has a function that nothing calls.

@@ -82,7 +82,7 @@ bool lb_button_down(void)
  * slows the clock to 4 MHz, by SetSysClock(). Both are supplied here, for that
  * one caller. From SRAM: the flash cannot be read while its port is in use.
  *
- * With LIGHT_GROUP_SYNC there is no SRAM left for them and LowPower_Shutdown():
+ * With LIGHT_GROUP_SYNC, the default, there is no SRAM left for them and LowPower_Shutdown():
  * they lie over .bss (ch572.ld, .offcode), and lb_power_off() puts them there.
  */
 #if LIGHT_GROUP_SYNC
