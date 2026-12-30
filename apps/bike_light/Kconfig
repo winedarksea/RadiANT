@@ -197,6 +197,12 @@ config BIKE_LIGHT_HOUSE
 config MAIN_STACK_SIZE
 	default 2048 if BIKE_LIGHT_HOUSE
 
+# The shared channel's, the rephase's and group sync's work items run on the
+# system work queue (src/main.c). On an nRF52 DK, 2026-12-30, 40 B of the default
+# 1024 were never used. The MPSL gate asks for more (radiant/Kconfig).
+config SYSTEM_WORKQUEUE_STACK_SIZE
+	default 2048 if !RADIANT_BACKEND_NRF_GATE_MPSL
+
 config BIKE_LIGHT_TX_POWER_LEVEL
 	int "Transmit power level (0 -20, 1 -12, 2 -4, 3 0, 4 +4 dBm)"
 	range 0 4
