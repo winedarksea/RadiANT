@@ -37,6 +37,7 @@ scripts/check_stack_budget.py checks chains named by hand; this finds them.
 
 import argparse
 import bisect
+import functools
 import os
 import re
 import struct
@@ -333,8 +334,9 @@ def compiled_here(build, objdump):
     may be read: an object of this build, or an open toolchain library. An
     object counts as this build's only if its file is in the build folder, so
     a closed one that was copied into an archive there does not."""
+    @functools.lru_cache(None)
     def real(path):
-        return os.path.normcase(os.path.abspath(path))
+        return os.path.normcase(os.path.realpath(path))
 
     build = real(build)
     toolchain = os.path.dirname(os.path.dirname(real(objdump)))
