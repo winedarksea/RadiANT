@@ -285,7 +285,8 @@ class Elf32:
 
 def work_handlers(elf, fns, config):
     """(handler name -> the work item's name or the function that initialises
-    it, how many initialisations have a handler that is not a constant)."""
+    it, how many initialisations have a handler that is not a constant, how
+    many handlers run on another queue)."""
     functions = {}
     for name, value, _, kind in elf.symbols:
         if kind == 2:
@@ -312,11 +313,12 @@ def work_handlers(elf, fns, config):
                 found[handler] = name
             else:
                 unknown += 1
+    every = len(found)
     for handler in list(found):
         symbol = OTHER_QUEUES.get(base(handler), "")
         if symbol is None or (symbol and config_value(config, symbol) == "y"):
             del found[handler]
-    return found, unknown
+    return found, unknown, every - len(found)
 
 
 def config_value(text, symbol):
@@ -343,10 +345,13 @@ def main(argv=None):
     text = subprocess.run([args.objdump, "-d", "--no-show-raw-insn", args.elf],
                           capture_output=True, text=True, check=True).stdout
     fns = parse_disassembly(text)
-    handlers, unknown = work_handlers(elf, fns, config)
+    handlers, unknown, elsewhere = work_handlers(elf, fns, config)
     if ("z_cstart" in fns and "work_queue_main" not in fns and
             not any(re.match(r"k_work_(submit|schedule|reschedule)", n) for n in fns)):
         print("workq stack: ok - no system work queue in the image")
+        return 0
+    if elsewhere and not handlers and not unknown:
+        print(f"workq stack: ok - all {elsewhere} handlers run on other queues")
         return 0
     if not handlers or "work_queue_main" not in fns:
         print("workq stack: FAIL - no work items or no work_queue_main in the "

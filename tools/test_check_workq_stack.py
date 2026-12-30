@@ -130,13 +130,15 @@ class WorkqStack(unittest.TestCase):
 
     def test_handlers(self):
         config = "CONFIG_BT_TX_PROCESSOR_THREAD=y\n"
-        found, unknown = cws.work_handlers(FakeElf(), self.fns, config)
+        found, unknown, elsewhere = cws.work_handlers(FakeElf(), self.fns, config)
         # tick by its contents, leaf by the k_work_init_delayable() call; not
         # run_time_work (no handler yet) nor a_struct (its flags are no item's)
         self.assertEqual(found, {"lst_fn": "tick", "leaf": "init"})
         self.assertEqual(unknown, 1, "the second call's r1 is not known")
-        found, _ = cws.work_handlers(FakeElf(), self.fns, "")
+        self.assertEqual(elsewhere, 1)
+        found, _, elsewhere = cws.work_handlers(FakeElf(), self.fns, "")
         self.assertIn("tx_processor", found, "on the system queue without its own")
+        self.assertEqual(elsewhere, 0)
 
 
 if __name__ == "__main__":
