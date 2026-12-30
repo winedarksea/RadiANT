@@ -243,8 +243,9 @@ section 3.21).
 
 **Group sync across riders** (`docs/device-profiles.md` §3.21) is on by default, on
 every board (`CONFIG_RADIANT_LIGHT_GROUP_SYNC=y` in `prj.conf`), and on the CH572 and
-PB-03F lights where it fits. **It has only run in simulation: no beacon has been sent
-on the air yet.** It costs two more radio channels, one for a beacon about every
+PB-03F lights where it fits. On the bench three lights on one desk
+[flashed within 7.3 ms](../../docs/evidence/bench/2026-12-29-rider-sync.md) of each other; range and more than three
+riders are not tested. It costs two more radio channels, one for a beacon about every
 0.6 s and one for a receiver that is on 1.1 s in every 20 s; what that takes from a
 battery has not been measured. **To turn it off**, build with
 `-DCONFIG_RADIANT_LIGHT_GROUP_SYNC=n`: two channels, no beacon and no scan. A main

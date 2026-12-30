@@ -4,9 +4,10 @@ The limits were written first, in [2026-12-29-lights-runbook.md](2026-12-29-ligh
 are the ones there. **In step** means within 4 ms, judged on the wires from the end of each flash.
 
 **Result.** The runs found two faults in rider sync, both now fixed, and one stack that was too small in the nRF52 light with or without
-sync, now larger and measured again. On the fixed images (11944d86) three lights came in step, held it and kept their places in the network in every run. Missed
+sync, now larger and measured again. On the fixed images (11944d86) three lights came in step and held it in every counted run in which a network formed. In the comparison of joins
+one start of 24 formed none, and 3 of 69 lights joined late (without sync: none, and 2 of 72). Missed
 limits there: the nRF52 DK's work queue had 40 B of stack left (limit 128 B; 1,064 B with the larger one), the CH572 and PB-03F count some late or missed frames, and
-the ride-like run steps while a network is being connected. Tests 1, 4c, 5a and 7 passed on earlier images and were not repeated on the fixed ones.
+the ride-like run steps while a network is being connected. Tests 1, 5a and 7 passed on earlier images, 4c in part, and none of them was repeated on the fixed ones.
 
 ## Setup
 
@@ -37,7 +38,7 @@ crowd, and other 2.4 GHz traffic was not controlled.
 | 2b all three start, 5 times | in step in 60 s | 5 of 5, slowest 25.4 s | pass |
 | 2c holding, modes 6, 7, 63 | P99 4 ms, maximum 20 ms | P99 at most 2.1 ms, maximum 4.94 ms (one flash over 4 ms: CH572, mode 7) | pass, with a gap |
 | 2d one light in another mode | as 2c | P99 at most 2.42 ms, maximum 3.69 ms | pass |
-| 2e every flash of 2a-2d | lengths as in the runbook | none outside | pass |
+| 2e every flash of 2a-2d | lengths as in the runbook | none outside, but for the 1.5 s the capture lost in 2c, mode 7 | pass, with that gap |
 
 - The capture of mode 7 in 2c lost 36 lines (1.5 s) on the PC's side; the capture board dropped none. It misses the "no gaps" limit
   and was not repeated.
@@ -53,13 +54,13 @@ crowd, and other 2.4 GHz traffic was not controlled.
 | **4a CH572 as main, modes 7 and 63** | run B's | **both secondaries one flash about 124 ms late, once in each run** (at 280 s and 323 s) | **fail** |
 | 4b the 0x24 slots of the main | elapsed time, within 2 | within 2 in all nine runs, `failed` 0 | pass |
 | 4b `late` and `missed` of the main do not grow | 0 | CH572 `late` +9 to +11 in each run; PB-03F `missed` +7 in mode 7 | **fail** |
-| 4c the main's 0x24 slot after its 0x23 slot | 62.3 ms +-2 | 61.7 to 63.8 ms, 9 networks (one not fully formed: the stick lost a light) | pass |
+| 4c the main's 0x24 slot after its 0x23 slot | 62.3 ms +-2 | 61.7 to 63.8 ms in 9 networks, but one of the PB-03F's two did not form fully (the stick lost a light), so that light has 1 of 2 | **pass for the nRF52 DK and CH572; PB-03F incomplete** |
 | 5a A2 and Reset | their limits | relock at most 2.8 s | pass |
 | 5b nRF52 DK lost as main | unconnected in 35 s, in step 60 s later | 32.6 s; 26.3 s | pass |
 | **5b CH572 lost as main** | the same | 32.6 s; **not in step in 60 s**; one nRF flash cut to 56 ms | **fail** |
 | **6** 40 starts of three lights | none late by 2 s | **6 of 111 lights needed the mode sent again; 3 starts formed no network** | **fail** |
 | 7 sync off, each light once | under 6 ms/min, no beacon; on again in step in 30 s | 0.2, 3.0, 0.2 ms/min (PB-03F, nRF52 DK, CH572); no beacons; 27.1, 4.9, 1.2 s | pass |
-| 9a listener on the CH572's 0x24, mode 7 | finds the cause of 4a | found, below | - |
+| 9a listener on the CH572's 0x24, mode 7 | 30 min; finds the cause of 4a | stopped after 5 min; a flash 124.4 ms late again; the cause found, below | **fail**, as 4a |
 
 `late` on the CH572 means that a receive window opened over 20 us late, not that a frame was sent late. In 4a with the CH572 as main in
 mode 6, the PB-03F sent only 98.56 % of its 0x23 frames (`missed` 42); in the other runs 99.8 % or more.
@@ -99,7 +100,7 @@ going from 255 to 0, which is right. `late` 169, `txfail` 18 and `missed` 6 over
 | 6b joins, sync on and off in turn, 24 starts each | none: a comparison | below | - |
 | 4a each light as main, modes 6, 7, 63 | run B's | 9 of 9; P99 at most 3.2 ms, maximum 7.3 ms (CH572 as main, mode 7); no `large`, no trips | pass |
 | 4b the main's 0x24 slots | elapsed time, within 2 | within 2 in all nine, `failed` 0 | pass |
-| 4b `late` and `missed` of the main do not grow | 0 | CH572 `late` +33, +40, +39 and `missed` +2 in mode 7; PB-03F `missed` +2, +4, +3 | **limit missed** |
+| 4b `late` and `missed` of the main do not grow | 0 | in modes 6, 7, 63: CH572 `late` +33, +40, +39 and `missed` 0, +2, 0; PB-03F `missed` +2, +4, +3 | **limit missed** |
 | 2a again, 8 starts | in step in 30 s | 8 of 8, slowest 18.2 s; the two others did not switch | pass |
 | 2b again, 2 starts of all three | in step in 60 s | 23.1 s and 17.1 s | pass |
 | 2c again, mode 7, 10 min; 2d again, modes 63, 6 and 7 together, 5 min | P99 4 ms, maximum 20 ms | P99 1.9 ms in both, maximum 3.9 ms; no `large`, no trips | pass |
@@ -110,6 +111,9 @@ going from 255 to 0, which is right. `late` 169, `txfail` 18 and `missed` 6 over
 | 8 frames sent, with sync against without | at most 0.2 points fewer | at most 0.1 points fewer | pass |
 | 8 frames heard by a secondary | at most 3 points fewer | at most 0.1 points fewer | pass |
 
+- **2a again:** three starts each for the nRF52 DK and the CH572, two for the PB-03F. The script saw no restart in the CH572's three: it
+  looks for 1.2 s of dark, and these were 0.5 to 0.9 s. Its counters show that it restarted each time. The three were judged by hand from the same captures:
+  in step after 9.1, 15.9 and 18.2 s. The script's own five took at most 16.4 s.
 - **5b, PB-03F:** the first try formed no network, because the stick connected none of the lights. The second try is the one in the table.
 - **11, the steps:** at each connect every light shows one steady flash of 0.6 to 1.3 s, and the next flash is in step again. The connect
   page asks for mode 1 (steady) before the script asks for mode 63, so this is read as the head unit's order and not as rider sync. The limit
@@ -130,7 +134,7 @@ These are totals since the light's start, over different mixes of tests, so they
 0.04 %. A likely cause, **not confirmed**: `CONFIG_RADIANT_MASTER_LATE_WRITE` books the 0x24 slot again with interrupts off when the loop
 answers late. Image C has it too and gave 169 in 60 min, about 17 in 6 min: more than B's 9 to 11, less than D's 33 to 40. So it
 may not be all of it.
-The level of `late` and `missed` is accepted by the owner as a known limit.
+The owner accepted the level of `late` and `missed` as a known limit on 2026-12-30.
 
 **The nRF52 DK's work queue (3).** `sysworkq` had 40 B of 1,024 B never used, 32 min after start, with networks, mode changes and brakes. The image without sync had 56 B left in test 8, 22 min after start. So
 rider sync is not the main reason; the light without it misses the limit too, and the version already pushed has the same 1,024 B. The other threads with sync: `radiant_event` 336 B,
@@ -154,7 +158,7 @@ The queue's figure was the same from the second network on. The interrupt stack 
 the image without sync had 988 B. No breaker opened. The PB-03F joined the fifth network over 35 s late and the head unit script ended with an
 error; its log was overwritten, so the reason is not known. The CH572's edges were not captured: its output now drives the board's LED.
 
-**Test 8, mode 7, about 6 min for each light as main.** "Without" is the older light without rider sync, e712c859.
+**Test 8, mode 7, about 6 min for each light as main (the runbook asked for 4).** "Without" is the older light without rider sync, e712c859.
 
 | Main | Light | 0x23 sent, with / without | 0x24 sent as main, with / without | 0x24 heard, with / without |
 |---|---|---|---|---|
@@ -176,10 +180,12 @@ about 1 h alone, added up over restarts, with mode changes, brakes and presses.
 
 ## For the owner, not done
 
-These need hands or parts that were not on the bench:
+These need hands or parts that were not on the bench, or were left out:
 
-- the PB-03F image without a console (it needs a replug), and a start from its flash with rider sync;
-- CH572 `O 1/2/3` (off and wake), and wake from off with a sync image;
+- a capture of rider sync on the PB-03F image without a console: started from its flash on 12-30, it was in step by eye
+  ([hands-on checks](2026-12-30-hands-on.md#h3-pb-03f-light));
+- CH572 `O 2` and `O 3`: off and wake with the default `O 1` worked on 12-30, with the image of 11944d86
+  ([hands-on checks](2026-12-30-hands-on.md#h1-ch572-light-with-a-console));
 - two nRF lights;
 - a head unit (an Edge) with synced lights;
 - distance, a crowd and more than three riders;

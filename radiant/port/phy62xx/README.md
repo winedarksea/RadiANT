@@ -85,10 +85,12 @@ the RAM below, of 59,336 B (GCC 14.3, 2026-12-30). The link refuses less than 2 
 
 | | Before 2026-12-30's change | Now |
 |---|---|---|
-| Used on the bench, with the console and `PHY62XX_ROM_RAM=ON` | 2,008 B of 2,088 B | not measured yet |
+| Used on the bench, with the console and `PHY62XX_ROM_RAM=ON` | 2,008 B of 2,088 B | 1,396 B of 3,408 B |
 | Counted from the image, without the console | 2,772 B | 2,068 B of 2,372 B |
 
-- **Measured:** one PB-03F with `PHY62XX_ROM_RAM=ON`, on the bench on 2026-12-30, beside two other lights
+- **Measured now:** one PB-03F, as main and as secondary, about 1 h in networks and 1 h alone
+  ([record](../../../docs/evidence/bench/2026-12-29-rider-sync.md)).
+- **Measured before the change:** one PB-03F with `PHY62XX_ROM_RAM=ON`, on the bench on 2026-12-30, beside two other lights
   and in no network. Of its 2,088 B, 408 B had never been used after 47 s, 156 B after 2 min, and
   80 B from 13 min to 35 min. That was too close to the end.
 - **Why it grew:** interrupts use the same stack as the main loop. The most is used when the
@@ -99,7 +101,7 @@ the RAM below, of 59,336 B (GCC 14.3, 2026-12-30). The link refuses less than 2 
   their own now (`RADIANT_OWN_FRAME`), as are four in the radio's path.
 - **Counted** means: the deepest call of the main loop that an interrupt can come on top of, plus the deepest
   interrupt, from the image's own code. What the ROM's functions use on top is not known, and not in it. The old image used
-  less on the bench than its count. A light in a network has not been measured with group sync.
+  less on the bench than its count.
 - An older light without group sync left 1,076 B never used in a network for 45 minutes
   ([logs of 2026-12-18](../../../archive/benchmarks/2026-12-18-mixed-light/con_a1.txt), `con_a1.txt` to
   `con_a4.txt`).
@@ -156,8 +158,8 @@ complete. Two builds together say whether it can be used:
    there.
 
 **So far** (bench, 2026-12-29 and 30, one PB-03F): the check build showed 0 changed
-blocks after 22 min, part of them in a network. An `ON` image with group sync ran for 35 min without a
-reset, in no network. **Still to do** with `ON`: a network as main light and as secondary, presses, a stored mode, off and on, a start from flash
+blocks after 22 min, part of them in a network. An `ON` image with group sync ran in networks, as main light and as secondary, with presses, for about 1 h,
+with no reset seen. **Still to do** with `ON`: a stored mode, off and on, a start from flash
 after the supply was off, a day of running, and a second module.
 
 A 0 in the first does not show that the ROM never *reads* that RAM, that it did
@@ -236,8 +238,9 @@ press woke it ([record](../../../docs/evidence/bench/2026-12-30-hands-on.md#h3-p
 
 The light flashes in step with the RadiANT lights of other riders, as
 `apps/bike_light` does ([device-profiles.md 3.21](../../../docs/device-profiles.md)).
-A light with it was [seen by eye](../../../docs/evidence/bench/2026-12-30-hands-on.md#h3-pb-03f-light) in step
-with two other lights; it has not been timed on this chip. See also the [stack](#build). The default depends on the build:
+On the bench one with the console and `PHY62XX_ROM_RAM=ON` flashed
+[within 7.3 ms](../../../docs/evidence/bench/2026-12-29-rider-sync.md) of a CH572's and an nRF52 DK's light. A product image, without
+the console, was only [seen by eye](../../../docs/evidence/bench/2026-12-30-hands-on.md#h3-pb-03f-light) in step. See also the [stack](#build). The default depends on the build:
 
 | Build | Group sync |
 |---|---|

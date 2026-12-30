@@ -295,12 +295,12 @@ It is `port/light/`, as on the PB-03F, with these differences:
   2026-12-29). What it takes from a battery has not been measured. **To turn it
   off:** `-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=0`. A main light without it keeps its whole
   network out of step with other riders. So a steady-only light has it too, though
-  nothing shows on it; for one that is always used alone, turn it off. An image
-  with group sync has run on one CH572 and was
-  [seen by eye](../../../docs/evidence/bench/2026-12-30-hands-on.md#h3-pb-03f-light) in step with a PB-03F and an nRF52 DK;
-  it has not been timed.
-- **The stack with group sync has not been measured.** The compiler's figures come to
-  2,912 B, more than the 2,176 B there are, and they leave out the vendor's radio library. But
+  nothing shows on it; for one that is always used alone, turn it off. On the
+  bench one CH572, a PB-03F and an nRF52 DK flashed [within 7.3 ms](../../../docs/evidence/bench/2026-12-29-rider-sync.md)
+  of each other. Known limit: with sync the timer interrupt is late more often, and a frame that would go out late is not
+  sent: 25 of about 64,300 (0.04 %) there. The lights stayed in step.
+- **The stack with group sync:** 1,572 B of the 2,176 B were used on the bench, 604 B never. The compiler's figures come to
+  2,912 B, and they leave out the vendor's radio library. But
   that is a sum of the deepest call and the deepest interrupts, which rarely or never happen
   together, and it may join calls that never follow each other. The same sum was 2,848 B for a light without group
   sync that used about 1.4 KB on the bench. If the stack is ever used up, the

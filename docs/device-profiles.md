@@ -2767,7 +2767,8 @@ within 90 s in 50 of 50. A chain of four, each in range of the next only, was
 within 4 ms from 240 s on in 198 of 200; in the other two all four had joined
 one domain and the ends were 4-5 ms apart
 ([seeds and results](evidence/bench/2026-12-29-light-sync-simulation.md)). That
-is a model: no beacon has been sent on the air yet.
+is a model. On the air, three lights on one desk flashed within 7.3 ms of each other
+([bench](evidence/bench/2026-12-29-rider-sync.md)).
 
 **What a stranger can do.** A beacon has no authentication, by design: there is
 nothing to pair, and its 8 bytes are full. Anyone near can send one. A light
