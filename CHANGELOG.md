@@ -65,7 +65,9 @@ each part is: [status table](docs/status.md).
   our estimate need up to 2.5 KB, so the stack could overflow. Every app but the
   simulator `apps/sim` now stops its Arm build if this stack looks too small. That
   is an estimate too: it does not read closed library code and allows 1 KB for
-  each call into it. OpenThread's own queue is not judged.
+  each call into it. OpenThread's own queue is not judged. Of the apps new in this
+  release, the Bluetooth lever and the Bluetooth-only component also have 3 KB,
+  and the nRF bike light 2 KB (40 B of 1 KB were left on an nRF52 DK).
 - Built from `master` since 1.3.0, not from a release? Update all your bike
   lights together. Older ones flash at half the rate in mode 6, do not sync with
   other riders' new lights, and have network faults that are fixed here: a main
@@ -123,8 +125,9 @@ each part is: [status table](docs/status.md).
     `CONFIG_RADIANT_LIGHT_GROUP_SYNC=n`, or `LIGHT_GROUP_SYNC=0` on the small chips.
     On one desk an nRF52 DK, a CH572 and a PB-03F flashed within 3.9 ms of each
     other as separate riders, and within 7.3 ms in one network
-    ([record](docs/evidence/bench/2026-12-29-rider-sync.md), with the limits it
-    missed). The PB-03F image without a console was only seen in step by eye. Not
+    ([record](docs/evidence/bench/2026-12-29-rider-sync.md)). It missed two limits,
+    late or skipped slots and a steady flash at connecting (Known issues), and some
+    checks were not repeated on the final code. The PB-03F image without a console was only seen in step by eye. Not
     tested: range, a head unit, two nRF lights, the nRF54, battery cost, and more
     than three riders (simulation only).
 - **RadiANT on WCH's CH572** (12 KB SRAM): a heart-rate sensor, a bike light
@@ -255,8 +258,8 @@ each part is: [status table](docs/status.md).
   on the bench). It now advertises every 20 ms and the gear changer listens
   31.25 ms in every 500; not yet tried on a board.
 - With rider sync on, the CH572 light sometimes handles a radio slot late and does
-  not send that frame: 25 of about 64,300 (0.04 %) on the bench. The lights stayed
-  in step.
+  not send that frame: 25 of about 64,300 (0.04 %) on the bench. The PB-03F skipped
+  2 to 4 slots in a run as the main light. The lights stayed in step.
 - Bike lights show one steady flash of up to 1.3 s when a head unit connects them.
   This was seen with our own controller, which asks for steady first.
 - Simulated trainers: a change from resistance to target power can stop the
