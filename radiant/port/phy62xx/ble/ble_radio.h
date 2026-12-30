@@ -3,8 +3,8 @@
  * ble_radio.h - BLE packets on the PHY62xx's radio, for ble_link.c and rf timing
  * tests: one operation at a time, and the times that a packet's end gives.
  *
- * NOT RUN ON A CHIP YET. The times below come from the vendor's SDK source, and
- * the first bench run is to correct them (../ble_bench/README.md).
+ * The times below come from the vendor's SDK source, but for 5 us that the first
+ * bench run added (BLE_EXTRA_US; ../ble_bench/README.md has the method).
  *
  * How an answer meets 150 us (Bluetooth Core, Vol 6, Part B, 4.1). The radio
  * raises its interrupt a fixed time after a packet's end, and begins to send a
@@ -37,9 +37,11 @@
 /* The trigger to the first bit on the air: the radio's BB settle time, which we
  * set to what the vendor uses in connections (LL_HW_BB_DELAY, patch.c). */
 #define BLE_SETTLE_US 54u
-/* The vendor's set-up sends one more preamble byte than BLE has, and starts this
- * much earlier for it: the access address comes at its time. */
-#define BLE_EXTRA_US 8u
+/* The vendor's set-up sends one more preamble byte than BLE has, and starts 8 us
+ * earlier for it: the access address comes at its time. 5 more were measured: with
+ * 8 an answer started 156 us after the packet before it, not 150 (bench record of
+ * 2026-12-30). Which of the times above is short by that is not known. */
+#define BLE_EXTRA_US 13u
 #define BLE_IFS_US 150u
 /* The trigger to a receiver that listens: PLL and front end, and a margin. */
 #define BLE_LISTEN_US 70u

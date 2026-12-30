@@ -164,6 +164,12 @@ A smoke run is not counted: it shows that the scripts and the image work.
 - One correction is allowed: `I <n>` shifts the answer by quarter microseconds.
   If that passes, the value goes into `BLE_EXTRA_US`, the images are rebuilt, and
   a new gate is run without a trim; only that one opens C. The first FAIL stays on record.
+- **After the first gate (11:32, FAIL: answers at 155.8 µs).** With `I -24` the idle
+  part gave 149.25 µs, but under the load every answer was too late to be sent: the
+  interrupt needs 53.75 µs and has 50. So `BLE_EXTRA_US` went from 8 to 13, which
+  leaves 51, and a count in the interrupt with a slow division now runs after the
+  answer. The load and all limits stay as they were. Then a new listening, timer
+  check and gate, without a trim. If that gate fails, C is not run.
 
 ### B. FE-C
 
