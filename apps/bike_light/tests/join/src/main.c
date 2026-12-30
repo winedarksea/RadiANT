@@ -433,4 +433,65 @@ ZTEST(join, test_marker_count_after_a_skipped_slot)
 	part();
 }
 
+/* Where the pattern is less where the radio's clock is, in 1/32768 s. */
+static uint16_t off_line(void)
+{
+	radiant_time_t now = radiant_radio_now();
+
+	return (uint16_t)(radiant_light_master_cycle_pos(&lm, light_clock_since(&clk, (uint32_t)now)) -
+			  (uint16_t)((now % 2000000u) * 512u / 15625u));
+}
+
+static void no_step(uint16_t before, const char *what)
+{
+	int32_t d = (int16_t)(uint16_t)(off_line() - before);
+
+	TC_PRINT("%s: %d us\n", what, d * 15625 / 512);
+	zassert_within(d, 0, 33, "%s: the pattern moved %d us", what, d * 15625 / 512);
+}
+
+/* The light leaves one message grid for another, as the main and as a secondary of a
+ * main that sends no markers: its pattern runs on, whether the loop is late or not. */
+ZTEST(join, test_the_pattern_runs_on)
+{
+	static const int32_t phase[] = {-50000, -21000, 25000, 60000};
+
+	for (uint8_t i = 0u; i < 2u * ARRAY_SIZE(phase); i++) {
+		uint16_t at;
+
+		memset(&air24, 0, sizeof(air24));
+		air24.on = true;
+		air24.stall_us = i % 2u != 0u ? 5000u : 0u;
+		air24.stall_nth = 3u;
+		run(3000000u);
+
+		at = off_line();
+		connect(1u);
+		run(3000000u);
+		zassert_equal(open_kind, SH_MASTER);
+		no_step(at, "0x23 to main");
+		at = off_line();
+		part();
+		run(2000000u);
+		no_step(at, "main to 0x23");
+
+		at = off_line();
+		main_start(phase[i / 2u], 2u);
+		connect(2u);
+		run(4000000u);
+		zassert_equal(open_kind, SH_SLAVE);
+		zassert_true(shared_rx_at != 0u);
+		no_step(at, "0x23 to secondary");
+		/* The main stops: the search ends 30 s on. */
+		at = off_line();
+		main_t0 = 0u;
+		fake_radio_air_clear();
+		run(35000000u);
+		zassert_equal(lm.role, RADIANT_LIGHT_UNCONNECTED);
+		no_step(at, "secondary to 0x23, main lost");
+		part();
+	}
+	air24.on = false;
+}
+
 ZTEST_SUITE(join, NULL, setup, NULL, NULL, NULL);

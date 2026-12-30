@@ -1058,7 +1058,8 @@ min_scenarios: 143
 # 2026-12-30 (wip/rr-l4-def): +4, the end of a bare-metal port's stack: radiant.radio_simple.
 # 2026-12-30 (wip/rr-marker, cassandra mk4 and mk4b): +247, radiant.api.late_write 243 (new) and
 # bike_light.join and .no_sync 2 each.
-min_testcases: 42249
+# 2026-12-30 (wip/rr-step, cassandra st11): +8, bike_light.clock 6, bike_light.join and .no_sync 1 each.
+min_testcases: 42257
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1868,14 +1869,16 @@ min_cases.dongle_thread.light_ctrl: 9
 # 2026-12-24 (cassandra mod1cr, wip/mod-1c, review): +2, a USB cable is no start; a press while going off.
 # 2026-12-26 (cassandra, wip/sp-light): +3, devnum.c, the device number from the chip's ID.
 # 2026-12-29 (wip/rr-deaf): +1, slot.c: a light that hears no main moves its slot.
-min_cases.bike_light.clock: 72
+# 2026-12-30 (wip/rr-step): 78, step.c 2 and group.c 3, no step when the message grid changes; main.c 1.
+min_cases.bike_light.clock: 78
 # bike_light.join (2026-12-29, cassandra, wip/rr-deaf): the ports' whole light (light_main.c) on the
 # radiant stack and the fake radio joins a main light whose shared slot is at any phase, or silent.
 # 2026-12-29 (wip/rr-l4): 4, a group sync beacon that meets the 0x23 slot at its new place.
 # 2026-12-30 (wip/rr-marker): +2 here and in no_sync, the light as the main: its clock message's count.
-min_cases.bike_light.join: 6
+# 2026-12-30 (wip/rr-step): +1 here and in no_sync, the pattern runs on.
+min_cases.bike_light.join: 7
 # bike_light.join.no_sync (2026-12-29): the light built without group sync.
-min_cases.bike_light.join.no_sync: 5
+min_cases.bike_light.join.no_sync: 6
 # radiant.api.late_write (2026-12-30, cassandra mk4, wip/rr-marker): radiant.api with
 # CONFIG_RADIANT_MASTER_LATE_WRITE and CONFIG_RADIANT_SEC.
 min_cases.radiant.api.late_write: 243

@@ -17,7 +17,8 @@
 /* A message, rounded to the microsecond (the hold committed at a tick). */
 #define MSG_US     124634u
 
-static uint64_t cnt_us(uint64_t cnt)
+/* Of at most 8 s. */
+static uint32_t cnt_us(uint32_t cnt)
 {
 	return (cnt * 15625u) / 512u;
 }
@@ -918,6 +919,9 @@ static int rx_connect(struct radiant_light_master *m, const uint8_t *body)
 			 * Connect with a higher count adds the next ones. */
 			if (m->n_secondaries == 0u) {
 				m->poll_i = (uint8_t)(n - 1u); /* first poll: slot 0 */
+				/* Not a marker first: the shared channel's first
+				 * message is built before its place is known. */
+				m->sm = 0u;
 				set_action(m, RADIANT_LIGHT_ACT_OPEN_SHARED_MASTER,
 					   m->cfg.device_number,
 					   (uint8_t)((m->cfg.trans_type & 0xF0u) |
@@ -1439,33 +1443,74 @@ static uint64_t base_us(const struct radiant_light_master *m)
 /* Microseconds of the first `us` after the last tick that a hold keeps the
  * pattern still: only while the PATTERN is lit, and no more than the hold
  * owed and this cycle's budget allow. An off segment is never lengthened. */
-static uint64_t held_us(const struct radiant_light_master *m,
-			const struct radiant_light_pattern *pat, uint64_t us)
+static uint32_t held_us(const struct radiant_light_master *m,
+			const struct radiant_light_pattern *pat, uint32_t us)
 {
-	uint64_t allow = cnt_us(m->hold_left < m->hold_budget ? m->hold_left : m->hold_budget);
-	uint64_t period = pat->period_us;
-	uint64_t seg_us = pat->seg_us;
-	uint64_t p = base_us(m);
-	uint64_t held = 0u;
+	/* 32 bits do: the budget is 250 ms. */
+	uint32_t allow = cnt_us(m->hold_left < m->hold_budget ? m->hold_left : m->hold_budget);
+	uint32_t q = (uint32_t)(base_us(m) % pat->period_us);
+	uint32_t held = 0u;
 
 	/* Two periods reach a lit segment if the pattern has one. */
 	for (uint32_t k = 0u; k < 2u * pat->n + 2u && us > 0u && held < allow; k++) {
-		uint64_t q = p % period;
+		uint32_t step;
 
-		if (pat->seg[q / seg_us] != RADIANT_PROFILE_LIGHT_LEVEL_OFF) {
-			uint64_t h = us < allow - held ? us : allow - held;
-
-			held += h;
-			us -= h;
+		if (pat->seg[q / pat->seg_us] != RADIANT_PROFILE_LIGHT_LEVEL_OFF) {
+			step = us < allow - held ? us : allow - held;
+			held += step;
 		} else {
-			uint64_t adv = seg_us - q % seg_us;
-
-			adv = us < adv ? us : adv;
-			p += adv;
-			us -= adv;
+			step = pat->seg_us - q % pat->seg_us;
+			step = us < step ? us : step;
+			q += step;
+			q = q < pat->period_us ? q : 0u;
 		}
+		us -= step;
 	}
 	return held;
+}
+
+/* Commit what the `us` since the last tick held (level() already showed it), so
+ * the marker and the beacon carry the light's phase. */
+static void commit_hold(struct radiant_light_master *m, uint32_t us)
+{
+	struct radiant_light_pattern t;
+	const struct radiant_light_pattern *pat = pattern(m, &t);
+	uint32_t c = m->hold_left;
+
+	if (pat->n != 0u) {
+		uint32_t h = held_us(m, pat, us);
+
+		/* Rounded down, and 2 us short of the floors in base_us(): a
+		 * hold that ends the message frozen at a flash's first
+		 * instant must leave the position inside the flash, not a
+		 * count before it in the dark segment (a 1 ms blip). */
+		c = (h > 2u ? h - 2u : 0u) * 512u / 15625u;
+		c = c < m->hold_left ? c : m->hold_left;
+		c = c < m->hold_budget ? c : m->hold_budget;
+		if (c > 0u && m->hold_budget == RADIANT_LIGHT_HOLD_BUDGET) {
+			/* First use of a full budget: its cycle starts. */
+			m->refill_tick = m->tick;
+		}
+		m->hold_budget -= c;
+		m->held_cycle += c;
+	}
+	/* A mode with no phase takes the rest at once. */
+	shift_phase(m, -(int32_t)c);
+	m->hold_left -= c;
+	if (m->hold_left < 2u) {
+		m->hold_left = 0u; /* the rounding's last 60 us: dropped */
+	}
+}
+
+void radiant_light_master_run_on(struct radiant_light_master *m, uint32_t us)
+{
+	if (m == NULL) {
+		return;
+	}
+	if (m->hold_left > 0u) {
+		commit_hold(m, us);
+	}
+	shift_phase(m, (int32_t)us_cnt(us));
 }
 
 void radiant_light_master_tick(struct radiant_light_master *m)
@@ -1478,34 +1523,7 @@ void radiant_light_master_tick(struct radiant_light_master *m)
 		return;
 	}
 	if (m->hold_left > 0u) {
-		/* Commit what the last message held (its level() already
-		 * showed it), so the marker and the beacon carry the light's phase. */
-		uint32_t c = m->hold_left;
-
-		pat = pattern(m, &t);
-		if (pat->n != 0u) {
-			uint64_t h = held_us(m, pat, MSG_US);
-
-			/* Rounded down, and 2 us short of the floors in base_us(): a
-			 * hold that ends the message frozen at a flash's first
-			 * instant must leave the position inside the flash, not a
-			 * count before it in the dark segment (a 1 ms blip). */
-			c = (uint32_t)(((h > 2u ? h - 2u : 0u) * 512u) / 15625u);
-			c = c < m->hold_left ? c : m->hold_left;
-			c = c < m->hold_budget ? c : m->hold_budget;
-			if (c > 0u && m->hold_budget == RADIANT_LIGHT_HOLD_BUDGET) {
-				/* First use of a full budget: its cycle starts. */
-				m->refill_tick = m->tick;
-			}
-			m->hold_budget -= c;
-			m->held_cycle += c;
-		}
-		/* A mode with no phase takes the rest at once. */
-		shift_phase(m, -(int32_t)c);
-		m->hold_left -= c;
-		if (m->hold_left < 2u) {
-			m->hold_left = 0u; /* the rounding's last 60 us: dropped */
-		}
+		commit_hold(m, MSG_US);
 	}
 	if (m->corr_set) {
 		/* A group correction, from this message's first instant. */
@@ -1569,7 +1587,7 @@ void radiant_light_master_tick(struct radiant_light_master *m)
 	 * by returning to the mode before it. */
 	if (m->mode != 0u && radiant_light_master_mode_desc(m, m->mode, &d) == 0 &&
 	    d.duration_s != 0u &&
-	    ticks_us(m->tick - m->mode_start) >= (uint64_t)d.duration_s * 1000000u) {
+	    (m->tick - m->mode_start) * MSG_CNT >= d.duration_s * 32768u) {
 		uint8_t intensity = m->prev_intensity;
 
 		set_mode(m, m->prev_mode);
@@ -1621,8 +1639,8 @@ uint8_t radiant_light_master_level(const struct radiant_light_master *m, uint32_
 		/* The network count: 16 bits wrap at 8168 s, a whole number of
 		 * every period that divides 2 s, so the pattern runs on across
 		 * the wrap. A hold keeps a lit segment on for longer. */
-		q = (uint32_t)((base_us(m) + us - (m->hold_left > 0u ? held_us(m, p, us) : 0u)) %
-			       p->period_us);
+		q = (uint32_t)(base_us(m) % p->period_us);
+		q = (q + us - (m->hold_left > 0u ? held_us(m, p, us) : 0u)) % p->period_us;
 	}
 	s = (uint8_t)(q / p->seg_us);
 	if (segment != NULL) {
@@ -1634,7 +1652,6 @@ uint8_t radiant_light_master_level(const struct radiant_light_master *m, uint32_
 uint16_t radiant_light_master_cycle_pos(const struct radiant_light_master *m, uint32_t us)
 {
 	struct radiant_light_pattern t;
-	uint64_t run = us;
 
 	if (m == NULL) {
 		return 0u;
@@ -1643,12 +1660,12 @@ uint16_t radiant_light_master_cycle_pos(const struct radiant_light_master *m, ui
 		const struct radiant_light_pattern *pat = pattern(m, &t);
 
 		if (pat->n != 0u) {
-			run -= held_us(m, pat, us);
+			us -= held_us(m, pat, us);
 		}
 	}
 	/* 65536 messages of 4084 counts are a whole number of 2 s cycles. */
 	return (uint16_t)((uint32_t)(uint16_t)(m->tick - m->phase_origin) * MSG_CNT +
-			  m->phase_cnt + us_cnt(run));
+			  m->phase_cnt + us_cnt(us % 2000000u));
 }
 
 enum radiant_light_sync_role radiant_light_master_group_role(const struct radiant_light_master *m)

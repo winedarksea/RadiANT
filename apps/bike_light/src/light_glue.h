@@ -17,7 +17,7 @@
  * Order on a secondary's received frame: count the message first, THEN
  * the frame, so a marker sets the count of the message it came in. Its
  * timer and the frame land at nearly the same moment, in either order; both
- * orders give the same lock (light_clock_event() does not count a message
+ * orders give the same lock (light_clock.h does not count a message
  * twice).
  */
 
@@ -82,11 +82,21 @@ static inline bool light_mode_kept(uint8_t mode)
 	return mode != 0u && BIKE_LIGHT_MODE_ADVERTISED(mode);
 }
 
-/* A transmission of the reference channel: the ticks it owes. */
-static inline void light_tx_ticks(struct radiant_light_master *lm, struct light_clock *clk,
-				  uint32_t now_us)
+/* A message of the reference channel, sent or received: the ticks it owes, and on
+ * a new grid the part of a period on top. A group correction waits for the last
+ * tick, which is now: from an earlier one it would change what was already shown. */
+static inline void light_event_ticks(struct radiant_light_master *lm, struct light_clock *clk,
+				     uint32_t now_us)
 {
-	for (uint32_t n = light_clock_tx(clk, now_us); n > 0u; n--) {
+	uint32_t rest;
+	uint32_t n = light_clock_event(clk, now_us, &rest);
+	bool corr = lm->corr_set;
+
+	if (rest != 0u) {
+		radiant_light_master_run_on(lm, rest);
+	}
+	for (; n > 0u; n--) {
+		lm->corr_set = corr && n == 1u;
 		radiant_light_master_tick(lm);
 	}
 }
@@ -96,7 +106,7 @@ static inline void light_tx_ticks(struct radiant_light_master *lm, struct light_
 static inline int light_main_shared_tx(struct radiant_light_master *lm, struct light_clock *clk,
 				       uint32_t now_us, uint8_t *body, bool *acked)
 {
-	light_tx_ticks(lm, clk, now_us);
+	light_event_ticks(lm, clk, now_us);
 	return radiant_light_master_next_shared(lm, body, acked);
 }
 
@@ -120,9 +130,7 @@ static inline bool light_main_shared_skipped(uint8_t *body)
 static inline int light_secondary_rx(struct radiant_light_master *lm, struct light_clock *clk,
 				     uint32_t now_us, const uint8_t *frame)
 {
-	if (light_clock_event(clk, now_us, true)) {
-		radiant_light_master_tick(lm);
-	}
+	light_event_ticks(lm, clk, now_us);
 	return radiant_light_master_rx_shared(lm, frame);
 }
 

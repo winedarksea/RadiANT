@@ -2608,7 +2608,7 @@ the count of the message it goes out in, one more than the main's count when
 it builds it. An event handled more than 2.4 ms after the frame is too late for the
 next slot: the last page goes out again, and if it is a marker its count is one too low, unless
 `CONFIG_RADIANT_MASTER_LATE_WRITE` is on (the Zephyr and CH572 lights). A secondary first counts the message a frame came in (the timer
-may already have fired for it: `light_clock_event()` never counts one message
+may already have fired for it: `light_clock.h` never counts one message
 twice), then passes the frame to `radiant_light_master_rx_shared()`, which
 sets the phase from any marker. The timer and the frame arrive at nearly the
 same moment in either order, and both orders give the same lock. The latest
@@ -2617,9 +2617,24 @@ loss. A light on its own restarts its pattern at a mode change; a light in a
 network keeps the network's phase, and a timed mode (the 4 s turn signals)
 runs from its own mode change. `radiant_light_master_level(us)` gives the
 output level `us` after the last tick. The app has no on-air transmit timestamp (`EVENT_TX` carries
-none), so the clock is the message count. This is the jitter of the event
-thread, not of the radio. Steady modes give their level, and random modes
+none), so the clock is the message count. An event handled late, by up to 5 ms
+on a CH572, does not move it: a message is taken as later than expected only by
+what two crystals can drift (200 ppm). Steady modes give their level, and random modes
 give high and leave the pattern to the app.
+
+**When the reference changes.** A light's own `0x23` messages, a main's `0x24` ones
+and those a secondary receives each have a place of their own in time. Going from
+one to another (a network formed or ended, a main lost), the light counts
+the whole messages that passed and moves its phase by the rest
+(`light_clock_new_grid()`, `radiant_light_master_run_on()`), so the pattern
+runs on. Until 2026-12-30 it did not, with group sync or without: the pattern jumped once by
+the difference of the two places, up to a message (125 ms). On the bench two lights that
+lost their main jumped by 42 and 50 ms. The first event on the new
+place may itself be handled late. The next eight show that, and the light corrects the
+place, not the pattern. What stays is the difference between the most punctual events
+before and after: at most 0.5 ms in 4800 simulated changes with events up to 5 ms late
+(`apps/bike_light/tests/clock/src/step.c`). A secondary still takes the phase of its
+main at the first marker: that step is meant.
 
 **Brake light and overrides.** `radiant_light_master_output(us)` is what
 the LED shows: the brighter of the pattern (`radiant_light_master_level()`)
@@ -2680,7 +2695,10 @@ a domain to join and the one before did not.
   second stops too.
 - **Roles.** A light on its own and a main light lead. A secondary under a
   RadiANT main follows: it relays its main's domain with the relay bit and
-  never moves on its own, since the marker sets its phase. A secondary
+  never moves on its own, since the marker sets its phase. It takes the domain only
+  from a beacon of its main within 20 ms of its own place. A main that was switched off
+  and on founds a domain, at another phase, while its secondaries still search for it
+  with the old one: in its domain they would count as members far off, and move. A secondary
   under a foreign main (no marker within 10 s of connecting) leads, and so does
   one whose RadiANT main has been silent for 40 s. Off:
   mode 0, a rider's `0xFA` off, or its main's marker saying off.
@@ -2721,7 +2739,10 @@ a domain to join and the one before did not.
 - **Breaker.** A flip back to a domain left within 10 min, a large
   correction inside a domain, or more than 6 switches in 10 min each count.
   Two within 10 min turn group sync off for 30 min. Every switch-on starts
-  fresh.
+  fresh. An ordinary ride should not trip it. In a simulated 100 h of networks formed and
+  ended every few minutes, mode changes, lost mains and another group that comes by, there were
+  8 large corrections and no trip; with a main switched off and on twice in 10 min
+  beside a lone rider, 22 large corrections in 400 runs and no trip.
 
 "In step" means within 4 ms of each other: two crystals part by up to 2 ms
 between windows, plus the event jitter. That is far below what an eye can

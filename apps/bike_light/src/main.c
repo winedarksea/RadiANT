@@ -158,6 +158,13 @@ static uint32_t now_us(void)
 	return (uint32_t)radiant_radio_now();
 }
 
+/* `lock` held: which channel the pattern clock runs on changes with it. */
+static void set_open_kind(enum shared_kind kind)
+{
+	open_kind = kind;
+	light_clock_new_grid(&clk);
+}
+
 /* After every call that can change the role, `lock` held. Notes what the
  * light wants; the caller calls kick() once it released the lock and sent
  * its frame. */
@@ -252,7 +259,7 @@ static int shared_open(enum shared_kind kind, const struct radiant_light_action_
 	 * load (the next work run closes the channel again). */
 	have = radiant_light_master_next_shared(&lm, shared_page, &acked) == 0;
 	take_action();
-	open_kind = kind;
+	set_open_kind(kind);
 	/* The first check is LIGHT_SLOT_DEAF_US from now. */
 	slot_checked_at = now_us() + LIGHT_SLOT_DEAF_US - LIGHT_SLOT_DEAF_AGAIN_US;
 	k_spin_unlock(&lock, key);
@@ -293,7 +300,7 @@ static void shared_work_fn(struct k_work *w)
 			close_waits = 0u;
 			key = k_spin_lock(&lock);
 			lost = open_kind == SH_NONE; /* the slave closed itself */
-			open_kind = SH_NONE;         /* 0x23 is the reference again */
+			set_open_kind(SH_NONE);      /* 0x23 is the reference again */
 			shared_rx_at = 0u; /* the old main's grid is not the next one's */
 			k_timer_stop(&secondary_timer);
 			k_spin_unlock(&lock, key);
@@ -381,6 +388,7 @@ static void slot_work_fn(struct k_work *w)
 	/* A page for the first frame, as at start-up (main()). */
 	key = k_spin_lock(&lock);
 	light_tx_at = 0u;
+	light_clock_new_grid(&clk); /* the reference, if the main has gone meanwhile */
 	radiant_light_master_next(&lm, body);
 	take_action();
 	k_spin_unlock(&lock, key);
@@ -394,20 +402,14 @@ static void slot_work_fn(struct k_work *w)
 
 /* ── Pattern clock ────────────────────────────────────────────────────── */
 
-/* `lock` held. */
-static void clock_event(bool rx)
-{
-	if (light_clock_event(&clk, now_us(), rx)) {
-		radiant_light_master_tick(&lm);
-	}
-}
-
 static void secondary_tick_fn(struct k_timer *t)
 {
 	k_spinlock_key_t key = k_spin_lock(&lock);
 
 	ARG_UNUSED(t);
-	clock_event(false);
+	if (light_clock_timer(&clk, now_us())) {
+		radiant_light_master_tick(&lm);
+	}
 	k_spin_unlock(&lock, key);
 }
 
@@ -423,7 +425,7 @@ static bool is_data(uint8_t id)
 /* `lock` held: a transmission of the reference channel. */
 static void clock_tx(void)
 {
-	light_tx_ticks(&lm, &clk, now_us());
+	light_event_ticks(&lm, &clk, now_us());
 }
 
 static void on_light_tx(void)
@@ -674,7 +676,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 				 * first): its search timed out, the main light
 				 * is gone (5.2.5). */
 				LOG_INF("shared slave lost the main light");
-				open_kind = SH_NONE;
+				set_open_kind(SH_NONE);
 				shared_rx_at = 0u;
 				k_timer_stop(&secondary_timer);
 				radiant_light_master_shared_lost(&lm);

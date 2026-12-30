@@ -154,6 +154,13 @@ static bool closed_seen;
 static uint8_t close_waits;
 static bool kick_wanted;
 
+/* Which channel the pattern clock runs on changes with it. */
+static void set_open_kind(enum shared_kind kind)
+{
+	open_kind = kind;
+	light_clock_new_grid(&clk);
+}
+
 /* bike_light's work item and timer, as due times on the radio clock. */
 static radiant_time_t shared_due = NEVER;
 static radiant_time_t secondary_due = NEVER;
@@ -333,7 +340,7 @@ static int shared_open(enum shared_kind kind, const struct radiant_light_action_
 	 * slave's reply buffer. */
 	have = radiant_light_master_next_shared(&lm, shared_page, &acked) == 0;
 	take_action();
-	open_kind = kind;
+	set_open_kind(kind);
 	if (have) {
 		(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, shared_page);
 	}
@@ -358,7 +365,7 @@ static void shared_work(void)
 
 			closing = true;
 			close_waits = 0u;
-			open_kind = SH_NONE;
+			set_open_kind(SH_NONE);
 			secondary_due = NEVER;
 			shared_rx_at = 0u; /* the old main's grid is not the next one's */
 			if (!lost) {
@@ -449,6 +456,7 @@ static void light_reopen(void)
 	}
 	rephasing = false;
 	light_tx_at = 0u;
+	light_clock_new_grid(&clk); /* the reference, if the main has gone meanwhile */
 	rephases++;
 	/* A page for the first frame, as at start-up (main()). */
 	radiant_light_master_next(&lm, body);
@@ -506,7 +514,7 @@ static void on_light_tx(void)
 	 * (a secondary has its own timer). The tick first: light_glue.h. */
 	light_tx_at = radiant_radio_now();
 	if (open_kind == SH_NONE) {
-		light_tx_ticks(&lm, &clk, now_us());
+		light_event_ticks(&lm, &clk, now_us());
 	}
 	radiant_light_master_next(&lm, body);
 	take_action();
@@ -622,7 +630,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 				/* Not closed by us: its search timed out, the main
 				 * light is gone (5.2.5). */
 				lb_puts("shared slave lost the main light\r\n");
-				open_kind = SH_NONE;
+				set_open_kind(SH_NONE);
 				secondary_due = NEVER;
 				shared_rx_at = 0u;
 				radiant_light_master_shared_lost(&lm);
@@ -1253,7 +1261,7 @@ int main(void)
 		}
 		/* A secondary's pattern clock between the frames it hears. */
 		if (open_kind == SH_SLAVE && secondary_due <= now) {
-			if (light_clock_event(&clk, (uint32_t)now, false)) {
+			if (light_clock_timer(&clk, (uint32_t)now)) {
 				radiant_light_master_tick(&lm);
 			}
 			secondary_due += LIGHT_CLOCK_PERIOD_US;

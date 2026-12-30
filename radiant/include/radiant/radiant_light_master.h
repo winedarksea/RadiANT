@@ -474,6 +474,10 @@ void radiant_light_master_set_battery(struct radiant_light_master *m, uint8_t le
  * index through *segment when not NULL.
  */
 void radiant_light_master_tick(struct radiant_light_master *m);
+/* The pattern runs on by `us` that no message counts, and the next tick is
+ * measured from there: when the reference channel changes, its next message comes
+ * at any part of a period after the last tick. The output does not change. */
+void radiant_light_master_run_on(struct radiant_light_master *m, uint32_t us);
 uint8_t radiant_light_master_level(const struct radiant_light_master *m, uint32_t us,
 				   uint8_t *segment);
 
