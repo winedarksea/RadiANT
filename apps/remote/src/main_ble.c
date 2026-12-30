@@ -173,6 +173,8 @@ static struct {
 	atomic_t pressed;       /* uptime, ms */
 	atomic_t at[ST_N];      /* uptime, ms; 0: not yet */
 	atomic_t links;
+	atomic_t ended;         /* the newest link's end: uptime, ms, and why */
+	atomic_t reason;
 } times;
 
 static struct k_spinlock times_lock;
@@ -219,6 +221,12 @@ static void step_link(void)
 	k_spin_unlock(&times_lock, key);
 }
 
+static void step_ended(uint8_t reason)
+{
+	atomic_set(&times.ended, (atomic_val_t)k_uptime_get_32());
+	atomic_set(&times.reason, reason);
+}
+
 /* The rm thread, before the press goes to rm_ble. A link can come meanwhile (the host's
  * thread sets `conn`, then calls step_link()): `conn` is looked at again under the lock,
  * so that a link's stamps are never cleared. Such a press is not a first one. */
@@ -252,6 +260,11 @@ static inline void step_first(enum step s)
 
 static inline void step_link(void)
 {
+}
+
+static inline void step_ended(uint8_t reason)
+{
+	ARG_UNUSED(reason);
 }
 
 static inline void step_press(int64_t now)
@@ -518,8 +531,8 @@ static void on_connected(struct bt_conn *c, uint8_t err)
 
 static void on_disconnected(struct bt_conn *c, uint8_t reason)
 {
-	ARG_UNUSED(reason);
 	if (conn == c) {
+		step_ended(reason);
 		cp_handle = 0u;
 		post_type(EV_DISCONNECTED, 0u);
 	}
@@ -1100,6 +1113,10 @@ static int cmd_times(const struct shell *sh, size_t argc, char **argv)
 	}
 	shell_print(sh, "first %u at %u:%s; links %u expired %u now %u ms",
 		    n, t0, line, links, expired, k_uptime_get_32());
+	/* `rm status` says idle as soon as the lever wants the link to end */
+	shell_print(sh, "link %s, the last one ended at %u, reason 0x%02x",
+		    conn != NULL ? "up" : "down", (uint32_t)atomic_get(&times.ended),
+		    (uint32_t)atomic_get(&times.reason));
 	return 0;
 }
 

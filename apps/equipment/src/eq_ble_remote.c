@@ -89,6 +89,8 @@ static struct {
 	atomic_t secured;        /* 0: not yet */
 	atomic_t links;
 	atomic_t not_made;       /* links that the remote never answered on */
+	atomic_t ended;          /* the newest end of a link, and why */
+	atomic_t reason;
 } times;
 
 static void stamp(atomic_t *t)
@@ -119,6 +121,8 @@ static void stamp_ended(uint8_t reason)
 	if (reason == BT_HCI_ERR_CONN_FAIL_TO_ESTAB) {
 		atomic_inc(&times.not_made);
 	}
+	stamp(&times.ended);
+	atomic_set(&times.reason, reason);
 }
 #else
 static inline void stamp_scan(void)
@@ -494,6 +498,8 @@ static int cmd_times(const struct shell *sh, size_t argc, char **argv)
 		    (uint32_t)atomic_get(&times.link), (uint32_t)atomic_get(&times.link_scan),
 		    (uint32_t)atomic_get(&times.secured), (uint32_t)atomic_get(&times.not_made),
 		    k_uptime_get_32());
+	shell_print(sh, "the last link ended at %u, reason 0x%02x",
+		    (uint32_t)atomic_get(&times.ended), (uint32_t)atomic_get(&times.reason));
 	return 0;
 }
 
