@@ -73,7 +73,7 @@ know about that:
    of 11:35 with `I -24` did not pass**: idle was good, under load it failed, and the script stopped there. The board's
    `late` was read once in that run, early on, and stood at 40. The likely cause: the interrupt needed 53.75 µs and had
    50. The timer counted 26,473 requests without an answer and 2,536 with a damaged one. So the runbook's rule was
-   changed (`1191b639`, 11:44:09), before the gate of 12:00: `BLE_EXTRA_US` went from 8 to 13, which leaves 51 µs, and a
+   changed (`1191b639`, 11:44:09), while that run was in its last three minutes and before the gate of 12:00: `BLE_EXTRA_US` went from 8 to 13, which leaves 51 µs, and a
    count in the interrupt, with a slow division, now runs after the answer has been started. That saved 10 µs. The load
    and the limits did not change.
 3. The largest of 1002 answers is 0.06 µs above the 151.5 µs up to which this timer can tell. So **"150 ± 2 µs" is not
