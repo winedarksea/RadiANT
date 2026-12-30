@@ -1,6 +1,7 @@
 # ble_bench: when does this chip answer?
 
-**Status:** both images build. Neither has been run.
+**Status:** run on 2026-12-30 ([record](../../../../docs/evidence/bench/2026-12-30-pb03f-trainers.md)):
+`ble_bench` answers after 150.2 to 151.1 µs, with and without the load.
 
 A Bluetooth answer must start 150 µs after the packet before it ends, give or
 take 2 µs. A radio that misses this cannot hold a connection. The Bluetooth
@@ -148,6 +149,7 @@ own radio's delays as Zephyr's Bluetooth controller does, 9.4 µs on receive and
 0.6 µs on send, so the gap is the time between its two captured events less
 48.8 µs ([`timer/src/main.c`](timer/src/main.c) has the sum and where each number
 comes from). How well those two delays hold for the DK's chip is the uncertainty.
+On the one DK measured (2026-12-30) the rows read 0.81 µs too long.
 
 `own requests` checks it by another way. The nRF52832 starts each request itself,
 150 µs after the advertisement, by its `TIFS` register, and the timer times that
