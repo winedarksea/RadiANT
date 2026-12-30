@@ -67,6 +67,7 @@
 #include <radiant/radiant_event.h>
 #include <radiant/radiant_frame.h>
 #include <radiant/radiant_noise.h>
+#include <radiant/radiant_own_frame.h>
 #include <radiant/radiant_profile_sanity.h>
 #include <radiant/radiant_radio_hal.h>
 #include <radiant/radiant_sched.h>
@@ -2817,7 +2818,7 @@ static void api_search_begin(uint8_t ch, radiant_time_t now)
 static bool api_arming;
 static uint16_t api_search_follow_on(void);
 
-static void api_post_search_window(radiant_time_t now)
+static RADIANT_OWN_FRAME void api_post_search_window(radiant_time_t now)
 {
 	const struct radiant_radio_caps *caps = radiant_radio_caps_get();
 	struct radiant_search_window     w;
@@ -3103,7 +3104,7 @@ BUILD_ASSERT(CONFIG_RADIANT_MASTER_REPLY_LATE_US <= RADIANT_TRANSFER_ACK_GUARD_U
 BUILD_ASSERT(CONFIG_RADIANT_MASTER_REPLY_EARLY_US <= RADIANT_TRANSFER_ACK_GUARD_US,
 	     "the master turnaround's early edge must stay inside its follow-on reserve");
 
-static void api_post_master_rx(uint8_t ch, radiant_time_t t_sync)
+static RADIANT_OWN_FRAME void api_post_master_rx(uint8_t ch, radiant_time_t t_sync)
 {
 	struct radiant_channel_id id;
 	struct radiant_sched_rx   req;

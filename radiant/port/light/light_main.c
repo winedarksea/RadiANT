@@ -30,6 +30,7 @@
 
 #include <radiant/radiant_ant.h>
 #include <radiant/radiant_light_master.h>
+#include <radiant/radiant_own_frame.h>
 #include <radiant/radiant_port.h>
 #include <radiant/radiant_profile_light.h>
 #include <radiant/radiant_radio_hal.h>
@@ -217,6 +218,13 @@ static void on_scan_rx(const uint8_t *d, uint8_t len)
 
 static radiant_time_t group_due;
 
+/* A call of its own: its arrays are off the stack again before group_step()
+ * opens or closes a channel. */
+static RADIANT_OWN_FRAME bool group_scan_wanted(uint32_t now_ms)
+{
+	return light_group_step(&lm, &gsync, now_ms);
+}
+
 static void group_step(radiant_time_t now)
 {
 	uint8_t page[8];
@@ -226,7 +234,7 @@ static void group_step(radiant_time_t now)
 		return;
 	}
 	group_due = now + GROUP_STEP_US;
-	want = light_group_step(&lm, &gsync, (uint32_t)(now / 1000u));
+	want = group_scan_wanted((uint32_t)(now / 1000u));
 	if (want && !scan_open) {
 		scan_open = radiant_ant_channel_open(SCAN_CH) == RADIANT_WIRE_RESPONSE_NO_ERROR;
 	} else if (!want && scan_open) {
@@ -1110,10 +1118,14 @@ static void start_refused(void)
 	}
 }
 
-int main(void)
+/* The start in two calls of their own, or the compiler would keep what only they
+ * need on the stack: the settings while the radio opens, both for good. */
+static RADIANT_OWN_FRAME void start_light(void)
 {
 	struct radiant_light_master_cfg cfg;
+#if LIGHT_DEVICE_NUMBER == 0
 	uint8_t body[8];
+#endif
 
 	lb_init();
 #if LIGHT_DEVICE_NUMBER == 0
@@ -1148,6 +1160,11 @@ int main(void)
 		start_refused();
 	}
 	shown_intensity = lm.intensity;
+}
+
+static RADIANT_OWN_FRAME void start_radio(void)
+{
+	uint8_t body[8];
 
 	if (radiant_ant_init() != RADIANT_WIRE_RESPONSE_NO_ERROR ||
 	    radiant_ant_network_address_set(ANT_NETWORK, ant_plus_key) !=
@@ -1177,7 +1194,12 @@ int main(void)
 	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
 	kick();
 	lb_puts("0x23 open\r\n");
+}
 
+int main(void)
+{
+	start_light();
+	start_radio();
 	for (;;) {
 		radiant_time_t now;
 		radiant_time_t t_poll = radiant_radio_now();
