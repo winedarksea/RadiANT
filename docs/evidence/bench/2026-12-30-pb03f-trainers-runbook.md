@@ -174,12 +174,18 @@ A smoke run is not counted: it shows that the scripts and the image work.
 ### B. FE-C
 
 **The nRF52 DK's light is silent during part B.** On 2026-12-30 at 12:14 the stick lost
-the control light for 17 s, searched for it, lost pages of the trainer to that search,
-and then refused every new command ("transfer in progress"): that run is a FAIL. The
-cause was measured afterwards. The two lights on the desk, #27782 and #65409, drift past
-each other by 0.032 ms a second, so they send at the same moment once in 65 minutes, and
-12:14:39 was such a moment. So the DK gets the listening image, which never sends, before
-part B, and its own image after it. No limit changed, and the whole of part B is run again.
+the control light for 17 s, and the command step failed. Two things are kept apart:
+
+- *Why the light was lost* was measured afterwards. The two lights on the desk, #27782
+  and #65409, drift past each other by 0.032 ms a second, so they send at the same
+  moment once in 65 minutes, and that was such a moment.
+- *Why the stick then held one acknowledged message without ever reporting it*, and
+  refused every new one, is not explained. It was searching for the light all that time.
+  The script made it worse: it counts a refusal as a try and does not wait.
+
+So the DK gets the listening image, which never sends, before part B, and its own image
+after it. No limit changed, and the whole of part B is run again. A PASS then does not
+show how commands fare while two lights cross.
 
 | Figure | Limit | From |
 |---|---|---|
