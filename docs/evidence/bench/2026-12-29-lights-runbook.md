@@ -79,7 +79,7 @@ per pair:
 | P99 of \|offset\| | 10 ms |
 | Maximum \|offset\| | 20 ms |
 | Relock after a mode change, a 20 s gap in the main, or a light's reconnection | 5 s |
-| A light leaving the network | only the resets asked for (`--resets`), at any point of the run, and it is connected again at most 20 s after its last answer |
+| A light leaving the network | only the resets asked for (`--resets`), at any point of the run, and it is connected again before the end. Changed 2026-12-29, see "A light that left" |
 | A step's mode | every light shows it by the step's end |
 | The run | the main reaches its end with every light connected, and the capture covers it: a heartbeat of the capture board at or after the judged time's end |
 | Board: dropped records, missed edges, line-number gaps | none |
@@ -99,7 +99,7 @@ per pair:
   showed at most 2.25 s without a flash, except one run with a real fault). So
   keep a gap in the main under 30 s.
 - **A light being reset** may be dark while it boots: from the start of its
-  excuse (below) to its reconnection, at most 20 s; after that the 3 s count
+  excuse (below) to its reconnection; after that the 3 s count
   starts again. The report prints the longest time without a flash around each
   reset.
 - **Pattern:** the mode is the events' mode for each step, or `--mode` for a run
@@ -131,11 +131,21 @@ per pair:
   else is judged.
 - **A light that left** (a reset) excuses only the two pairs that contain it
   (`--light` says which input it is on; without it nothing is excused and the
-  run fails). The excuse starts 2 s before its last answer, but never more than
-  20 s before it is connected again, and ends when the pair has locked again, at
+  run fails). The excuse starts 2 s before its last answer
+  and ends when the pair has locked again, at
   most 5 s after the reconnection. The report prints how long each was silent,
-  away and left out. **The 20 s is a limit chosen before the counted runs, not
-  measured:** no reset of these lights has been timed.
+  away and left out.
+
+  **Limit dropped after a FAIL (owner, 2026-12-29).** Until then a light had to be
+  connected again within 20 s, a figure chosen before any reset was timed. The
+  counted run `reset2` failed it: the CH572 was away 20.2 s. In 24 more resets
+  (uncounted) the lights restarted, and the CH572, asked while it was away, sent every
+  message. Most were back in 5-6 s, but the stick took 14 and 28 s for two, and over
+  90 s once. It is main light and controller in one radio, and in the long cases
+  its own channels collided and it lost the other lights too. So this time says how
+  the stick searches, not how the light restarts. It is printed, and the FAIL
+  stands in the record. The nRF52 DK's image is set to start switched off, so it is
+  dark until it is connected again; the other two start in their last mode.
 - A lock needs 8 flashes, about 8 s in mode 63: the last step of a schedule must
   be at least 15 s longer than the relock limit.
 - The **fixed offset** (median of second minus first) is reported per pair. It

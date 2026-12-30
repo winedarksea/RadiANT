@@ -325,18 +325,20 @@ class TestAnalyse(unittest.TestCase):
                   {"t": 137.0, "event": "connected", "index": 3}]
         self.assert_fails(session(t, *events), "a light left 1 times, 0 resets expected")
 
-    def test_a_long_absence_is_not_left_out(self):
-        # Dark for 60 s, and the main's silent_s says so: a reset does not
-        # take that long, so only the last 20 s before it is back are left out.
+    def test_a_long_absence_is_left_out_and_printed(self):
+        # Until 2026-12-29 over 20 s failed. The stick that plays the main can
+        # need longer to find a light that sends.
         t = self.three(400)
         k = (20 * SECOND - SECOND) // PERIOD
         del t[1][k:k + 240]
         events = [{"t": 180.0, "event": "left", "index": 3, "device": 102, "silent_s": 60.0},
                   {"t": 182.0, "event": "connected", "index": 3}]
         r = session(t, *events, resets=1)
-        self.assert_fails(r, "light 3 was away 62.0 s, over 20 s")
-        self.assert_fails(r, "without a partner")
-        self.assertLess(r["pairs"]["d2-d3"]["left_out_us"], 25 * SECOND)
+        self.assertEqual(r["fail"], [])
+        self.assertEqual(r["leaves"][0]["away_s"], 62.0)
+        # Nothing before its last answer is excused, and it must be back in step.
+        early = [dict(events[0], silent_s=20.0), events[1]]
+        self.assert_fails(session(t, *early, resets=1), "without a partner")
 
     def test_a_reset_is_counted_and_printed(self):
         _, r = self.reset_case(resets=1)

@@ -28,7 +28,7 @@ Each light must also show the pattern of the mode asked for (PATTERNS): the
 events name the mode of each step, and without --events --mode does. No light
 may go more than 3 s without starting a flash, whatever the main does. The one
 exception is a light being reset, from the start of its excuse to its
-reconnection, at most 20 s.
+reconnection.
 
 --events takes the main light's JSON lines (tools/flash_timing_light.py). A
 mode change, the end of a silence or a light leaving is a disturbance: the
@@ -36,9 +36,10 @@ flashes from 2 s before it until the pair has locked again are left out of the
 offsets, counted and reported. It must lock within 5 s of the change, the
 silence's end or the reconnection. The silence itself is judged. --resets is
 how many times a light was reset on purpose; any other light leaving fails the
-run. A light that left is left out from 2 s before its last answer, but never
-more than 20 s before it is connected again, and only in the pairs that
-contain it: --light says which input it is on.
+run. A light that left is left out from 2 s before its last answer until it is
+connected again, and only in the pairs that contain it: --light says which
+input it is on. How long it was away is printed, not judged: that is how long the
+main took to find it.
 
 --steady names inputs that must be lit the whole capture and never dark.
 
@@ -81,7 +82,6 @@ MAX_GAP_US = 3_000_000
 # (the main looks a light up after 5 s without an answer, then connects it),
 # and the most that is excused before the reconnection. Chosen before the
 # counted runs, not measured.
-LEAVE_MAX_US = 20_000_000
 # The start-to-start period and the lit time of each mode, as
 # radiant_light_master.c sends them. Mode 6 was 2 s with 1 s lit until
 # 2026-12-29: a capture of an older image fails here.
@@ -428,10 +428,7 @@ def timeline(events: list, heartbeats: list, resets: int, lights: dict):
         elif kind == "connected" and e["index"] in gone:
             last, quiet_s, device = gone.pop(e["index"])
             away = t - last
-            if away > LEAVE_MAX_US:
-                fail.append(f"light {e['index']} was away {away / 1e6:.1f} s, over "
-                            f"{LEAVE_MAX_US // 1_000_000} s")
-            begin = max(last - EVENT_LEAD_US, t - LEAVE_MAX_US)
+            begin = last - EVENT_LEAD_US
             name = lights.get(device)
             if name is None and lights:
                 fail.append(f"light {device} left and --light does not say which input "
