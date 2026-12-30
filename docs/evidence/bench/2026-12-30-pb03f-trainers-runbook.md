@@ -70,15 +70,17 @@ each has a deadline after which it is interrupted.
 
 | # | Command | Time |
 |---|---|---|
-| 1 | `preflight.py`: every board answers | 2 min |
-| 2 | `nrf.py save` (the DK's 512 KB, read twice and compared), then `nrf.py timer` | 3 min |
-| 3 | `fec.py smoke` | 3 min |
-| 4 | `ch572.py trainer`, `timer.py ruler` | 5 min |
-| 5 | `timer.py gate`: **stop rule for C** | 5 to 20 min |
-| 6 | `timer.py trainer`, `ble.py smoke` | 6 min |
-| 7 | `ch572.py light`, `fec.py func hour` | 95 min |
-| 8 | `ch572.py trainer`, `ble.py conformance func cycles hour` | 100 min |
-| 9 | `ch572.py light`, `nrf.py restore`, `preflight.py` | 5 min |
+| 1 | `preflight.py`: every board answers, and Windows is not paired with our trainers | 2 min |
+| 2 | `fec.py smoke` | 3 min |
+| 3 | `part_a.py`, all of A in one go: the DK's 512 KB saved (read twice and compared), the timer flashed, the CH572 trainer, the ruler, the gate, the trainer itself, the DK's own image back. **Stop rule for C** | 10 to 35 min |
+| 4 | `ble.py smoke` | 3 min |
+| 5 | `ch572.py light`, `fec.py func hour` | 95 min |
+| 6 | `ch572.py trainer`, `ble.py conformance func cycles hour` | 100 min |
+| 7 | `ch572.py light`, `preflight.py` | 3 min |
+
+`part_a.py` ends at the first step that fails, and puts the DK's own image back on
+every way out. If Windows is paired with our trainer, C cannot run: that pairing is
+reported, and only the owner removes it.
 
 B and C use the same board, so they cannot run at once. Every load is made from
 the light in flash, a way proven on 2026-12-29, and every script puts that light
@@ -86,9 +88,10 @@ back when it ends, also after an error. If the light does not come back, **the
 PB-03F's tests end** until somebody can replug it: a mark stops every later load.
 `pb.py restore` tries once more.
 
-**The stop rule is in the scripts.** `ble.py` and `timer.py trainer` load nothing
-unless the last gate did not fail, was run without a trim, and was run with the
-radio code that is in the tree now.
+**The stop rule is in the scripts.** `timer.py trainer` loads nothing unless the
+last gate did not fail, was run without a trim, and was run with the radio code
+that is in the tree now. `ble.py` also needs the trainer's own 150 µs, measured on
+the very image it loads, and not failed.
 
 A smoke run is not counted: it shows that the scripts and the image work.
 
@@ -100,9 +103,12 @@ A smoke run is not counted: it shows that the scripts and the image work.
 |---|---|
 | The timer's own requests, sent by its radio's hardware at 150 µs | at least 300, mean within 1.5 µs of 150 |
 | The CH572 trainer's answers | at least 300, mean 147 to 153 µs |
-| `ble_bench`, idle and with the model's load (`U 1`), each | at least 1000 answers, mean 148 to 152 µs, **every one** 148 to 152 µs with the timer's doubt `u` held against it (below) |
+| `ble_bench`, idle and with the model's load (`U 1`), each | at least 1000 answers, mean 148 to 152 µs, **every one** seen 148 to 152 µs with the timer's doubt `u` held against it (below) |
 | The trainer itself, while it advertises | the same, at least 300 answers |
 | The board's own counters `late` and `lost`, read at both ends | 0 more |
+| `U 0` and `U 1` | the bench's own status says "load off" or "load on" at every reading; with the load its model runs on and `think` is at least 20 µs |
+| Requests without a good answer (`none` and `broken`) | at most 12 % of all asked |
+| Requests that `ble_bench` says it heard, without a good answer at the timer | at most 5 % |
 | Requests answered | at least 99 %; reported, **not** a stop |
 
 - **148 to 152 µs** is Bluetooth's own rule (150 ± 2 µs).
@@ -133,8 +139,18 @@ A smoke run is not counted: it shows that the scripts and the image work.
 - **147 to 153 µs** for the CH572 finds only a gross fault of the timer. That
   board works with Windows and Android phones, which is all that is known about
   its exact figure. It is **not** evidence for the 0.6 µs.
+- **A late answer must not hide as a lost one.** The timer now listens long enough
+  for gaps up to 1.4 ms (before: 0.45 ms), so a late answer is timed and fails.
+  One later still, or damaged, counts as missing, and for that there are two
+  allowances. 5 % is for answers lost between two boards on one desk; the bench's
+  count of requests it heard and the timer's count of answers are read at the same
+  moments. 12 % adds the 7 % of a steady ANT sender that this chip misses. The
+  trainer has only that second limit, because its own count includes requests of
+  strangers' scanners. **Both allowances are chosen, not measured.** What they let
+  through: up to 5 % (trainer: 12 %) of answers more than 1.4 ms late or damaged,
+  if the board's own `late` counter does not show them.
 - **99 %** is the figure in the bench's README, but it also counts packets lost
-  on the air. A miss is compared with the bench's own counters and the CH572.
+  on the air.
 - One correction is allowed: `I <n>` shifts the answer by quarter microseconds.
   If that passes, the value goes into `BLE_EXTRA_US`, the images are rebuilt, and
   a new gate is run without a trim; only that one opens C. The first FAIL stays on record.
@@ -185,7 +201,7 @@ A smoke run is not counted: it shows that the scripts and the image work.
 | Control Point: without control `05`, 2001 W or a short value `03`, unknown or undeclared request `02`, otherwise `01` | every answer, in 2 s | FTMS 1.0 |
 | Resistance, wheel circumference (0 is refused), Stop, Pause, Start, Reset | the right answer, and exactly the right Machine Status and Training Status notifications in 2 s | the source |
 | Power while paused, while stopped, and after Start | 0 W, 0 W, 200 ± 1 W | |
-| Brake over FTMS, steady rider | power ± 3 W in each of the last 9 values, speed ± 1 mm/s | as in B |
+| Brake over FTMS, steady rider | from about 30 s after the command: power ± 3 W in each of the last 9 values; speed ± 1 mm/s in each of 4 readings per grade | as in B |
 | 20 connections: first value | 10 s | the project's reconnect test |
 | Advertising again, from the device's own end of the link | 2 s | the same |
 | Links ended by the peer | 20, none by timeout | |
@@ -252,6 +268,10 @@ FTMS were read against the profiles by this project: it is not a certification.
 | FTMS power within 40 W or 25 % | 10 W + 2 %, and 1 % over the hour | 25 % would have hidden a wrong brake |
 | Bluetooth events lost: 5 % | also against a second link | see C |
 | An interval held: the last reading | every reading of 60 s | |
+| Missing answers were only reported | 12 % and 5 % | 40 % of answers 600 µs late would have passed |
+| The timer's window 0.5 ms | 1.5 ms | the same |
+| The load was sent, not checked | read back at every reading | a lost `U 1` would have been a second idle run |
+| A failed 150 µs of the trainer itself stopped nothing | it stops C | a mistake in the order |
 
 **Stricter and looser at once: the limit of A.** For a PASS it is stricter: every
 answer in 149 to 151 µs at best, where 148 to 152 was enough. For the stop it is

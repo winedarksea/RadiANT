@@ -97,7 +97,7 @@ the alarm that starts the listening.
 | What the rows show | What to do |
 |---|---|
 | A steady gap that is not 150 | `I <n>` on the bench moves its answers by n quarter µs (160 either way at most). Find the value that gives 150.0, and take n / 4 off `BLE_EXTRA_US` in [`../ble/ble_radio.h`](../ble/ble_radio.h). Not `BLE_SETTLE_US`: the radio is set to that one too, so a change of it cancels out |
-| No answer, and `late` stays 0 | Its answers may be so far off that the timer misses them. It hears gaps from about 40 to 450 µs. Try `I -160` to `I 160` in steps of 40 |
+| No answer, and `late` stays 0 | Its answers may be so far off that the timer misses them. It hears gaps from about 40 to 1400 µs. Try `I -160` to `I 160` in steps of 40 |
 | A mean of 150, but gaps outside 148 to 152 | The software answer is not steady enough: stop, and do not try a phone. The radio has a mode that answers by itself (RTX), but alone it answers every packet on the channel, strangers' too, so this image does not have it |
 
 **If the processor's clock matters.** The image runs at 48 MHz, and the SDK's

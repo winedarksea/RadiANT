@@ -247,7 +247,8 @@ static void ask(void)
 	NRF_RADIO->PACKETPTR = (uint32_t)answer;
 	clear();
 	NRF_RADIO->TASKS_RXEN = 1;
-	if (!wait(&NRF_RADIO->EVENTS_ADDRESS, 500)) {
+	/* A late answer must be seen as late, not as none: gaps up to 1.4 ms. */
+	if (!wait(&NRF_RADIO->EVENTS_ADDRESS, 1500)) {
 		off();
 		r->none++;
 		return;
