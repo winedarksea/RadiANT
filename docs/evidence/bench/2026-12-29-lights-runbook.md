@@ -372,6 +372,11 @@ with a fix, where these run, with the limits above unless given here:
 | 2a-2d again, shortened | 8 starts, 2 starts of all three, 10 min of mode 7, one run with mixed modes | as above |
 | 3 | PB-03F: 1 h alone, 1 h in networks; CH572 | as above |
 
+**9c, made stricter on 2026-12-30 before it started.** Not only markers: every page the CH572 sends in more slots than the light built it for
+counts, and the limit is 0 in 60 min. The light builds each request page (`0x46`) twice, for its two secondaries in turn, and a marker
+every 8th message. So the order of pages between two markers repeats every four markers, and any repeated page breaks it. A stretch with
+a slot the stick did not hear is left out, and their number is given. 9a had 6 repeats in 5 min with the old image, about 70 an hour.
+
 **Not covered:** two nRF lights, the PB-03F image without a console, a head unit, distance, more than
 three riders, wake from off with a sync image.
 
