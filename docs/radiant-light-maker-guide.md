@@ -182,8 +182,8 @@ A US grant does not count in the EU, and neither does the exemption.
 
 **Flash rate.** The UK allows a flashing cycle lamp if it gives 60 to 240 equal flashes a minute
 ([guidance](https://www.gov.uk/government/publications/pedal-cycles-lighting/pedal-cycles-lighting) on the Road Vehicles Lighting
-Regulations 1989, as amended). Modes 6, 62 and 63 flash 60 times a minute, and mode 7 120 times. The rules also ask for a minimum
-brightness, which this does not check. If you add a flashing mode of your own, check its rate.
+Regulations 1989, as amended). Modes 6, 62 and 63 flash 60 times a minute, and mode 7 120 times. The guidance has more
+conditions than the rate; this project has not checked a light against them.
 
 **Flashing.** Some markets forbid a flashing light on a bicycle. One example is Germany:
 [StVZO §67](https://www.gesetze-im-internet.de/stvzo_2012/__67.html) says flashing headlights and tail lights are not permitted.
