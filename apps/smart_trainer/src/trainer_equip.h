@@ -72,6 +72,10 @@ struct trainer_equip {
 	uint64_t distance_um;
 	uint8_t  event_count; /* page 25 update event count */
 	uint16_t acc_power_w; /* page 25 accumulated power, wraps */
+	/* The power that the last update added. Page 25 shows this one and not
+	 * the latest report's, which is not in the sum yet. */
+	uint16_t event_power_w;
+	bool     event_power_valid;
 
 	/* FTMS Reset's view: what the Indoor Bike Data record subtracts. */
 	uint32_t ftms_elapsed_base_ms;

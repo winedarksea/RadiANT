@@ -2,7 +2,7 @@
 /*
  * ble_link.c - port/ble/ble_link.h on the PHY62xx, alone on the radio: it
  * advertises, answers scans and keeps ble_conn.h's connection. No register here
- * (ble_radio.h), so the tests run it as it is. NOT RUN ON A CHIP YET.
+ * (ble_radio.h), so the tests run it as it is.
  * Section numbers: Bluetooth Core, Vol 6, Part B.
  *
  * Console: B status, Z its counters to zero, A <0|1> advertise, I <quarter us>

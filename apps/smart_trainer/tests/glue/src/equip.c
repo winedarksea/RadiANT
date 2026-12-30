@@ -197,6 +197,42 @@ ZTEST(trainer_equip, test_pages_16_17_25_from_the_state)
 	zassert_equal(g.state, RADIANT_PROFILE_FEC_STATE_FINISHED);
 }
 
+/* A driver reports at its own time, and the page may be built between its report
+ * and the update that counts it. Each update adds the power that page 25 shows. */
+ZTEST(trainer_equip, test_page_25_power_is_the_one_its_sum_grew_by)
+{
+	struct trainer_equip e;
+	struct trainer_report r = riding(200u, 90u, 9000u);
+	struct radiant_profile_fec_general g;
+	struct radiant_profile_fec_settings s;
+	struct radiant_profile_fec_trainer t, was;
+
+	trainer_equip_init(&e, 2000u);
+	(void)trainer_equip_report(&e, &r);
+	trainer_equip_pages(&e, &g, &s, &t);
+	zassert_false(t.power_valid, "nothing was counted yet");
+	trainer_equip_tick(&e, 250u);
+	trainer_equip_pages(&e, &g, &s, &was);
+	for (uint16_t w = 201u; w < 260u; w += 7u) {
+		r.power_w = w;
+		(void)trainer_equip_report(&e, &r);
+		trainer_equip_pages(&e, &g, &s, &t);
+		zassert_equal(t.event_count, was.event_count);
+		zassert_equal(t.inst_power_w, was.inst_power_w, "not counted yet");
+		trainer_equip_tick(&e, 250u);
+		trainer_equip_pages(&e, &g, &s, &t);
+		zassert_equal(t.event_count, (uint8_t)(was.event_count + 1u));
+		zassert_equal(t.inst_power_w, w);
+		zassert_equal((uint16_t)(t.acc_power_w - was.acc_power_w), w);
+		was = t;
+	}
+	r.power_valid = false;
+	(void)trainer_equip_report(&e, &r);
+	trainer_equip_tick(&e, 250u);
+	trainer_equip_pages(&e, &g, &s, &t);
+	zassert_false(t.power_valid);
+}
+
 ZTEST(trainer_equip, test_echo_pages_carry_the_settings_in_use)
 {
 	struct trainer_equip e;
