@@ -4,6 +4,15 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(ble_answer_timer)
 target_sources(app PRIVATE src/main.c)
 
+# The trainer to ask: its device number, which its address carries.
+set(TIMER_TRAINER_NUMBER "" CACHE STRING "Like 23199; empty: the default number")
+if(TIMER_TRAINER_NUMBER)
+  if(NOT TIMER_TRAINER_NUMBER MATCHES "^[0-9]+$" OR TIMER_TRAINER_NUMBER GREATER 65535)
+    message(FATAL_ERROR "TIMER_TRAINER_NUMBER: 1 to 65535")
+  endif()
+  target_compile_definitions(app PRIVATE TIMER_TRAINER_NUMBER=${TIMER_TRAINER_NUMBER})
+endif()
+
 # The board that checks the ruler: one of ours with a Zephyr Bluetooth sample,
 # by the random address it prints at start.
 set(TIMER_CHECK_ADDR "" CACHE STRING "Like C0:11:22:33:44:55")
