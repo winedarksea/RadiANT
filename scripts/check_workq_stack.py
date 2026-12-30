@@ -8,7 +8,8 @@ close a RadiANT channel, which runs a whole scheduler pass, on Zephyr's default
 of 1024 bytes. It ran for 25 minutes first, because the deep path is taken only
 when the radio happens to be idle.
 
-This reads the linked image, so it needs no list that somebody has to keep:
+This reads the linked image, except the code of closed libraries, so it needs
+no list that somebody has to keep:
 
   * every statically defined work item (K_WORK_DEFINE, K_WORK_DELAYABLE_DEFINE:
     known by its contents, or by a name that ends in `work`) gives its handler,
@@ -16,21 +17,32 @@ This reads the linked image, so it needs no list that somebody has to keep:
   * handlers in OTHER_QUEUES run on a queue of their own and are left out;
   * the disassembly gives each function's frame and its calls;
   * calls through a pointer are followed for the callbacks in CALLBACKS below;
-    an allowance covers the rest.
+    an allowance covers the rest;
+  * a call into a closed library costs CLOSED_STACK, and ends the path.
+
+Closed code is never decoded (docs/decisions.md, ADR 0002). The linker's map
+says which input object each byte came from. Only the bytes of objects that this
+build compiled, and of the toolchain's open C, C++ and compiler libraries, go
+into the copy of the image that objdump gets. Everything else in it is zero and
+has no name. Without a map that fits the image the check fails.
 
 The need is the deepest handler + the queue thread's own frames + one exception
 frame + the allowance. It is an estimate. It can be too high, because it knows
 which function calls which and not under what condition. It does not see a
-pointer call that is not in CALLBACKS, nor a handler passed to k_work_init() in
+pointer call that is not in CALLBACKS, nor code in a chip's ROM, nor what a
+closed library calls back, nor a handler passed to k_work_init() in
 a variable (counted in the output as "not found").
 scripts/check_stack_budget.py checks chains named by hand; this finds them.
 """
 
 import argparse
+import bisect
+import os
 import re
 import struct
 import subprocess
 import sys
+import tempfile
 
 # caller -> callees through a pointer (regular expressions on whole names)
 CALLBACKS = [
@@ -45,9 +57,13 @@ CALLBACKS = [
     # a kind's button and reset (struct eq_kind)
     (r"button_fn|pair_start|next_window|second_runs|pairing_light|reset|reset_fn|eq_reset\w*",
      r"gp_button|gp_window|fwd_forget|mem_forget"),
-    # settings and the flash under it
-    (r"settings_save_one|settings_delete", r"settings_nvs_save"),
-    (r"nvs_\w+", r"flash_nrf_\w+|flash_nrf_rram\w*|nrf_rram\w*"),
+    # settings and the flash under it, which asks MPSL for a time slot
+    (r"settings_save_one|settings_delete", r"settings_(nvs|zms)_save"),
+    (r"nvs_\w+|zms_\w+|flash_write|flash_erase|flash_read|z_impl_flash_\w+",
+     r"(flash_nrf|nrf_rram)_(write|erase|fill|read)"),
+    # Bluetooth host to controller, and random numbers
+    (r"bt_send|bt_hci_send", r"hci_driver_send"),
+    (r"rand_get|\w*sys_c?s?rand_get", r"entropy_\w+_get_entropy"),
 ]
 
 # Handlers that never run on the system work queue: name -> the .config symbol
@@ -75,6 +91,16 @@ OTHER_QUEUES = {
 
 # A failed assertion ends the image, so what it prints on the way is not work.
 ENDS = {"assert_print"}
+
+# What a call into a closed library may need. Its code is not read, so this is
+# the whole stack Nordic gives, by default, to the thread that does the libraries'
+# low-priority work: MPSL_WORK_STACK_SIZE in nrf/subsys/mpsl/init/Kconfig (NCS
+# v3.4.3). That thread's own frames and the open code it calls fit in it too, so
+# one call into a library needs less. Nordic documents no figure for one call.
+CLOSED_STACK = 1024
+
+# The toolchain's libraries whose source is open.
+OPEN_LIBRARIES = {"libc.a", "libm.a", "libgcc.a", "libstdc++.a", "libsupc++.a"}
 
 # Paths tried inside one group of functions that call each other, before the
 # sum of the group's frames is taken instead.
@@ -106,22 +132,27 @@ def _regs(text):
     return n
 
 
-def parse_disassembly(text):
+def parse_disassembly(text, left_out=lambda address: None):
     """Function name -> Fn. Frames are summed over the whole function, so one
-    that adjusts its stack on two paths counts both: never too small."""
+    that adjusts its stack on two paths counts both: never too small.
+    left_out(address) names the closed library an address belongs to, or None.
+    Such a library is one Fn, which costs CLOSED_STACK and calls nothing."""
     fns = {}
     fn = name = r1 = None
     for line in text.splitlines():
-        m = re.match(r"^[0-9a-f]+ <(.+)>:$", line)
+        m = re.match(r"^([0-9a-f]+) <(.+)>:$", line)
         if m:
-            name = m[1]
+            if left_out(int(m[1], 16)):
+                fn = None
+                continue
+            name = m[2]
             fn = fns.setdefault(name, Fn())
             r1 = None
             continue
-        m = re.match(r"\s+[0-9a-f]+:\s+(\S+)\s*(.*)", line)
-        if fn is None or not m:
+        m = re.match(r"\s+([0-9a-f]+):\s+(\S+)\s*(.*)", line)
+        if fn is None or not m or left_out(int(m[1], 16)):
             continue
-        op, args = m[1], m[2]
+        op, args = m[2], m[3]
         regs = re.search(r"\{(.*)\}", args)
         if regs and (op.startswith("push") or
                      (op.startswith("stmdb") and args.startswith("sp!"))):
@@ -146,8 +177,13 @@ def parse_disassembly(text):
         if op.startswith("blx") and "<" not in args:
             fn.pointer = True
         elif op.startswith("b"):        # bl, and b or b.w as a tail call
+            m = re.match(r"([0-9a-f]+)\b", args)
+            library = m and left_out(int(m[1], 16))
             m = re.search(r"<([^>+]+)>", args)
-            if m and m[1] != name:
+            if library:
+                fns.setdefault(library, Fn()).size = CLOSED_STACK
+                fn.calls.add(library)
+            elif m and m[1] != name:
                 fn.calls.add(m[1])
         elif op.startswith("bx") and "lr" not in args:
             fn.pointer = True
@@ -261,6 +297,7 @@ class Elf32:
         self.sections = [struct.unpack_from("<10I", data, shoff + i * entsize)
                          for i in range(count)]
         self.symbols = []
+        self.symbol_at = []             # each one's place in the file
         for s in self.sections:
             if s[1] != 2:               # SHT_SYMTAB
                 continue
@@ -270,6 +307,12 @@ class Elf32:
                 end = data.index(b"\0", strings + name)
                 self.symbols.append((data[strings + name:end].decode(), value,
                                      size, info & 15))
+                self.symbol_at.append(off)
+
+    def section_name(self, section):
+        table = self.sections[struct.unpack_from("<H", self.data, 50)[0]]
+        start = table[4] + section[0]
+        return self.data[start:self.data.index(b"\0", start)].decode()
 
     def writable(self, address):
         return any(s[2] & 1 and s[3] <= address < s[3] + s[5]
@@ -281,6 +324,130 @@ class Elf32:
                 return struct.unpack_from("<I", self.data,
                                           s[4] + address - s[3])[0]
         return None
+
+
+def compiled_here(build, objdump):
+    """A function that says whether the code of an input file named in the map
+    may be read: an object of this build, or an open toolchain library. An
+    object counts as this build's only if its file is in the build folder, so
+    a closed one that was copied into an archive there does not."""
+    def real(path):
+        return os.path.normcase(os.path.abspath(path))
+
+    build = real(build)
+    toolchain = os.path.dirname(os.path.dirname(real(objdump)))
+    objects = {f for _, _, files in os.walk(build) for f in files
+               if f.endswith((".o", ".obj"))}
+
+    def allowed(path, member):
+        file = real(os.path.join(build, path.replace("\\", "/")))
+        if file.startswith(build + os.sep):
+            return (member or os.path.basename(path)) in objects
+        return (member is not None and file.startswith(toolchain + os.sep) and
+                os.path.basename(file) in OPEN_LIBRARIES)
+    return allowed
+
+
+class CodeMap:
+    """Which bytes of the image may be read, from the linker's map. A byte is
+    left out unless the map gives it to an allowed input file, and also if the
+    map gives it to a second one that is not allowed."""
+
+    def __init__(self, text, elf, allowed):
+        marker = "\nLinker script and memory map\n"
+        if marker not in text:
+            raise ValueError("not a linker map")
+        self.elf = elf
+        # code section -> a byte for each of its bytes: 1 if it may be read
+        self.open = {s: bytearray(s[5]) for s in elf.sections
+                     if s[2] & 4 and s[5]}              # SHF_EXECINSTR
+        self.closed = []    # (first address, end, library)
+        sections = {elf.section_name(s): s for s in elf.sections
+                    if s[2] & 2 and s[5]}               # SHF_ALLOC
+        placed = {}
+        section = None
+        for line in text.split(marker)[1].splitlines():
+            m = re.match(r"([^\s*]\S*)", line)
+            if m:
+                section = sections.get(m[1])
+            m = re.match(r"(\s*)\S*\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)(?:\s+(\S.*))?$",
+                         line)
+            if not section or not m:
+                continue
+            start, size, file = int(m[2], 16), int(m[3], 16), m[4]
+            if section not in placed:       # the output section's own line
+                placed[section] = (start, size)
+                continue
+            input_file = re.match(r"(.+\.(?:a|lib))\((.+)\)$|(.+\.(?:o|obj))$",
+                                  file or "")
+            if not size or not (input_file or file == "linker stubs"):
+                continue
+            if input_file:
+                path = input_file[1] or input_file[3]
+                if not allowed(path, input_file[2]):
+                    self.closed.append((start, start + size,
+                                        re.split(r"[/\\]", path)[-1]))
+                    continue
+            if section in self.open:
+                self._mark(section, start, size, 1)
+        if any(placed.get(s) != (s[3], s[5]) for s in self.open):
+            raise ValueError("the map is not this image's")
+        for start, end, _ in self.closed:
+            for s in self.open:
+                if s[3] <= start < s[3] + s[5]:
+                    self._mark(s, start, end - start, 0)
+        self.edges = []     # first address and end of each joined closed range
+        for start, end, _ in sorted(self.closed):
+            if self.edges and start <= self.edges[-1]:
+                self.edges[-1] = max(self.edges[-1], end)
+            else:
+                self.edges += [start, end]
+
+    def _mark(self, section, start, size, value):
+        marks = self.open[section]
+        start -= section[3]
+        if start < 0 or start + size > len(marks):
+            raise ValueError("the map is not this image's")
+        marks[start:start + size] = bytes([value]) * size
+
+    def left_out(self, address):
+        """The closed library at an address, or None if it may be read."""
+        for s, marks in self.open.items():
+            if s[3] <= address < s[3] + s[5] and marks[address - s[3]]:
+                return None
+        return next((library for start, end, library in self.closed
+                     if start <= address < end), "code of unknown origin")
+
+    def readable_elf(self):
+        """The image for objdump: code that may not be read is zero, and a
+        symbol in it has no name."""
+        data = bytearray(self.elf.data)
+        for s, marks in self.open.items():
+            if s[1] == 8:                   # SHT_NOBITS: not in the file
+                continue
+            data[s[4]:s[4] + s[5]] = bytes(s[5])
+            for run in re.finditer(b"\1+", marks):
+                at = slice(s[4] + run.start(), s[4] + run.end())
+                data[at] = self.elf.data[at]
+        for (_, value, _, _), at in zip(self.elf.symbols, self.elf.symbol_at):
+            if self._closed_symbol(value):
+                data[at:at + 4] = bytes(4)
+        return bytes(data)
+
+    def _closed_symbol(self, value):
+        return bisect.bisect_right(self.edges, value & ~1) % 2 == 1
+
+    def drop_closed_symbols(self):
+        self.elf.symbols = [s for s in self.elf.symbols
+                            if not self._closed_symbol(s[1])]
+
+    def summary(self):
+        code = [c for c in self.closed
+                if any(s[3] <= c[0] < s[3] + s[5] for s in self.open)]
+        if not code:
+            return "no closed code in the image"
+        return (f"{len(code)} ranges, {sum(e - s for s, e, _ in code)} bytes of "
+                f"closed code not read: {', '.join(sorted({c[2] for c in code}))}")
 
 
 def work_handlers(elf, fns, config):
@@ -331,6 +498,9 @@ def main(argv=None):
     ap.add_argument("--elf", required=True)
     ap.add_argument("--config", required=True, help="the image's .config")
     ap.add_argument("--objdump", required=True)
+    ap.add_argument("--map", help="the linker's map (default: beside the ELF)")
+    ap.add_argument("--build-dir", help="the image's build folder, which the "
+                    "map's paths start from (default: the folder above the ELF's)")
     ap.add_argument("--allowance", type=int, default=256,
                     help="bytes for pointer calls that are not followed")
     args = ap.parse_args(argv)
@@ -342,13 +512,28 @@ def main(argv=None):
 
     with open(args.elf, "rb") as f:
         elf = Elf32(f.read())
-    text = subprocess.run([args.objdump, "-d", "--no-show-raw-insn", args.elf],
-                          capture_output=True, text=True, check=True).stdout
-    fns = parse_disassembly(text)
+    map_file = args.map or os.path.splitext(args.elf)[0] + ".map"
+    build = args.build_dir or os.path.dirname(os.path.dirname(os.path.abspath(args.elf)))
+    try:
+        with open(map_file, encoding="utf-8", errors="replace") as f:
+            code = CodeMap(f.read(), elf, compiled_here(build, args.objdump))
+    except (OSError, ValueError) as e:
+        print(f"workq stack: FAIL - {map_file}: {e}. Without the linker's map "
+              "closed code cannot be left out, so nothing was read")
+        return 1
+    with tempfile.TemporaryDirectory() as folder:
+        readable = os.path.join(folder, "readable.elf")
+        with open(readable, "wb") as f:
+            f.write(code.readable_elf())
+        text = subprocess.run([args.objdump, "-d", "--no-show-raw-insn", readable],
+                              capture_output=True, text=True, check=True).stdout
+    code.drop_closed_symbols()
+    fns = parse_disassembly(text, code.left_out)
+    print(f"workq stack: {code.summary()}")
     handlers, unknown, elsewhere = work_handlers(elf, fns, config)
-    if ("z_cstart" in fns and "work_queue_main" not in fns and
-            not any(re.match(r"k_work_(submit|schedule|reschedule)", n) for n in fns)):
-        print("workq stack: ok - no system work queue in the image")
+    if ("z_cstart" in fns and not handlers and not unknown and not elsewhere and
+            not any(re.match(r"[kz]_work_(submit|schedule|reschedule)", n) for n in fns)):
+        print("workq stack: ok - nothing in the image is put on a work queue")
         return 0
     if elsewhere and not handlers and not unknown:
         print(f"workq stack: ok - all {elsewhere} handlers run on other queues")
