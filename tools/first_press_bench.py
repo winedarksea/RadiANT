@@ -54,11 +54,12 @@ WINDOW_MS = 31.25           # the component's scan window (eq_ble_scan.h)
 # other (two clocks of whole ms, and the report), and that far no later than PHASE_MS after
 # the scan began (the start of the first window is not known, at most some ms).
 SPREAD_MS, PHASE_SHARE = 35, 0.95
-# The first window begins 30 to 50 ms after the scan call, by build (2026-12-30); 45 was a guess.
-PHASE_MS = {"old": 45, "new": 45, "long": 45, "fix": 85}
+AGE_MS, SCAN_MS = 1000, 500
+# When the first window starts after the scan call depends on the build: 30 to 90 ms later on
+# 2026-12-30, so 45 was too early a guess. `fix` has only the first of the two limits.
+PHASE_MS = {"old": 45, "new": 45, "long": 45, "fix": SCAN_MS}
 UNKNOWN_MOST = {"old": 4, "new": 0, "long": 0, "fix": 4}     # presses with no known end, replaced by others
 LOST_MOST = {"new": 0, "long": 0, "fix": 24}
-AGE_MS, SCAN_MS = 1000, 500
 RUNS_MOST = 3               # of a step
 LOCK_S = 60                 # during a long wait the lock is looked at this often
 
