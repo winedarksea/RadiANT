@@ -11,18 +11,18 @@
  * So group sync agrees on one number: the position in a shared 2 s cycle,
  * in 1/32768 s ("counts"; the cycle is 65536 counts, 16 bits).
  *
- * On air, page 0xF9 in the 0x23 broadcast rotation every 8th message:
- * [0] 0xF9, [1] 'R' (0x52), [2] version 1, [3..4] pos: the sender's position
- * in the 2 s cycle at this frame's transmission (LE), [5..6] domain: the
- * founder's device number (LE, never 0), [7] bits 0-6 age: 0 under a minute,
- * else 1 + 8 * log2 of the domain's age in minutes, rounded down (eight
- * steps per doubling), at most RADIANT_LIGHT_SYNC_AGE_MAX (72, about 7.8 h,
- * more than any ride); bit 7 relay: the
- * sender is a secondary following its own main light, whose phase it
- * repeats (counted as a member only where no other member is heard).
+ * On air the fields below go in the beacon every light sends on one shared
+ * channel ID (radiant_light_beacon.h): the sender's position in the 2 s cycle,
+ * its domain (the founder's device number, never 0), and the domain's age: 0
+ * under a minute, else 1 + 8 * log2 of its minutes, rounded down (eight steps
+ * per doubling), at most RADIANT_LIGHT_SYNC_AGE_MAX (72, about 7.8 h, more than
+ * any ride). A relay bit says that the sender is a secondary following its own
+ * main light, whose phase it repeats (counted as a member only where no other
+ * member is heard).
  *
  * A light listens in a background scan of 1.1 s every 20 s (every 5 s for
- * the first minute) and places each 0xF9 by its radio RX timestamp. The
+ * the first minute, 3 s after one that heard a domain to join, so that the
+ * second look comes soon) and places each beacon by its radio RX timestamp. The
  * caller turns that into an offset: own position minus the sender's, signed,
  * in counts (wrapped to (-1 s, 1 s]).
  *
@@ -40,7 +40,7 @@
  * 1/8 toward 0), issued a count at a time between windows (take_drift);
  * above 20 ms only the light that is ahead (offset in (0, 1 s)) moves, by
  * the whole offset. The light master absorbs every move back by holding lit
- * segments; a light still holding sends no 0xF9 and acts on no window. A
+ * segments; a light still holding sends no beacon and acts on no window. A
  * light that hears no member of its domain for 5 min founds a new one (its
  * own number, age 0, same phase). A circuit breaker turns group sync off for
  * 30 min after 2 going-backwards events in 10 min: a flip-back to a domain
@@ -59,16 +59,12 @@
 extern "C" {
 #endif
 
-/* Page 0xF9 (group phase, 0x23 broadcast rotation). */
-#define RADIANT_LIGHT_PAGE_GROUP        0xF9u
 /* Page 0xFA (group sync on/off, a controller's acknowledged command). */
 #define RADIANT_LIGHT_PAGE_GROUP_CMD    0xFAu
 #define RADIANT_LIGHT_GROUP_SIGNATURE   0x52u
 #define RADIANT_LIGHT_GROUP_VERSION     0x01u
 #define RADIANT_LIGHT_GROUP_RELAY       0x80u
 #define RADIANT_LIGHT_GROUP_CMD_ON      0x01u
-/* 0x23 messages between 0xF9 pages: ~1 s. */
-#define RADIANT_LIGHT_GROUP_EVERY       8u
 
 /* Units: counts of 1/32768 s. */
 #define RADIANT_LIGHT_SYNC_CYCLE        65536u   /* 2 s */
@@ -82,6 +78,7 @@ extern "C" {
 #define RADIANT_LIGHT_SYNC_PERIOD_MS    20000u
 #define RADIANT_LIGHT_SYNC_BURST_PERIOD_MS 5000u
 #define RADIANT_LIGHT_SYNC_BURST_MS     60000u
+#define RADIANT_LIGHT_SYNC_CONFIRM_PERIOD_MS 3000u /* a domain to join heard */
 #define RADIANT_LIGHT_SYNC_LEASE_MS     300000u  /* 5 min */
 #define RADIANT_LIGHT_SYNC_MEMORY_MS    600000u  /* 10 min */
 #define RADIANT_LIGHT_SYNC_TRIP_MS      1800000u /* 30 min */
@@ -91,7 +88,7 @@ extern "C" {
 /* Rate (own clock against its domain's), in counts per 1000 s: 200 ppm. */
 #define RADIANT_LIGHT_SYNC_RATE_MAX     6554
 
-/* Page 0xF9's fields. */
+/* The beacon's fields (radiant_light_beacon.h). */
 struct radiant_light_group {
 	uint16_t pos;    /* counts into the 2 s cycle at TX */
 	uint16_t domain; /* founder's device number, 1-65535 */
@@ -111,7 +108,7 @@ struct radiant_light_group_cmd {
 
 /* What the light is to the group (radiant_light_master_group_role()). */
 enum radiant_light_sync_role {
-	RADIANT_LIGHT_SYNC_OFF = 0, /* no scan, no 0xF9 */
+	RADIANT_LIGHT_SYNC_OFF = 0, /* no scan, no beacon */
 	RADIANT_LIGHT_SYNC_LEAD,    /* listens and adjusts its own phase */
 	RADIANT_LIGHT_SYNC_FOLLOW,  /* a secondary under a RadiANT main: listens
 				     * for its main's domain, relays it, never
@@ -151,7 +148,7 @@ struct radiant_light_sync {
 	bool     tripped;
 	bool     busy;            /* the master was holding at the last step */
 	bool     win_busy;        /* ... at any step of the open window */
-	bool     follow_known;    /* follower: heard its main's 0xF9 */
+	bool     follow_known;    /* follower: heard its main's beacon */
 	uint8_t  role;            /* enum radiant_light_sync_role, last step */
 	uint16_t domain;
 	uint32_t born_ms;         /* now - the domain's age */
@@ -194,11 +191,9 @@ struct radiant_light_sync {
 	struct radiant_light_sync_stats stats;
 };
 
-/* Codecs, broadcast layout. Decode refuses (-EINVAL) a wrong page,
- * signature or version, domain 0, an age above the maximum, or (0xFA)
- * reserved flag bits set. Encode refuses the same. */
-int radiant_light_group_encode(const struct radiant_light_group *g, uint8_t *body);
-int radiant_light_group_decode(const uint8_t *body, struct radiant_light_group *g);
+/* Page 0xFA's codec, broadcast layout. Decode refuses (-EINVAL) a wrong page,
+ * signature or version, an index over 63, or reserved flag bits set. Encode
+ * refuses the index. */
 int radiant_light_group_cmd_encode(const struct radiant_light_group_cmd *c, uint8_t *body);
 int radiant_light_group_cmd_decode(const uint8_t *body, struct radiant_light_group_cmd *c);
 
@@ -216,12 +211,12 @@ void radiant_light_sync_init(struct radiant_light_sync *s, uint16_t self, uint32
  * main light's device number (FOLLOW). `busy`: the light master is still
  * absorbing a large correction (radiant_light_master_group_busy()): its
  * position is not yet the one it chose, so it neither acts on a window nor
- * sends a 0xF9 (others would take it for a member out of step).
+ * sends a beacon (others would take it for a member out of step).
  * True while a scan window should be open. */
 bool radiant_light_sync_step(struct radiant_light_sync *s, uint32_t now_ms,
 			     enum radiant_light_sync_role role, uint16_t main_dev, bool busy);
 
-/* A 0xF9 heard in the open window from device `dev`, `off` = own position
+/* A beacon heard in the open window from device `dev`, `off` = own position
  * minus the sender's at the frame's RX instant, in counts. Ignored outside a
  * window, from itself, and past RADIANT_LIGHT_SYNC_MEMBERS senders. */
 void radiant_light_sync_heard(struct radiant_light_sync *s, uint16_t dev,
@@ -236,7 +231,7 @@ bool radiant_light_sync_take(struct radiant_light_sync *s, int32_t *counts);
  * to radiant_light_master_group_drift()). False when none. */
 bool radiant_light_sync_take_drift(struct radiant_light_sync *s, int32_t *counts);
 
-/* What this light's 0xF9 carries now (pos aside). False: send none (off,
+/* What this light's beacon carries now (pos aside). False: send none (off,
  * tripped, busy, or a follower that has not heard its main yet). */
 bool radiant_light_sync_advert(const struct radiant_light_sync *s, uint16_t *domain,
 			       uint8_t *age_byte);

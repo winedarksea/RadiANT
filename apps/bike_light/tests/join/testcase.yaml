@@ -1,10 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags:
+    - radiant
+    - bike_light
 tests:
-  bike_light.join:
-    platform_allow:
-      - native_sim
-    integration_platforms:
-      - native_sim
-    tags:
-      - radiant
-      - bike_light
+  # The ports' default light, which has group sync.
+  bike_light.join: {}
+  bike_light.join.no_sync:
+    extra_args:
+      - LIGHT_GROUP_SYNC=0
+      - CONFIG_RADIANT_MAX_CHANNELS=2

@@ -7,10 +7,17 @@
  * Order on a main's EVENT_TX (ANT's buffered model: the frame loaded on an
  * event goes out a period later): tick for the message that just went, THEN
  * build the next one; a marker carries the count of the message it goes out
- * in. Order on a secondary's received frame: count the message first, THEN
+ * in. A marker a message late makes every secondary hold its flash for 125 ms,
+ * and the next one, a second later, puts it right. Two things would make it late: the event
+ * handled after the next slot was booked (CONFIG_RADIANT_MASTER_LATE_WRITE
+ * still changes that slot), and a slot that did not run
+ * (light_main_shared_skipped(), which needs that option too). A slot refused by
+ * another radio user (MPSL) is not reported, so it is not covered.
+ *
+ * Order on a secondary's received frame: count the message first, THEN
  * the frame, so a marker sets the count of the message it came in. Its
  * timer and the frame land at nearly the same moment, in either order; both
- * orders give the same lock (light_clock_event() does not count a message
+ * orders give the same lock (light_clock.h does not count a message
  * twice).
  */
 
@@ -20,6 +27,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <radiant/radiant_light_beacon.h>
 #include <radiant/radiant_light_master.h>
 #include <radiant/radiant_profile_light.h>
 
@@ -74,11 +82,19 @@ static inline bool light_mode_kept(uint8_t mode)
 	return mode != 0u && BIKE_LIGHT_MODE_ADVERTISED(mode);
 }
 
-/* A transmission of the reference channel: the ticks it owes. */
-static inline void light_tx_ticks(struct radiant_light_master *lm, struct light_clock *clk,
-				  uint32_t now_us)
+/* A message of the reference channel, sent or received: the ticks it owes, and on
+ * a new grid the part of a period on top. A group correction waits for the last
+ * tick, which is now: from an earlier one it would change what was already shown. */
+static inline void light_event_ticks(struct radiant_light_master *lm, struct light_clock *clk,
+				     uint32_t now_us)
 {
-	for (uint32_t n = light_clock_tx(clk, now_us); n > 0u; n--) {
+	uint32_t rest;
+	uint32_t n = light_clock_event(clk, now_us, &rest);
+	bool corr = lm->corr_set;
+
+	radiant_light_master_run_on(lm, rest);
+	for (; n > 0u; n--) {
+		lm->corr_set = corr && n == 1u;
 		radiant_light_master_tick(lm);
 	}
 }
@@ -88,8 +104,23 @@ static inline void light_tx_ticks(struct radiant_light_master *lm, struct light_
 static inline int light_main_shared_tx(struct radiant_light_master *lm, struct light_clock *clk,
 				       uint32_t now_us, uint8_t *body, bool *acked)
 {
-	light_tx_ticks(lm, clk, now_us);
+	light_event_ticks(lm, clk, now_us);
 	return radiant_light_master_next_shared(lm, body, acked);
+}
+
+/* A main light's shared slot did not run (EVENT_CHANNEL_COLLISION), and `body`,
+ * the frame for it, goes out a period later. True when it is a marker: then it
+ * carries the later message's count now, and the caller writes it again. The
+ * ticks need nothing: the next EVENT_TX owes two. */
+static inline bool light_main_shared_skipped(uint8_t *body)
+{
+	if (body[1] != RADIANT_LIGHT_PAGE_PHASE) {
+		return false;
+	}
+	if (++body[5] == 0u) { /* the count, 16 bits, low byte first */
+		body[6]++;
+	}
+	return true;
 }
 
 /* A secondary's received shared frame: its message counted first (unless
@@ -97,44 +128,30 @@ static inline int light_main_shared_tx(struct radiant_light_master *lm, struct l
 static inline int light_secondary_rx(struct radiant_light_master *lm, struct light_clock *clk,
 				     uint32_t now_us, const uint8_t *frame)
 {
-	if (light_clock_event(clk, now_us, true)) {
-		radiant_light_master_tick(lm);
-	}
+	light_event_ticks(lm, clk, now_us);
 	return radiant_light_master_rx_shared(lm, frame);
 }
 
 /*
  * Group sync (radiant_light_sync.h). Every time here is on ONE clock: the
- * radio's (radiant_radio_now()), since a heard 0xF9 is placed by its radio
- * RX timestamp, which is that clock modulo 2 s in 1/32768 s.
- *
- * From a frame's t_sync (end of its access address, where the RX timestamp
- * is taken) to its EVENT_TX reaching the app: the rest of the frame on air
- * and the event's way up. A 0xF9 loaded on an EVENT_TX goes out a period
- * later, so it carries the position at now + period - this. An error here
- * is the same for every RadiANT light, so it moves a group, never splits it.
+ * radio's (radiant_radio_now()), since a heard beacon (light_beacon.h) is
+ * placed by its radio RX timestamp, which is that clock modulo 2 s in
+ * 1/32768 s.
  */
-#define LIGHT_GROUP_TX_LAG_US 150u
 
-/* The 0x23 frame loaded now: when it goes out, after the last tick. */
-static inline uint32_t light_group_tx_us(const struct light_clock *clk, uint32_t now_us)
-{
-	return light_clock_since(clk, now_us) + LIGHT_CLOCK_PERIOD_US - LIGHT_GROUP_TX_LAG_US;
-}
-
-/* A frame the group scan heard: `body` (8 bytes) from device `dev`, received
- * at `rx_ticks` (1/32768 s, mod 2 s); `now_us` and `now_ticks` are the same
- * radio clock now. Not a 0xF9: ignored. */
+/* A frame the group scan heard: `body` (8 bytes), received at `rx_ticks`
+ * (1/32768 s, mod 2 s); `now_us` and `now_ticks` are the same radio clock
+ * now. Not a beacon: ignored. */
 static inline void light_group_rx(struct radiant_light_master *lm, struct radiant_light_sync *s,
 				  const struct light_clock *clk, uint32_t now_us,
-				  uint16_t now_ticks, uint16_t dev, const uint8_t *body,
-				  uint16_t rx_ticks)
+				  uint16_t now_ticks, const uint8_t *body, uint16_t rx_ticks)
 {
 	struct radiant_light_group g;
 	uint16_t since_rx = (uint16_t)(now_ticks - rx_ticks);
 	uint16_t own_now;
+	uint16_t dev;
 
-	if (radiant_light_group_decode(body, &g) != 0) {
+	if (radiant_light_beacon_decode(body, &g, &dev) != 0) {
 		return;
 	}
 	own_now = radiant_light_master_cycle_pos(lm, light_clock_since(clk, now_us));
@@ -142,7 +159,7 @@ static inline void light_group_rx(struct radiant_light_master *lm, struct radian
 }
 
 /* Housekeeping, every ~100 ms: the sync module's schedule, its correction
- * applied to the light, and what the light's 0xF9 carries. True while the
+ * applied to the light, and what the light's beacon carries. True while the
  * scan window should be open. */
 static inline bool light_group_step(struct radiant_light_master *lm, struct radiant_light_sync *s,
 				    uint32_t now_ms)
@@ -159,7 +176,7 @@ static inline bool light_group_step(struct radiant_light_master *lm, struct radi
 	if (radiant_light_sync_take_drift(s, &c)) {
 		radiant_light_master_group_drift(lm, c);
 	}
-	/* A correction just taken may have started a hold: no 0xF9 until done. */
+	/* A correction just taken may have started a hold: no beacon until done. */
 	if (!radiant_light_master_group_busy(lm) && radiant_light_sync_advert(s, &domain, &age)) {
 		radiant_light_master_group_set(lm, domain, age);
 	} else {

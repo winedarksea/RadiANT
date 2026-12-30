@@ -59,6 +59,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <radiant/radiant_own_frame.h>
 #include <radiant/radiant_port.h>
 #include <radiant/radiant_radio_hal.h>
 
@@ -440,7 +441,7 @@ static bool rx_trigger(void)
 
 /* A frame is in the FIFO: deliver it if it is ours and inside the window.
  * Returns true if it was delivered as the terminal event. */
-static bool rx_frame(uint32_t anchor)
+static RADIANT_OWN_FRAME bool rx_frame(uint32_t anchor)
 {
 	struct radiant_rx_event e;
 	uint8_t raw[FRAME_MAX];

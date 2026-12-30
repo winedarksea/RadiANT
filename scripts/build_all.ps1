@@ -662,44 +662,68 @@ if ($Backend -eq 'core' -and $halTiModule) {
 #
 # apps/bike_light with light.conf;module.conf, what a maker is told to build;
 # the boards of bike_light.light in its sample.yaml. ci.yml's bike-light job
-# builds the same three and reads back the same lines.
+# builds the same four and reads back the same lines.
 $lightTargets = @(
     @{ dir='light_feather'; board='adafruit_feather_nrf52840/nrf52840/uf2' }
     @{ dir='light_nrf52dk'; board='nrf52dk/nrf52832' }
     @{ dir='light_l15';     board='nrf54l15dk/nrf54l15/cpuapp' }
+    # Without group sync across riders: two channels, no beacon and no scan.
+    @{ dir='light_nrf52dk_nosync'; board='nrf52dk/nrf52832'; nosync=$true }
 )
 $lightAsserts = @('CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_BIKE_LIGHT_PRODUCT=y', 'CONFIG_BIKE_LIGHT_CERTIFIED_MODULE=y',
-    'CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y', '# CONFIG_SHELL is not set', '# CONFIG_SERIAL is not set')
+    'CONFIG_RADIANT_NRF_TX_BLE_1MBIT=y', '# CONFIG_SHELL is not set', '# CONFIG_SERIAL is not set',
+    'CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=2048')
+$lightSyncAsserts = @('CONFIG_RADIANT_LIGHT_GROUP_SYNC=y', 'CONFIG_RADIANT_MAX_CHANNELS=4')
+$lightNoSyncAsserts = @('# CONFIG_RADIANT_LIGHT_GROUP_SYNC is not set', 'CONFIG_RADIANT_MAX_CHANNELS=2')
 
 # ---- The bare-metal ports ----------------------------------------------------
 #
 # radiant/port/ch572 and radiant/port/phy62xx: CMake alone, no west and no
 # Zephyr. Both need a vendor's SDK, which is never in this repository.
 # `pairing`: whether BLE_SECURITY's code must be in the image. `expect_fail`:
-# the build must be refused and the log must say this.
+# the build must be refused and the log must say this. `sync`: whether the light
+# has group sync (LIGHT_GROUP_SYNC), read back from the image's symbols. `off`: $false
+# for a CH572 light without a button, which has no off mode.
 $bareTargets = @(
-    @{ dir='ch572_light';        port='ch572';   app='light';   elf='ch572_light' }
+    @{ dir='ch572_light';        port='ch572';   app='light';   elf='ch572_light'; sync=$true }
+    # As a product: no console, and no way to the loader without a USB host.
+    @{ dir='ch572_light_product'; port='ch572';  app='light';   elf='ch572_light'; sync=$true; extra=@('-DLIGHT_DEFINES=LIGHT_CONSOLE=0;CH572_RESCUE_USB_MS=0') }
+    @{ dir='ch572_light_nosync'; port='ch572';   app='light';   elf='ch572_light'; sync=$false; extra=@('-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=0') }
+    # No button: no off mode, so no code of it lies over .bss.
+    @{ dir='ch572_light_nobutton'; port='ch572'; app='light';   elf='ch572_light'; sync=$true; off=$false; extra=@('-DLIGHT_DEFINES=LIGHT_BUTTON_GPIO=-1') }
     @{ dir='ch572_hr';           port='ch572';   app='hr';      elf='ch572_hr' }
     @{ dir='ch572_trainer';      port='ch572';   app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_SECURITY=ON');  pairing=$true }
     @{ dir='ch572_trainer_open'; port='ch572';   app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_SECURITY=OFF'); pairing=$false }
     # As a product: a pairing button and its light, here on PA5 and PA4.
     @{ dir='ch572_trainer_button'; port='ch572'; app='trainer'; elf='ch572_trainer'; extra=@('-DBLE_PAIR_BUTTON=5', '-DBLE_PAIR_LIGHT=4'); pairing=$true; button=$true }
-    @{ dir='pb03f_light';        port='phy62xx'; app='light';   elf='radiant_light' }
+    # Group sync does not fit in the PB-03F beside the console, so it is off there, and
+    # asking for it is refused. It is on without the console, or with the ROM's RAM
+    # (not proven on a chip yet: radiant/port/phy62xx/README.md, "RAM").
+    @{ dir='pb03f_light';        port='phy62xx'; app='light';   elf='radiant_light'; sync=$false }
+    @{ dir='pb03f_light_sync_fail'; port='phy62xx'; app='light'; elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1'); expect_fail='LIGHT_GROUP_SYNC does not fit beside the console' }
+    # A bigger console buffer leaves less than 2 KB of stack: phy62xx.ld refuses it.
+    @{ dir='pb03f_light_stack_fail'; port='phy62xx'; app='light'; elf='radiant_light'; extra=@('-DLIGHT_DEFINES=PHY62XX_UART_TX_RING=4096'); expect_fail='less than PHY62XX_STACK_MIN of SRAM is left for the stack' }
+    @{ dir='pb03f_light_nocon';  port='phy62xx'; app='light';   elf='radiant_light'; sync=$true; extra=@('-DLIGHT_DEFINES=LIGHT_CONSOLE=0;LIGHT_DEVICE_NUMBER=23199') }
+    @{ dir='pb03f_light_nocon_nosync'; port='phy62xx'; app='light'; elf='radiant_light'; sync=$false; extra=@('-DLIGHT_DEFINES=LIGHT_CONSOLE=0;LIGHT_DEVICE_NUMBER=23199;LIGHT_GROUP_SYNC=0') }
+    @{ dir='pb03f_light_rom_ram'; port='phy62xx'; app='light';  elf='radiant_light'; sync=$true; extra=@('-DPHY62XX_ROM_RAM=ON') }
+    # As a product with it: 5 KB of stack. Not the default, see README.md, "RAM".
+    @{ dir='pb03f_light_nocon_rom_ram'; port='phy62xx'; app='light'; elf='radiant_light'; sync=$true; extra=@('-DPHY62XX_ROM_RAM=ON', '-DLIGHT_DEFINES=LIGHT_CONSOLE=0;LIGHT_DEVICE_NUMBER=23199') }
     # ANT+ only. The link refuses less than 2 KB of stack.
     @{ dir='pb03f_trainer';      port='phy62xx'; app='trainer'; elf='phy62xx_trainer'; radio='ant' }
     # Bluetooth only, and the bench image that times its answers. Not run yet.
     @{ dir='pb03f_trainer_ble';  port='phy62xx'; app='trainer_ble'; elf='phy62xx_trainer_ble'; pairing=$false; radio='ble' }
     @{ dir='pb03f_ble_bench';    port='phy62xx'; app='ble_bench'; elf='ble_bench' }
     # LIGHT_CERTIFIED_MODULE (port/light/light_config.h): what builds and what is refused.
-    @{ dir='ch572_light_cert';   port='ch572';   app='light';   elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1', '-DCH572_MOD_INDEX=0') }
+    @{ dir='ch572_light_cert';   port='ch572';   app='light';   elf='ch572_light'; sync=$true; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1', '-DCH572_MOD_INDEX=0') }
     @{ dir='ch572_light_cert_mod_fail'; port='ch572'; app='light'; elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1'); expect_fail='needs modulation index 0.5' }
     @{ dir='ch572_light_cert_power_fail'; port='ch572'; app='light'; elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1;LIGHT_TX_POWER_LEVEL=5', '-DCH572_MOD_INDEX=0'); expect_fail='LIGHT_TX_POWER_LEVEL is above +4 dBm' }
-    @{ dir='pb03f_light_cert';   port='phy62xx'; app='light';   elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1') }
+    @{ dir='pb03f_light_cert';   port='phy62xx'; app='light';   elf='radiant_light'; sync=$false; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1') }
     @{ dir='pb03f_light_cert_power_fail'; port='phy62xx'; app='light'; elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_CERTIFIED_MODULE=1;LIGHT_TX_POWER_LEVEL=4'); expect_fail='LIGHT_TX_POWER_LEVEL is above +4 dBm' }
-    # LIGHT_STEADY_ONLY: a button list with a flash mode is refused.
-    @{ dir='ch572_light_steady';  port='ch572';   app='light';   elf='ch572_light';   extra=@('-DLIGHT_DEFINES=LIGHT_STEADY_ONLY=1') }
+    # LIGHT_STEADY_ONLY: a button list with a flash mode is refused. Group sync stays:
+    # as a main light it carries the group's clock to secondaries that flash.
+    @{ dir='ch572_light_steady';  port='ch572';   app='light';   elf='ch572_light'; sync=$true; extra=@('-DLIGHT_DEFINES=LIGHT_STEADY_ONLY=1') }
     @{ dir='ch572_light_steady_button_fail'; port='ch572'; app='light'; elf='ch572_light'; extra=@('-DLIGHT_DEFINES=LIGHT_STEADY_ONLY=1;LIGHT_BUTTON_MODES=1,3,6'); expect_fail='LIGHT_BUTTON_MODES: a mode the light does not advertise' }
-    @{ dir='pb03f_light_steady';  port='phy62xx'; app='light';   elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_STEADY_ONLY=1') }
+    @{ dir='pb03f_light_steady';  port='phy62xx'; app='light';   elf='radiant_light'; sync=$false; extra=@('-DLIGHT_DEFINES=LIGHT_STEADY_ONLY=1') }
     @{ dir='pb03f_light_steady_button_fail'; port='phy62xx'; app='light'; elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_STEADY_ONLY=1;LIGHT_BUTTON_MODES=7'); expect_fail='LIGHT_BUTTON_MODES: a mode the light does not advertise' }
 )
 
@@ -1874,6 +1898,7 @@ try {
             $out = Join-Path $repo "build\$($t.dir)"
             Write-Host "`n=== bike_light $($t.dir)  [$($t.board)]" -ForegroundColor Cyan
             $extra = @('--', '-DRADIANT_BACKEND=nrf', '-Dbike_light_EXTRA_CONF_FILE=light.conf;module.conf')
+            if ($t.nosync) { $extra += '-DCONFIG_RADIANT_LIGHT_GROUP_SYNC=n' }
             $log = Join-Path $env:TEMP "build_$($t.dir).log"
             $rc = Invoke-West @('-z', $zephyr, 'build', '-s', (Join-Path $repo 'apps\bike_light'), '--sysbuild',
                                 '-d', $out, '-b', $t.board, '-p', 'always') $extra $log
@@ -1882,12 +1907,12 @@ try {
                 throw "build failed for bike_light $($t.dir); full log at $log"
             }
             $cfg = Get-Content (Join-Path $out 'bike_light\zephyr\.config')
-            foreach ($line in $lightAsserts) {
+            foreach ($line in $lightAsserts + $(if ($t.nosync) { $lightNoSyncAsserts } else { $lightSyncAsserts })) {
                 if ($cfg -cnotcontains $line) {
                     throw "bike_light $($t.dir): expected '$line' in .config"
                 }
             }
-            Write-Host "  ok: light.conf;module.conf"
+            Write-Host "  ok: light.conf;module.conf$(if ($t.nosync) { ', no group sync' })"
         }
     }
 
@@ -1972,6 +1997,21 @@ try {
             if ($t.ContainsKey('pairing')) {
                 $has = [bool](& "${prefix}nm.exe" $elf | Where-Object { $_ -cmatch ' ble_smp_rx$' })
                 if ($has -ne $t.pairing) { throw "$($t.dir): pairing code in the image is $has, expected $($t.pairing)" }
+            }
+            if ($t.ContainsKey('sync')) {
+                # Its state, in light_main.c. On the CH572 off mode's code must
+                # agree: it lies over .bss only with group sync, if there is an off mode.
+                $syms = & "${prefix}nm.exe" $elf
+                $has = [bool]($syms | Where-Object { $_ -cmatch ' gsync$' })
+                if ($has -ne $t.sync) { throw "$($t.dir): group sync in the image is $has, expected $($t.sync)" }
+                if ($t.port -eq 'ch572') {
+                    $at = foreach ($s in '_bss_start', '_offcode_end') {
+                        "$($syms | Where-Object { $_ -cmatch " $s`$" })".Split(' ')[0]
+                    }
+                    if (-not $at[0] -or -not $at[1]) { throw "$($t.dir): no _bss_start or _offcode_end" }
+                    $want = $t.sync -and $t.off -ne $false
+                    if (($at[0] -ne $at[1]) -ne $want) { throw "$($t.dir): off mode's code over .bss is $($at[0] -ne $at[1]), expected $want" }
+                }
             }
             if ($t.app -eq 'trainer') {
                 $has = [bool](& "${prefix}nm.exe" $elf | Where-Object { $_ -cmatch ' ble_pair_button$' })

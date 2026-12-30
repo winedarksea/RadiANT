@@ -8,7 +8,9 @@
  *
  * 0x1fff0000  the jump table the ROM dispatches interrupts through (.jt)
  * 0x1fff0400  the ROM's configuration table (zeroed at start, as the SDK
- *             does), then the ROM's own data up to 0x1fff1838
+ *             does), then the ROM's own data up to 0x1fff1838. An image that
+ *             asks for it (PHY62XX_ROM_RAM) has zeroed data in the two
+ *             parts only the ROM's Bluetooth link layer uses (README.md)
  * 0x1fff1838  this image: code, constants, data, zeroed data
  *   ...
  * 0x20000000  the top of SRAM: the stack grows down from here into what
@@ -29,6 +31,11 @@ INCLUDE phy62xx_loader.ld
 MEMORY
 {
 	jt  (rw)  : ORIGIN = 0x1fff0000, LENGTH = 0x400
+	/* The ROM's Bluetooth link layer data (syncInfo to g_llResolvinglist, then
+	 * g_llPduLen to the end), without g_pmCounters between them: ll_hw_*
+	 * counts in that. */
+	rom1 (rw) : ORIGIN = 0x1fff0b88, LENGTH = DEFINED(PHY62XX_ROM_RAM) ? 0x474 : 0
+	rom2 (rw) : ORIGIN = 0x1fff1088, LENGTH = DEFINED(PHY62XX_ROM_RAM) ? 0x7b0 : 0
 	ram (rwx) : ORIGIN = 0x1fff1838, LENGTH = 0x20000000 - 0x1fff1838
 }
 
@@ -49,6 +56,9 @@ SECTIONS
 		*(.data .data.*)
 		. = ALIGN(4);
 	} > ram
+
+	/* The two ROM RAM parts, or nothing (phy62xx.cmake, PHY62XX_ROM_RAM). */
+	INCLUDE phy62xx_rom_ram.ld
 
 	.bss (NOLOAD) : {
 		_sbss = .;

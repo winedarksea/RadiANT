@@ -103,6 +103,7 @@ target_sources(app PRIVATE src/main.c)
 # ant_select_radio() and by apps/common/Kconfig.ant_api's default) together
 # decide what actually compiles from it into this image.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../common/sources.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/radiant_workq_stack.cmake")
 
 # ── The hostless node's identity (compat-C6) ────────────────────────────────
 #

@@ -17,6 +17,7 @@ if(CONFIG_SCALE_BLE)
   target_sources(app PRIVATE src/scale_ble.c)
 endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/../common/sources.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/radiant_workq_stack.cmake")
 target_sources(app PRIVATE
   ../../radiant/src/profiles/radiant_profile_bits.c
   ../../radiant/src/profiles/radiant_profile_common.c

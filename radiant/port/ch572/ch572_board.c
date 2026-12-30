@@ -13,6 +13,7 @@
 #include <stddef.h>
 
 #include <radiant/radiant_port_fmt.h>
+#include <radiant/radiant_port_stack.h>
 
 #include "CH57x_common.h"
 
@@ -247,6 +248,13 @@ void ch572_board_poll(void)
 	static bool healthy;
 	uint32_t ms = ch572_uptime_ms();
 
+	/* As a fault, not ch572_reset(): one at every start counts as a failed
+	 * start, and the third leaves the chip in the loader. */
+	if (radiant_port_stack_spent(
+		    radiant_port_stack_painted(_stack_low, RADIANT_PORT_STACK_GUARD, PAINT), 0u,
+		    0u)) {
+		ch572_fault(CH572_FAULT_STACK, 0u, (uint32_t)_stack_low, 0u, 0u);
+	}
 	if (ch572_usb_touched()) {
 		ch572_loader(CH572_WHY_ASKED);
 	}
@@ -265,12 +273,8 @@ void ch572_board_poll(void)
 
 uint32_t ch572_stack_unused(void)
 {
-	const uint32_t *p = _stack_low;
-
-	while (p < _stack_top && *p == PAINT) {
-		p++;
-	}
-	return (uint32_t)(p - _stack_low) * 4u;
+	return 4u * radiant_port_stack_painted(_stack_low, (uint32_t)(_stack_top - _stack_low),
+					       PAINT);
 }
 
 void ch572_gpio_out(uint8_t pin, bool on)

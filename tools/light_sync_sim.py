@@ -13,14 +13,18 @@ range, with loss, a spoofer and a buggy peer.
 
 The model, per light (as apps/bike_light/src/light_glue.h runs it):
 - its clock runs at 1 + drift (drift uniform +-50 ppm); the light ticks
-  every 4084/32768 s of its own clock; on each tick (the 0x23 EVENT_TX) the
-  frame loaded at the last one goes out, then tick(), then next_at() loads
-  the next (a 0xF9 every 8th message, carrying the position at the next tick);
+  every 4084/32768 s of its own clock (the 0x23 EVENT_TX): tick(), then
+  next();
+- its beacon (light_beacon.h), looked at on the same 100 ms timer as below:
+  planned for a place in the message period picked at random, an eighth of
+  it clear of the light's own 0x23 slot, 0.38-0.50 s ahead, with the position
+  worked out for that moment. A light with nothing to share, or in a hold,
+  takes the planned one back;
 - light_group_step() on its own 100 ms timer (random phase): step(), take()
   -> group_correct(), take_drift() -> group_drift(), advert() -> group_set()
   unless group_busy(), so a correction can land
   between ticks, as on the light;
-- a 0xF9 from B is heard by A when A is on, in range of B, A's scan window
+- a beacon from B is heard by A when A is on, in range of B, A's scan window
   is open (LightSync.in_window) and the frame is not lost (probability p);
   A places it at the true RX instant: off = A.cycle_pos(now) - B's pos, as
   light_group_rx(). The sender's frame goes out 0-400 us late (event jitter).
@@ -29,7 +33,7 @@ Per seed (random): 3-7 riders joining over the first 4 min, some leaving,
 on a 1-D road with a range smaller than the road (chains: the range graph
 is not complete), positions walking every 10 s, mode changes; loss 0-60 %;
 half the seeds a spoofer (random or sticky old domain, phase jumping),
-half a buggy peer (a real light whose 0xF9 carries a random position).
+half a buggy peer (a real light whose beacon carries a random position).
 The last 5 min are quiet (no joins, moves or mode changes).
 
 Invariants checked on every seed (levels followed edge by edge: the hold
@@ -205,7 +209,8 @@ class Rider:
         self.s = ap.LightSync(self.dev, self.local_ms(t))
         self.tick_t = self.track_t = t
         self.k = 0
-        self.pending = self.m.next_at(MSG_US)
+        self.m.next()
+        self.booked = None               # the beacon channel's next frame
         self.cur_lit = self.m.level(0)[0] != 0
         self.run_start, self.run_valid, self.run_mode = t, False, self.mode
         self.held_run = None             # the last run, judged at the next edge
@@ -285,7 +290,7 @@ class Rider:
 
 
 class Spoofer:
-    """Not a light: a transmitter of 0xF9 frames. Half its frames carry a
+    """Not a light: a transmitter of beacons. Half its frames carry a
     fresh random domain and age, half a sticky old domain (the oldest age) whose
     phase jumps every 10-60 s."""
 
@@ -494,19 +499,40 @@ class Sim:
         if not r.on or gen != r.gen:
             return
         r.advance(t)
-        if r.pending is not None and r.pending[0] == ap.LGT_PAGE_GROUP:
-            g = ap.decode_lgt_group(r.pending)
-            if r.kind == "buggy":
-                g["pos"] = self.rng.randrange(65536)
-            self.at(t + self.rng.uniform(0, 400), self.on_rx, r, g)
         r.m.tick()
         r.tick_t = t
         r.k += 1
-        r.pending = r.m.next_at(MSG_US)
+        r.m.next()
         r.settle(t)
         if self.step_at_tick:
             self.group_step(t, r)
         self.at(r.t_on + (r.k + 1) * T_MSG / r.rate, self.on_tick, r, gen)
+
+    def on_beacon(self, t, r, booked):
+        if not r.on or r.booked is not booked:
+            return
+        g = ap.decode_lgt_beacon(booked[0])
+        if r.kind == "buggy":
+            g["pos"] = self.rng.randrange(65536)
+        self.at(t + self.rng.uniform(0, 100), self.on_rx, r, g)
+
+    def beacon_step(self, t, r):
+        """light_beacon_step(), _plan() and _body()."""
+        if r.booked is not None:
+            if not r.m.group_domain or t >= r.booked[1] + 1000:
+                r.booked = None
+            return
+        if not r.m.group_domain:
+            return
+        first = r.us(t) + 3 * MSG_US + 5000
+        place = self.rng.uniform(MSG_US / 8, MSG_US * 7 / 8)
+        ahead = 3 * MSG_US + 5000 + (place - first) % MSG_US
+        age = r.m.group_age
+        page = ap.encode_lgt_beacon(r.m.cycle_pos(int(r.us(t) + ahead)), r.m.group_domain, r.dev,
+                                    age & ~ap.LGT_GROUP_RELAY & 0xFF,
+                                    bool(age & ap.LGT_GROUP_RELAY))
+        r.booked = (page, t + ahead / r.rate)
+        self.at(r.booked[1], self.on_beacon, r, r.booked)
 
     def on_step(self, t, r, gen):
         """The app's 100 ms timer (light_group_step())."""
@@ -534,9 +560,10 @@ class Sim:
             self.graph_since = max(self.graph_since, t)   # it relays no more
             if self.verbose:
                 print(f"  {t / 1e6:8.3f} s  #{r.dev} TRIP")
-        # A correction just taken may have started a hold: no 0xF9 until done.
+        # A correction just taken may have started a hold: no beacon until done.
         adv = None if m.group_busy() else s.advert()
         m.group_set(*(adv or (0, 0)))
+        self.beacon_step(t, r)
 
     def on_spoof(self, t, sp):
         self.on_rx(t, sp, sp.frame(t))
@@ -583,7 +610,7 @@ class Sim:
 
     def components(self):
         """The range graph's components over the lights on and not tripped (a
-        tripped light sends no 0xF9): lists of riders, each with its hop
+        tripped light sends no beacon): lists of riders, each with its hop
         diameter."""
         on = [r for r in self.riders if r.on and not r.trips]
         adj = {r.dev: [] for r in on}
@@ -695,7 +722,7 @@ def main(argv=None) -> int:
             return
         if not sim.pack and (sim.spoofer is not None
                              or any(r.kind != "honest" for r in sim.riders)):
-            return                       # clean seeds only: no buggy 0xF9 in the way
+            return                       # clean seeds only: no buggy beacon in the way
         back, left, moved = sim.restart_result()
         rs_tot["runs"] += 1
         rs_tot["founder_back"] += back

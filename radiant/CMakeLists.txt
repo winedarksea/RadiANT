@@ -231,6 +231,7 @@ if(CONFIG_RADIANT_PROFILES)
     src/profiles/radiant_profile_light.c
     src/profiles/radiant_light_master.c
     src/profiles/radiant_light_sync.c
+    src/profiles/radiant_light_beacon.c
     src/profiles/radiant_light_controller.c
     src/profiles/radiant_profile_power.c
     src/profiles/radiant_profile_power_decode.c

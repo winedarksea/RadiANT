@@ -226,4 +226,10 @@ source "subsys/logging/Kconfig.template.log_config"
 
 endmenu
 
+# A Bluetooth lever's work items write settings to flash, which asks MPSL for a
+# time slot: up to 2536 bytes by scripts/check_workq_stack.py, more than
+# Bluetooth's default of 2048. The other levers need up to 1008 of Zephyr's 1024.
+config SYSTEM_WORKQUEUE_STACK_SIZE
+	default 3072 if REMOTE_BLE
+
 source "Kconfig.zephyr"

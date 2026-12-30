@@ -51,6 +51,21 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../apps/common/ant_serial_bridge.c"
 else()
   list(REMOVE_ITEM suite_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/bridge_burst_bufs.c")
 endif()
+# test_light_beacon_send.c runs apps/bike_light's beacon channel on the real core.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../apps/bike_light/src/light_beacon_radio.h")
+  target_include_directories(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../apps/bike_light/src")
+  if(NOT CONFIG_RADIANT_PROFILES)
+    target_sources(app PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../src/profiles/radiant_light_beacon.c"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../src/profiles/radiant_light_master.c"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../src/profiles/radiant_light_sync.c"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../src/profiles/radiant_profile_light.c"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../src/profiles/radiant_profile_common.c"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../src/profiles/radiant_profile_bits.c")
+  endif()
+else()
+  list(REMOVE_ITEM suite_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/test_light_beacon_send.c")
+endif()
 target_sources(app PRIVATE ${suite_sources})
 
 # A profile file, so the module leaves it out here. test_api.c hands a sensor off

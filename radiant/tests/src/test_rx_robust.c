@@ -22,6 +22,7 @@
 #include <radiant/radiant_frame.h>
 #include <radiant/radiant_hr_adapter.h>
 #include <radiant/radiant_light_adapter.h>
+#include <radiant/radiant_light_beacon.h>
 #include <radiant/radiant_light_controller.h>
 #include <radiant/radiant_light_master.h>
 #include <radiant/radiant_light_sync.h>
@@ -314,9 +315,11 @@ static int d_light_phase(const uint8_t *b, void *o)
 	return radiant_light_phase_decode(m, o);
 }
 
-static int d_light_group(const uint8_t *b, void *o)
+static int d_light_beacon(const uint8_t *b, void *o)
 {
-	return radiant_light_group_decode(b, o);
+	uint16_t from;
+
+	return radiant_light_beacon_decode(b, o, &from);
 }
 
 static int d_light_group_cmd(const uint8_t *b, void *o)
@@ -376,7 +379,7 @@ static const struct {
 	P(light_decimation, NULL, 0x23, 0),
 	P(light_request, NULL, 0x46, 0),
 	P(light_phase, NULL, RADIANT_LIGHT_PAGE_PHASE, 0),
-	P(light_group, NULL, RADIANT_LIGHT_PAGE_GROUP, 0),
+	P(light_beacon, NULL, RADIANT_LIGHT_BEACON_PAGE, 0),
 	P(light_group_cmd, NULL, RADIANT_LIGHT_PAGE_GROUP_CMD, 0),
 	P(power_decode_std, NULL, 0x10, 0),
 	P(power_cal_request, NULL, 0x01, 0),
@@ -1158,7 +1161,7 @@ static void on_ctl_done(void *ctx, enum radiant_light_ctrl_cmd cmd,
 /* The controller and group sync, both fed by lights it does not know. */
 ZTEST(rx_robust, test_light_controller_and_sync)
 {
-	static const uint8_t pages[] = { 0x01, 0x02, 0x03, RADIANT_LIGHT_PAGE_GROUP };
+	static const uint8_t pages[] = { 0x01, 0x02, 0x03, RADIANT_LIGHT_PAGE_GROUP_CMD };
 	static struct radiant_light_ctrl c;
 	static struct radiant_light_sync s;
 	static uint8_t out[8];
@@ -1174,6 +1177,7 @@ ZTEST(rx_robust, test_light_controller_and_sync)
 
 	for (unsigned int i = 0u; i < 40000u; i++) {
 		struct radiant_light_group g;
+		uint16_t from;
 		uint32_t r = sweep_rnd(&seed);
 		int32_t counts;
 
@@ -1205,12 +1209,10 @@ ZTEST(rx_robust, test_light_controller_and_sync)
 		zassert_true(ctl_done + (radiant_light_ctrl_busy(&c) ? 1u : 0u) == asked,
 			     "asked %u, ended %u", asked, ctl_done);
 
-		body[0] = RADIANT_LIGHT_PAGE_GROUP;
-		body[1] = RADIANT_LIGHT_GROUP_SIGNATURE;
-		body[2] = RADIANT_LIGHT_GROUP_VERSION;
+		body[0] = RADIANT_LIGHT_BEACON_PAGE;
 		(void)radiant_light_sync_step(&s, now, RADIANT_LIGHT_SYNC_LEAD, 0u,
 					      (r & 0xF0000u) == 0u);
-		if (radiant_light_group_decode(body, &g) == 0) {
+		if (radiant_light_beacon_decode(body, &g, &from) == 0) {
 			zassert_true(g.domain != 0u);
 			radiant_light_sync_heard(&s, (uint16_t)(r >> 4) % 40u, &g,
 						 (int16_t)sweep_rnd(&seed));

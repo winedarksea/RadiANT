@@ -279,6 +279,124 @@ run does not count if either arm's loss is outside 10-30 % or a switch is not
 confirmed. The exit status is 0 pass, 1 fail, 2 does not count, and 3 for a run
 with one arm (a pilot: no verdict). If it is not 0, the default stays 0.3125.
 
+## Rider sync
+
+Written on 2026-12-29 before its counted runs; the results go in
+[2026-12-29-rider-sync.md](2026-12-29-rider-sync.md), failures included. One uncounted look came first: the
+nRF52 DK and the CH572 as two riders were in step within 0.6 ms for 97 s, and the PB-03F's check
+image had shown 0 changed blocks after 14 s.
+
+**What is tested.** Images of `wip/rr-l4` at 81fd7c20 with group sync: the nRF52 DK (#65409, D2), the
+CH572 (#27782, D3) and the PB-03F (#23199, D4, `PHY62XX_ROM_RAM=ON`). A **rider** is a light that is in no
+network, so each light alone is one. The boards lie on one desk: no range, no crowd.
+
+**In step** means within 4 ms ([device-profiles.md](../../device-profiles.md) §3.21). It is judged on the wires,
+from the end of each flash: modes 6, 7 and 63 all end a flash on the same edge of the 2 s cycle, so this
+works between modes too. A light is in step from the first flash after its last one over 4 ms. Two lights
+shifted by a whole period of the pattern look alike, as above; the starts use mode 63 (1 s).
+
+The limits come from the simulation (`apps/bike_light/tests/clock/src/group.c`), the documents and
+the limits above. Where none exists, the row says "chosen here".
+
+| # | Test | Limit | From |
+|---|---|---|---|
+| 1 | PB-03F check image (`PHY62XX_ROM_RAM=CHECK`): 15 min or more in a network, as secondary and as main; alone; presses, mode changes, a stored mode, off | `ROM RAM changed in 0 blocks` at every reading | PB-03F README |
+| 2a | One light switched on beside two that have been in step for over a minute. 24 starts, 8 of each light, at random phases | in step 30 s after its first flash, every time, and the two others do not move to it (no `switches`, no `trips`) | `test_rider_joins_and_leaves` |
+| 2b | All three switched on within a few seconds, 5 times | all in step 60 s after the last one's first flash | `test_two_networks_and_two_solos` |
+| 2c | Holding: 10 min or more in each of modes 6, 7 and 63 | P99 of the offset 4 ms, maximum 20 ms; every flash over 4 ms is reported. No `switches`, `large` or `trips` | §3.21; the maximum above |
+| 2d | One light in another mode than the other two, 5 min, each light once | as 2c | §3.21 |
+| 2e | Every flash of 2a-2d, from a light's first one | dark at most 5 ms over its mode's, lit at most 255 ms over and at most 25 ms under. A light's last flash before a reset or a mode change is left out, and its first after one | the simulation's 2, 252 and 22 ms, and 3 ms for the LED's 0.5 ms steps and the event before it |
+| 3 | Unused stack after a network and after time alone | PB-03F and CH572: 256 B; nRF: 128 B in each thread | chosen here: the documents ask only that 2 KB is there |
+| 4a | Each light as main of the other two (run B), modes 6, 7, 63 | the limits of run B above | above |
+| 4b | The main's counters over each of those runs | CH572 and PB-03F: `failed`, `late` and `missed` do not grow. 0x24 `tx` + `failed` = elapsed time / 124.634 ms, within 2 | the 0x24 slot must not lose to the beacon |
+| 4c | The main's 0x24 slot after its own 0x23 slot, in a network formed while beacons go out: 5 times for the nRF52 DK, 2 for each of the others. Measured with the stick's receive timestamps | 62.3 ms +-2 | half a period, `light_slot.h` |
+| 5a | A2 and Reset (above) with sync on | their limits | above |
+| 5b | The main is lost for good (reset), once per light | both secondaries go on flashing (never 3 s without), are `unconnected` 35 s later, and all three are in step 60 s after that | 30 s search and 5 s to notice; 2b |
+| 5c | Two lights as a network, the third alone, 5 min in mode 63, each light once as the lone one | in step 60 s after the network has formed, then as 2c | `test_two_networks_and_two_solos` |
+| 6 | 40 joins of three lights to the host main (`joins.py`) | none late by 2 s or more | the same count without sync was the join fix's proof |
+| 7 | Sync off (`light sync off`; page `0xFA` for the ports), then the two others restart at a new phase, 3 min; each light once | the light with sync off keeps its pattern and its phase: under 6 ms of change a minute (100 ppm, two crystals), and sends no beacon. The two others are in step with each other. On again: all in step 30 s later | §3.21; 2a |
+| 8 | 0x23 and 0x24 frames sent and heard for the time, three lights in a network, each light once as main, 4 min; against the images without sync | sent: at most 0.2 points fewer than without. Heard by a secondary: at most 3 points fewer | chosen here; 3 points is the loss margin above |
+
+`failed`, `late` and `missed` are from the ports' `c` and `k`; on the nRF52 DK `light counts` has `failed` only.
+
+**Changed on 2026-12-30, before the parts it concerns.** Tests 2a to 2d ran on the images named above. They showed that
+the PB-03F then used 2,008 B of its 2,088 B of stack; the owner had meanwhile decided that rider sync is on by default
+wherever it fits. So tests 3 to 8 run on the code meant to ship, f7c3ec04 (`wip/rr-l4-def`): the CH572's default image
+and a PB-03F image with the console, `PHY62XX_ROM_RAM=ON` and 3,400 B of stack, loaded into RAM. The nRF52 DK
+keeps its image: its code did not change. First, three minutes unconnected: all in step, as before, or the sitting stops.
+More for test 3:
+
+- **PB-03F stack peak** = 3,400 B less the console's "stack never used", over at least 1 h alone as a rider and at least
+  1 h in networks, as main and as secondary, with mode changes, brakes and presses. It is read before every reset; the
+  times add up over resets. **At most 1,870 B keeps sync on by default on the PB-03F; above that it goes off.** The peak of the
+  CH572 (2,176 B less its "never used") is reported.
+- **No false resets:** the PB-03F's `s` never shows `start 12`, the CH572 never `last fault: cause 0x100`.
+
+**Added on 2026-12-30, after a fault in test 4a and before its runs: the clock markers of a CH572 main.** With the CH572 as main,
+modes 7 and 63 failed 4a: once in each run both secondaries showed one flash 124 ms late, one message, while the main
+flashed evenly. Both FAILs stand. These two runs are to find the cause.
+
+- **9a** CH572 as main, both others as secondaries, mode 7, 30 min or more, rider sync on. The edges are captured. The ANT
+  stick listens on the shared 0x24 channel receive only, and keeps every frame with its receive time; it also sends the
+  keep-alive (page 18) on the main's own 0x23 channel every 30 s, without which the main ends the network. The main's console is read before
+  and after, not in between.
+- **9b** the same with rider sync off on all three lights.
+
+| Figure | Limit |
+|---|---|
+| The network count in each `0xF8` page, less the number of messages since the first one by receive time | the same for every page: no marker one message old, sent twice or late |
+| Edges | as in 4a |
+
+A fault in 9a and none in 9b points to rider sync, but at about one fault in 6 minutes only if 9a has several.
+
+What is judged, set before both runs. The cause suspected from the code: the CH572's main loop takes the radio's "sent" event
+more than 2.44 ms late, so the old page goes out again and the new one a slot late.
+
+- Every frame of the main on 0x24 is logged, not only `0xF8`. Its slot number is its receive time on a 124.634 ms grid.
+- **The fault** is an `0xF8` whose count less its slot number is 1 lower than its neighbours': the same page twice in a row, or
+  one slot after its due one. It is counted per hour, as are pages of any kind sent twice in a row, and each is matched to a
+  124 ms step of both secondaries.
+- About one in 10 min is expected with sync on. **A 124 ms step without such a marker refutes the suspected cause.**
+- Once there is an image with a fix, the same log is taken again with it.
+
+**Added after test 6 missed its limit** (6 of 111 lights needed the mode sent again after 2 s, and 3 of 40 starts formed no network):
+**6b**, the same joins in blocks of 8, rider sync on, off, off, on, on, off on all lights, their phases left alone. It has no pass
+limit. It is to say whether sync is the cause: late lights, starts without a network and the time to connect, on against off.
+
+**The fix for the late marker** is 1404daea (`wip/rr-marker`), one commit on f7c3ec04. It changes the CH572's and the Zephyr light, not
+the PB-03F's. Set before any run with it:
+
+- **9a** may stop early, once two old markers are matched to steps of both secondaries.
+- **9c** the log of 9a with the CH572's image of 1404daea, sync on, 60 min. Limit: no marker that is one message old, no page in two
+  slots running unless the light built it twice, no 124 ms step. At the 6.5 faults an hour estimated before, 60 min without
+  one would be luck in about 0.2 % of cases.
+- **10** With that CH572 image: 4a and 4b with the CH572 as main, modes 6, 7 and 63, and its stack peak, limits as before. With the nRF52 DK's image of
+  1404daea: one run of 4a with 4b as main, mode 7.
+
+**Changed again after 5b.** With the CH572 lost as main, 5b failed: a light that leaves a network changes from the main's message
+grid to its own, and its flashes step by up to 50 ms. Rider sync takes a step over 20 ms inside a group for a fault, and two
+in 10 min turn it off in that light for 30 min. So on the images of f7c3ec04 only 9a and test 7 still run, each from
+freshly started lights, with sync seen active in every light before and after; then 9c. 9b, 6b, 5b for the PB-03F, 5c and 8 wait for an image
+with a fix, where these run, with the limits above unless given here:
+
+| # | On the images with the step fixed | Limit |
+|---|---|---|
+| 11 | A ride-like sequence: a network formed and ended 4 times in 10 min, edges captured all the time | no `large`, no trip of the breaker in any light, no step over 20 ms between two flashes of one light against another |
+| 5b, 5c | each light once | as above |
+| 4a, 4b | each light as main, modes 6, 7, 63 | as above |
+| 6b | joins with sync on and off in turn | none: a comparison |
+| 8 | frames, with and without sync | as above |
+| 2a-2d again, shortened | 8 starts, 2 starts of all three, 10 min of mode 7, one run with mixed modes | as above |
+| 3 | PB-03F: 1 h alone, 1 h in networks; CH572 | as above |
+
+**9c, made stricter on 2026-12-30 before it started.** Not only markers: every page the CH572 sends in more slots than the light built it for
+counts, and the limit is 0 in 60 min. The light builds each request page (`0x46`) twice, for its two secondaries in turn, and a marker
+every 8th message. So the order of pages between two markers repeats every four markers, and any repeated page breaks it. A stretch with
+a slot the stick did not hear is left out, and their number is given. 9a had 6 repeats in 5 min with the old image, about 70 an hour.
+
+**Not covered:** two nRF lights, the PB-03F image without a console, a head unit, distance, more than
+three riders, wake from off with a sync image.
+
 ## Not established by this sitting
 
 The capture board's crystal is the time base (drift is relative between lights,

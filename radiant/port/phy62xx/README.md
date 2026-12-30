@@ -71,12 +71,107 @@ much of the RAM they use.
 **The whole image runs from RAM.** The boot ROM copies it from flash at reset.
 That keeps the flash cache out of the radio's timing, but the RAM is only about
 58 KB. With link-time optimisation, which the build turns on, the light uses
-55,784 B and leaves 3,552 B for the stack (GCC 14.3, 2026-12-29). The link refuses less than 2 KB of stack; the
-2026-12-18 light used about 1.7 KB of it on the bench. To fit, the light has two
-channels, a 16-entry event queue, one search filter and no noise log
+the RAM below, of 59,336 B (GCC 14.3, 2026-12-30). The link refuses less than 2 KB of stack.
+
+| Build | [Group sync](#group-sync-across-riders) | RAM used | Left for the stack |
+|---|---|---|---|
+| The default, with the console | off: no room | 54,016 B | 5,320 B |
+| Without the console (`LIGHT_CONSOLE=0`) | on | 56,964 B | 2,372 B |
+| The same with `LIGHT_GROUP_SYNC=0` | off | 51,328 B | 8,008 B |
+| With the console and `PHY62XX_ROM_RAM=ON` ([below](#ram)) | on | 57,152 B | 2,184 B |
+| Without the console and `PHY62XX_ROM_RAM=ON` | on | 54,124 B | 5,212 B |
+
+**What the stack of a light with group sync needs:**
+
+| | Before 2026-12-30's change | Now |
+|---|---|---|
+| Used on the bench, with the console and `PHY62XX_ROM_RAM=ON` | 2,008 B of 2,088 B | 1,396 B of 3,408 B |
+| Counted from the image, without the console | 2,772 B | 2,068 B of 2,372 B |
+
+- **Measured now:** one PB-03F, as main and as secondary, about 1 h in networks and 1 h alone
+  ([record](../../../docs/evidence/bench/2026-12-29-rider-sync.md)).
+- **Measured before the change:** one PB-03F with `PHY62XX_ROM_RAM=ON`, on the bench on 2026-12-30, beside two other lights
+  and in no network. Of its 2,088 B, 408 B had never been used after 47 s, 156 B after 2 min, and
+  80 B from 13 min to 35 min. That was too close to the end.
+- **Why it grew:** interrupts use the same stack as the main loop. The most is used when the
+  radio's interrupt comes at the deepest moment of the main loop, which takes a while to happen.
+  The two radio interrupts have one priority, so there is never more than one on top.
+- **What changed:** the compiler had merged the start-up, the group sync's arrays and
+  the message buffers into the main loop, where they took stack all the time. They are functions of
+  their own now (`RADIANT_OWN_FRAME`), as are four in the radio's path.
+- **Counted** means: the deepest call of the main loop that an interrupt can come on top of, plus the deepest
+  interrupt, from the image's own code. What the ROM's functions use on top is not known, and not in it. The old image used
+  less on the bench than its count.
+- An older light without group sync left 1,076 B never used in a network for 45 minutes
+  ([logs of 2026-12-18](../../../archive/benchmarks/2026-12-18-mixed-light/con_a1.txt), `con_a1.txt` to
+  `con_a4.txt`).
+
+The light also looks at its stack:
+
+- **A stack used to its end resets the light.** Each time round the main loop it checks the
+  stack's lowest 64 B. If anything was written there, variables may be overwritten, and
+  it resets as after a hang: it comes back in its stored mode. The console's `s` then shows
+  `start 12`. The trainers do the same. It can miss a function that leaves 64 B or more
+  of its frame unwritten just there. No chip has run it yet.
+- **Not in the first 4 to 8.5 s or so after a start**, so that a light which fails at every start still
+  answers [`ramload.py`](loader/README.md) in between. Without the console, a light that
+  keeps failing can only be replaced with RST and the ROM's flash programmer, like any other.
+
+To fit, the light has two
+channels (four with group sync), a 16-entry event queue, one search filter and no noise log
 (`../light/light_radiant_config.h`, `light/CMakeLists.txt`). A bigger product would need
 code in flash run in place (XIP), as the vendor's own images do. That is not
 done yet.
+
+### RAM
+
+The chip's boot ROM keeps variables of its own in the 6 KB below the image, at
+0x1fff0800-0x1fff1838. Most of them belong to the ROM's Bluetooth link layer,
+which no image here runs. A build with `-DPHY62XX_ROM_RAM=ON` puts 3,108 B of its
+zeroed data there, in two parts. They hold variables the ROM names; the light
+never calls the functions that are known to use them:
+
+| Range | The ROM's use (the SDK's symbol list) | Here |
+|---|---|---|
+| 0x1fff0800-0x1fff0b88 | clocks, timers, flash and radio set-up; from 0x1fff0b84 the first 4 bytes of `syncInfo` | left alone |
+| 0x1fff0b88-0x1fff0ffc | link layer: the rest of `syncInfo`, then `scanSyncInfo` to `g_llResolvinglist` | the image's data |
+| 0x1fff0ffc-0x1fff1084 | `g_pmCounters`, which `ll_hw_rst_rfifo()` and others count in | left alone |
+| 0x1fff1088-0x1fff1838 | link layer: `rfCounters` (0x1fff10e0), `ext_adv_hdr`, `dataPkt` (0x1fff1118), `cachedTRNGdata`, `whiten_seed` (0x1fff1144), then packet buffers from `g_tx_adv_buf` (0x1fff116c) to `g_rx_adv_buf` (0x1fff1490). After those nothing is named; the SDK runs the ROM's download mode with its stack there | the image's data |
+
+What this rests on: the symbol list, and the SDK's source of the `ll_hw_*`
+functions, which use no other variable there. The list gives addresses, not
+sizes, and it need not be complete. Seven of the ROM functions the light
+calls have no source in the SDK (`clk_init`, `spif_config` and others), so for them it is
+an inference until the check below has run on a chip. Such an image can
+only call the ROM functions listed in `phy62xx.cmake`; any other fails the link.
+
+**The check.** `PHY62XX_ROM_RAM` is off by default because the check below is not
+complete. Two builds together say whether it can be used:
+
+1. `-DPHY62XX_ROM_RAM=CHECK`: the light keeps out of that RAM and writes nothing
+   to it. It notes a sum of each 64-byte block at the start, and `c` prints how
+   many blocks have changed since. A change means that the ROM still writes
+   there, and the RAM cannot be used. It must stay 0 after presses, mode
+   changes, a stored mode, off and on, and a time in a network.
+2. `-DPHY62XX_ROM_RAM=ON`: the light's own data are there. It must then do all of
+   the same. This is what shows that the ROM does not need the values it had
+   there.
+
+**So far** (bench, 2026-12-29 and 30, one PB-03F): the check build showed 0 changed
+blocks after 22 min, part of them in a network. An `ON` image with group sync ran in networks, as main light and as secondary, with presses, for about 1 h,
+with no reset seen. **Still to do** with `ON`: a stored mode, off and on, a start from flash
+after the supply was off, a day of running, and a second module.
+
+A 0 in the first does not show that the ROM never *reads* that RAM, that it did
+not write back a value that was there already, or that a path the test did not
+take leaves it alone.
+
+The RAM loader takes either image: its 640-byte window lies inside the 2 KB of
+stack that the link keeps free, above everything an image holds, and it writes nothing
+to the ROM's part of the RAM.
+
+With `PHY62XX_ROM_RAM=ON`, an image that is too big can stop the linker with
+"ld returned 5 exit status" and nothing else.
 
 ## Make it your light
 
@@ -99,6 +194,7 @@ with `-DLIGHT_DEFINES="LIGHT_DEVICE_NUMBER=1234;LIGHT_TYPE=0"` at configure time
 | `LIGHT_BRAKE_TIMEOUT_MS` | 5000 | How long a brake signal holds |
 | `LIGHT_LED_GPIO` | 4 | The LED's GPIO number, in the SDK's numbering (on the PB-03F kit, 4 is the red LED on pin P7) |
 | `LIGHT_TX_POWER_LEVEL` | 3 (0 dBm) | ANT power level 0-4: -20, -12, -4, 0, +4 dBm (+5 on this chip). Stay at or below what the module was tested at |
+| `LIGHT_GROUP_SYNC` | 1 without the console or with `PHY62XX_ROM_RAM=ON`, else 0 | 1: in step with other riders' RadiANT lights, 0: not ([what it costs](#group-sync-across-riders)) |
 | `LIGHT_CONSOLE` | 1 | A serial console on UART0 (pins P9 TX, P10 RX at 115200) |
 | `LIGHT_CERTIFIED_MODULE` | 0 | 1 stops the build unless the light stays at 2457 MHz and at most +4 dBm: `LIGHT_TX_POWER_LEVEL` 3 or less here (4 on a TSOP16 part). The chip always sends BLE's modulation. It checks the image's settings; whether the module's grant covers these frames is not established |
 
@@ -135,15 +231,41 @@ so the chip's pull-down is on. The other button cuts the module's supply. Every
 pin can wake the chip
 ([PHY6202 specification](https://cdn.hackaday.io/files/1674877165763808/PHY6202_BLE_SOC_Datasheet0809.pdf), 3.10).
 Off loses the RAM: a light that was loaded into RAM wakes as the image in flash.
+On one kit (2026-12-30) KEY2 stepped the modes, held it turned the light off, and a
+press woke it ([record](../../../docs/evidence/bench/2026-12-30-hands-on.md#h3-pb-03f-light)).
 
-Not included: group sync across riders. It needs a search for any light's device
-number, and this radio matches only one address at a time.
+### Group sync across riders
+
+The light flashes in step with the RadiANT lights of other riders, as
+`apps/bike_light` does ([device-profiles.md 3.21](../../../docs/device-profiles.md)).
+On the bench one with the console and `PHY62XX_ROM_RAM=ON` flashed
+[within 7.3 ms](../../../docs/evidence/bench/2026-12-29-rider-sync.md) of a CH572's and an nRF52 DK's light. A product image, without
+the console, was only [seen by eye](../../../docs/evidence/bench/2026-12-30-hands-on.md#h3-pb-03f-light) in step. See also the [stack](#build). The default depends on the build:
+
+| Build | Group sync |
+|---|---|
+| With the console (the default build) | off, and cannot be turned on: no room |
+| Without the console (`LIGHT_CONSOLE=0`), a product | on |
+| With the console and `PHY62XX_ROM_RAM=ON` ([above](#ram)) | on; `s` also prints the sync state |
+
+- **What it costs:** two more radio channels, one for a beacon about every 0.6 s
+  and one for a receiver that is on 1.1 s in every 20 s (in every 5 s for the first
+  minute), and about 5.6 KB of RAM. What that takes from a battery has not been
+  measured.
+- **To turn it off:** `LIGHT_GROUP_SYNC=0` in `LIGHT_DEFINES`. The light then keeps in
+  step with the lights of its own network only. If it is the main light, its
+  whole network then stays out of step with other riders.
+- **Where it does not fit**, `LIGHT_GROUP_SYNC=1` stops the build with
+  "LIGHT_GROUP_SYNC does not fit beside the console".
+- **A steady-only light follows the same table.** Nothing shows on such a light, but
+  as a main light with group sync it passes the group's timing to the lights of its network
+  that do flash. For a steady light that is always used alone, turn it off.
 
 The console takes one command per line:
 
 | Command | Does |
 |---|---|
-| `s` | Status: role, index, mode, secondaries, shared channel; the LED's duty since the last `s` (past 36 minutes without one, older time counts less), the stored mode, the button (1 down) and why the chip started (0 power, 2 off mode, 4 reset) |
+| `s` | Status: role, index, mode, secondaries, shared channel; the LED's duty since the last `s` (past 36 minutes without one, older time counts less), the stored mode, the button (1 down) and why the chip started ([`start`](#why-the-chip-started)) |
 | `c` | Counts: frames sent and heard per channel, the radio's own counters, the longest pass of the stack, unused stack |
 | `k` | The scheduler's counters and both channels' status |
 | `m <mode>` | Set a mode, as a controller's Settings for every light would |
@@ -154,6 +276,15 @@ The console takes one command per line:
 | `R` | Reset |
 | `q` | Quiet: close the light's channels and stop, for the loader (only `R` brings the light back) |
 | `L <len> <sum>`, `J` | Take a stage 2 into the loader window, start it (quiet only; [loader/README.md](loader/README.md)) |
+
+### Why the chip started
+
+`start` in `s` is what the software noted before the chip started: 2 before off,
+4 before its own reset, and 12 after a [stack](#build) reset. **None of these has
+been seen on the chip: it read `1` both after a wake from off and after the reset button**
+([record](../../../docs/evidence/bench/2026-12-30-hands-on.md#h3-pb-03f-light)), so it does not tell those two
+apart. Nothing in this repository writes 1; presumably the boot ROM does. What
+it reads after power-up or after the software's own resets has not been checked.
 
 ## The flash the light writes
 
@@ -216,11 +347,12 @@ both:
 |---|---|---|
 | Radio | ANT+ FE-C, through RadiANT | Bluetooth FTMS, with this repository's small link layer ([`port/ble`](../ble/)) and no RadiANT |
 | Who may control it | As on ANT+: anyone near | Any app that connects. **There is no pairing and no encryption** |
-| RAM used, of 59,336 B | 49,332 B | 25,916 B |
-| Left for the stack (the link refuses less than 2,048 B) | 10,004 B | 33,420 B |
+| RAM used, of 59,336 B | 50,100 B | 26,052 B |
+| Left for the stack (the link refuses less than 2,048 B) | 9,236 B | 33,284 B |
 
-Sizes are from GCC 14.3, 2026-12-29. In the bench runs at least 8,500 B (FE-C) and
-32,812 B (Bluetooth) of stack were never used; the console's `C` shows it. Build them as the light, with the folder
+Sizes are from GCC 14.3, 2026-12-30. The images on the bench, built before the last merge,
+never used at least 8,500 B (FE-C) and 32,812 B (Bluetooth) of their stack; the console's `C`
+shows it. Build them as the light, with the folder
 `trainer` or `trainer_ble`, or with `scripts/build_all.ps1 -Only "pb03f_trainer*"`.
 Settings go in `-DTRAINER_DEFINES="TRAINER_DEVICE_NUMBER=1234"`
 ([`trainer_main.c`](../trainer/trainer_main.c) lists them). **Give each unit its
@@ -296,10 +428,12 @@ in Auto noticed a press made on the console.
 99 %, and about 84 % against 89 % from a strap being worn, both without CRC repair,
 which this light does not have. No receiver setting we tried improved it.
 
+On 2026-12-30 the chip's off mode and the wake by KEY2 worked on one kit, and the
+light stayed dark for a minute
+([record](../../../docs/evidence/bench/2026-12-30-hands-on.md#h3-pb-03f-light)).
+
 Not yet tested:
 
-- the chip's off mode: entering it, staying in it, and waking with a real button
-  (none is wired on our kit);
 - the current in off mode;
 - flash timing against the network clock;
 - the 6 dB bandwidth, and the restricted bands' absolute limits. Band edges,

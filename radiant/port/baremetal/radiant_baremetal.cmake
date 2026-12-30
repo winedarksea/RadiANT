@@ -40,6 +40,7 @@ set(RADIANT_BAREMETAL_PROFILE_light
 	${RADIANT_ROOT}/src/profiles/radiant_profile_light.c
 	${RADIANT_ROOT}/src/profiles/radiant_light_master.c
 	${RADIANT_ROOT}/src/profiles/radiant_light_sync.c
+	${RADIANT_ROOT}/src/profiles/radiant_light_beacon.c
 )
 set(RADIANT_BAREMETAL_PROFILE_hr
 	${RADIANT_ROOT}/src/profiles/radiant_profile_compat.c

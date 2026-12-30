@@ -76,14 +76,27 @@ SECTIONS
 		_stack_low = .;
 	} >RAM
 
+	/* Code that runs once nothing uses the variables any more, and is copied
+	 * over .bss then: off mode of a light with group sync (light/light_chip.c,
+	 * light/sdk_highcode.h). Empty in every other image. NOCROSSREFS_TO, below,
+	 * stops the link if that code names a variable it lies over. */
+	.offcode _bss_start : {
+		*(.offcode .offcode.*)
+		. = ALIGN(4);
+		_offcode_end = .;
+	} AT>FLASH
+	_offcode_load = LOADADDR(.offcode);
+
 	_fault_record = ORIGIN(RAM) + LENGTH(RAM) - 32;
 	_stack_top = _fault_record;
 
 	/DISCARD/ : { *(.eh_frame) *(.eh_frame_hdr) }
 }
 
+NOCROSSREFS_TO(.bss .offcode)
 ASSERT(ORIGIN(RAM) == ADDR(.ramcode), "the interrupt table is not at the start of SRAM")
 ASSERT(_flashcode_end - _flashcode_start <= 400, "CH572_FLASH_ROOM")
+ASSERT(_offcode_end <= _bss_end, "off mode's code is longer than .bss")
 ASSERT(_ramonce_end - _ramonce_start <= 256, "ch572_board.c copies 256 bytes")
 /* An image that has measured its own (ch572_stack_unused()) may ask for less. */
 ASSERT(_stack_top - _stack_low >= (DEFINED(CH572_STACK_MIN) ? CH572_STACK_MIN : 2048),
