@@ -950,6 +950,13 @@ jobs:
           has_sync() {  # group sync's state, in light_main.c
             "${RISCV_GCC_PREFIX}nm" "${RUNNER_TEMP}/build/$1/ch572_light.elf" | grep ' gsync$'
           }
+          has_off() {  # off mode's code, which lies over .bss (ch572.ld)
+            local at
+            at="$("${RISCV_GCC_PREFIX}nm" "${RUNNER_TEMP}/build/$1/ch572_light.elf" |
+              awk '$3 == "_bss_start" { b = $1 } $3 == "_offcode_end" { e = $1 } END { print b, e }')"
+            [[ "${at}" =~ ^[0-9a-f]+\ [0-9a-f]+$ ]] || { echo "::error::no _bss_start or _offcode_end in $1"; exit 1; }
+            [[ "${at% *}" != "${at#* }" ]]
+          }
           has_pairing() {
             "${RISCV_GCC_PREFIX}nm" "${RUNNER_TEMP}/build/$1/ch572_trainer.elf" | grep ' ble_smp_rx$'
           }
@@ -960,6 +967,11 @@ jobs:
           has_sync light
           has_sync light_product
           has_sync light_nobutton
+          has_off light
+          if has_off light_nobutton; then
+            echo "::error::LIGHT_BUTTON_GPIO=-1 left off mode in the image"
+            exit 1
+          fi
           if has_sync light_nosync; then
             echo "::error::LIGHT_GROUP_SYNC=0 left group sync in the image"
             exit 1

@@ -75,25 +75,29 @@ the RAM below, of 59,336 B (GCC 14.3, 2026-12-30). The link refuses less than 2 
 
 | Build | [Group sync](#group-sync-across-riders) | RAM used | Left for the stack |
 |---|---|---|---|
-| The default, with the console | off: no room | 54,192 B | 5,144 B |
-| Without the console (`LIGHT_CONSOLE=0`) | on | 57,132 B | 2,204 B |
-| The same with `LIGHT_GROUP_SYNC=0` | off | 51,488 B | 7,848 B |
-| With the console and `PHY62XX_ROM_RAM=ON` ([below](#ram)) | on | 57,272 B | 2,064 B |
+| The default, with the console | off: no room | 54,232 B | 5,104 B |
+| Without the console (`LIGHT_CONSOLE=0`) | on | 57,156 B | 2,180 B |
+| The same with `LIGHT_GROUP_SYNC=0` | off | 51,512 B | 7,824 B |
+| With the console and `PHY62XX_ROM_RAM=ON` ([below](#ram)) | on | 57,288 B | 2,048 B |
 
-**How much stack a light with group sync uses has not been measured.** Lights without it
-used up to 1,664 B on the bench (2026-12-18, of 2,740 B, more than 45 minutes in a network
-of lights). Counted from the compiler's figures, the deepest call with the deepest
-interrupt on top needs 2,696 B with group sync, without what the ROM's functions use. That is
-more than there is. But the same count gives 2,664 B for the light that used 1,664 B:
-the two rarely or never meet. One log of 2026-12-17 cannot be tied to its build: it left 724 B
-unused, which would be 2,104 B used if it was that night's last commit. So the light also looks:
+The last one is at the limit: any code added to it needs as much taken out.
+
+**How much stack a light with group sync uses has not been measured.** A light without it
+used up to 1,664 B of 2,740 B in
+[a network for 45 minutes](../../../docs/evidence/bench/2026-12-18-mixed-light-network.md)
+(`stack never used 1076 B` in all its logs, `con_a1.txt` to `con_a4.txt`). Counted from the
+compiler's figures, the deepest call with the deepest interrupt on top needs 2,696 B with group
+sync, without what the ROM's functions use. That is more than there is. But the same count gives 2,664 B for the light that used 1,664 B:
+the two rarely or never meet. The least left in any log is 724 B
+([`con_move.txt`](../../../archive/benchmarks/2026-12-17-phy62xx-light/con_move.txt), 2026-12-17); how much
+that build had is not recorded. So the light also looks:
 
 - **A stack used to its end resets the light.** Each time round the main loop it checks the
   stack's lowest 64 B. If anything was written there, variables may be overwritten, and
   it resets as after a hang: it comes back in its stored mode. The console's `s` then shows
   `start 12`. The trainers do the same. It can miss a function that leaves 64 B or more
   of its frame unwritten just there. No chip has run it yet.
-- **Not in the first 4 s after a start**, so that a light which fails at every start still
+- **Not in the first 4 to 8 s after a start**, so that a light which fails at every start still
   answers [`ramload.py`](loader/README.md) in between. Without the console, a light that
   keeps failing can only be replaced with RST and the ROM's flash programmer, like any other.
 
@@ -309,10 +313,10 @@ both:
 |---|---|---|
 | Radio | ANT+ FE-C, through RadiANT | Bluetooth FTMS, with this repository's small link layer ([`port/ble`](../ble/)) and no RadiANT |
 | Who may control it | As on ANT+: anyone near | Any app that connects. **There is no pairing and no encryption** |
-| RAM used, of 59,336 B | 49,444 B | 25,964 B |
-| Left for the stack (the link refuses less than 2,048 B) | 9,892 B | 33,372 B |
+| RAM used, of 59,336 B | 49,540 B | 26,052 B |
+| Left for the stack (the link refuses less than 2,048 B) | 9,796 B | 33,284 B |
 
-Sizes are from GCC 14.3, 2026-12-29. How much stack each needs is not measured;
+Sizes are from GCC 14.3, 2026-12-30. How much stack each needs is not measured;
 the console's `C` shows it. Build them as the light, with the folder
 `trainer` or `trainer_ble`, or with `scripts/build_all.ps1 -Only "pb03f_trainer*"`.
 Settings go in `-DTRAINER_DEFINES="TRAINER_DEVICE_NUMBER=1234"`

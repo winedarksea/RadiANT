@@ -700,6 +700,8 @@ $bareTargets = @(
     # (not proven on a chip yet: radiant/port/phy62xx/README.md, "RAM").
     @{ dir='pb03f_light';        port='phy62xx'; app='light';   elf='radiant_light'; sync=$false }
     @{ dir='pb03f_light_sync_fail'; port='phy62xx'; app='light'; elf='radiant_light'; extra=@('-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1'); expect_fail='LIGHT_GROUP_SYNC does not fit beside the console' }
+    # A bigger console buffer leaves less than 2 KB of stack: phy62xx.ld refuses it.
+    @{ dir='pb03f_light_stack_fail'; port='phy62xx'; app='light'; elf='radiant_light'; extra=@('-DLIGHT_DEFINES=PHY62XX_UART_TX_RING=4096'); expect_fail='less than PHY62XX_STACK_MIN of SRAM is left for the stack' }
     @{ dir='pb03f_light_nocon';  port='phy62xx'; app='light';   elf='radiant_light'; sync=$true; extra=@('-DLIGHT_DEFINES=LIGHT_CONSOLE=0;LIGHT_DEVICE_NUMBER=23199') }
     @{ dir='pb03f_light_nocon_nosync'; port='phy62xx'; app='light'; elf='radiant_light'; sync=$false; extra=@('-DLIGHT_DEFINES=LIGHT_CONSOLE=0;LIGHT_DEVICE_NUMBER=23199;LIGHT_GROUP_SYNC=0') }
     @{ dir='pb03f_light_rom_ram'; port='phy62xx'; app='light';  elf='radiant_light'; sync=$true; extra=@('-DPHY62XX_ROM_RAM=ON') }

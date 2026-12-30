@@ -118,8 +118,8 @@ the app's first instruction, so an app that hangs at once comes back too.
 **A stack used to its end is a fault too.** Every pass through `ch572_board_poll()`
 looks at the lowest 64 B of the stack, which the start code painted. If anything was
 written there, variables may be overwritten, and the chip resets as after a fault:
-`last fault: cause 0x100`, and at every start it leads to reason 3. A light comes
-back in its stored mode. It can miss a function that leaves 64 B or more of its
+`last fault: cause 0x100`. If it happens in the first 5 s of every start, the third such
+start in a row ends in the loader, reason 3. A light comes back in its stored mode. It can miss a function that leaves 64 B or more of its
 frame unwritten just there. This check has not run on a board yet.
 
 Reason 2 is for the bench. A product, which runs without USB, sets
@@ -255,7 +255,10 @@ What sharing the radio takes:
   due 150 us after a packet.
 - Watch the stack: it is what SRAM is left, 1.6 KB. The deepest case is a radio
   interrupt while the main loop plans a message. With both radios commanded at
-  once 444 to 492 bytes were never used. `C` on the console prints the figure.
+  once 444 to 492 bytes were never used
+  ([measured](../../../docs/ch572-ble-encryption.md#what-it-costs)), so the
+  [check](#no-button) of the lowest 64 would have had 380 to spare. `C` on the console
+  prints the figure.
 - Stop the radio at the end of an event, and accept a packet only near its
   planned time. Noise can arrive as a packet, and the schedule would follow it.
 
@@ -286,14 +289,19 @@ It is `port/light/`, as on the PB-03F, with these differences:
   radio channels, one for a beacon about every 0.6 s and one for a receiver that is
   on 1.1 s in every 20 s (in every 5 s for the first minute), 6.2 KB of flash, and
   592 B of SRAM: 2,176 B are left for the stack, 2,768 B without it (GCC 12.2,
-  2026-12-29). How much of it the light uses has not been measured. The compiler's
-  figures for the deepest call and the deepest interrupts at once come to 2,912 B, without
-  the vendor's radio library; they came to 2,848 B for a light without group sync that used about
-  1.4 KB on the bench. If the stack is used up, the light [resets](#no-button). What it takes from a battery has not been measured. **To turn it
+  2026-12-29). What it takes from a battery has not been measured. **To turn it
   off:** `-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=0`. A main light without it keeps its whole
   network out of step with other riders. So a steady-only light has it too, though
   nothing shows on it; for one that is always used alone, turn it off. No image
   with group sync has a bench record yet.
+- **The stack with group sync has not been measured.** The compiler's figures come to
+  2,912 B, more than the 2,176 B there are, and they leave out the vendor's radio library. But
+  that is a sum of the deepest call and the deepest interrupts, which rarely or never happen
+  together, and it may join calls that never follow each other. The same sum was 2,848 B for a light without group
+  sync that used about 1.4 KB on the bench. If the stack is ever used up, the
+  [check](#no-button) resets the light, and it comes back in its stored mode. If that
+  happened soon after every start, you would see three short runs, then a dark light: the chip waits in
+  its loader. Without USB it starts the light again after 30 s.
 - The last mode is kept in flash. The CPU stops while the flash is written, so
   that waits for a gap between two radio slots.
 - The battery level is reported as unknown: there is no sense circuit
