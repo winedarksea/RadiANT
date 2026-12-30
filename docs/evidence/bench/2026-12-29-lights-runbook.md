@@ -356,6 +356,22 @@ the PB-03F's. Set before any run with it:
 - **10** With that CH572 image: 4a and 4b with the CH572 as main, modes 6, 7 and 63, and its stack peak, limits as before. With the nRF52 DK's image of
   1404daea: one run of 4a with 4b as main, mode 7.
 
+**Changed again after 5b.** With the CH572 lost as main, 5b failed: a light that leaves a network changes from the main's message
+grid to its own, and its flashes step by up to 50 ms. Rider sync takes a step over 20 ms inside a group for a fault, and two
+in 10 min turn it off in that light for 30 min. So on the images of f7c3ec04 only 9a and test 7 still run, each from
+freshly started lights, with sync seen active in every light before and after; then 9c. 9b, 6b, 5b for the PB-03F, 5c and 8 wait for an image
+with a fix, where these run, with the limits above unless given here:
+
+| # | On the images with the step fixed | Limit |
+|---|---|---|
+| 11 | A ride-like sequence: a network formed and ended 4 times in 10 min, edges captured all the time | no `large`, no trip of the breaker in any light, no step over 20 ms between two flashes of one light against another |
+| 5b, 5c | each light once | as above |
+| 4a, 4b | each light as main, modes 6, 7, 63 | as above |
+| 6b | joins with sync on and off in turn | none: a comparison |
+| 8 | frames, with and without sync | as above |
+| 2a-2d again, shortened | 8 starts, 2 starts of all three, 10 min of mode 7, one run with mixed modes | as above |
+| 3 | PB-03F: 1 h alone, 1 h in networks; CH572 | as above |
+
 **Not covered:** two nRF lights, the PB-03F image without a console, a head unit, distance, more than
 three riders, wake from off with a sync image.
 
