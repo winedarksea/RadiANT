@@ -229,12 +229,15 @@ so the chip's pull-down is on. The other button cuts the module's supply. Every
 pin can wake the chip
 ([PHY6202 specification](https://cdn.hackaday.io/files/1674877165763808/PHY6202_BLE_SOC_Datasheet0809.pdf), 3.10).
 Off loses the RAM: a light that was loaded into RAM wakes as the image in flash.
+On one kit (2026-12-30) KEY2 stepped the modes, held it turned the light off, and a
+press woke it ([record](../../../docs/evidence/bench/2026-12-30-hands-on.md#h3-pb-03f-light)).
 
 ### Group sync across riders
 
 The light flashes in step with the RadiANT lights of other riders, as
 `apps/bike_light` does ([device-profiles.md 3.21](../../../docs/device-profiles.md)).
-Its first bench runs are not written up yet, apart from the [stack](#build). The default depends on the build:
+A light with it was [seen by eye](../../../docs/evidence/bench/2026-12-30-hands-on.md#h3-pb-03f-light) in step
+with two other lights; it has not been timed on this chip. See also the [stack](#build). The default depends on the build:
 
 | Build | Group sync |
 |---|---|
@@ -259,7 +262,7 @@ The console takes one command per line:
 
 | Command | Does |
 |---|---|
-| `s` | Status: role, index, mode, secondaries, shared channel; the LED's duty since the last `s` (past 36 minutes without one, older time counts less), the stored mode, the button (1 down) and why the chip started (0 power, 2 off mode, 4 reset, 12 [the stack was used up](#build)) |
+| `s` | Status: role, index, mode, secondaries, shared channel; the LED's duty since the last `s` (past 36 minutes without one, older time counts less), the stored mode, the button (1 down) and why the chip started ([`start`](#why-the-chip-started)) |
 | `c` | Counts: frames sent and heard per channel, the radio's own counters, the longest pass of the stack, unused stack |
 | `k` | The scheduler's counters and both channels' status |
 | `m <mode>` | Set a mode, as a controller's Settings for every light would |
@@ -270,6 +273,15 @@ The console takes one command per line:
 | `R` | Reset |
 | `q` | Quiet: close the light's channels and stop, for the loader (only `R` brings the light back) |
 | `L <len> <sum>`, `J` | Take a stage 2 into the loader window, start it (quiet only; [loader/README.md](loader/README.md)) |
+
+### Why the chip started
+
+`start` in `s` is what the software noted before the chip started: 2 before off,
+4 before its own reset, 12 after a [stack](#build) reset, and otherwise 0.
+**On the chip it read `1` both after a wake from off and after the reset button**
+([record](../../../docs/evidence/bench/2026-12-30-hands-on.md#h3-pb-03f-light)), so it does not tell those two
+apart. Nothing in this repository writes 1; presumably the boot ROM does. What
+it reads after power-up or after the software's own resets has not been checked.
 
 ## The flash the light writes
 
@@ -409,10 +421,12 @@ in Auto noticed a press made on the console.
 99 %, and about 84 % against 89 % from a strap being worn, both without CRC repair,
 which this light does not have. No receiver setting we tried improved it.
 
+On 2026-12-30 the chip's off mode and the wake by KEY2 worked on one kit, and the
+light stayed dark for a minute
+([record](../../../docs/evidence/bench/2026-12-30-hands-on.md#h3-pb-03f-light)).
+
 Not yet tested:
 
-- the chip's off mode: entering it, staying in it, and waking with a real button
-  (none is wired on our kit);
 - the current in off mode;
 - flash timing against the network clock;
 - the 6 dB bandwidth, and the restricted bands' absolute limits. Band edges,
