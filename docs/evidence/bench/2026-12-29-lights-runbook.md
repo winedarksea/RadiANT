@@ -315,6 +315,23 @@ More for test 3:
   CH572 (2,176 B less its "never used") is reported.
 - **No false resets:** the PB-03F's `s` never shows `start 12`, the CH572 never `last fault: cause 0x100`.
 
+**Added on 2026-12-30, after a fault in test 4a and before its runs: the clock markers of a CH572 main.** With the CH572 as main,
+modes 7 and 63 failed 4a: once in each run both secondaries showed one flash 124 ms late, one message, while the main
+flashed evenly. Both FAILs stand. These two runs are to find the cause.
+
+- **9a** CH572 as main, both others as secondaries, mode 7, 30 min or more, rider sync on. The edges are captured. The ANT
+  stick listens on the shared 0x24 channel receive only, and keeps every frame with its receive time; it also sends the
+  keep-alive (page 18) on the main's own 0x23 channel every 30 s, without which the main ends the network. The main's console is read before
+  and after, not in between.
+- **9b** the same with rider sync off on all three lights.
+
+| Figure | Limit |
+|---|---|
+| The network count in each `0xF8` page, less the number of messages since the first one by receive time | the same for every page: no marker one message old, sent twice or late |
+| Edges | as in 4a |
+
+A fault in 9a and none in 9b points to rider sync, but at about one fault in 6 minutes only if 9a has several.
+
 **Not covered:** two nRF lights, the PB-03F image without a console, a head unit, distance, more than
 three riders, wake from off with a sync image.
 
