@@ -59,9 +59,20 @@ each part is: [status table](docs/status.md).
 - A Compat Tier I/II attestation failure counts as a forgery only once the
   sender has claimed compat on that channel (a Garmin HRM-Pro sends pages
   `0x71`/`0x72` of its own).
-- Built from `master` since 1.3.0, not from a release? A bike light on older
-  firmware flashes at half the rate of a new one in mode 6, and a light without
-  a configured device number gets a new one: pair it again.
+- **Sensor and trainer apps use 1 to 2 KB more RAM**: Zephyr's system work queue
+  has 3 KB of stack in `hrm_ble`, `power_meter`, `scale`, `trainer`,
+  `smart_trainer` and `treadmill`. They had 1 KB, or 2 KB with Bluetooth, and by
+  our estimate need up to 2.5 KB, so the stack could overflow. Every app but the
+  simulator `apps/sim` now stops its Arm build if this stack looks too small. That
+  is an estimate too: it does not read closed library code and allows 1 KB for
+  each call into it. OpenThread's own queue is not judged.
+- Built from `master` since 1.3.0, not from a release? Update all your bike
+  lights together. Older ones flash at half the rate in mode 6, do not sync with
+  other riders' new lights, and have network faults that are fixed here: a main
+  light could send its clock one message old, so the others held a flash for
+  125 ms; a light's pattern could jump by up to 125 ms when its network ended; and
+  a light could miss a mode change or join late. A light without a configured
+  device number gets a new one: pair it again.
 
 ### Security
 
@@ -105,23 +116,26 @@ each part is: [status table](docs/status.md).
   - `module.conf` and `LIGHT_CERTIFIED_MODULE` stop a build outside a module's
     transmit settings (2457 MHz, at most +4 dBm after rounding, on the CH572
     modulation index 0.5). This does not show that any module grant covers it.
-<!-- after L4 merges
-- Bike lights of different riders can flash together: a shared beacon (device
-  type `0x68`) replaces page `0xF9`, which was in no release, so lights built
-  from earlier `master` do not sync with new ones. On by default wherever it
-  fits: the nRF, CH572 and PB-03F lights, but not the PB-03F's console image
-  (unless built with `PHY62XX_ROM_RAM=ON`). Leave it out with
-  `CONFIG_RADIANT_LIGHT_GROUP_SYNC=n`, or `LIGHT_GROUP_SYNC=0` on the two small
-  chips. BENCH-RESULT
--->
+  - **Lights of different riders flash together**, by a shared beacon (device type
+    `0x68`). On by default on nRF, the CH572 and the PB-03F, except in the PB-03F's
+    console image, where it does not fit. It costs two radio channels and a
+    receiver that is on 1.1 s in every 20 s. To leave it out:
+    `CONFIG_RADIANT_LIGHT_GROUP_SYNC=n`, or `LIGHT_GROUP_SYNC=0` on the small chips.
+    On one desk an nRF52 DK, a CH572 and a PB-03F flashed within 3.9 ms of each
+    other as separate riders, and within 7.3 ms in one network
+    ([record](docs/evidence/bench/2026-12-29-rider-sync.md), with the limits it
+    missed). The PB-03F image without a console was only seen in step by eye. Not
+    tested: range, a head unit, two nRF lights, the nRF54, battery cost, and more
+    than three riders (simulation only).
 - **RadiANT on WCH's CH572** (12 KB SRAM): a heart-rate sensor, a bike light
   and a simulated smart trainer that ANT+ FE-C and Bluetooth FTMS control at
   once, with a USB console and loader that need no button
   ([README](radiant/port/ch572/README.md)). Optional BLE encryption
   ([docs](docs/ch572-ble-encryption.md)); a pairing button
-  (`-DBLE_PAIR_BUTTON`, `-DBLE_PAIR_LIGHT`) is not tried on a board.
+  (`-DBLE_PAIR_BUTTON`, `-DBLE_PAIR_LIGHT`) worked on one board with a Windows PC.
   - The light has a button (PA5 to ground) and an off mode the button wakes
-    (built, not tried on a board); its LED is on PA2-PA4.
+    ([worked on one board](docs/evidence/bench/2026-12-30-hands-on.md), with a wire
+    as the button; the current is not measured). Its LED is on PA2-PA4.
   - For a product, `CH572_RESCUE_USB_MS=0` turns off the USB rescue timer. Hold
     the button at power-on for the loader. `flash.py --no-console` suits an app
     without a console.
@@ -129,9 +143,14 @@ each part is: [status table](docs/status.md).
     0.3125).
 - **PB-03F (PHY6222)**: a bike light, a RAM loader, and two simulated trainers,
   one ANT+ (FE-C) and one Bluetooth (FTMS, no pairing), never both in one image
-  ([README](radiant/port/phy62xx/README.md)). Neither trainer has run on a chip,
-  and the light's off mode and a wired button are not tried. A light built
-  without a console needs its own `LIGHT_DEVICE_NUMBER`.
+  ([README](radiant/port/phy62xx/README.md)). The light's button,
+  off mode and wake [worked on one kit](docs/evidence/bench/2026-12-30-hands-on.md);
+  the current is not measured. A light built without a console needs its own
+  `LIGHT_DEVICE_NUMBER`.
+  <!-- TRAINER-RESULT: what the two trainers did on the bench, and what was not run -->
+- The CH572 apps, and the PB-03F's light and trainers, reset if their stack is used
+  up, instead of running on with damaged data (tested on the PC; no board has
+  needed it yet).
 - The bare-metal ports share one light application (`radiant/port/light`) and a
   radio engine for simple chips. Each board supplies the battery level; without
   a sense circuit page 1 says unknown (how-to for ADC and I2C gauges).
@@ -145,8 +164,10 @@ each part is: [status table](docs/status.md).
   a crash or hang (`CONFIG_APP_RESTART`), and nothing moves by itself
   afterwards. A strength acceptance run (`tools/ant_strength_accept.py`,
   `CONFIG_RADIANT_ANT_TX_SENT_HOOK`) checks what was actually transmitted.
-- Levers have a battery build (`apps/remote/lowpower.conf`); its current is an
-  estimate and it has not run on a board ([docs](docs/battery-builds.md)).
+- Levers have a battery build (`apps/remote/lowpower.conf`). The RadiANT one
+  shifted on the bench as the plain build does, with none of 240 presses lost
+  ([record](docs/evidence/bench/2026-12-27-side-work.md)); its current is an
+  estimate ([docs](docs/battery-builds.md)).
 - Heart-rate sensors answer a display's page requests and send pages 6, 7 and
   9, so a Garmin Edge shows manufacturer, serial and versions.
 - ANT+ Running Dynamics (`0x1E`), send and receive: an HR-RD strap
@@ -202,6 +223,10 @@ each part is: [status table](docs/status.md).
   opens an exchange in the same slot (also in 1.3.0).
 - A channel with a long period keeps its master through lost messages (the
   window grows with drift; by calculation, not measured on air).
+- Receivers that can match only one device number at a time (long-match builds,
+  CH572, PB-03F) search only for the devices you named, when every search names
+  one. A CH572 light whose main light had been quiet for 16-20 s was back in step
+  in 0.2-3.0 s instead of 8-53 s; other receivers are not measured.
 - A search revisit dropped because the steer queue was full no longer doubles
   that channel's revisit gap. An idle weight scale stops advertising over
   Bluetooth.
@@ -217,6 +242,11 @@ each part is: [status table](docs/status.md).
 - MQTT: the pairing window reaches the whole profile table, and `bridge.conf`
   enables `CONFIG_OPENTHREAD_SLAAC`, so a broker off the Thread mesh is reached.
 
+<!-- TRAINER-RESULT: FE-C page 25 showed a new power before the accumulated power
+     had it (every simulated smart trainer); Bluetooth answer time on the PB-03F.
+     Neither fix is merged yet. -->
+- `apps/coex154` links again with `rx_ant.conf`.
+
 ### Known issues
 
 - What is untested: [status table](docs/status.md) and [TODO](TODO.md).
@@ -224,6 +254,14 @@ each part is: [status table](docs/status.md).
 - Bluetooth lever: the first press after its link ended could be lost (2 of 12
   on the bench). It now advertises every 20 ms and the gear changer listens
   31.25 ms in every 500; not yet tried on a board.
+- With rider sync on, the CH572 light sometimes handles a radio slot late and does
+  not send that frame: 25 of about 64,300 (0.04 %) on the bench. The lights stayed
+  in step.
+- Bike lights show one steady flash of up to 1.3 s when a head unit connects them.
+  This was seen with our own controller, which asks for steady first.
+- Simulated trainers: a change from resistance to target power can stop the
+  simulated rider for a moment and then overshoot the target. This is from a model
+  on the PC; the change waits for a later release.
 - Of the Equipment Component bench blocks B1-B7, only tire pressure met its
   limits ([record](docs/evidence/bench/2026-12-20-ecomp.md)).
 - A RadiANT heart-rate strap has no Private mode: it broadcasts openly.

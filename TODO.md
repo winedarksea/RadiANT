@@ -38,21 +38,55 @@ Checks and decisions left over from work that has otherwise landed.
 - [ ] **Release notes.** `publish` takes the body from the version's section of
   `CHANGELOG.md` (`scripts/changelog_section.py`). Read the dispatch run's
   `release-notes` step summary, and date the heading in the tagging commit.
+- [ ] **`TRAINER-RESULT` placeholders** in `CHANGELOG.md`, here and in the
+  [readiness review](docs/release-readiness-2026-12-28.md): fill them from the
+  bench record before the tag.
+- [ ] **Know what the zero-cost check cannot see.** `treadmill` and `smart_trainer`
+  grew by 2 KB of RAM on purpose (work queue stack). The job compares with the
+  merge base, so on `master` it compares the image with itself and passes.
 
 ## Before v1.4.0 and hand checks
 
 - [ ] **Thread dongle bench test with ADR 0021 decisions 14 and 15** (needs the
   Linux machine's border router). Must pass before v1.4.0 is tagged (owner
   ruling 99).
-- [ ] **CH572 light by hand:** the wired button, off mode and the wake (built,
-  not tried).
-- [ ] **PB-03F light built without the console**, with its button and off mode.
-- [ ] **Two nRF lights with rider sync**, each on its own network.
-- [ ] **PB-03F trainers** (ANT+ and Bluetooth): checks with a phone, an Edge and
-  Zwift; neither has run on a chip.
+- [ ] **PB-03F trainers** (ANT+ and Bluetooth). <!-- TRAINER-RESULT: what the bench
+  run left open --> A phone, an Edge and Zwift are not tried.
 - [ ] **Lever's first press after its link ended:** run the
   [bench](docs/evidence/bench/2026-12-29-first-press-runbook.md) (details under
   Equipment Component Service).
+
+## Bike lights and the small chips, after v1.4.0
+
+- [ ] **Rider sync, not tested**
+  ([record](docs/evidence/bench/2026-12-29-rider-sync.md)): two nRF lights, an
+  nRF54, an Edge with synced lights, range, more than three riders, the battery
+  cost, and a capture of the PB-03F image without a console (seen by eye only).
+- [ ] **CH572 light: late and missed slots with rider sync** (accepted for v1.4.0,
+  0.04 % of frames not sent). The likely cause, not confirmed, is
+  `CONFIG_RADIANT_MASTER_LATE_WRITE` booking a slot with interrupts off.
+- [ ] **Late joins:** with sync, 3 of 69 lights (the PB-03F each time) joined over 2 s
+  late and 1 start of 24 formed no network; without sync 2 of 72 and none. Too few
+  to say whether sync is the cause.
+- [ ] **PB-03F as a main light:** one skipped slot can still make the others hold a
+  flash for 125 ms, because `CONFIG_RADIANT_MASTER_LATE_WRITE` is off there to save
+  stack.
+- [ ] **Hands-on checks that were cut short**
+  ([record](docs/evidence/bench/2026-12-30-hands-on.md)): 5 min dark on a charger
+  and repeats of off and wake there, counted presses on the PB-03F, a refused
+  pairing after the 60 s time-out, current in off mode, a real button on the
+  CH572, a second board of either chip.
+- [ ] **CH572 modulation index, 0.3125 against 0.5:** not measured. It needs a link
+  that loses 10-30 %, and the desk would not give one
+  ([pilots](docs/evidence/bench/2026-12-29-lights.md#ch572-modulation-ab-not-done)).
+  The default stays 0.3125.
+- [ ] **Simulated trainer: from resistance to target power.** In a Python port of the
+  integer model, 30 % resistance and then a 100-300 W target stops the rider, then
+  peaks near 1,000 W and settles after 30 to 35 s. Not run in the C tests or on a
+  board. The change to the brake model waits until after v1.4.0 (owner).
+- [ ] **Work queue check: what it does not judge** (`scripts/check_workq_stack.py`):
+  OpenThread's own queue (6 KB), and a work item inside a struct set up with
+  `Z_WORK_INITIALIZER`. Its 1 KB for a call into closed code is an assumption.
 
 ## Matter and hardware checks
 

@@ -4,36 +4,46 @@ Checked by: `scripts/check_links.py` for the links. Nothing checks the words.
 
 Some wording was edited for publication. The findings are the same.
 
-## Outcomes, 2026-12-29
+## Outcomes, 2026-12-30
 
-What was done about each finding, by 2026-12-29 (`4117e071`, before 1.4.0 was
+What was done about each finding, by 2026-12-30 (`366e563b`, before 1.4.0 was
 tagged). The review below is unchanged: its line links into `TODO.md` and the
 source point at `40bc0587`, which it reviewed. A merged change is not a bench
 result; the [status table](status.md) says what has been run.
 
 | Finding (section) | Done | Still open |
 |---|---|---|
-| Road use of flashing lights (1) | [Steady-only build option](device-profiles.md#321-bike-lights-device-types-0x23-and-0x24), `96a28b50`; maker guide and EU documents say when to use it, `6004c0d0` | Each target market's other lamp requirements |
+| Combined production claim on hold; one named light first (decision) | Each part has its own [status](status.md), `c1372e04`. No part is called a finished product | Radio measurements and tests on finished hardware |
 | Conformity file and CRA reporting (1) | SBOM starts with 1.4.0 and the public MCUboot key is warned about, `c1372e04` | Per product: assessments, tests, declaration. A reporting contact and a rehearsal |
 | Strap Private mode (1) | Listed as not ready in the [status table](status.md), `c1372e04` | Not built |
+| Road use of flashing lights (1) | [Steady-only build option](device-profiles.md#321-bike-lights-device-types-0x23-and-0x24), `96a28b50`; maker guide and EU documents say when to use it, `6004c0d0`; [6 of 6 runs](evidence/bench/2026-12-29-lights.md#steady-only-images) stayed steady beside a flashing main light | Boot, button and restored state of that build are tested on the PC only. Each target market's other lamp requirements |
 | Vendor rights and fees (2) | None; [third-party.md](third-party.md) states each position | PB-03F and CH572 library licence terms, legal clearance, Bluetooth qualification, US host testing, Garmin USB IDs |
-| Module conditions on the ports (3) | `LIGHT_CERTIFIED_MODULE` and a CH572 modulation setting, `1eee80ef` | The grantee's written position; 6 dB bandwidth and restricted bands at a lab. The CH572 default modulation index is 0.3125, so a certified build sets 0.5 |
-| Flash timing across makers (4, one bike) | Bench tools, `d50e2800`; a lights sitting ran on 2026-12-29 | Its record is not merged yet. No other maker's product has been timed |
-| Sync across riders (4) | Built for all three light chips, tested in simulation | Not merged yet. No chip has run it on a cheap light, and there is no bench record |
-| Cheap battery products (4) | CH572 button and off mode, battery hook, product build settings, `f8090fad` | Off, wake and current not tried on a board. PB-03F needs a device number per unit |
-| Trainer control without pairing (4) | Owner ruling of 2026-12-26: it stays. The source comment says so | Bluetooth qualification; takeover, stop and safe limits on a real machine |
-| No PB-03F trainer (4) | ANT+ and Bluetooth trainer images, one radio each, `20f71f6c`, `7d34eaaf` | Neither has run on a chip |
-| Lever's first press after its link ended (5) | 20 ms advertising for a press, `94553a7c` | [Not tried on a board](evidence/bench/2026-12-29-first-press-runbook.md). The 200-press standby and forwarding checks ([TODO](../TODO.md#equipment-component-service)) |
-| Near-simultaneous presses and timing offset (5) | The offset is on by default and its delay cost accepted by the owner (2026-12-27) | Two presses within 10 ms can lose one; documented as a limit |
-| Strength acceptance (5) | Sustained 600-attempt run judged on what was transmitted, `182b88ff`; runbook B6 corrected | Not run on the bench. Sensing is simulated; no other maker's receiver |
-| Strength supported revision and peers (5) | [Stated](status.md#tested-peers-of-0x66-and-0x67), `c1372e04` | Both types stay provisional |
+| Module conditions (3) | `LIGHT_CERTIFIED_MODULE` checks the power after rounding, and refused settings are tested, `1eee80ef` | The grantee's written position; 6 dB bandwidth and restricted bands at a lab. No CH572 module's grant was checked |
+| Flash timing, one bike (4) | [Measured](evidence/bench/2026-12-29-lights.md) for three lights, each as main and as secondary: within 4.3 ms in the runs that passed. Runs that failed are on record, and the light and tool faults behind them are fixed | No other maker's product was timed: the other main light was our own tool. LED power is not measured. One desk only |
+| Sync across riders (4) | On by default where it fits, `d3827bf0`; [bench](evidence/bench/2026-12-29-rider-sync.md): two faults found and fixed (`1404daea`, `11944d86`), then in step within 7.3 ms, with some limits missed | Range, two nRF lights, a head unit, battery cost; more than three riders only in simulation |
+| Cheap battery products (4) | CH572 button and off mode, battery hook, product build settings, `f8090fad`. [Button, off and wake worked](evidence/bench/2026-12-30-hands-on.md) on one board of each chip, and the CH572 product build ran on a charger | Several of those checks were shorter than planned. Current, a real battery, a real CH572 button, two units of one batch. Each PB-03F unit needs its own device number |
+| Trainer control without pairing (4) | Stays, by the owner's decision; the [source says so](../radiant/port/ble/ble_ftms.h), `942261c7`. The CH572's pairing button [worked](evidence/bench/2026-12-30-hands-on.md#h4-the-trainers-pairing-button) on one board | Anyone near can take control. Bluetooth qualification; takeover, stop and safe limits on a real machine |
+| No PB-03F trainer (4) | ANT+ and Bluetooth trainer images, one radio each, `20f71f6c`, `7d34eaaf`. Both radios at once is not planned | <!-- TRAINER-RESULT: bench record and what it leaves open --> Bench result to be added |
+| Lever's first press after its link ended (5) | 20 ms advertising for a press, `94553a7c` | [Not tried on a board](evidence/bench/2026-12-29-first-press-runbook.md), nor at the real 20 minutes idle. The 200-press standby and forwarding checks ([TODO](../TODO.md#equipment-component-service)) |
+| Near-simultaneous presses and timing offset (5) | The owner accepted the offset's delay on 2026-12-27, `87e339bf`; it is on by default | Two presses within 10 ms can lose one; documented as a limit |
+| Gear changer beside heavy Bluetooth (5) | None | Simulation only, kept apart from the board results in [TODO](../TODO.md#equipment-component-service) |
+| Strength acceptance (5) | Sustained 600-attempt run judged on what was transmitted, `182b88ff`; runbook B6 corrected, with RadiANT recovery, Bluetooth history and MTU 23 as steps of their own | Not run on the bench. Sensing is simulated; no other maker's receiver |
+| Strength and shifting: revision and peers (5) | [Stated](status.md#tested-peers-of-0x66-and-0x67), `c1372e04` | Both types stay provisional |
 | B6 capture and TODO's archive (5) | [Record of blocks B1-B7](evidence/bench/2026-12-20-ecomp.md), `90b962d7` | Only the tire block met its limits; the raw files are not in git |
 | `steer_drop` compiler warning (checks) | Fixed, with a one-entry queue test scenario, `7aa95090`, `fe4a8e83` | |
-| Firmware not built in CI (checks) | Strength, gear-changer and lever images build in CI, `671e3cb9` | CI and the release workflow have not run on these commits |
+| Runtime stack margin not measured (checks) | Measured on the three lights ([record](evidence/bench/2026-12-29-rider-sync.md)). The nRF light's work queue had 40 B left and now has 2 KB, `e69c272e`; six sensor and trainer apps, the Bluetooth-only component and the Bluetooth lever have 3 KB, and the apps' Arm builds check it, `25f4c644`, `9cc55923` | The check is an estimate; the sensor and trainer apps' 3 KB has not been measured on a board |
+| Full test suites and release workflow not run (checks) | Strength, gear-changer and lever images build in CI, `671e3cb9` | CI and the release workflow have not run on these commits. The full check of the final commit is still to do |
 
-Not a finding of this review, and also open before a tag: the owner's ruling 99
-(2026-12-22) asks for a bench test of the Thread dongle with ADR 0021 decisions
-14 and 15, and no record of it was found.
+Open before a tag, or found while the review was worked through:
+
+| Item | Done | Still open |
+|---|---|---|
+| Thread dongle bench test with ADR 0021 decisions 14 and 15, which the owner asked for before any release (2026-12-22) | None; no record of it was found | **Must pass before 1.4.0 is tagged** |
+| CH572 modulation index | A build setting, `1eee80ef` | [Not compared](evidence/bench/2026-12-29-lights.md#ch572-modulation-ab-not-done): the desk gave no link weak enough. The default stays 0.3125, so a certified build sets 0.5 |
+| CH572 light sends some slots late or not at all with rider sync | Accepted by the owner as a known limit, 2026-12-30 ([record](evidence/bench/2026-12-29-rider-sync.md)) | The cause is not confirmed |
+| Simulated trainer overshoots when it goes from resistance to target power | None; the change waits until after 1.4.0 | [TODO](../TODO.md#bike-lights-and-the-small-chips-after-v140) |
+| FE-C page 25 showed a power before its sum had it | <!-- TRAINER-RESULT: fix and its test --> Fix not merged yet | Bench result to be added |
+| Version and release notes | 1.4.0, `4f8a35a3`; one CHANGELOG section for everything since 1.3.0 | The heading's date, and the release settings in [TODO](../TODO.md#release) |
 
 Reviewed `40bc0587` (tree version 1.3.1). Five GPT-6 Luna reviewers each covered one area.
 The release decision below also uses local checks, source inspection and a recount of the strength bench data.
