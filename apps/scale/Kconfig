@@ -56,6 +56,8 @@ config RADIANT_BLE_CONN_MIN_INTERVAL_UNITS
 config BT_DEVICE_APPEARANCE
 	default 3200 if SCALE_BLE
 
+rsource "../common/Kconfig.workq"
+
 source "Kconfig.zephyr"
 
 menuconfig SCALE

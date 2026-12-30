@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The system work queue's stack, for the apps whose work items open or close a
+# channel, which runs a scheduler pass, or save to flash. rsource this before
+# Kconfig.zephyr: the first default wins, and it is 1024 in Zephyr and 2048 in
+# its Bluetooth host.
+#
+# These apps need up to 2256 B by scripts/check_workq_stack.py (NCS v3.4.3).
+# Every build runs that script and fails if the stack is too small.
+
+config SYSTEM_WORKQUEUE_STACK_SIZE
+	default 3072

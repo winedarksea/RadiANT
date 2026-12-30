@@ -53,6 +53,8 @@ config KERNEL_SHELL
 	bool
 	default n if RADIANT_SEC_PROVENANCE
 
+rsource "../common/Kconfig.workq"
+
 source "Kconfig.zephyr"
 
 menuconfig TRAINER
