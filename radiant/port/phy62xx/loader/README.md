@@ -150,8 +150,10 @@ On a PB-03F with light #23199 in flash, all built from commit 8495da54
   flash after 2.0 s, by the watchdog;
 - `R` returned to the light in flash.
 
-Not run: the trainers, a hang with interrupts off, and a reset during a flash
-erase.
+The next day it loaded both trainers and `ble_bench` several times, always from the light
+in flash ([record](../../../../docs/evidence/bench/2026-12-30-pb03f-trainers.md)).
+
+Not run: a hang with interrupts off, and a reset during a flash erase.
 
 ## On the bench (2026-12-18, the first version)
 

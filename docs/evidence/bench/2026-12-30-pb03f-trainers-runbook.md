@@ -170,6 +170,9 @@ A smoke run is not counted: it shows that the scripts and the image work.
   leaves 51, and a count in the interrupt with a slow division now runs after the
   answer. The load and all limits stay as they were. Then a new listening, timer
   check and gate, without a trim. If that gate fails, C is not run.
+  **This changes the rule above**, at 11:44, before the gate of 12:00: the trial with `I -24` did not
+  pass, so by that rule there was no value to build in. (Added after the runs. "Every answer too
+  late" was too strong as well: the timer got no good answer, and `late` was read once, at 40.)
 
 ### B. FE-C
 
@@ -311,6 +314,8 @@ it is, since both boards could be off. So nothing was fitted to those readings.
 Listening was added to measure the constant, before the gate was ever run. With a
 measured constant the doubt is smaller: the limits of A are now 148.5 to 151.5 for a
 PASS (149 to 151 at best before) and 147.5 to 152.5 for a FAIL (147 to 153 at best).
+(Added after the runs: so the pass band was widened after a FAIL. The doubt of 0.5 µs
+is chosen. The idle gate's largest answer, 151.12 µs, passes only by the new band.)
 
 **Also on 2026-12-30:** the first counted run of the FE-C pages FAILED on the power
 sum, and the cause was in the trainer's code. It is fixed (9bc10102), and the FE-C

@@ -1,6 +1,6 @@
 # RadiANT on the PHY62xx
 
-**Status:** light preview; two trainer images that ran on one bench, from RAM ([what is ready](../../../docs/status.md)).
+**Status:** light preview; two trainers, a demo: they ran on one bench, from RAM ([what is ready](../../../docs/status.md)).
 
 RadiANT runs on Phyplus's PHY6222 and PHY6252 BLE chips, with no operating
 system and without the vendor's BLE stack. The radio sends and receives ANT
@@ -347,12 +347,13 @@ both:
 |---|---|---|
 | Radio | ANT+ FE-C, through RadiANT | Bluetooth FTMS, with this repository's small link layer ([`port/ble`](../ble/)) and no RadiANT |
 | Who may control it | As on ANT+: anyone near | Any app that connects. **There is no pairing and no encryption** |
-| RAM used, of 59,336 B | 50,100 B | 26,052 B |
-| Left for the stack (the link refuses less than 2,048 B) | 9,236 B | 33,284 B |
+| RAM used, of 59,336 B | 50,124 B | 26,068 B |
+| Left for the stack (the link refuses less than 2,048 B) | 9,212 B | 33,268 B |
 
-Sizes are from GCC 14.3, 2026-12-30. The images on the bench, built before the last merge,
-never used at least 8,500 B (FE-C) and 32,812 B (Bluetooth) of their stack; the console's `C`
-shows it. Build them as the light, with the folder
+Sizes are from GCC 14.3, 2026-12-30. The images that ran on the bench were a little
+different: they left 9,980 B (FE-C) and 33,460 B (Bluetooth), and at least 8,500 B and
+32,812 B of that were never used. For the images as they are now that is not measured; the
+console's `C` shows it. Build them as the light, with the folder
 `trainer` or `trainer_ble`, or with `scripts/build_all.ps1 -Only "pb03f_trainer*"`.
 Settings go in `-DTRAINER_DEFINES="TRAINER_DEVICE_NUMBER=1234"`
 ([`trainer_main.c`](../trainer/trainer_main.c) lists them). **Give each unit its

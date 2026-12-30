@@ -22,8 +22,9 @@ include(${RADIANT_ROOT}/port/phy62xx/trainer/trainer_app.cmake)
 
 add_executable(phy62xx_trainer ../phy62xx_app_radiant.c)
 phy62xx_trainer_app(phy62xx_trainer)
-# The model's tick waits for this much radio silence. The M0 has no divider: the
-# tick's time is not measured (console s, "model"), so more than the CH572's 1 ms.
+# The model's tick waits for this much radio silence. The M0 has no divider, so
+# more than the CH572's 1 ms. On the bench a tick took at most 181 us (2026-12-30;
+# console s, "model").
 target_compile_definitions(phy62xx_trainer PRIVATE TRAINER_MODEL_US=5000u)
 radiant_baremetal_add(phy62xx_trainer NO_NOISE_LOG PROFILES fec
 	CONFIG_HEADER ${CMAKE_CURRENT_LIST_DIR}/radiant_config.h)

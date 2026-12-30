@@ -25,7 +25,7 @@ No status here means that a product is certified, qualified or legal to sell.
 | Bike light on PB-03F | **Preview** | [Networks, and a Garmin Edge](../radiant/port/phy62xx/README.md#tested). Going off passed from the console, up to the chip's last step. [Flashes timed](evidence/bench/2026-12-29-lights.md) on one desk. [KEY2, off and wake worked](evidence/bench/2026-12-30-hands-on.md#h3-pb-03f-light) on one kit; the current in off mode is not measured. It receives less well than a Garmin stick |
 | Flash sync between riders (nRF52, CH572, PB-03F) | **Preview** | On by default wherever it fits. One of each of the three lights [flashed within 7.3 ms](evidence/bench/2026-12-29-rider-sync.md) of each other on one desk, 99 % of flashes within 3.2 ms. Not tested: range, more than three riders (only [in simulation](evidence/bench/2026-12-29-light-sync-simulation.md)), an Edge, and what it takes from a battery. Lights in one network share a clock (page `0xF8`): in the runs that passed, one of each of the three lights on one desk [flashed within 4.3 ms](evidence/bench/2026-12-29-lights.md) of each other, outside the seconds after a mode change, a gap or a reset. |
 | Trainer on CH572, ANT+ and Bluetooth at once | **Demo** | [Simulated brake and rider](../radiant/port/ch572/README.md#the-trainer). Not a qualified Bluetooth stack; anyone near can take control |
-| Trainer on PB-03F, ANT+ or Bluetooth, never both | **Not ready** | [Both images build](../radiant/port/phy62xx/README.md#the-trainers); neither has run. Simulated brake and rider. The Bluetooth one has no pairing, and its answer time is not measured |
+| Trainer on PB-03F, ANT+ or Bluetooth, never both | **Demo** | [Each ran for an hour](evidence/bench/2026-12-30-pb03f-trainers.md) on one bench, loaded into RAM, with a PC or a Garmin stick. Simulated brake and rider. No Edge, phone or Zwift tried. The Bluetooth one has no pairing, and its own answer time was not shown to be within 2 µs of 150 |
 | Sensor, trainer and treadmill examples in [`apps/`](../apps/) | **Demo** | Readings are simulated. A product adds its own sensor |
 | Heart-rate strap, Private mode | **Not ready** | [Not built](radiant-eu-review.md#private-mode-must-hold-when-it-is-on): RadiANT straps broadcast openly |
 | Controlled shifting, `0x67` v1 (provisional) | **Preview** | Tested only with this repository's [own levers and gear changer](#tested-peers-of-0x66-and-0x67). The gear changers are simulated |
@@ -38,7 +38,8 @@ No status here means that a product is certified, qualified or legal to sell.
 Of the two cheap chips, use the **CH572** when a machine needs ANT+ and
 Bluetooth at once: it has run both together, as a demo
 ([record](evidence/bench/2026-12-25-ch572.md)). The PB-03F has one or
-the other in an image, and its Bluetooth has not run.
+the other in an image, never both; each has run for an hour on one bench, also as
+a demo ([record](evidence/bench/2026-12-30-pb03f-trainers.md)).
 
 ## Tested peers of 0x66 and 0x67
 
