@@ -439,7 +439,7 @@ static void light_reopen(void)
 	take_action();
 	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
 	kick();
-	lb_puts("0x23 moved from the main's slots\r\n");
+	lb_puts("0x23 moved\r\n");
 }
 
 /* Once a second, or less often while no shared frame came (light_slot.h): a
@@ -1073,7 +1073,7 @@ static void console_line(const char *l)
 #if HAVE_BUTTON
 	help:
 #endif
-		lb_puts("s c k m b p O X R q" LB_CONSOLE_HELP " (README.md)\r\n");
+		lb_puts("s c k m b p O X R q" LB_CONSOLE_HELP "\r\n");
 		break;
 	}
 }

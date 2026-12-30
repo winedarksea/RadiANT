@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include <radiant/radiant_port.h>
+#include <radiant/radiant_port_stack.h>
 #include <radiant/radiant_radio_hal.h>
 
 #include "phy62xx_board.h"
@@ -131,14 +132,28 @@ __attribute__((naked, used)) void phy62xx_start(void)
 		       ".ltorg");
 }
 
+static __attribute__((noinline)) uint32_t stack_painted(uint32_t words)
+{
+	return radiant_port_stack_painted(&_ebss, words, STACK_PAINT);
+}
+
 uint32_t phy62xx_stack_unused(void)
 {
-	const uint32_t *p = &_ebss;
+	return 4u * stack_painted(((uintptr_t)&_stack_top - (uintptr_t)&_ebss) / 4u);
+}
 
-	while (p < &_stack_top && *p == STACK_PAINT) {
-		p++;
+static void reset_as(uint32_t why);
+
+/* phy62xx.ld keeps the loader's window above these words: PHY62XX_STACK_MIN is
+ * more than the window's distance from the top. */
+void phy62xx_stack_check(void)
+{
+	/* Not in the first 2^24 ticks, 4.2 s: an image that fails at every start
+	 * must still answer ramload.py. */
+	if (stack_painted(RADIANT_PORT_STACK_GUARD) != RADIANT_PORT_STACK_GUARD &&
+	    (uint32_t)(phy62xx_ticks() >> 24) != 0u) {
+		reset_as(PHY62XX_START_STACK);
 	}
-	return (uint32_t)((uintptr_t)p - (uintptr_t)&_ebss);
 }
 
 /* ── Watchdog and reset ─────────────────────────────────────────────────── */
@@ -152,14 +167,22 @@ __attribute__((weak)) void phy62xx_reset_wait(void)
 {
 }
 
-void phy62xx_reset(void)
+/* SLEEP_R[2] is free: nothing else here and no source file of the SDK writes it.
+ * SLEEP_R[0] keeps a value the boot ROM knows. */
+static void reset_as(uint32_t why)
 {
 	phy62xx_reset_wait();
+	AP_AON->SLEEP_R[2] = why;
 	AP_AON->SLEEP_R[0] = 4u;
 	AP_AON->SLEEP_R[1] = 0u;
 	AP_PCR->SW_RESET1 = 0u;
 	for (;;) {
 	}
+}
+
+void phy62xx_reset(void)
+{
+	reset_as(0u);
 }
 
 static void settle(void)
@@ -548,6 +571,7 @@ void phy62xx_power_off(uint8_t wake_gpio, bool active_low)
 	} else {
 		AP_AON->REG_S10 |= BIT(d->p - 32u);
 	}
+	AP_AON->SLEEP_R[2] = 0u;
 	AP_AON->SLEEP_R[1] = 0u;
 	AP_AON->SLEEP_R[0] = 2u;
 	AP_AON->PWROFF = 0x5A5AA5A5u;
@@ -557,7 +581,7 @@ void phy62xx_power_off(uint8_t wake_gpio, bool active_low)
 
 uint32_t phy62xx_start_cause(void)
 {
-	return AP_AON->SLEEP_R[0];
+	return AP_AON->SLEEP_R[0] | AP_AON->SLEEP_R[2];
 }
 
 /* ── Fault ──────────────────────────────────────────────────────────────── */
