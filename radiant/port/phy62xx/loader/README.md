@@ -72,6 +72,7 @@ every start, before its radio. A light in flash answers too, once its radio runs
 | quiet, or half-way through `L` | `L` gives up after half a second at most without a byte; `q` is answered again |
 | in the stage 2, idle or half-way through a frame | It resets the chip 1.5 s after the last good frame, whatever else arrives |
 | running an image that hangs or crashes, also before its first line | The watchdog resets it after about 2 s, a hard fault at once |
+| running an image that uses up its stack at every start | It resets itself after about 4 s, or the watchdog does. Until then `q` stops it, if its console still works |
 | running an image that feeds the watchdog but reads no console: a light built with `LIGHT_CONSOLE=0` | **By hand:** unplug the board, or press RST. Do not load such an image |
 | switched off (`O 1` on the light) | **By hand:** its button, or as above |
 
@@ -120,8 +121,8 @@ must by the same 2 KB floor.
 | Light with the button, off, last mode and watchdog (2026-12-24) | 57176 B | 2160 B |
 | The same without the console, so without the loader (2026-12-24) | 54520 B | 4816 B |
 | Stage 2 (2026-12-29) | 624 of 640 B | top of SRAM |
-| Light with the button and the console (2026-12-29) | 54128 B | 5208 B |
-| The same with `PHY62XX_ROM_RAM=ON`, and so with group sync (2026-12-29) | 57248 B | 2088 B |
+| Light with the button and the console (2026-12-30) | 54192 B | 5144 B |
+| The same with `PHY62XX_ROM_RAM=ON`, and so with group sync (2026-12-30) | 57272 B | 2064 B |
 | spectrum_tx (`../spectrum_tx`), with the BLE reference frame (2026-12-24) | 10260 B | 48 KB |
 
 A `T` test-transmit command in the light itself would have cost about 900 B

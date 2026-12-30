@@ -115,6 +115,13 @@ With an app to go to and no command for 30 s it starts the app again, except
 after reason 3 while a PC is connected. The watchdog (0.33 s) is running before
 the app's first instruction, so an app that hangs at once comes back too.
 
+**A stack used to its end is a fault too.** Every pass through `ch572_board_poll()`
+looks at the lowest 64 B of the stack, which the start code painted. If anything was
+written there, variables may be overwritten, and the chip resets as after a fault:
+`last fault: cause 0x100`, and at every start it leads to reason 3. A light comes
+back in its stored mode. It can miss a function that leaves 64 B or more of its
+frame unwritten just there. This check has not run on a board yet.
+
 Reason 2 is for the bench. A product, which runs without USB, sets
 `CH572_RESCUE_USB_MS` to 0.
 
@@ -273,13 +280,16 @@ It is `port/light/`, as on the PB-03F, with these differences:
   comes back inside those 4 ms stays there.
 - **A bench image runs only while a PC is connected.** [A product](#a-product)
   turns that off.
-- **Group sync across riders is on**, in every build: the light flashes in step with
+- **Group sync across riders is on by default**: the light flashes in step with
   other riders' RadiANT lights
   ([device-profiles.md 3.21](../../../docs/device-profiles.md)). It costs two more
   radio channels, one for a beacon about every 0.6 s and one for a receiver that is
   on 1.1 s in every 20 s (in every 5 s for the first minute), 6.2 KB of flash, and
   592 B of SRAM: 2,176 B are left for the stack, 2,768 B without it (GCC 12.2,
-  2026-12-29). What it takes from a battery has not been measured. **To turn it
+  2026-12-29). How much of it the light uses has not been measured. The compiler's
+  figures for the deepest call and the deepest interrupts at once come to 2,912 B, without
+  the vendor's radio library; they came to 2,848 B for a light without group sync that used about
+  1.4 KB on the bench. If the stack is used up, the light [resets](#no-button). What it takes from a battery has not been measured. **To turn it
   off:** `-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=0`. A main light without it keeps its whole
   network out of step with other riders. So a steady-only light has it too, though
   nothing shows on it; for one that is always used alone, turn it off. No image
@@ -307,8 +317,9 @@ starts the light again.
 
 - **The code for it comes late.** With group sync there is no SRAM to keep the code
   that puts the chip to sleep, because it has to run from SRAM. The light copies it
-  there as its last act, with interrupts off and the radio and USB stopped, over
-  variables that are no longer used. So nothing returns from there: if the chip
+  there just before it sleeps, with interrupts off and the radio and USB stopped, over
+  variables that are no longer used. After the copy it only sets up the wake and calls
+  `LowPower_Shutdown()`. So nothing returns from there: if the chip
   does not sleep, it resets. With `LIGHT_GROUP_SYNC=0` that code is in SRAM from the
   start. Try off and wake on a board with the image you ship.
 - **Which wake setting works is not settled.** The datasheet offers any edge,

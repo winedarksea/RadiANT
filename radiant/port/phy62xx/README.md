@@ -71,17 +71,33 @@ much of the RAM they use.
 **The whole image runs from RAM.** The boot ROM copies it from flash at reset.
 That keeps the flash cache out of the radio's timing, but the RAM is only about
 58 KB. With link-time optimisation, which the build turns on, the light uses
-the RAM below, of 59,336 B (GCC 14.3, 2026-12-29). The link refuses less than 2 KB of stack; the
-2026-12-18 light, without group sync, used about 1.7 KB of it on the bench.
+the RAM below, of 59,336 B (GCC 14.3, 2026-12-30). The link refuses less than 2 KB of stack.
 
 | Build | [Group sync](#group-sync-across-riders) | RAM used | Left for the stack |
 |---|---|---|---|
-| The default, with the console | off: no room | 54,128 B | 5,208 B |
-| Without the console (`LIGHT_CONSOLE=0`) | on | 57,068 B | 2,268 B |
-| The same with `LIGHT_GROUP_SYNC=0` | off | 51,416 B | 7,920 B |
-| With the console and `PHY62XX_ROM_RAM=ON` ([below](#ram)) | on | 57,248 B | 2,088 B |
+| The default, with the console | off: no room | 54,192 B | 5,144 B |
+| Without the console (`LIGHT_CONSOLE=0`) | on | 57,132 B | 2,204 B |
+| The same with `LIGHT_GROUP_SYNC=0` | off | 51,488 B | 7,848 B |
+| With the console and `PHY62XX_ROM_RAM=ON` ([below](#ram)) | on | 57,272 B | 2,064 B |
 
-The stack that a light with group sync uses has not been measured. To fit, the light has two
+**How much stack a light with group sync uses has not been measured.** Lights without it
+used up to 1,664 B on the bench (2026-12-18, of 2,740 B, more than 45 minutes in a network
+of lights). Counted from the compiler's figures, the deepest call with the deepest
+interrupt on top needs 2,696 B with group sync, without what the ROM's functions use. That is
+more than there is. But the same count gives 2,664 B for the light that used 1,664 B:
+the two rarely or never meet. One log of 2026-12-17 cannot be tied to its build: it left 724 B
+unused, which would be 2,104 B used if it was that night's last commit. So the light also looks:
+
+- **A stack used to its end resets the light.** Each time round the main loop it checks the
+  stack's lowest 64 B. If anything was written there, variables may be overwritten, and
+  it resets as after a hang: it comes back in its stored mode. The console's `s` then shows
+  `start 12`. The trainers do the same. It can miss a function that leaves 64 B or more
+  of its frame unwritten just there. No chip has run it yet.
+- **Not in the first 4 s after a start**, so that a light which fails at every start still
+  answers [`ramload.py`](loader/README.md) in between. Without the console, a light that
+  keeps failing can only be replaced with RST and the ROM's flash programmer, like any other.
+
+To fit, the light has two
 channels (four with group sync), a 16-entry event queue, one search filter and no noise log
 (`../light/light_radiant_config.h`, `light/CMakeLists.txt`). A bigger product would need
 code in flash run in place (XIP), as the vendor's own images do. That is not
@@ -196,8 +212,13 @@ Off loses the RAM: a light that was loaded into RAM wakes as the image in flash.
 
 The light flashes in step with the RadiANT lights of other riders, as
 `apps/bike_light` does ([device-profiles.md 3.21](../../../docs/device-profiles.md)).
-**It is on by default where it fits**, which is in a build without the console. No
-image with it has a bench record yet.
+No image with it has a bench record yet. The default depends on the build:
+
+| Build | Group sync |
+|---|---|
+| With the console (the default build) | off, and cannot be turned on: no room |
+| Without the console (`LIGHT_CONSOLE=0`), a product | on |
+| With the console and `PHY62XX_ROM_RAM=ON` ([above](#ram)) | on; `s` also prints the sync state |
 
 - **What it costs:** two more radio channels, one for a beacon about every 0.6 s
   and one for a receiver that is on 1.1 s in every 20 s (in every 5 s for the first
@@ -206,19 +227,17 @@ image with it has a bench record yet.
 - **To turn it off:** `LIGHT_GROUP_SYNC=0` in `LIGHT_DEFINES`. The light then keeps in
   step with the lights of its own network only. If it is the main light, its
   whole network then stays out of step with other riders.
-- **With the console it does not fit**, so it is off there. `LIGHT_GROUP_SYNC=1` stops
-  the link with "less than PHY62XX_STACK_MIN of SRAM is left for the stack". It
-  fits with `PHY62XX_ROM_RAM=ON` ([above](#ram)), and is then on by default; `s`
-  also prints the sync state.
-- **A steady-only light has it too.** Nothing shows on such a light, but as a
-  main light it passes the group's timing to the lights of its network that do flash.
-  For a steady light that is always used alone, turn it off.
+- **Where it does not fit**, `LIGHT_GROUP_SYNC=1` stops the build with
+  "LIGHT_GROUP_SYNC does not fit beside the console".
+- **A steady-only light follows the same table.** Nothing shows on such a light, but
+  as a main light with group sync it passes the group's timing to the lights of its network
+  that do flash. For a steady light that is always used alone, turn it off.
 
 The console takes one command per line:
 
 | Command | Does |
 |---|---|
-| `s` | Status: role, index, mode, secondaries, shared channel; the LED's duty since the last `s` (past 36 minutes without one, older time counts less), the stored mode, the button (1 down) and why the chip started (0 power, 2 off mode, 4 reset) |
+| `s` | Status: role, index, mode, secondaries, shared channel; the LED's duty since the last `s` (past 36 minutes without one, older time counts less), the stored mode, the button (1 down) and why the chip started (0 power, 2 off mode, 4 reset, 12 [the stack was used up](#build)) |
 | `c` | Counts: frames sent and heard per channel, the radio's own counters, the longest pass of the stack, unused stack |
 | `k` | The scheduler's counters and both channels' status |
 | `m <mode>` | Set a mode, as a controller's Settings for every light would |

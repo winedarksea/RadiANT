@@ -105,8 +105,10 @@ Mode 63 is dark 90 % of the time, so it should not be the only light at night. M
 of mode 62 is 15 % of full, [a judgement](device-profiles.md#321-bike-lights-device-types-0x23-and-0x24), not a measured optimum: `LIGHT_DUTY_WEIGHT_LOW` in
 [`light_duty.h`](../apps/bike_light/src/light_duty.h) sets it. It also dims any mode of your own that uses the low level.
 
-**Flashing in step.** The light flashes in step with other riders' RadiANT lights. That is
-[on by default and has only run in simulation](../apps/bike_light/README.md). It costs two more radio channels, and a receiver
+**Flashing in step.** The light flashes in step with other riders' RadiANT lights. That
+[has only run in simulation](../apps/bike_light/README.md). It is on by default on the nRF boards and the CH572, and on a
+PB-03F built without its console, as a product is; [beside the console](../radiant/port/phy62xx/README.md#group-sync-across-riders)
+it does not fit there. It costs two more radio channels, and a receiver
 that is on 1.1 s in every 20 s, which your battery pays for. To leave it out, add `CONFIG_RADIANT_LIGHT_GROUP_SYNC=n` to
 `my_light.conf` (on a CH572 or PB-03F, `LIGHT_GROUP_SYNC=0` in `LIGHT_DEFINES`). The light then keeps in step with
 the lights of its own network only.
