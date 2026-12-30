@@ -302,6 +302,19 @@ the limits above. Where none exists, the row says "chosen here".
 
 `failed`, `late` and `missed` are from the ports' `c` and `k`; on the nRF52 DK `light counts` has `failed` only.
 
+**Changed on 2026-12-30, before the parts it concerns.** Tests 2a to 2d ran on the images named above. They showed that
+the PB-03F then used 2,008 B of its 2,088 B of stack; the owner had meanwhile decided that rider sync is on by default
+wherever it fits. So tests 3 to 8 run on the code meant to ship, f7c3ec04 (`wip/rr-l4-def`): the CH572's default image
+and a PB-03F image with the console, `PHY62XX_ROM_RAM=ON` and 3,400 B of stack, loaded into RAM. The nRF52 DK
+keeps its image: its code did not change. First, three minutes unconnected: all in step, as before, or the sitting stops.
+More for test 3:
+
+- **PB-03F stack peak** = 3,400 B less the console's "stack never used", over at least 1 h alone as a rider and at least
+  1 h in networks, as main and as secondary, with mode changes, brakes and presses. It is read before every reset; the
+  times add up over resets. **At most 1,870 B keeps sync on by default on the PB-03F; above that it goes off.** The peak of the
+  CH572 (2,176 B less its "never used") is reported.
+- **No false resets:** the PB-03F's `s` never shows `start 12`, the CH572 never `last fault: cause 0x100`.
+
 **Not covered:** two nRF lights, the PB-03F image without a console, a head unit, distance, more than
 three riders, wake from off with a sync image.
 
