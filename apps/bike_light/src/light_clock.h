@@ -97,6 +97,9 @@ static inline uint32_t light_clock_event(struct light_clock *c, uint32_t now_us,
 		}
 	}
 	if (late < 0) {
+		if (n == 0u) {
+			return 0u; /* before the last boundary: the clock went back */
+		}
 		late += (int32_t)LIGHT_CLOCK_PERIOD_US;
 		n--;
 	}

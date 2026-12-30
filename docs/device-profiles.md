@@ -2698,7 +2698,8 @@ a domain to join and the one before did not.
   never moves on its own, since the marker sets its phase. It takes the domain only
   from a beacon of its main within 20 ms of its own place. A main that was switched off
   and on founds a domain, at another phase, while its secondaries still search for it
-  with the old one: in its domain they would count as members far off, and move. A secondary
+  with the old one: in its domain they would count as members far off, and move. Until then
+  a secondary keeps the domain it had. A secondary
   under a foreign main (no marker within 10 s of connecting) leads, and so does
   one whose RadiANT main has been silent for 40 s. Off:
   mode 0, a rider's `0xFA` off, or its main's marker saying off.
@@ -2742,7 +2743,8 @@ a domain to join and the one before did not.
   fresh. An ordinary ride should not trip it. In a simulated 100 h of networks formed and
   ended every few minutes, mode changes, lost mains and another group that comes by, there were
   8 large corrections and no trip; with a main switched off and on twice in 10 min
-  beside a lone rider, 22 large corrections in 400 runs and no trip.
+  beside a lone rider, 22 large corrections in 400 runs and no trip
+  (`apps/bike_light/tests/clock/src/group.c`, with more runs than the suite does).
 
 "In step" means within 4 ms of each other: two crystals part by up to 2 ms
 between windows, plus the event jitter. That is far below what an eye can
