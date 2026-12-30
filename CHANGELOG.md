@@ -23,16 +23,20 @@ each part is: [status table](docs/status.md).
 - **nRF sends 1 Mbit/s ANT frames with BLE's modulation**
   (`CONFIG_RADIANT_NRF_TX_BLE_1MBIT`, default y,
   [ADR 0032](docs/decisions.md#adr-0032); `=n` gives the old mode). Receiving is
-  unchanged. A Garmin stick needed 2.1-3.7 dB less power for the same loss and
-  an ANT USB Stick 2 3.0-3.5 dB less, in one room
-  ([record](docs/evidence/bench/2026-12-24-ble-default.md)). Bandwidth is not
-  measured; the nRF5340 had only a quick check, the small nRF52 parts none.
+  unchanged. In one room a Garmin stick needed 2.1-3.5 dB less power for the
+  same loss (four runs) and an ANT USB Stick 2 3.0-3.5 dB less (three; a fourth
+  was unclear) ([record](docs/evidence/bench/2026-12-24-ble-default.md)).
+  Acknowledged data, bursts and arrival time stayed within limits in the
+  [first comparison](docs/evidence/bench/2026-12-16-ble-modulation.md).
+  Bandwidth is not measured; the nRF5340 had only a quick check, the small nRF52
+  parts none.
 - Built against nRF Connect SDK v3.4.3 (Zephyr 4.4.2), up from v3.4.0. v3.4 is
   the last NCS line with nRF52 support.
 - Bridge factory reset: hold `sw0` for 20 s (was 30 s).
 - `CONFIG_ANT_DONGLE_SELF_CHANNELS` allows 0-6 (was 0-8, but more than 3 never
   built). The MQTT bridge searches with four self channels instead of two
-  (channels 7 to 4; the host keeps 0-3). The Matter image keeps two.
+  (channels 7 to 4; the host keeps 0-3). The Matter image keeps two. Above 3
+  the sample ring (`CONFIG_RADIANT_BRIDGE_RING_CAP`) grows to fit.
 - **Device type `0x62` is now the Equipment Component fan.** The old `0x62`
   Smart Fan, which was never implemented, is withdrawn.
 - `CONFIG_RADIANT_SEC` is split: `CONFIG_RADIANT_SEC_CRYPTO` and
@@ -105,10 +109,10 @@ each part is: [status table](docs/status.md).
 - Bike lights of different riders can flash together: a shared beacon (device
   type `0x68`) replaces page `0xF9`, which was in no release, so lights built
   from earlier `master` do not sync with new ones. On by default wherever it
-  fits: on in the nRF light (`CONFIG_RADIANT_LIGHT_GROUP_SYNC=n` leaves it
-  out). CH572 and PB-03F: `LIGHT_GROUP_SYNC` (DEFAULT TO BE CONFIRMED AT MERGE),
-  not yet tried on a chip; the PB-03F light uses about 1.3 KB less RAM.
-  Tested in simulation only.
+  fits: the nRF, CH572 and PB-03F lights, but not the PB-03F's console image
+  (unless built with `PHY62XX_ROM_RAM=ON`). Leave it out with
+  `CONFIG_RADIANT_LIGHT_GROUP_SYNC=n`, or `LIGHT_GROUP_SYNC=0` on the two small
+  chips. BENCH-RESULT
 -->
 - **RadiANT on WCH's CH572** (12 KB SRAM): a heart-rate sensor, a bike light
   and a simulated smart trainer that ANT+ FE-C and Bluetooth FTMS control at
@@ -161,8 +165,11 @@ each part is: [status table](docs/status.md).
   *SoftwareFault*, and *BootReason* no longer always says "power on" (the crash
   record is not yet tried on a board).
 - Library only, not tried on air: BLE FTMS records for cross trainers, climbers
-  and rowers. Also treadmill FTMS Expended Energy, an integer trainer model and
-  a power-holding brake controller (simulation only).
+  and rowers. Also an integer trainer model and a power-holding brake
+  controller (simulation only).
+- Treadmill: FTMS Expended Energy, on the same switch as FE-C page 18
+  (`CONFIG_TREADMILL_FEC_METABOLIC`, default off). At the default MTU the
+  Treadmill Data record is split into two notifications.
 - Off by default: multi-packet bursts on MPSL builds
   (`CONFIG_RADIANT_GATE_MPSL_EXTEND`, with `_ADAPTIVE_LEAD` and `_TX_GROW`; on in
   some Equipment Component builds, not yet passed on the bench);
@@ -196,17 +203,17 @@ each part is: [status table](docs/status.md).
 - A channel with a long period keeps its master through lost messages (the
   window grows with drift; by calculation, not measured on air).
 - A search revisit dropped because the steer queue was full no longer doubles
-  that channel's revisit gap.
+  that channel's revisit gap. An idle weight scale stops advertising over
+  Bluetooth.
 - Heart rate: common and compat pages are no longer read as 0 bpm (MQTT bridge,
   dual receiver sample); a half-rate receiver now hears background pages (one
   every 65, was 64); a strap answering page requests no longer drops out for
   seconds (simulated only).
-- An idle weight scale stops advertising over Bluetooth.
 - nRF52840/52833 reported RSSI 1-2 dB too low above 11 degC, and every nRF
   logged the die temperature ten times too small. Proximity search now accepts
   sensors that were that far below its threshold.
 - nRF52840 long-range mode has Nordic's erratum 191 workaround (not on air yet).
-- Nordic's NFC tag library keeps answering phones after RadiANT starts.
+  Nordic's NFC tag library keeps answering phones after RadiANT starts.
 - MQTT: the pairing window reaches the whole profile table, and `bridge.conf`
   enables `CONFIG_OPENTHREAD_SLAAC`, so a broker off the Thread mesh is reached.
 
@@ -223,8 +230,7 @@ each part is: [status table](docs/status.md).
 - The dongle uses Garmin's USB IDs (`0FCF:1009`), an open risk
   ([ADR 0003](docs/decisions.md#adr-0003)).
 - An unpaired BLE central can end a provenance session; verified-power scoring
-  values are provisional.
-- Battery builds are unchecked on an nRF52840.
+  values are provisional. Battery builds are unchecked on an nRF52840.
 
 ## [1.3.0] - 2026-12-10
 
@@ -239,13 +245,11 @@ re-pair once.
 
 - Release images `radiant_dongle_feather_quiet.uf2` and
   `radiant_dongle_promicro_security.uf2` (`X_AUTH`/`X_CONF` channels; no X25519
-  pairing or compat attestation).
-- Pro Micro images reboot into their UF2 bootloader over USB
-  (`tools/ant_probe.py --reboot-to-bootloader`).
+  pairing or compat attestation). Pro Micro images reboot into their UF2
+  bootloader over USB (`tools/ant_probe.py --reboot-to-bootloader`).
 - The dongle reports a serial number (`0x61`, `0xC6`): Zwift's reset-to-first-key
-  time drops from 42-94 s to 11-15 s.
-- Inbound multi-packet bursts complete (not on MPSL builds).
-- Proximity search (`0x71`), bins 1-10.
+  time drops from 42-94 s to 11-15 s. Inbound multi-packet bursts complete (not
+  on MPSL builds). Proximity search (`0x71`), bins 1-10.
 - The repository root is a Zephyr module with the `radiant_ant_*` API on stock
   Zephyr ([radiant/README.md](radiant/README.md)). **Renamed since v1.2.0:**
   `antr_` is `radiant_ant_`, `ANTW_` is `RADIANT_WIRE_`, `profile_`/`node_` are
@@ -254,7 +258,8 @@ re-pair once.
   `battery_count`/`battery_index`.
 - Eight networks, and any network key (ADR 0029). A key other than ANT+, public
   or ANT-FS gets a RadiANT-native address, which Garmin never hears. Channel
-  status shows networks 4-7 as 0-3.
+  status shows networks 4-7 as 0-3. `CONFIG_RADIANT_SEARCH_MULTI_ADDR` (default
+  n) makes the search take turns between addresses.
 - BLE fitness profiles (power, speed/cadence, running, weight, FTMS, battery),
   each with an ANT+ publisher, decoders and `radiant_ble_central`.
 - ANT+ bike speed/cadence (`0x79`-`0x7B`) and Bike Radar (`0x28`; telemetry
@@ -263,11 +268,14 @@ re-pair once.
   `CONFIG_RADIANT_CC26XX_XOSC_HF_RELEASE` and `lowpower.conf` for the power
   meter and heart-rate node ([docs](docs/battery-builds.md)).
 - Device provenance (verified race power), development grade, on by default in
-  the trainer and power meter apps; an unprovisioned unit behaves as if off
-  ([spec](docs/radiant-provenance-spec.md)).
+  the trainer and power meter apps; an unprovisioned unit behaves as if off. The
+  demo root's key is public, so it proves nothing; dongle images keep provenance
+  off ([spec](docs/radiant-provenance-spec.md)).
 - Matter bridge: an "ANT+ Discovery" switch, rules outputs that can be compiled
-  out, and `CONFIG_ANT_DONGLE_MATTER_HR_PASSENGER` (default n).
-- Factory reset on the MQTT and Matter bridges (hold `sw0` 30 s).
+  out, and `CONFIG_ANT_DONGLE_MATTER_HR_PASSENGER` (default n; a mislabelled
+  Flow sensor, bpm shows as m³/h).
+- Factory reset on the MQTT and Matter bridges: holding `sw0` 30 s erases the
+  whole settings partition.
 
 ### Changed
 
@@ -275,74 +283,72 @@ re-pair once.
   sightings/s); `long_match.conf` / `ti_long_match.conf` build the old match.
 - MPSL builds book tracked slots a period ahead; a contended slot raises
   `EVENT_CHANNEL_COLLISION` (0x09), not `RX_FAIL`.
-- CRC repair is on in the dongles (`crc_repair_off.conf`).
-- Host frames with LEN 39-255 are dropped and counted; `0xF6` is 36 bytes.
-- A held acknowledged command fails right after `RX_FAIL_GO_TO_SEARCH`.
+- CRC repair is on in the dongles (`crc_repair_off.conf`). Host frames with LEN
+  39-255 are dropped and counted; `0xF6` is 36 bytes. A held acknowledged
+  command fails right after `RX_FAIL_GO_TO_SEARCH`.
 - Capabilities claim less (search sharing, selective data update, encrypted
   channel, advanced-burst hopping); the commands still work.
 - Level 3 is a true 0 dBm; UART builds send STARTUP with the reset cause.
 - Nodes generate their identity key on first boot (was 4242/4243).
 - The heart-rate node sends ANT+ and BLE together by default
-  (`ble_suppress.conf` opts in to suppression).
+  (`ble_suppress.conf`, which replaces `ble_nosuppress.conf`, opts in to
+  suppression).
 - Treadmill range options drop `_BLE`: `CONFIG_TREADMILL_MAX_SPEED_CENTI_KPH`,
   `CONFIG_TREADMILL_MIN_INCLINE_DECI`, `CONFIG_TREADMILL_MAX_INCLINE_DECI`.
 - The nRF backend needs no board overlay (it takes a free TIMER or stops the
   build).
-- A sleeping sensor stays `Reachable` on the Matter bridge.
-- Matter bridge storage older than version 2 is no longer converted: it is
-  refused and left untouched until a factory reset.
-- The nRF5340 app-core companion moved to `apps/dongle/nrf5340_appcore`.
-- Docs reorganised: `docs/architecture.md`, `docs/decisions.md`,
-  `docs/evidence/`.
+- A sleeping sensor stays `Reachable` on the Matter bridge. Bridge storage older
+  than version 2 is no longer converted: it is refused and left untouched, and
+  bridged endpoints stay off until a factory reset.
+- The nRF5340 app-core companion moved to `apps/dongle/nrf5340_appcore`. Docs
+  reorganised: `docs/architecture.md`, `docs/decisions.md`, `docs/evidence/`.
 
 ### Fixed
 
 - A host tool that dies mid-frame no longer swallows the next command
   (`CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS`, 20 ms; keep split frames closer).
-- Legacy heart-rate straps and Garmin radars are heard.
-- Acknowledged data and bursts arrive and complete as such, both directions.
+- Legacy heart-rate straps and Garmin radars are heard. Acknowledged data and
+  bursts arrive and complete as such, both directions; a burst's late completion
+  no longer corrupts the next burst's payload.
 - A lost sensor no longer stays tracked; MPSL builds no longer assert `69:108`.
-- `SYSTEM_RESET` is answered in 2.6-5.4 ms, not ~52 ms.
+  `SYSTEM_RESET` is answered in 2.6-5.4 ms, not ~52 ms.
 - TI: the dongle answers under load; carrier-offset loss is gone; slave
   acknowledged data works.
-- BLE heart-rate and treadmill builds keep their settings.
-- Host commands `0x6E`, `0x79`, `0x5B`, receive-only slaves and extended data
-  follow Rev 5.1; advanced-burst capabilities report 8-byte packets.
-- FE-C page scheduling, FTMS Stop/Reset and incline/speed range on the
-  treadmill and trainers.
+- BLE heart-rate and treadmill builds keep their settings. Host commands `0x6E`,
+  `0x79`, `0x5B`, receive-only slaves and extended data follow Rev 5.1;
+  advanced-burst capabilities report 8-byte packets.
+- FE-C page scheduling, FTMS Stop/Reset and incline/speed range on the treadmill
+  and trainers. Two transmitted pages: common battery page 82 and the
+  treadmill's SDM cadence.
 - Matter bridge: endpoint ids are not reused, failed restores and removals are
   retried, the store is cleared after the last fabric is removed.
-- MQTT retries with backoff; Linux udev rule
-  `host/linux/70-radiant-ant.rules` (remove any `99-ant-usb.rules`).
-- Weight-scale trust is judged at the weigh-in; race receipts stay final.
-- Two transmitted pages: common battery page 82 and the treadmill's SDM cadence.
-- A burst's late completion no longer corrupts the next burst's payload.
+- MQTT retries with backoff; Linux udev rule `host/linux/70-radiant-ant.rules`
+  (remove any `99-ant-usb.rules`). Weight-scale trust is judged at the weigh-in;
+  race receipts stay final.
 
 ### Security
 
 The first four apply only to `security.conf` builds
 (`radiant_dongle_promicro_security.uf2` among the images).
 
-- A secured channel keeps verifying beside other traffic.
-- No plaintext or unjudged leaks on acquiring, scan or acknowledged frames.
-- Replay: signed epoch anchor, replay floors, no compat rekey rollback.
-- Pairing: nonces committed first, constant-time X25519, `0xF3` write-only.
+- A secured channel keeps verifying beside other traffic. No plaintext or
+  unjudged leaks on acquiring, scan or acknowledged frames.
+- Replay: signed epoch anchor, replay floors, no compat rekey rollback. Pairing:
+  nonces committed first, constant-time X25519, `0xF3` write-only.
 - Matter: one stray or spoofed page-84 frame no longer creates endpoints.
-- Host tools and the Zwift shim redact key bytes by default.
-- Windows flashers: paths and serials with shell metacharacters can no longer
-  run commands.
+- Host tools and the Zwift shim redact key bytes by default. Windows flashers:
+  paths and serials with shell metacharacters can no longer run commands.
 - Releases carry checksums and a GitHub build-provenance attestation
   ([SECURITY.md](SECURITY.md)).
 
 ### Known issues
 
-- MPSL builds cannot run multi-packet bursts or burst retries.
-- A scan beside several tracked channels can be slow on MPSL (observed once).
+- MPSL builds cannot run multi-packet bursts or burst retries, and a scan beside
+  several tracked channels can be slow (observed once).
 - About 2 % of acquisitions lose the next frame while another channel searches.
 - Battery builds are only partly bench-tested, none on an nRF52840.
-- Verified-power scoring values are provisional.
-- The MQTT sink has never run against a real broker.
-- No image has a watchdog.
+  Verified-power scoring values are provisional.
+- The MQTT sink has never run against a real broker. No image has a watchdog.
 - An unpaired BLE central can end a provenance session; the experimental
   smart-trainer service accepts unauthenticated writes.
 
