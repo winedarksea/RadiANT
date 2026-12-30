@@ -75,29 +75,43 @@ the RAM below, of 59,336 B (GCC 14.3, 2026-12-30). The link refuses less than 2 
 
 | Build | [Group sync](#group-sync-across-riders) | RAM used | Left for the stack |
 |---|---|---|---|
-| The default, with the console | off: no room | 54,232 B | 5,104 B |
-| Without the console (`LIGHT_CONSOLE=0`) | on | 57,156 B | 2,180 B |
-| The same with `LIGHT_GROUP_SYNC=0` | off | 51,512 B | 7,824 B |
-| With the console and `PHY62XX_ROM_RAM=ON` ([below](#ram)) | on | 57,288 B | 2,048 B |
+| The default, with the console | off: no room | 54,016 B | 5,320 B |
+| Without the console (`LIGHT_CONSOLE=0`) | on | 56,964 B | 2,372 B |
+| The same with `LIGHT_GROUP_SYNC=0` | off | 51,328 B | 8,008 B |
+| With the console and `PHY62XX_ROM_RAM=ON` ([below](#ram)) | on | 57,152 B | 2,184 B |
+| Without the console and `PHY62XX_ROM_RAM=ON` | on | 54,124 B | 5,212 B |
 
-The last one is at the limit: any code added to it needs as much taken out.
+**What the stack of a light with group sync needs:**
 
-**How much stack a light with group sync uses has not been measured.** A light without it
-used up to 1,664 B of 2,740 B in
-[a network for 45 minutes](../../../docs/evidence/bench/2026-12-18-mixed-light-network.md)
-(`stack never used 1076 B` in all its logs, `con_a1.txt` to `con_a4.txt`). Counted from the
-compiler's figures, the deepest call with the deepest interrupt on top needs 2,696 B with group
-sync, without what the ROM's functions use. That is more than there is. But the same count gives 2,664 B for the light that used 1,664 B:
-the two rarely or never meet. The least left in any log is 724 B
-([`con_move.txt`](../../../archive/benchmarks/2026-12-17-phy62xx-light/con_move.txt), 2026-12-17); how much
-that build had is not recorded. So the light also looks:
+| | Before 2026-12-30's change | Now |
+|---|---|---|
+| Used on the bench, with the console and `PHY62XX_ROM_RAM=ON` | 2,008 B of 2,088 B | not measured yet |
+| Counted from the image, without the console | 2,772 B | 2,068 B of 2,372 B |
+
+- **Measured:** one PB-03F with `PHY62XX_ROM_RAM=ON`, on the bench on 2026-12-30, beside two other lights
+  and in no network. Of its 2,088 B, 408 B had never been used after 47 s, 156 B after 2 min, and
+  80 B from 13 min to 35 min. That was too close to the end.
+- **Why it grew:** interrupts use the same stack as the main loop. The most is used when the
+  radio's interrupt comes at the deepest moment of the main loop, which takes a while to happen.
+  The two radio interrupts have one priority, so there is never more than one on top.
+- **What changed:** the compiler had merged the start-up, the group sync's arrays and
+  the message buffers into the main loop, where they took stack all the time. They are functions of
+  their own now (`RADIANT_OWN_FRAME`), as are four in the radio's path.
+- **Counted** means: the deepest call of the main loop that an interrupt can come on top of, plus the deepest
+  interrupt, from the image's own code. What the ROM's functions use on top is not known, and not in it. The old image used
+  less on the bench than its count. A light in a network has not been measured with group sync.
+- An older light without group sync left 1,076 B never used in a network for 45 minutes
+  ([logs of 2026-12-18](../../../archive/benchmarks/2026-12-18-mixed-light/con_a1.txt), `con_a1.txt` to
+  `con_a4.txt`).
+
+The light also looks at its stack:
 
 - **A stack used to its end resets the light.** Each time round the main loop it checks the
   stack's lowest 64 B. If anything was written there, variables may be overwritten, and
   it resets as after a hang: it comes back in its stored mode. The console's `s` then shows
   `start 12`. The trainers do the same. It can miss a function that leaves 64 B or more
   of its frame unwritten just there. No chip has run it yet.
-- **Not in the first 4 to 8 s after a start**, so that a light which fails at every start still
+- **Not in the first 4 to 8.5 s or so after a start**, so that a light which fails at every start still
   answers [`ramload.py`](loader/README.md) in between. Without the console, a light that
   keeps failing can only be replaced with RST and the ROM's flash programmer, like any other.
 
@@ -129,8 +143,8 @@ calls have no source in the SDK (`clk_init`, `spif_config` and others), so for t
 an inference until the check below has run on a chip. Such an image can
 only call the ROM functions listed in `phy62xx.cmake`; any other fails the link.
 
-**The check.** `PHY62XX_ROM_RAM` is off by default because no such image has
-run on a chip. Two builds together say whether it can be used:
+**The check.** `PHY62XX_ROM_RAM` is off by default because the check below is not
+complete. Two builds together say whether it can be used:
 
 1. `-DPHY62XX_ROM_RAM=CHECK`: the light keeps out of that RAM and writes nothing
    to it. It notes a sum of each 64-byte block at the start, and `c` prints how
@@ -141,14 +155,18 @@ run on a chip. Two builds together say whether it can be used:
    the same. This is what shows that the ROM does not need the values it had
    there.
 
+**So far** (bench, 2026-12-29 and 30, one PB-03F): the check build showed 0 changed
+blocks after 22 min, part of them in a network. An `ON` image with group sync ran for 35 min without a
+reset, in no network. **Still to do** with `ON`: a network as main light and as secondary, presses, a stored mode, off and on, a start from flash
+after the supply was off, a day of running, and a second module.
+
 A 0 in the first does not show that the ROM never *reads* that RAM, that it did
 not write back a value that was there already, or that a path the test did not
 take leaves it alone.
 
 The RAM loader takes either image: its 640-byte window lies inside the 2 KB of
 stack that the link keeps free, above everything an image holds, and it writes nothing
-to the ROM's part of the RAM. `ramload.py --dry` accepts both; neither has been loaded
-on a chip yet.
+to the ROM's part of the RAM.
 
 With `PHY62XX_ROM_RAM=ON`, an image that is too big can stop the linker with
 "ld returned 5 exit status" and nothing else.
@@ -216,7 +234,7 @@ Off loses the RAM: a light that was loaded into RAM wakes as the image in flash.
 
 The light flashes in step with the RadiANT lights of other riders, as
 `apps/bike_light` does ([device-profiles.md 3.21](../../../docs/device-profiles.md)).
-No image with it has a bench record yet. The default depends on the build:
+Its first bench runs are not written up yet, apart from the [stack](#build). The default depends on the build:
 
 | Build | Group sync |
 |---|---|
@@ -313,8 +331,8 @@ both:
 |---|---|---|
 | Radio | ANT+ FE-C, through RadiANT | Bluetooth FTMS, with this repository's small link layer ([`port/ble`](../ble/)) and no RadiANT |
 | Who may control it | As on ANT+: anyone near | Any app that connects. **There is no pairing and no encryption** |
-| RAM used, of 59,336 B | 49,540 B | 26,052 B |
-| Left for the stack (the link refuses less than 2,048 B) | 9,796 B | 33,284 B |
+| RAM used, of 59,336 B | 50,100 B | 26,052 B |
+| Left for the stack (the link refuses less than 2,048 B) | 9,236 B | 33,284 B |
 
 Sizes are from GCC 14.3, 2026-12-30. How much stack each needs is not measured;
 the console's `C` shows it. Build them as the light, with the folder

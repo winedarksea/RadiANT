@@ -72,7 +72,7 @@ every start, before its radio. A light in flash answers too, once its radio runs
 | quiet, or half-way through `L` | `L` gives up after half a second at most without a byte; `q` is answered again |
 | in the stage 2, idle or half-way through a frame | It resets the chip 1.5 s after the last good frame, whatever else arrives |
 | running an image that hangs or crashes, also before its first line | The watchdog resets it after about 2 s, a hard fault at once |
-| running an image that uses up its stack at every start | It resets itself after 4 to 8 s, or the watchdog does. Until then `q` stops it, if its console still works |
+| running an image that uses up its stack at every start | It resets itself after about 4 to 8.5 s, or the watchdog does. Until then `q` stops it, if its console still works |
 | running an image that feeds the watchdog but reads no console: a light built with `LIGHT_CONSOLE=0` | **By hand:** unplug the board, or press RST. Do not load such an image |
 | switched off (`O 1` on the light) | **By hand:** its button, or as above |
 
@@ -116,13 +116,13 @@ must by the same 2 KB floor.
 
 | Image | SRAM used | Stack |
 |---|---|---|
-| Light before the loader | 56596 B | 2740 B ([the bench](../../../../docs/evidence/bench/2026-12-18-mixed-light-network.md) used 1664) |
+| Light before the loader | 56596 B | 2740 B ([that day's bench logs](../../../../archive/benchmarks/2026-12-18-mixed-light/con_a1.txt) show 1076 B never used) |
 | Light with `q`/`L`/`J` (UART output buffer cut from 1024 to 512 B) | 56868 B | 2468 B |
 | Light with the button, off, last mode and watchdog (2026-12-24) | 57176 B | 2160 B |
 | The same without the console, so without the loader (2026-12-24) | 54520 B | 4816 B |
 | Stage 2 (2026-12-29) | 624 of 640 B | top of SRAM |
-| Light with the button and the console (2026-12-30) | 54232 B | 5104 B |
-| The same with `PHY62XX_ROM_RAM=ON`, and so with group sync (2026-12-30) | 57288 B | 2048 B |
+| Light with the button and the console (2026-12-30) | 54016 B | 5320 B |
+| The same with `PHY62XX_ROM_RAM=ON`, and so with group sync (2026-12-30) | 57152 B | 2184 B |
 | spectrum_tx (`../spectrum_tx`), with the BLE reference frame (2026-12-24) | 10260 B | 48 KB |
 
 A `T` test-transmit command in the light itself would have cost about 900 B
