@@ -227,6 +227,8 @@ static int shared_open(enum shared_kind kind, const struct radiant_light_action_
 	have = radiant_light_master_next_shared(&lm, body, &acked) == 0;
 	take_action();
 	open_kind = kind;
+	/* The first check is LIGHT_SLOT_DEAF_US from now. */
+	slot_checked_at = now_us() + LIGHT_SLOT_DEAF_US - LIGHT_SLOT_DEAF_AGAIN_US;
 	k_spin_unlock(&lock, key);
 	if (have) {
 		(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, body);
@@ -338,7 +340,7 @@ static void slot_work_fn(struct k_work *w)
 		slot_step = SLOT_OPENING;
 	}
 	key = k_spin_lock(&lock);
-	sh = shared_rx_at;
+	sh = light_slot_shared_at(light_tx_at, shared_rx_at);
 	index = lm.index;
 	k_spin_unlock(&lock, key);
 	off_us = light_slot_reopen_us(now_us(), sh, index);
@@ -412,12 +414,13 @@ static void on_light_tx(void)
 	}
 	radiant_light_master_next_at(&lm, body, light_group_tx_us(&clk, now_us()));
 	take_action();
-	/* A secondary: once a second, is its slot on one of its main's? */
+	/* A secondary: once a second, or less often while it has heard no shared
+	 * frame, is its slot on one of its main's? */
 	light_tx_at = now;
 	if (open_kind == SH_SLAVE && atomic_get(&slot_moving) == 0 &&
-	    (uint32_t)(now - slot_checked_at) >= LIGHT_SLOT_CHECK_US) {
+	    (uint32_t)(now - slot_checked_at) >= light_slot_check_us(shared_rx_at)) {
 		slot_checked_at = now;
-		move = light_slot_crossing(now, light_tx_at, shared_rx_at);
+		move = light_slot_must_move(now, light_tx_at, shared_rx_at);
 	}
 	k_spin_unlock(&lock, key);
 	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);

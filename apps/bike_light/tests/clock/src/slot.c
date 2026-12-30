@@ -166,6 +166,31 @@ ZTEST(light_slot, test_secondaries_that_move_together_land_apart)
 	}
 }
 
+/* Nothing heard since the shared channel opened: the light is taken to be on the
+ * shared slot, and one move puts it clear of a main that is up to 4 ms from there. */
+ZTEST(light_slot, test_deaf_light_moves_clear)
+{
+	const uint32_t now = 50000000u;
+	const uint32_t lt = now - 100u;
+
+	zassert_equal(light_slot_shared_at(lt, 0u), lt);
+	zassert_equal(light_slot_shared_at(lt, 7u), 7u, "a frame heard is the better guide");
+	zassert_true(light_slot_must_move(now, lt, 0u));
+	zassert_true(light_slot_must_move(now, lt, lt), "on it");
+	zassert_false(light_slot_must_move(now, lt, lt - P / 4u), "heard, and clear");
+	zassert_equal(light_slot_check_us(0u), LIGHT_SLOT_DEAF_AGAIN_US);
+	zassert_equal(light_slot_check_us(1u), LIGHT_SLOT_CHECK_US);
+	for (uint8_t index = 2u; index <= 9u; index++) {
+		uint32_t to = now + P + light_slot_reopen_us(now, light_slot_shared_at(lt, 0u),
+							     index);
+
+		for (int32_t off = -4000; off <= 4000; off += 500) {
+			zassert_false(light_slot_crossing(to, to, lt + (uint32_t)off),
+				      "index %u, main %d us off", index, off);
+		}
+	}
+}
+
 ZTEST(light_slot, test_offset_counts)
 {
 	zassert_equal(light_slot_offset_counts(0u), 0u);

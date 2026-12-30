@@ -311,7 +311,8 @@ Not yet tested:
   reopens its 0x23 channel elsewhere when they come within a sixth of a
   period, or when it comes near the main's own 0x23 slot (`phase_check()` in `port/light/light_main.c`, the
   arithmetic in `apps/bike_light/src/light_slot.h`, which the Zephyr light
-  shares).
+  shares). A light that joins with the two slots already on each other hears
+  nothing to measure: after 1.5 s without a shared frame it moves as well.
 - The CPU runs at 48 MHz from the DLL (`PHY62XX_SYS_CLK`). At 16 MHz the stack
   is too slow to acknowledge in ANT's 1.56 ms turnaround.
 - Interrupts go through the ROM's jump table at 0x1fff0000 (entry 224 + IRQ

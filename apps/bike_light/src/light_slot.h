@@ -28,6 +28,19 @@
  * silent period: at 40 ppm at most about every 6.5 min for lights 2 and 3, 4.3 min
  * for 4 to 7 and 2.2 min for 8 and 9.
  *
+ * A light that joins can already have its 0x23 slot on the shared one, and then
+ * it cannot measure any gap: while it sends its frame and listens for a reply,
+ * it does not hear the main. Its search fails until the crystals have drifted
+ * apart, or it ends after 30 s and the light has lost its main. In a simulation
+ * (tests/join) that was so for a shared frame from 1.1 ms before the light's to
+ * 3.2 ms after it, 3.5 % of a period; on the bench a light was 17 s late (2026-12-29).
+ * So a light that has heard no shared frame since the channel opened takes the
+ * shared slot to be where its own is, and moves by the same rule. If the main is
+ * silent for another reason, the move was for nothing and may even land on the
+ * shared slot, so the light moves again every 8 s: at 1.5, 9.5, 17.5 and 25.5 s,
+ * four times at most before the search ends. Not more often, as a controller has
+ * to find the light again after each.
+ *
  * Two secondaries that move never land on each other, as their indices
  * differ. One that moves can land on one that did not need to, and any two can
  * drift through each other: neither can tell. A controller
@@ -60,6 +73,11 @@
 #define LIGHT_SLOT_STEP_US (LIGHT_CLOCK_PERIOD_US / 24u)
 /* How often the gap is measured. */
 #define LIGHT_SLOT_CHECK_US 1000000u
+/* The first check after the shared channel opens. A RadiANT main sends a frame
+ * for every light once a second (RADIANT_LIGHT_PHASE_EVERY). */
+#define LIGHT_SLOT_DEAF_US 1500000u
+/* And the next ones, until a shared frame is heard. */
+#define LIGHT_SLOT_DEAF_AGAIN_US 8000000u
 /* A stamp older than this places no grid (a slot skipped keeps its grid,
  * so a second-old frame still does). */
 #define LIGHT_SLOT_FRESH_US 10000000u
@@ -89,7 +107,20 @@ static inline uint32_t light_slot_place_us(uint8_t index)
 	return place[(index - 2u) & 7u] * LIGHT_SLOT_STEP_US;
 }
 
-/* True when the 0x23 slot must move: both channels sent or heard a frame
+/* Where to take the shared slot to be: at the last frame heard, or with none
+ * since the channel opened (0), on the light's own slot. */
+static inline uint32_t light_slot_shared_at(uint32_t light_tx_at, uint32_t shared_rx_at)
+{
+	return shared_rx_at != 0u ? shared_rx_at : light_tx_at;
+}
+
+/* From one check to the next. */
+static inline uint32_t light_slot_check_us(uint32_t shared_rx_at)
+{
+	return shared_rx_at != 0u ? LIGHT_SLOT_CHECK_US : LIGHT_SLOT_DEAF_AGAIN_US;
+}
+
+/* True when the 0x23 slot is on one of the main's: both channels sent or heard a frame
  * lately, and their grids are within the guard, or so near half a period
  * apart that the light is on its main's 0x23. */
 static inline bool light_slot_crossing(uint32_t now, uint32_t light_tx_at, uint32_t shared_rx_at)
@@ -103,6 +134,13 @@ static inline bool light_slot_crossing(uint32_t now, uint32_t light_tx_at, uint3
 	gap = light_slot_gap_us(light_tx_at, shared_rx_at);
 	return gap < LIGHT_SLOT_GUARD_US ||
 	       gap > LIGHT_CLOCK_PERIOD_US / 2u - LIGHT_SLOT_MAIN_GUARD_US;
+}
+
+/* What a check decides: the slot moves if it is crossing one of the main's, or if
+ * no shared frame came since the channel opened. */
+static inline bool light_slot_must_move(uint32_t now, uint32_t light_tx_at, uint32_t shared_rx_at)
+{
+	return shared_rx_at == 0u || light_slot_crossing(now, light_tx_at, shared_rx_at);
 }
 
 /* The 0x23 channel closed for the move and opens at `now`: its first frame

@@ -152,7 +152,7 @@ static radiant_time_t secondary_due = NEVER;
 static radiant_time_t light_tx_at;
 /* A secondary: the main's last shared frame, and the 0x23 move. */
 static radiant_time_t shared_rx_at;
-static radiant_time_t phase_check_due;
+static uint32_t phase_check_due; /* 32 bits: code is SRAM on the PB-03F */
 static bool rephasing;       /* 0x23 closed (or closing) to move */
 static radiant_time_t reopen_due; /* then: open it by this time anyway */
 static unsigned int rephases;
@@ -345,7 +345,9 @@ static void light_reopen(void)
 	if (!rephasing) {
 		return;
 	}
-	off_us = light_slot_reopen_us((uint32_t)now, (uint32_t)shared_rx_at, lm.index);
+	off_us = light_slot_reopen_us(
+		(uint32_t)now, light_slot_shared_at((uint32_t)light_tx_at, (uint32_t)shared_rx_at),
+		lm.index);
 	if (radiant_ant_channel_open_with_offset(LIGHT_CH, light_slot_offset_counts(off_us)) !=
 		    RADIANT_WIRE_RESPONSE_NO_ERROR &&
 	    radiant_ant_channel_open(LIGHT_CH) != RADIANT_WIRE_RESPONSE_NO_ERROR) {
@@ -364,9 +366,10 @@ static void light_reopen(void)
 	lb_puts("0x23 moved from the main's slots\r\n");
 }
 
-/* Once a second (light_slot.h): a skipped slot keeps its grid, so the
- * last frame of each channel still places it. A move under way is seen
- * through even if the shared channel has gone meanwhile. */
+/* Once a second, or less often while no shared frame came (light_slot.h): a
+ * skipped slot keeps its grid, so the last frame of each channel still places
+ * it. A move under way is seen through even if the shared channel has gone
+ * meanwhile. */
 static void phase_check(radiant_time_t now)
 {
 	if (rephasing) {
@@ -375,11 +378,15 @@ static void phase_check(radiant_time_t now)
 		}
 		return;
 	}
-	if (open_kind != SH_SLAVE || now < phase_check_due) {
+	if (open_kind != SH_SLAVE) {
+		phase_check_due = (uint32_t)now + LIGHT_SLOT_DEAF_US;
 		return;
 	}
-	phase_check_due = now + LIGHT_SLOT_CHECK_US;
-	if (!light_slot_crossing((uint32_t)now, (uint32_t)light_tx_at, (uint32_t)shared_rx_at)) {
+	if ((int32_t)((uint32_t)now - phase_check_due) < 0) {
+		return;
+	}
+	phase_check_due = (uint32_t)now + light_slot_check_us((uint32_t)shared_rx_at);
+	if (!light_slot_must_move((uint32_t)now, (uint32_t)light_tx_at, (uint32_t)shared_rx_at)) {
 		return;
 	}
 	if (radiant_ant_channel_close(LIGHT_CH) == RADIANT_WIRE_RESPONSE_NO_ERROR) {
