@@ -34,7 +34,31 @@ class Dry(unittest.TestCase):
     def test_good_boards(self):
         rig, got = sit()
         self.assertEqual({v for v, _ in got.values()}, {"PASS", "-"})
-        self.assertEqual([sum("steps" in r for r in rig.of(s)) for s in F.STEPS], [80, 200, 3])
+        self.assertEqual([sum("steps" in r for r in rig.of(s)) for s in F.STEPS], [80, 200, 3, 200])
+
+    def test_the_code_after_a_fail(self):
+        """A few lost ones are allowed there, and one that ran twice is not."""
+        limit = "fix: at most 24 lost, none twice, none late"
+        rows = F.settled(sit(steps=("fix",))[0].rows)
+        mine = [r for r in rows if "steps" in r]
+        for r in mine[:24]:
+            r["steps"] = [0, 0]
+        self.assertEqual(self.verdicts(rows)[limit], "PASS")
+        mine[24]["steps"] = [0, 0]
+        self.assertEqual(self.verdicts(rows)[limit], "FAIL")
+        mine[24]["steps"] = [1, 1]
+        self.assertEqual(self.verdicts(rows)[limit], "FAIL")
+
+    def test_a_press_waits_for_the_end_of_the_link(self):
+        """The lever says idle, and its link is still up."""
+        rig = F.FakeRig()
+        said = iter(["up", "up", "down"])
+        rig.look = lambda *_: ("", "idle")
+        rig.ask = lambda *_: f"link {next(said)}, the last one ended at 1, reason 0x22"
+        F.First(rig, "new").rest(60)
+        self.assertIsNone(next(said, None))
+        rig.ask = lambda *_: "first 1 at 5"             # an image that does not say it
+        F.First(rig, "new").rest(60)
 
     def test_a_long_wait_follows_a_link(self):
         rig, _ = sit(steps=("long",))

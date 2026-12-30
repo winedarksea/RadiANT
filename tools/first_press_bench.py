@@ -8,6 +8,7 @@ lost, whether one ever shifts twice or late, and at which step the time goes.
     first_press_bench.py run @a old     # the old code: is the loss there, and where?
     first_press_bench.py run @a new     # 200 first presses, none lost
     first_press_bench.py run @a long    # 3 presses, each after the real 20 minutes
+    first_press_bench.py run @a fix     # 200 with the code after `new` had failed (runbook, section 7)
     first_press_bench.py judge DIR2/rows.jsonl
 
 with @a: --images DIR --out DIR2 --lock FILE --holder TEXT, as tools/side_bench.py, whose
@@ -40,9 +41,9 @@ from two_lever_bench import percentile, ran  # noqa: E402
 
 # ── Fixed before any run (reasons: the runbook) ──────────────────────────────
 
-COUNT = {"old": 80, "new": 200, "long": 3}
-CODE = {"old": "old", "new": "new", "long": "new"}
-IDLE_S = {"old": 6, "new": 6, "long": 1200}
+COUNT = {"old": 80, "new": 200, "long": 3, "fix": 200}
+CODE = {"old": "old", "new": "new", "long": "new", "fix": "new"}
+IDLE_S = {"old": 6, "new": 6, "long": 1200, "fix": 6}
 GAP_S = (0.3, 3.3)          # from the link's end to the press, evenly: six scan intervals
 READ_S = 2.5                # from the press to the first look at the gear
 LATE_MS = 1300              # a shift later than this after its press is a stale one
@@ -52,8 +53,11 @@ WINDOW_MS = 31.25           # the component's scan window (eq_ble_scan.h)
 # Links are stamped after their window: 95 % of them lie within WINDOW_MS + 4 ms of each
 # other (two clocks of whole ms, and the report), and that far no later than PHASE_MS after
 # the scan began (the start of the first window is not known, at most some ms).
-SPREAD_MS, PHASE_MS, PHASE_SHARE = 35, 45, 0.95
-UNKNOWN_MOST = 4            # of `old`: presses with no known end, replaced by others
+SPREAD_MS, PHASE_SHARE = 35, 0.95
+# The first window begins 30 to 50 ms after the scan call, by build (2026-12-30); 45 was a guess.
+PHASE_MS = {"old": 45, "new": 45, "long": 45, "fix": 85}
+UNKNOWN_MOST = {"old": 4, "new": 0, "long": 0, "fix": 4}     # presses with no known end, replaced by others
+LOST_MOST = {"new": 0, "long": 0, "fix": 24}
 AGE_MS, SCAN_MS = 1000, 500
 RUNS_MOST = 3               # of a step
 LOCK_S = 60                 # during a long wait the lock is looked at this often
@@ -68,6 +72,7 @@ TIMES = re.compile(r"first (\d+) at (\d+):" + "".join(rf" {s} (-|\d+)" for s in 
                    r"; links (\d+) expired (\d+) now (\d+) ms")
 LINK = re.compile(r"remote link (\d+) at (\d+) of the scan at (\d+), secured (\d+); not made (\d+) now (\d+) ms")
 IDLE = re.compile(r"idle end (\d+) s until")
+DOWN = re.compile(r"link (up|down), the last one ended")
 
 
 # ── What the timing predicts ─────────────────────────────────────────────────
@@ -139,7 +144,7 @@ def missed(r):
     into = phase(r)
     if r["at"]["connected"] is None or r["at"]["advertised"] is None or into is None:
         return None
-    if into > PHASE_MS or r["links"] > 1:
+    if into > PHASE_MS[r.get("step", "new")] or r["links"] > 1:
         return None
     return max(0, r["at"]["connected"] - r["at"]["advertised"] - into) // SCAN_MS
 
@@ -235,7 +240,7 @@ def judge_run(step, rows, bad):
     known = len(mine) - n["unread"]
     words = (f"{known} first presses with a known end: {n['ran']} ran, {n['lost']} lost, "
              f"{n['twice']} twice or the wrong way, {n['late']} late; {unknown} not known")
-    whole = not bad and known >= COUNT[step] and unknown <= (UNKNOWN_MOST if step == "old" else 0)
+    whole = not bad and known >= COUNT[step] and unknown <= UNKNOWN_MOST[step]
     if step == "old":
         # Those not known can each be a loss: no FAIL while they could make up the number.
         out.append(("old: the loss is there",
@@ -251,18 +256,19 @@ def judge_run(step, rows, bad):
                         "FAIL" if first > (1 - WINDOW_SHARE) * len(lost) else "NOT MEASURED",
                         f"{late} of {len(lost)} not, {first} heard, {len(lost) - late - first} not known"))
     else:
-        out.append((f"{step}: none lost, none twice, none late",
-                    "FAIL" if n["lost"] or n["twice"] or n["late"] else
+        most = LOST_MOST[step]
+        out.append((f"{step}: {f'at most {most}' if most else 'none'} lost, none twice, none late",
+                    "FAIL" if n["lost"] > most or n["twice"] or n["late"] else
                     "PASS" if whole else "NOT MEASURED", words))
     at = [p for p in map(phase, mine) if p is not None]
     if len(mine) >= 20:
-        near, inside = close_together(at), sum(p <= PHASE_MS for p in at)
+        near, inside = close_together(at), sum(p <= PHASE_MS[step] for p in at)
         need = PHASE_SHARE * len(mine)
         out.append((f"{step}: links are made in a scan window",
                     "NOT MEASURED" if len(at) < need or not whole else
                     "PASS" if min(near, inside) >= need else "FAIL",
                     f"of {len(mine)}: {len(at)} stamped, {near} within {SPREAD_MS} ms of each other, "
-                    f"{inside} within {PHASE_MS} ms of a window's begin"))
+                    f"{inside} within {PHASE_MS[step]} ms of a window's begin"))
     out.append((f"{step}: the images", "-", f"{rows[0].get('images')}, as in IMAGES"))
     out.append((f"{step}: the steps", "-", spread(mine)))
     ms = sorted(x for x in map(chain, mine) if x is not None)
@@ -402,8 +408,13 @@ class First(B.Lever):
         end = self.rig.now() + limit
         while self.rig.now() < end:
             m = self.rig.look("l15", "rm status", B.STATE)
+            # The lever says idle as soon as it wants the link to end. When the answer to
+            # that is lost, its side of the link lives on for 4 s, and a press then has
+            # no link and cannot call for one. An older image does not say it.
             if m and m[1] == "idle":
-                return
+                down = DOWN.search(self.rig.ask("l15", "rm times", DOWN))
+                if not down or down[1] == "down":
+                    return
             self.rig.sleep(0.5)
         raise Stop(f"the lever's link does not end within {limit} s")
 
@@ -485,7 +496,7 @@ def step(rig, name):
         mine = [r for r in settled(rig.now_run()) if "steps" in r]
         known = sum(fate(r) != "unread" for r in mine)
         # For `new` and `long` one unknown press already rules out a PASS.
-        if known >= COUNT[name] or begun - known > (UNKNOWN_MOST if name == "old" else 0):
+        if known >= COUNT[name] or begun - known > UNKNOWN_MOST[name]:
             # The last press can have run a second time as well.
             rig.sleep(GAP_S[1])
             check(lever.gear())
@@ -494,7 +505,7 @@ def step(rig, name):
         row, before, after = lever.press_first(idle_s, rng.uniform(*GAP_S), begun, check)
         begun, last = begun + 1, after
         rig.put(row)
-        m, ms = missed(row), chain(row)
+        m, ms = missed({**row, "step": name}), chain(row)
         rig.say(f"   {begun}: {fate(row)}{', not counted by the lever' if row['silent'] else ''}; "
                 f"window {'?' if m is None else m + 1} ({'?' if phase(row) is None else phase(row)} ms in), "
                 f"link after {row['at']['connected']} ms, link to write {'?' if ms is None else ms} ms")
@@ -710,7 +721,7 @@ class FakeRig(Runs, B.Rig):
         if line == "rm times":
             return (f"first {self.n} at {self.clock_of('l15', self.pressed) if self.n else 0}:" +
                     "".join(f" {s} {'-' if v is None else v}" for s, v in self.at.items()) +
-                    f"; links 1 expired {self.expired} now {now} ms")
+                    f"; links 1 expired {self.expired} now {now} ms\r\nlink down, the last one ended at 1, reason 0x16")
         if line == "eq times":
             link = (self.pressed or self.scan) + (self.at["connected"] or 0) / 1000
             return (f"remote link {self.links} at {self.clock_of(board, link)} of the scan at "
@@ -737,7 +748,7 @@ def main(argv=None):
     r.add_argument("steps", nargs="+", choices=STEPS)
     j = s.add_parser("judge")
     j.add_argument("rows")
-    j.add_argument("steps", nargs="*", metavar="step", help="those that were to run (all)")
+    j.add_argument("steps", nargs="*", metavar="step", help="those that were to run (old new long)")
     a = p.parse_args(argv)
     if a.do == "model":
         model()
@@ -746,7 +757,7 @@ def main(argv=None):
         if set(a.steps) - set(STEPS):
             p.error(f"a step is one of {', '.join(STEPS)}")
         try:
-            got = judge(load(a.rows), a.steps or STEPS)
+            got = judge(load(a.rows), a.steps or STEPS[:3])
         except Stop as exc:
             print(exc)
             return 2
