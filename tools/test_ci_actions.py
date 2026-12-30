@@ -504,6 +504,17 @@ class AssertSymbols(ActionHarness):
         self.assertIn("TOOLCHAIN fault", out)
         self.assertNotIn("linker fragment", out)
 
+    def test_a_long_symbol_table_is_read_to_its_end(self):
+        """grep -q leaves at the first match. Behind a pipe the tool then dies
+        of SIGPIPE, and pipefail made that "absent"."""
+        filler = "".join(f"0000{i:04x} t filler_function_{i}\n"
+                         for i in range(20000))
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, out = self.check(tmp, SINK_SECTION="true",
+                                 nm_output=self.NM_OUTPUT + filler)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("absent", out)
+
     def test_a_surviving_symbol_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             rc, out = self.check(tmp, WANT_DEFINED="radiant_bridge_pump")
