@@ -39,6 +39,21 @@ Checks and decisions left over from work that has otherwise landed.
   `CHANGELOG.md` (`scripts/changelog_section.py`). Read the dispatch run's
   `release-notes` step summary, and date the heading in the tagging commit.
 
+## Before v1.4.0 and hand checks
+
+- [ ] **Thread dongle bench test with ADR 0021 decisions 14 and 15** (needs the
+  Linux machine's border router). Must pass before v1.4.0 is tagged (owner
+  ruling 99).
+- [ ] **CH572 light by hand:** the wired button, off mode and the wake (built,
+  not tried).
+- [ ] **PB-03F light built without the console**, with its button and off mode.
+- [ ] **Two nRF lights with rider sync**, each on its own network.
+- [ ] **PB-03F trainers** (ANT+ and Bluetooth): checks with a phone, an Edge and
+  Zwift; neither has run on a chip.
+- [ ] **Lever's first press after its link ended:** run the
+  [bench](docs/evidence/bench/2026-12-29-first-press-runbook.md) (details under
+  Equipment Component Service).
+
 ## Matter and hardware checks
 
 - [ ] **Matter in Apple Home and Home Assistant.** Multi-admin the bridge into
