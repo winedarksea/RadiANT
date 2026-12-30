@@ -196,7 +196,8 @@ Off loses the RAM: a light that was loaded into RAM wakes as the image in flash.
 
 The light flashes in step with the RadiANT lights of other riders, as
 `apps/bike_light` does ([device-profiles.md 3.21](../../../docs/device-profiles.md)).
-**It is on by default where it fits**, which is in a build without the console:
+**It is on by default where it fits**, which is in a build without the console. No
+image with it has a bench record yet.
 
 - **What it costs:** two more radio channels, one for a beacon about every 0.6 s
   and one for a receiver that is on 1.1 s in every 20 s (in every 5 s for the first

@@ -282,7 +282,8 @@ It is `port/light/`, as on the PB-03F, with these differences:
   2026-12-29). What it takes from a battery has not been measured. **To turn it
   off:** `-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=0`. A main light without it keeps its whole
   network out of step with other riders. So a steady-only light has it too, though
-  nothing shows on it; for one that is always used alone, turn it off.
+  nothing shows on it; for one that is always used alone, turn it off. No image
+  with group sync has a bench record yet.
 - The last mode is kept in flash. The CPU stops while the flash is written, so
   that waits for a gap between two radio slots.
 - The battery level is reported as unknown: there is no sense circuit
