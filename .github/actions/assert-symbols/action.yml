@@ -116,8 +116,11 @@ runs:
         if [[ "${SINK_SECTION}" == "true" ]]; then
           echo "checking sink section symbols in ${elf}"
           missing=0
+          # A file, not a pipe: grep -q stops at the first match, nm then dies of
+          # SIGPIPE, and pipefail reports a symbol that is there as absent.
+          "${NM}" "${elf}" > all.syms
           for sym in _radiant_sink_list_start _radiant_sink_list_end; do
-            if ! "${NM}" "${elf}" | grep -q " ${sym}\$"; then
+            if ! grep -q " ${sym}\$" all.syms; then
               echo "::error::${sym} absent from ${elf} - the linker fragment (radiant_bridge_sections.ld) was not added"
               missing=1
             fi
