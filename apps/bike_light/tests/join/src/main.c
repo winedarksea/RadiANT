@@ -1,0 +1,262 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * main.c - a light joins a main light, over the real radiant stack and the fake
+ * radio: the ports' whole light (radiant/port/light/light_main.c), whose main
+ * loop runs in a thread and moves the fake radio's time on each time round. The
+ * main light is modelled on the air: its 0x24 frames, at a phase each case sets.
+ *
+ * The question is the light's own 0x23 slot. While it sends there and listens
+ * for a reply, it does not hear a main whose 0x24 slot is at the same time.
+ *
+ * Provenance: original work.
+ */
+
+#include <zephyr/kernel.h>
+#include <zephyr/ztest.h>
+
+#include <string.h>
+
+#include "fake_radio.h"
+
+#include <radiant/radiant_ant.h>
+#include <radiant/radiant_channel.h>
+#include <radiant/radiant_event.h>
+
+/* The bare-metal build's pass of the event loop. The stack's own thread, which
+ * this build has, does the housekeeping while this one sleeps. */
+static uint64_t radiant_ant_poll(void)
+{
+	(void)radiant_event_drain(0u);
+	k_sleep(K_USEC(100));
+	return 0u;
+}
+
+#define main light_main
+#include "light_main.c"
+#undef main
+
+#define MAIN_DEVICE 4242u
+#define MAIN_TT     0x76u
+#define CONTROLLER  0x58u
+
+static K_THREAD_STACK_DEFINE(light_stack, 8192);
+static struct k_thread light_thread;
+static K_SEM_DEFINE(sem_go, 0, 1);
+static K_SEM_DEFINE(sem_done, 0, 1);
+static radiant_time_t run_until;
+
+/* The main light on the air: a frame every period from main_t0. */
+static radiant_time_t main_t0; /* 0: silent */
+static uint32_t main_n;
+static uint8_t main_index;
+
+static radiant_time_t main_at(uint32_t n)
+{
+	return main_t0 + (uint64_t)n * RADIANT_PROFILE_LIGHT_PERIOD * 1000000u / 32768u;
+}
+
+static void main_queue(void)
+{
+	uint8_t page[8];
+	uint8_t f[FAKE_RADIO_AIR_FRAME_MAX];
+	uint8_t len;
+
+	while (main_t0 != 0u && main_at(main_n) < radiant_radio_now() + 200000u) {
+		(void)radiant_profile_light_encode_request(
+			main_index, RADIANT_PROFILE_LIGHT_PAGE_STATE, 0xFFu, 1u, page);
+		(void)radiant_profile_light_to_shared(page);
+		len = fake_radio_build_ant_frame(f, MAIN_DEVICE,
+						 RADIANT_PROFILE_LIGHT_SHARED_DEVICE_TYPE, MAIN_TT,
+						 page);
+		(void)fake_radio_air_frame(main_at(main_n), f, len);
+		main_n++;
+	}
+}
+
+/* Each time round the light's loop. */
+void lb_drain(void)
+{
+	radiant_time_t now = radiant_radio_now();
+
+	main_queue();
+	k_sched_lock();
+	fake_radio_advance_to(MAX(MIN(fake_radio_next_due(), now + 500u), now + 1u));
+	k_sched_unlock();
+	if (radiant_radio_now() >= run_until) {
+		k_sem_give(&sem_done);
+		(void)k_sem_take(&sem_go, K_FOREVER);
+	}
+}
+
+static void light_fn(void *a, void *b, void *c)
+{
+	(void)a;
+	(void)b;
+	(void)c;
+	(void)light_main();
+}
+
+static void run(uint32_t us)
+{
+	static bool started;
+
+	run_until = radiant_radio_now() + us;
+	if (!started) {
+		started = true;
+		(void)k_thread_create(&light_thread, light_stack,
+				      K_THREAD_STACK_SIZEOF(light_stack), light_fn, NULL, NULL,
+				      NULL, K_PRIO_PREEMPT(1), 0, K_NO_WAIT);
+	} else {
+		k_sem_give(&sem_go);
+	}
+	(void)k_sem_take(&sem_done, K_FOREVER);
+}
+
+static void to_light(const uint8_t *page)
+{
+	zassert_ok(radiant_light_master_rx(&lm, page));
+	take_action();
+	kick();
+}
+
+/* A controller's Connect, as secondary `index`. */
+static void connect(uint8_t index)
+{
+	struct radiant_profile_light_connect c;
+	uint8_t page[8];
+
+	memset(&c, 0, sizeof(c));
+	c.light_index = index;
+	c.n_secondaries = 1u;
+	c.controller_id = CONTROLLER;
+	c.light_type = LIGHT_TYPE;
+	c.main_device = MAIN_DEVICE;
+	c.main_trans = MAIN_TT;
+	zassert_ok(radiant_profile_light_encode_connect(&c, page));
+	to_light(page);
+}
+
+/* The main sends from the light's second next slot on, `off` after it. */
+static void main_start(int32_t off, uint8_t index)
+{
+	main_index = index;
+	main_n = 0u;
+	main_t0 = radiant_channel_next_slot(LIGHT_CH) + 2u * LIGHT_CLOCK_PERIOD_US + off;
+}
+
+/* Until the light hears the main, or `limit_us`. The time it took. */
+static uint32_t wait_heard(uint32_t limit_us)
+{
+	radiant_time_t t0 = radiant_radio_now();
+	unsigned int rx0 = counts.shared_rx;
+
+	while (counts.shared_rx == rx0 && radiant_radio_now() - t0 < limit_us) {
+		run(5000u);
+	}
+	return (uint32_t)(radiant_radio_now() - t0);
+}
+
+/* The main goes, and the light leaves its network. */
+static void part(void)
+{
+	uint8_t page[8];
+
+	if (lm.role != RADIANT_LIGHT_UNCONNECTED) {
+		zassert_ok(radiant_profile_light_encode_disconnect(0u, CONTROLLER, page));
+		to_light(page);
+	}
+	main_t0 = 0u;
+	run(1000000u);
+	fake_radio_air_clear();
+	zassert_equal(lm.role, RADIANT_LIGHT_UNCONNECTED);
+	zassert_equal(open_kind, SH_NONE);
+}
+
+static void *setup(void)
+{
+	fake_radio_caps_preset_nrf();
+	fake_radio_reset();
+	/* The CH572's: one address at a time, and its arm lead, the ports' longest. */
+	fake_radio_caps_mut()->max_filters = 1u;
+	fake_radio_caps_mut()->min_arm_lead_us = 800u;
+	fake_radio_set_tx_terminal_delay_us(110u);
+	fake_radio_set_rx_frame_delay_us(110u);
+	fake_radio_set_rx_terminal_delay_us(37u);
+	run(1000000u);
+	return NULL;
+}
+
+/* A main's slot at every phase, close together where the light cannot hear it. */
+ZTEST(join, test_joins_from_every_phase)
+{
+	unsigned int deaf = 0u;
+	uint8_t index = 2u;
+
+	for (int32_t off = -3000; off < (int32_t)LIGHT_CLOCK_PERIOD_US - 3000;
+	     off += off < 5000 ? 200 : 4000) {
+		unsigned int m0 = rephases;
+		unsigned int moved;
+		uint32_t us;
+
+		main_start(off, index);
+		run(400000u);
+		connect(index);
+		us = wait_heard(6000000u);
+		moved = rephases - m0;
+		zassert_true(us < 2000000u, "off %d index %u: %u ms, moved %u", off, index,
+			     us / 1000u, moved);
+		if (us < LIGHT_SLOT_DEAF_US) {
+			zassert_equal(moved, 0u, "off %d: heard at once", off);
+		} else {
+			deaf++;
+			zassert_equal(moved, 1u, "off %d index %u: %u", off, index, moved);
+		}
+		/* Clear of the main now. One that heard it at once may have to move by the
+		 * usual rule; one that was deaf is already in its place. */
+		run(4000000u);
+		zassert_true(rephases - m0 <= 1u, "off %d index %u", off, index);
+		zassert_true(light_slot_gap_us((uint32_t)light_tx_at,
+					       (uint32_t)main_at(main_n - 1u)) >
+				     LIGHT_SLOT_GUARD_US - 200u,
+			     "off %d index %u", off, index);
+		part();
+		index = index == 9u ? 2u : index + 1u;
+	}
+	/* The phases do hold the ones this is about: 1.1 ms before to 3.2 after. */
+	zassert_true(deaf >= 15u, "%u", deaf);
+}
+
+/* No main at all: a few moves, then the search ends and the light stays put. */
+ZTEST(join, test_a_silent_main)
+{
+	unsigned int m0 = rephases;
+
+	connect(3u);
+	run(29000000u);
+	zassert_equal(rephases - m0, 4u, "%u", rephases - m0);
+	zassert_equal(lm.role, RADIANT_LIGHT_SECONDARY);
+	run(3000000u);
+	zassert_equal(lm.role, RADIANT_LIGHT_UNCONNECTED);
+	run(20000000u);
+	zassert_equal(rephases - m0, 4u, "%u", rephases - m0);
+	part();
+}
+
+/* A main that starts just after the first move, and on the light's new slot: the
+ * second move finds it. */
+ZTEST(join, test_a_main_that_starts_on_the_new_slot)
+{
+	unsigned int m0 = rephases;
+	uint32_t us;
+
+	connect(3u);
+	run(LIGHT_SLOT_DEAF_US + 500000u);
+	zassert_equal(rephases - m0, 1u);
+	main_start(1000, 3u);
+	us = wait_heard(10000000u);
+	zassert_true(us < 8500000u, "%u ms", us / 1000u);
+	zassert_equal(rephases - m0, 2u);
+	part();
+}
+
+ZTEST_SUITE(join, NULL, setup, NULL, NULL, NULL);
