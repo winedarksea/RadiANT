@@ -44,7 +44,8 @@ void ch572_board_init(void);
 
 /* Call every time round the main loop: feeds the watchdog (it resets the chip
  * after 0.33 s without), keeps the clock's extension fresh, moves console
- * data, and in an app acts on a 1200 baud touch and the rescue rules. */
+ * data, and in an app acts on a 1200 baud touch and the rescue rules, and
+ * resets the chip if the stack's lowest 64 bytes were used (CH572_FAULT_STACK). */
 void ch572_board_poll(void);
 
 /* CPU cycles since start, and what follows from them. */
@@ -74,7 +75,9 @@ void ch572_rom_loader(const struct ch572_isp_entry *how) __attribute__((noreturn
 uint8_t ch572_start_cause(void);
 uint8_t ch572_bad_starts(void);
 
-/* The fault that ended the last run, if one did. */
+/* The fault that ended the last run, if one did. `cause` is the CPU's mcause, or
+ * this for a stack that may have run over the variables below it. */
+#define CH572_FAULT_STACK 0x100u
 struct ch572_fault_record {
 	uint32_t magic;
 	uint32_t cause, pc, addr, sp, ra;

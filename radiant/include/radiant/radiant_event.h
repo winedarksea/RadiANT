@@ -120,7 +120,9 @@ extern "C" {
 /* Highest channel number expressible on the wire. The burst header's low five
  * bits are the channel, so this is a protocol fact rather than a policy
  * choice, and it is what makes 32 the natural target. */
+#ifndef RADIANT_EVENT_CHANNEL_MAX /* a small image may name its last channel */
 #define RADIANT_EVENT_CHANNEL_MAX  RADIANT_WIRE_BURST_HEADER_CHANNEL_MASK
+#endif
 
 /* Longest payload one queued message can carry. An advanced-burst block is 8,
  * 16 or 24 bytes (RADIANT_WIRE_ADV_BURST_BLOCK_MAX); everything else is 8. */

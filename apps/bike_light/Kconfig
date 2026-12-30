@@ -197,6 +197,12 @@ config BIKE_LIGHT_HOUSE
 config MAIN_STACK_SIZE
 	default 2048 if BIKE_LIGHT_HOUSE
 
+# The shared channel's, the rephase's and group sync's work items run on the
+# system work queue (src/main.c). On an nRF52 DK, 2026-12-30, 40 B of the default
+# 1024 were never used. The MPSL gate asks for more (radiant/Kconfig).
+config SYSTEM_WORKQUEUE_STACK_SIZE
+	default 2048 if !RADIANT_BACKEND_NRF_GATE_MPSL
+
 config BIKE_LIGHT_TX_POWER_LEVEL
 	int "Transmit power level (0 -20, 1 -12, 2 -4, 3 0, 4 +4 dBm)"
 	range 0 4
@@ -212,10 +218,11 @@ config BIKE_LIGHT_CERTIFIED_MODULE
 	  modulation, has no coded PHY, and stays at 2457 MHz and +4 dBm or
 	  less. It checks this image's settings, not the module's grant.
 
-# The light opens its own 0x23 channel, the shared 0x24 one and the group sync
-# scan (src/main.c); the default 32 is for a dongle.
+# The light opens its own 0x23 channel and the shared 0x24 one, and with group
+# sync the scan and the beacon (src/main.c); the default 32 is for a dongle.
 config RADIANT_MAX_CHANNELS
-	default 3
+	default 4 if RADIANT_LIGHT_GROUP_SYNC
+	default 2
 
 # A light that stays dark, with a dead button, is worse than a quick retry.
 config APP_RESTART_WAIT_MAX_S

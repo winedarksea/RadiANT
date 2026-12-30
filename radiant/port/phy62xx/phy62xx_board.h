@@ -61,6 +61,16 @@ void phy62xx_reset_wait(void);
 /* Bytes of stack never used since start: the stack is all SRAM the image
  * leaves (phy62xx.ld), and interrupts share it. */
 uint32_t phy62xx_stack_unused(void);
+/* Once a main loop: resets the chip if the stack's lowest 64 bytes were used,
+ * so if it may have run over the variables below it. Not in the first
+ * 4 to 8.5 s or so after the start. */
+void phy62xx_stack_check(void);
+#if PHY62XX_ROM_RAM_CHECK
+/* A check build (phy62xx.cmake): the 64-byte blocks of the ROM's data the light
+ * would use whose contents changed since the start, and the first one's
+ * address. README.md (RAM) says what that does not show. */
+uint32_t phy62xx_rom_ram_touched(uint32_t *first);
+#endif
 
 /* GPIO number `gpio` as an output, driven high when on. */
 void phy62xx_gpio_out_init(uint8_t gpio);
@@ -83,8 +93,13 @@ bool phy62xx_button_down(uint8_t gpio, bool active_low);
 void phy62xx_power_off(uint8_t wake_gpio, bool active_low) __attribute__((noreturn));
 
 /* What the software left for the boot ROM before this start: 2 the off mode,
- * 4 a reset (phy62xx_reset()), 0 after power-up. A watchdog reset keeps the
- * last one. */
+ * 4 a reset (phy62xx_reset()). PHY62XX_START_STACK is
+ * added after phy62xx_stack_check()'s reset, so that is meant to be 12.
+ * A watchdog reset and the RAM loader keep the last one, without that.
+ * On a PB-03F it read 1 both after a wake from off and after the reset button
+ * (bench, 2026-12-30), presumably written by the boot ROM; what it reads after
+ * power-up or phy62xx_reset() has not been checked. */
+#define PHY62XX_START_STACK 8u
 uint32_t phy62xx_start_cause(void);
 
 /* UART: output is buffered (phy62xx_uart_drain() sends it whenever the loop

@@ -10,13 +10,14 @@
  * Channels: 0 is the light's own 0x23 master, 1 the 0x24 shared channel
  * (master on a main light, slave on a secondary), opened and closed as
  * radiant_light_master_action() asks, 2 the group sync scan (a background
- * scan for 0x23 lights, open 1.1 s every 20 s, CONFIG_RADIANT_LIGHT_GROUP_SYNC).
+ * scan for other lights' beacons, open 1.1 s every 20 s) and 3 this light's
+ * own beacon (light_beacon.h), both with CONFIG_RADIANT_LIGHT_GROUP_SYNC.
  *
  * Contexts: radiant's event thread runs radiant_ant_on_message(), which
  * feeds the light and loads the next page; a work item makes the channel
  * changes; a timer ticks a secondary's pattern clock between the frames it
  * hears; the LED thread samples radiant_light_master_level() every 500 us;
- * a second work item runs group sync and opens and closes the scan; a
+ * a second work item runs group sync and opens and closes its channels; a
  * third moves a secondary's 0x23 slot away from its main's shared slot
  * (light_slot.h).
  * Times are on the radio's clock (radiant_radio_now()), which received
@@ -59,6 +60,8 @@
 #include <radiant/radiant_wire.h>
 
 #include "app_restart.h"
+#include "light_beacon.h"
+#include "light_beacon_radio.h"
 #include "light_clock.h"
 #include "light_devnum.h"
 #include "light_glue.h"
@@ -69,8 +72,11 @@ LOG_MODULE_REGISTER(bike_light, LOG_LEVEL_INF);
 #define LIGHT_CH    0u
 #define SHARED_CH   1u
 #define SCAN_CH     2u
-BUILD_ASSERT(SCAN_CH < CONFIG_RADIANT_MAX_CHANNELS, "a channel number the stack does not hold");
-/* Group sync housekeeping and the scan's open/close, this often. */
+#define BEACON_CH   3u
+BUILD_ASSERT((IS_ENABLED(CONFIG_RADIANT_LIGHT_GROUP_SYNC) ? BEACON_CH : SHARED_CH) <
+		     CONFIG_RADIANT_MAX_CHANNELS,
+	     "a channel number the stack does not hold");
+/* Group sync housekeeping and its channels' open/close, this often. */
 #define GROUP_STEP_MS 100
 #define ANT_NETWORK 0u
 /* Slave search before a secondary gives the main light up: 30 s (2.5 s
@@ -110,6 +116,7 @@ static uint16_t device_number; /* set once, first in main() */
 static struct radiant_light_master lm;
 static struct light_clock clk;
 static struct radiant_light_sync gsync; /* under lock */
+static struct light_beacon bcn;         /* under lock */
 static struct k_spinlock lock;
 
 /* ── The shared channel: wanted (from the light's actions) and current ── */
@@ -151,6 +158,13 @@ static uint32_t now_us(void)
 	return (uint32_t)radiant_radio_now();
 }
 
+/* `lock` held: which channel the pattern clock runs on changes with it. */
+static void set_open_kind(enum shared_kind kind)
+{
+	open_kind = kind;
+	light_clock_new_grid(&clk);
+}
+
 /* After every call that can change the role, `lock` held. Notes what the
  * light wants; the caller calls kick() once it released the lock and sent
  * its frame. */
@@ -190,11 +204,14 @@ static void kick(void)
 	}
 }
 
+/* The last frame a light wrote to the shared channel, under `lock` where it is
+ * made: on_shared_skipped() mends a main's. */
+static uint8_t shared_page[8];
+
 static int shared_open(enum shared_kind kind, const struct radiant_light_action_args *a)
 {
 	uint8_t type = kind == SH_MASTER ? RADIANT_WIRE_CHANNEL_TYPE_SHARED_MASTER :
 					   RADIANT_WIRE_CHANNEL_TYPE_SHARED_SLAVE;
-	uint8_t body[8];
 	bool acked = false;
 	bool have;
 	k_spinlock_key_t key;
@@ -213,6 +230,22 @@ static int shared_open(enum shared_kind kind, const struct radiant_light_action_
 		(void)radiant_ant_channel_unassign(SHARED_CH);
 		return -EIO;
 	}
+	/* radiant opens a master as far as it can from every other one. With only
+	 * the 0x23 channel open that is half a period from it, where the
+	 * secondaries take the main's 0x23 to be (light_slot.h). So a beacon that
+	 * is booked ends here; beacon_step(), on this same work queue, books the
+	 * next one. */
+	if (IS_ENABLED(CONFIG_RADIANT_LIGHT_GROUP_SYNC) && kind == SH_MASTER) {
+		bool beacon;
+
+		key = k_spin_lock(&lock);
+		beacon = bcn.open;
+		bcn.open = false;
+		k_spin_unlock(&lock, key);
+		if (beacon) {
+			(void)radiant_ant_channel_close(BEACON_CH);
+		}
+	}
 	if (radiant_ant_channel_open(SHARED_CH) != 0) {
 		LOG_ERR("shared channel open refused");
 		(void)radiant_ant_channel_unassign(SHARED_CH);
@@ -224,14 +257,14 @@ static int shared_open(enum shared_kind kind, const struct radiant_light_action_
 	key = k_spin_lock(&lock);
 	/* -EAGAIN if the role changed since the work read it: nothing to
 	 * load (the next work run closes the channel again). */
-	have = radiant_light_master_next_shared(&lm, body, &acked) == 0;
+	have = radiant_light_master_next_shared(&lm, shared_page, &acked) == 0;
 	take_action();
-	open_kind = kind;
+	set_open_kind(kind);
 	/* The first check is LIGHT_SLOT_DEAF_US from now. */
 	slot_checked_at = now_us() + LIGHT_SLOT_DEAF_US - LIGHT_SLOT_DEAF_AGAIN_US;
 	k_spin_unlock(&lock, key);
 	if (have) {
-		(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, body);
+		(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, shared_page);
 	}
 	kick();
 	LOG_INF("shared %s open: #%u tt 0x%02x",
@@ -267,7 +300,7 @@ static void shared_work_fn(struct k_work *w)
 			close_waits = 0u;
 			key = k_spin_lock(&lock);
 			lost = open_kind == SH_NONE; /* the slave closed itself */
-			open_kind = SH_NONE;         /* 0x23 is the reference again */
+			set_open_kind(SH_NONE);      /* 0x23 is the reference again */
 			shared_rx_at = 0u; /* the old main's grid is not the next one's */
 			k_timer_stop(&secondary_timer);
 			k_spin_unlock(&lock, key);
@@ -355,6 +388,7 @@ static void slot_work_fn(struct k_work *w)
 	/* A page for the first frame, as at start-up (main()). */
 	key = k_spin_lock(&lock);
 	light_tx_at = 0u;
+	light_clock_new_grid(&clk); /* the reference, if the main has gone meanwhile */
 	radiant_light_master_next(&lm, body);
 	take_action();
 	k_spin_unlock(&lock, key);
@@ -368,20 +402,14 @@ static void slot_work_fn(struct k_work *w)
 
 /* ── Pattern clock ────────────────────────────────────────────────────── */
 
-/* `lock` held. */
-static void clock_event(bool rx)
-{
-	if (light_clock_event(&clk, now_us(), rx)) {
-		radiant_light_master_tick(&lm);
-	}
-}
-
 static void secondary_tick_fn(struct k_timer *t)
 {
 	k_spinlock_key_t key = k_spin_lock(&lock);
 
 	ARG_UNUSED(t);
-	clock_event(false);
+	if (light_clock_timer(&clk, now_us())) {
+		radiant_light_master_tick(&lm);
+	}
 	k_spin_unlock(&lock, key);
 }
 
@@ -397,7 +425,7 @@ static bool is_data(uint8_t id)
 /* `lock` held: a transmission of the reference channel. */
 static void clock_tx(void)
 {
-	light_tx_ticks(&lm, &clk, now_us());
+	light_event_ticks(&lm, &clk, now_us());
 }
 
 static void on_light_tx(void)
@@ -412,7 +440,8 @@ static void on_light_tx(void)
 	if (open_kind == SH_NONE) {
 		clock_tx();
 	}
-	radiant_light_master_next_at(&lm, body, light_group_tx_us(&clk, now_us()));
+	radiant_light_master_next(&lm, body);
+	bcn.light_us = now;
 	take_action();
 	/* A secondary: once a second, or less often while it has heard no shared
 	 * frame, is its slot on one of its main's? */
@@ -431,9 +460,12 @@ static void on_light_tx(void)
 	}
 }
 
+/* The marker's count is right in one slot only (light_glue.h). */
+BUILD_ASSERT(IS_ENABLED(CONFIG_RADIANT_MASTER_LATE_WRITE),
+	     "the light needs CONFIG_RADIANT_MASTER_LATE_WRITE");
+
 static void on_shared_master_tx(void)
 {
-	uint8_t body[8];
 	bool acked = false;
 	bool have;
 	radiant_ant_err_t rc = RADIANT_WIRE_RESPONSE_NO_ERROR;
@@ -443,17 +475,31 @@ static void on_shared_master_tx(void)
 		k_spin_unlock(&lock, key);
 		return;
 	}
-	have = light_main_shared_tx(&lm, &clk, now_us(), body, &acked) == 0;
+	bcn.shared_us = now_us();
+	have = light_main_shared_tx(&lm, &clk, now_us(), shared_page, &acked) == 0;
 	take_action();
 	k_spin_unlock(&lock, key);
 	if (have) {
-		rc = acked ? radiant_ant_acknowledge_message_tx(SHARED_CH, 8u, body) :
-			     radiant_ant_broadcast_message_tx(SHARED_CH, 8u, body);
+		rc = acked ? radiant_ant_acknowledge_message_tx(SHARED_CH, 8u, shared_page) :
+			     radiant_ant_broadcast_message_tx(SHARED_CH, 8u, shared_page);
 	}
 	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
-		LOG_DBG("shared frame 0x%02x refused: %d", body[1], (int)rc);
+		LOG_DBG("shared frame 0x%02x refused: %d", shared_page[1], (int)rc);
 	}
 	kick();
+}
+
+/* The shared slot did not run: its frame goes a period later. */
+static void on_shared_skipped(void)
+{
+	bool mended;
+	k_spinlock_key_t key = k_spin_lock(&lock);
+
+	mended = open_kind == SH_MASTER && light_main_shared_skipped(shared_page);
+	k_spin_unlock(&lock, key);
+	if (mended) {
+		(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, shared_page);
+	}
 }
 
 static void on_shared_rx(const uint8_t *frame)
@@ -469,6 +515,7 @@ static void on_shared_rx(const uint8_t *frame)
 	}
 	if (open_kind == SH_SLAVE) {
 		shared_rx_at = now_us();
+		bcn.shared_us = shared_rx_at;
 		/* Its message counted, then the frame (light_glue.h). */
 		(void)light_secondary_rx(&lm, &clk, now_us(), frame);
 	} else {
@@ -491,46 +538,51 @@ static void on_shared_rx(const uint8_t *frame)
 	kick();
 }
 
-/* ── Group sync: the scan ─────────────────────────────────────────────── */
+/* ── Group sync: the beacon and the scan ──────────────────────────────── */
+
+/* Opens the beacon channel for the next beacon, and closes it after one, or
+ * when the light has nothing to share. After light_group_step(). */
+static void beacon_step(void)
+{
+	uint8_t page[8];
+	uint32_t slot;
+	bool ready = false;
+	enum light_beacon_act act;
+	k_spinlock_key_t key = k_spin_lock(&lock);
+
+	act = light_beacon_step(&bcn, &lm, now_us());
+	bcn.open = bcn.open && act != LIGHT_BEACON_CLOSE;
+	if (act == LIGHT_BEACON_OPEN) {
+		light_beacon_plan(&bcn, now_us());
+		ready = light_beacon_body(&bcn, &lm, &clk, now_us(), page);
+	}
+	slot = bcn.slot_us;
+	k_spin_unlock(&lock, key);
+	if (act == LIGHT_BEACON_CLOSE) {
+		(void)radiant_ant_channel_close(BEACON_CH);
+	} else if (ready && light_beacon_send(BEACON_CH, slot, page)) {
+		key = k_spin_lock(&lock);
+		bcn.open = true;
+		k_spin_unlock(&lock, key);
+	}
+}
 
 static atomic_t scan_closed;
 static bool scan_is_open; /* the work item's */
 
-/* A frame the scan heard, with its extended tail (device ID, RSSI, RX
- * timestamp: scan_setup()). Only a 0xF9 with a device number and an exact
- * timestamp counts. */
+/* A frame the scan heard, with its RX timestamp (light_beacon_channels()). */
 static void on_scan_rx(const uint8_t *d, uint8_t len)
 {
-	uint8_t i = 10u;
-	uint16_t dev = 0u;
-	bool have_ts = false;
-	uint16_t rx_ticks = 0u;
+	uint16_t rx_ticks;
 	radiant_time_t t;
 	k_spinlock_key_t key;
 
-	if (len < 10u || d[1] != RADIANT_LIGHT_PAGE_GROUP) {
-		return;
-	}
-	if ((d[9] & RADIANT_WIRE_EXT_FLAG_CHANNEL_ID) != 0u) {
-		if (len < i + 4u) {
-			return;
-		}
-		dev = (uint16_t)(d[i] | ((uint16_t)d[i + 1u] << 8));
-		i += 4u;
-	}
-	if ((d[9] & RADIANT_WIRE_EXT_FLAG_RSSI) != 0u) {
-		i += 3u;
-	}
-	if ((d[9] & RADIANT_WIRE_EXT_FLAG_RX_TIMESTAMP) != 0u && len >= i + 2u) {
-		rx_ticks = (uint16_t)(d[i] | ((uint16_t)d[i + 1u] << 8));
-		have_ts = true;
-	}
-	if (dev == 0u || !have_ts) {
+	if (!light_beacon_rx_ticks(d, len, &rx_ticks)) {
 		return;
 	}
 	t = radiant_radio_now();
 	key = k_spin_lock(&lock);
-	light_group_rx(&lm, &gsync, &clk, (uint32_t)t, radiant_event_rx_ticks(t), dev, &d[1],
+	light_group_rx(&lm, &gsync, &clk, (uint32_t)t, radiant_event_rx_ticks(t), &d[1],
 		       rx_ticks);
 	k_spin_unlock(&lock, key);
 }
@@ -560,27 +612,17 @@ static void group_work_fn(struct k_work *w)
 		(void)radiant_ant_channel_close(SCAN_CH);
 		scan_is_open = false;
 	}
+	beacon_step();
 	(void)k_work_reschedule(&group_work, K_MSEC(GROUP_STEP_MS));
 }
 
-static int scan_setup(void)
+static int group_setup(void)
 {
-	if (radiant_ant_lib_config_set(RADIANT_WIRE_LIB_CONFIG_MESG_OUT_INC_DEVICE_ID |
-				       RADIANT_WIRE_LIB_CONFIG_MESG_OUT_INC_TIME_STAMP) !=
-		    RADIANT_WIRE_RESPONSE_NO_ERROR ||
-	    radiant_ant_channel_assign(SCAN_CH, RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY,
-				       ANT_NETWORK, RADIANT_WIRE_EXT_PARAM_ALWAYS_SEARCH) !=
-		    RADIANT_WIRE_RESPONSE_NO_ERROR ||
-	    radiant_ant_channel_id_set(SCAN_CH, 0u, RADIANT_PROFILE_LIGHT_DEVICE_TYPE, 0u) !=
-		    RADIANT_WIRE_RESPONSE_NO_ERROR ||
-	    radiant_ant_channel_period_set(SCAN_CH, RADIANT_PROFILE_LIGHT_PERIOD) !=
-		    RADIANT_WIRE_RESPONSE_NO_ERROR ||
-	    radiant_ant_channel_radio_freq_set(SCAN_CH, RADIANT_PROFILE_LIGHT_RF_FREQ) !=
-		    RADIANT_WIRE_RESPONSE_NO_ERROR) {
-		LOG_ERR("group sync scan set-up refused: group sync off");
+	if (!light_beacon_channels(BEACON_CH, SCAN_CH, ANT_NETWORK,
+				   CONFIG_BIKE_LIGHT_TX_POWER_LEVEL)) {
+		LOG_ERR("group sync channel set-up refused: group sync off");
 		return -EIO;
 	}
-	(void)radiant_ant_search_channel_priority_set(SCAN_CH, 0u);
 	(void)atomic_set(&scan_closed, 1);
 	return 0;
 }
@@ -617,6 +659,8 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 			atomic_inc(code == RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED ? &n_shared_fail
 										   : &n_shared_tx);
 			on_shared_master_tx();
+		} else if (ch == SHARED_CH && code == RADIANT_WIRE_EVENT_CHANNEL_COLLISION) {
+			on_shared_skipped();
 		} else if (ch == SCAN_CH && code == RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
 			(void)atomic_set(&scan_closed, 1);
 		} else if (ch == LIGHT_CH && code == RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
@@ -632,7 +676,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 				 * first): its search timed out, the main light
 				 * is gone (5.2.5). */
 				LOG_INF("shared slave lost the main light");
-				open_kind = SH_NONE;
+				set_open_kind(SH_NONE);
 				shared_rx_at = 0u;
 				k_timer_stop(&secondary_timer);
 				radiant_light_master_shared_lost(&lm);
@@ -1041,15 +1085,23 @@ static void light_off(void)
 	take_action();
 	k_spin_unlock(&lock, key);
 	kick();
+	/* The beacon and the scan end now: a light that leaves has no part in
+	 * the group. */
+	if (IS_ENABLED(CONFIG_RADIANT_LIGHT_GROUP_SYNC) && lm.cfg.group_sync) {
+		(void)k_work_reschedule(&group_work, K_NO_WAIT);
+	}
 	end = k_uptime_get() + OFF_CLOSE_MS;
 	while (!network_closed() && k_uptime_get() < end) {
 		off_look(true);
 	}
 	(void)k_work_cancel_delayable_sync(&shared_work, &sync);
 	(void)k_work_cancel_delayable_sync(&slot_work, &sync);
-	(void)k_work_cancel_delayable_sync(&group_work, &sync);
-	if (scan_is_open) {
-		(void)radiant_ant_channel_close(SCAN_CH);
+	if (IS_ENABLED(CONFIG_RADIANT_LIGHT_GROUP_SYNC)) {
+		(void)k_work_cancel_delayable_sync(&group_work, &sync);
+		if (scan_is_open) {
+			(void)radiant_ant_channel_close(SCAN_CH);
+		}
+		(void)radiant_ant_channel_close(BEACON_CH);
 	}
 	(void)radiant_ant_channel_close(SHARED_CH); /* only if the wait ran out */
 	(void)atomic_set(&light_closed, 0);
@@ -1292,6 +1344,7 @@ static int cmd_sync(const struct shell *sh, size_t argc, char **argv)
 	uint32_t hold_left;
 	uint32_t held_max;
 	bool rider_off;
+	bool beacon;
 	uint16_t pos;
 	k_spinlock_key_t key;
 
@@ -1324,12 +1377,13 @@ static int cmd_sync(const struct shell *sh, size_t argc, char **argv)
 	held_max = lm.held_max;
 	rider_off = lm.rider_sync_off;
 	pos = radiant_light_master_cycle_pos(&lm, light_clock_since(&clk, now_us()));
+	beacon = bcn.open;
 	k_spin_unlock(&lock, key);
-	shell_print(sh, "role %s%s%s, domain %u age %u, cycle pos %u, scan %s",
+	shell_print(sh, "role %s%s%s, domain %u age %u, cycle pos %u, scan %s, beacon %s",
 		    sync_role_name(role), s.tripped ? " (breaker tripped)" : "",
 		    rider_off ? " (rider off)" : "", s.domain,
 		    radiant_light_sync_age_code(s.now_ms - s.born_ms), pos,
-		    scan_is_open ? "open" : "closed");
+		    scan_is_open ? "open" : "closed", beacon ? "open" : "closed");
 	shell_print(sh, "last window: %u heard, %u members, median %d counts; pending %d; "
 		    "hold left %u, longest hold %u counts; rate %d counts/1000 s",
 		    s.n_heard, s.stats.last_members, s.stats.last_median,
@@ -1546,14 +1600,14 @@ int main(void)
 	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
 	kick();
 	/* Group sync: a fresh start at every switch-on (nothing stored). */
-	if (cfg.group_sync) {
-		bool ok = scan_setup() == 0;
+	if (IS_ENABLED(CONFIG_RADIANT_LIGHT_GROUP_SYNC)) {
+		bool ok = group_setup() == 0;
 		k_spinlock_key_t key = k_spin_lock(&lock);
 
 		if (ok) {
 			radiant_light_sync_init(&gsync, device_number, k_uptime_get_32());
 		} else {
-			/* No scan: the light still keeps its network's phase. */
+			/* The light still keeps its network's phase. */
 			lm.cfg.group_sync = false;
 		}
 		k_spin_unlock(&lock, key);

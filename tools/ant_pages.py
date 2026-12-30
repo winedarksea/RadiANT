@@ -6442,6 +6442,7 @@ _LGT_MSG_US_DEN = 32768
 LGT_MSG_COUNTS = 4084              # one message in counts of 1/32768 s
 _LGT_MSG_US = 124634               # a message, rounded to the microsecond
 LGT_FOREIGN_MSGS = 80              # 10 s without a marker: a foreign main
+LGT_SILENT_MSGS = 320              # 40 s: a RadiANT main that is gone
 LGT_MARKER_JITTER = 33             # counts (1 ms): a marker set, not held
 LGT_HOLD_BUDGET = 8192             # counts (250 ms) a flash may be held
 LGT_HOLD_CYCLE_MSGS = 16           # messages before the budget comes back
@@ -6486,13 +6487,11 @@ def decode_lgt_phase(p: bytes):
 
 # -- Group sync across riders: the mirror of radiant_light_sync.c --
 
-LGT_PAGE_GROUP = 0xF9               # group phase, 0x23 broadcast rotation
 LGT_PAGE_GROUP_CMD = 0xFA           # group sync on/off, a controller's command
 LGT_GROUP_SIGNATURE = 0x52
 LGT_GROUP_VERSION = 0x01
 LGT_GROUP_RELAY = 0x80
 LGT_GROUP_CMD_ON = 0x01
-LGT_GROUP_EVERY = 8                 # 0x23 messages between 0xF9 pages
 LGT_SYNC_CYCLE = 65536              # counts of 1/32768 s: 2 s
 LGT_SYNC_SMALL = 655                # 20 ms: applied at once
 LGT_SYNC_CONSISTENT = 164           # 5 ms: switch hysteresis
@@ -6503,6 +6502,7 @@ LGT_SYNC_WINDOW_MS = 1100
 LGT_SYNC_PERIOD_MS = 20000
 LGT_SYNC_BURST_PERIOD_MS = 5000
 LGT_SYNC_BURST_MS = 60000
+LGT_SYNC_CONFIRM_PERIOD_MS = 3000  # a domain to join heard
 LGT_SYNC_LEASE_MS = 300000
 LGT_SYNC_MEMORY_MS = 600000
 LGT_SYNC_TRIP_MS = 1800000
@@ -6514,32 +6514,39 @@ LGT_SYNC_OFF, LGT_SYNC_LEAD, LGT_SYNC_FOLLOW = 0, 1, 2
 _LGT_MIN_MS = 60000
 
 
-def encode_lgt_group(pos: int, domain: int, age: int, relay: bool = False) -> bytes:
-    """Page 0xF9, broadcast layout: the sender's position in the 2 s cycle
-    (counts), the domain (founder's device number, never 0), the age code
-    and the relay bit. ValueError where radiant_light_group_encode() says
-    -EINVAL (domain 0, age above the maximum)."""
+# The group sync beacon (radiant_light_beacon.h): one channel ID for every
+# light, the sender's own number in the page.
+LGT_BEACON_DEVICE_TYPE = 0x68
+LGT_BEACON_DEVICE_NUMBER = 0x5247
+LGT_BEACON_TRANS_TYPE = 0x05
+LGT_BEACON_PERIOD = 3 * LGT_PERIOD     # 12252, 374 ms; the beacons are 0.4-0.7 s apart
+LGT_BEACON_PERIODS = (LGT_BEACON_PERIOD,)
+PAGE_LGT_BEACON = 0x01
+
+
+def encode_lgt_beacon(pos: int, domain: int, sender: int, age: int,
+                      relay: bool = False) -> bytes:
+    """The beacon's page 0x01. ValueError where radiant_light_beacon_encode()
+    says -EINVAL (domain or sender 0, age above the maximum)."""
     if not 0 <= pos <= 0xFFFF:
         raise ValueError("pos 0-65535")
-    if not 1 <= domain <= 0xFFFF or not 0 <= age <= LGT_SYNC_AGE_MAX:
-        raise ValueError("domain 1-65535, age 0-9")
-    return bytes([LGT_PAGE_GROUP, LGT_GROUP_SIGNATURE, LGT_GROUP_VERSION,
-                  pos & 0xFF, pos >> 8, domain & 0xFF, domain >> 8,
-                  age | (LGT_GROUP_RELAY if relay else 0)])
+    if not 1 <= domain <= 0xFFFF or not 1 <= sender <= 0xFFFF:
+        raise ValueError("domain and sender 1-65535")
+    if not 0 <= age <= LGT_SYNC_AGE_MAX:
+        raise ValueError(f"age 0-{LGT_SYNC_AGE_MAX}")
+    return bytes([PAGE_LGT_BEACON, pos & 0xFF, pos >> 8, domain & 0xFF, domain >> 8,
+                  sender & 0xFF, sender >> 8, age | (LGT_GROUP_RELAY if relay else 0)])
 
 
-def decode_lgt_group(p: bytes):
-    """{page, pos, domain, age, relay}, or None where the C decoder refuses:
-    wrong page, signature or version, domain 0, age above the maximum."""
-    if (p[0] != LGT_PAGE_GROUP or p[1] != LGT_GROUP_SIGNATURE
-            or p[2] != LGT_GROUP_VERSION):
-        return None
-    domain = p[5] | (p[6] << 8)
+def decode_lgt_beacon(p: bytes):
+    """{page, pos, domain, sender, age, relay}, or None where the C decoder
+    refuses."""
+    domain, sender = p[3] | (p[4] << 8), p[5] | (p[6] << 8)
     age = p[7] & ~LGT_GROUP_RELAY & 0xFF
-    if domain == 0 or age > LGT_SYNC_AGE_MAX:
+    if p[0] != PAGE_LGT_BEACON or domain == 0 or sender == 0 or age > LGT_SYNC_AGE_MAX:
         return None
-    return {"page": LGT_PAGE_GROUP, "pos": p[3] | (p[4] << 8), "domain": domain,
-            "age": age, "relay": bool(p[7] & LGT_GROUP_RELAY)}
+    return {"page": PAGE_LGT_BEACON, "pos": p[1] | (p[2] << 8), "domain": domain,
+            "sender": sender, "age": age, "relay": bool(p[7] & LGT_GROUP_RELAY)}
 
 
 def encode_lgt_group_cmd(index: int, seq: int, on: bool) -> bytes:
@@ -6560,11 +6567,6 @@ def decode_lgt_group_cmd(p: bytes):
         return None
     return {"page": LGT_PAGE_GROUP_CMD, "index": p[1], "seq": p[4],
             "on": bool(p[5] & LGT_GROUP_CMD_ON)}
-
-
-def _lgt_decode_group(p: bytes) -> dict:
-    d = decode_lgt_group(p)
-    return d if d is not None else decode_lgt_opaque(p)
 
 
 def _lgt_decode_group_cmd(p: bytes) -> dict:
@@ -6958,6 +6960,7 @@ class LightSync:
                 return True
             self.in_window = False
             self.stats["windows"] += 1
+            had = bool(self.cand)
             if role == LGT_SYNC_LEAD:
                 self._evaluate_lead(busy or self.win_busy)
             else:
@@ -6965,7 +6968,8 @@ class LightSync:
                 self._evaluate_follow(main_dev)
             burst = self._within(self.window_start_ms, self.start_ms, LGT_SYNC_BURST_MS)
             self.next_window_ms = _u32(self.window_start_ms + (
-                LGT_SYNC_BURST_PERIOD_MS if burst else LGT_SYNC_PERIOD_MS))
+                LGT_SYNC_CONFIRM_PERIOD_MS if self.cand and not had
+                else LGT_SYNC_BURST_PERIOD_MS if burst else LGT_SYNC_PERIOD_MS))
             return False
         if self._reached(now_ms, self.next_window_ms):
             self.in_window = True
@@ -6977,7 +6981,7 @@ class LightSync:
         return False
 
     def heard(self, dev: int, g: dict, off: int) -> None:
-        """A 0xF9 (decoded: domain, age, relay) from `dev` in the open window;
+        """A beacon (decoded: domain, age, relay) from `dev` in the open window;
         `off` = own position minus the sender's, int16 counts."""
         if not self.in_window or dev == self.self_dev or dev == 0:
             return
@@ -7013,7 +7017,7 @@ class LightSync:
         return c
 
     def advert(self):
-        """(domain, age byte) for this light's 0xF9, or None: send none."""
+        """(domain, age byte) for this light's beacon, or None: send none."""
         if not self.active or self.tripped or self.busy:
             return None
         age = self._own_code()
@@ -7102,7 +7106,7 @@ class LightMaster:
         self.corr, self.corr_set, self.drift = 0, False, 0
         self.held_cycle = self.held_max = self.refill_tick = 0
         # Group sync.
-        self.rider_sync_off = self.group_due = False
+        self.rider_sync_off = False
         self.group_domain = self.group_age = 0
         self.pending = None                # (action, device, trans)
         self.applied = []                  # (mode, high_beam, intensity)
@@ -7323,23 +7327,8 @@ class LightMaster:
         return (response & 0x7F) or LGT_REQUEST_DEFAULT
 
     def next(self) -> bytes:
-        """Next 0x23 page; a 0xF9 in it assumes the frame goes out a message
-        after the last tick (next_at says when)."""
-        return self.next_at(_LGT_MSG_US)
-
-    def _group_page(self, tx_us: int):
-        try:
-            return encode_lgt_group(self.cycle_pos(tx_us), self.group_domain,
-                                    self.group_age & ~LGT_GROUP_RELAY & 0xFF,
-                                    bool(self.group_age & LGT_GROUP_RELAY))
-        except ValueError:
-            return None
-
-    def next_at(self, tx_us: int) -> bytes:
-        """Next 0x23 page, the frame going out `tx_us` after the last tick."""
+        """Next 0x23 page."""
         self.m += 1
-        if self.m % LGT_GROUP_EVERY == 0:
-            self.group_due = True
         if self.role == LGT_MAIN and self.m - self.ctrl_last > self.timeout:
             self._to_unconnected(True)
         if self.event_left:
@@ -7353,14 +7342,6 @@ class LightMaster:
             if body is not None:
                 return body
             self.req = None
-        if self.group_due:
-            # One rotation slot every 8th message, owed (not dropped) while
-            # page 1 events and requests go first.
-            self.group_due = False
-            if self.group_role() != LGT_SYNC_OFF and self.group_domain:
-                body = self._group_page(tx_us)
-                if body is not None:
-                    return body
         while True:
             s = self.slot
             self.slot = 0 if self.slot + 1 > 4 else self.slot + 1
@@ -7635,7 +7616,7 @@ class LightMaster:
         self.sm += 1
         if self.sm % LGT_PHASE_EVERY == 0:
             self.marker_due = True
-        if self.fwd_left:                # the marker waits, never dropped
+        if self.fwd_left:                # the marker waits; lost after an acked one (the .c)
             self.fwd_left -= 1
             return self.fwd, self.fwd_acked
         if self.marker_due:
@@ -7762,7 +7743,7 @@ class LightMaster:
 
     def tick(self) -> None:
         if self.hold_left > 0:
-            # Commit what the last message held, so the marker and 0xF9
+            # Commit what the last message held, so the marker and beacon
             # carry the light's phase; a mode with no phase takes it all.
             c = self.hold_left
             pat = self._pattern()
@@ -7892,7 +7873,8 @@ class LightMaster:
         if not self._group_on() or self.mode == 0:
             return LGT_SYNC_OFF
         if (self.role == LGT_SECONDARY
-                and _u32(self.tick_n - self.marker_tick) < LGT_FOREIGN_MSGS):
+                and _u32(self.tick_n - self.marker_tick)
+                < (LGT_SILENT_MSGS if self.marker_heard else LGT_FOREIGN_MSGS)):
             # Following its RadiANT main; or just connected, waiting to
             # learn whether the main sends markers.
             return (LGT_SYNC_OFF if not self.marker_heard or self.main_sync_off
@@ -8249,7 +8231,6 @@ _LGT_DECODERS = {
     PAGE_COMMON_REQUEST: decode_lgt_request,
 }
 _LGT_DECODERS.update({p: decode_lgt_opaque for p in range(0xF0, 0x100)})
-_LGT_DECODERS[LGT_PAGE_GROUP] = _lgt_decode_group          # RadiANT group sync
 _LGT_DECODERS[LGT_PAGE_GROUP_CMD] = _lgt_decode_group_cmd
 
 
@@ -8290,8 +8271,6 @@ def encode_lgt_page(d: dict) -> bytes:
         return encode_lgt_decimation(**_lgt_kw(d))
     if p == PAGE_COMMON_REQUEST and "raw" not in d:
         return encode_lgt_request(**_lgt_kw(d))
-    if p == LGT_PAGE_GROUP and "domain" in d:
-        return encode_lgt_group(**_lgt_kw(d))
     if p == LGT_PAGE_GROUP_CMD and "seq" in d:
         return encode_lgt_group_cmd(**_lgt_kw(d))
     if "data" in d:
@@ -8343,6 +8322,9 @@ def decode(payload: bytes, device_type: int) -> dict:
 
     if device_type == HRM_DEVICE_TYPE:
         return decode_hr(payload)
+
+    if device_type == LGT_BEACON_DEVICE_TYPE:
+        return decode_lgt_beacon(payload) or {"page": payload[0], "raw": payload}
 
     # Bike Lights' shared channel carries the broadcast pages with bytes 0
     # and 1 swapped (light index first): swap back, then decode as 0x23.

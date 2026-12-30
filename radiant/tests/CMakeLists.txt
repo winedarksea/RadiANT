@@ -245,6 +245,8 @@ target_sources(app PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_light_master.c"
   # Group sync across riders (radiant_light_sync), which the master links. Same.
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_light_sync.c"
+  # Its beacon between riders (radiant_light_beacon). Same.
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_light_beacon.c"
   # The controller side for one light (radiant_light_controller). Same.
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_light_controller.c"
   # Weight Scale (0x77): page codecs plus a master. Listed for the reason the

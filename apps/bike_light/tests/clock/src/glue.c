@@ -75,7 +75,7 @@ ZTEST(light_glue, test_secondary_in_phase_with_main)
 	zassert_equal(radiant_light_master_rx(&main_lm, set), 0);
 	/* The main runs its mode a few messages before the secondary. */
 	for (int i = 0; i < 5; i++) {
-		light_tx_ticks(&main_lm, &mclk, t);
+		light_event_ticks(&main_lm, &mclk, t);
 		t += P;
 	}
 	zassert_equal(radiant_light_master_rx(&sec_lm, set), 0);

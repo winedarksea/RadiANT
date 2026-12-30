@@ -25,6 +25,7 @@ void app_board_init(void)
 void app_board_poll(void)
 {
 	phy62xx_wdt_feed();
+	phy62xx_stack_check();
 	phy62xx_uart_drain();
 }
 

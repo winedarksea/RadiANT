@@ -3,6 +3,10 @@
  * light_config.h - what a maker sets for their light. Each line can also be
  * given on the build's command line (-DLIGHT_DEVICE_NUMBER=...).
  *
+ * light_radiant_config.h, which is forced into every source, includes it: one
+ * default for all of them. So it goes before an assembler file too, which can
+ * take the macros and nothing else.
+ *
  * The names and defaults follow apps/bike_light's Kconfig.
  */
 
@@ -94,7 +98,7 @@
 #ifndef LIGHT_CERTIFIED_MODULE
 #define LIGHT_CERTIFIED_MODULE 0
 #endif
-#if LIGHT_CERTIFIED_MODULE
+#if LIGHT_CERTIFIED_MODULE && !defined(__ASSEMBLER__)
 #include <radiant/radiant_profile_light.h>
 _Static_assert(RADIANT_PROFILE_LIGHT_RF_FREQ == 57,
 	       "LIGHT_CERTIFIED_MODULE: the light only uses 2457 MHz");
@@ -106,6 +110,23 @@ _Static_assert(LIGHT_TX_POWER_LEVEL >= 0 && LIGHT_TX_POWER_LEVEL <= LIGHT_CERTIF
 /* A serial console (status, mode, brake, counts, press): 1 on, 0 off. */
 #ifndef LIGHT_CONSOLE
 #define LIGHT_CONSOLE 1
+#endif
+
+/* 1: the light flashes in step with the RadiANT lights of other riders
+ * (docs/device-profiles.md 3.21, "Group sync across riders"). It costs two more
+ * radio channels, and a receiver that is on 1.1 s in every 20 s. 0: with the
+ * lights of its own network only. On by default wherever it fits: a chip without
+ * the RAM for it beside the console says so (light_chip_config.h), and 1 is
+ * refused there. */
+#ifndef LIGHT_GROUP_SYNC
+#if LIGHT_CONSOLE && defined(LIGHT_CHIP_SYNC_OR_CONSOLE)
+#define LIGHT_GROUP_SYNC 0
+#else
+#define LIGHT_GROUP_SYNC 1
+#endif
+#endif
+#if LIGHT_GROUP_SYNC && LIGHT_CONSOLE && defined(LIGHT_CHIP_SYNC_OR_CONSOLE)
+#error "LIGHT_GROUP_SYNC does not fit beside the console on this chip: LIGHT_CONSOLE=0, or its README"
 #endif
 
 #endif /* LIGHT_CONFIG_H_ */

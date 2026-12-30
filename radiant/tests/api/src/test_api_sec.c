@@ -505,6 +505,82 @@ ZTEST(api, test_sec_a_secured_master_is_not_posted_from_the_turnaround_close)
 
 	api_assert_no_viol();
 }
+
+#if defined(CONFIG_RADIANT_MASTER_LATE_WRITE)
+/*
+ * CONFIG_RADIANT_MASTER_LATE_WRITE does not touch a secured master's booked
+ * slot: its page is encrypted under that slot's counter, and a second page
+ * must never be. Every slot is written again while it is booked.
+ */
+ZTEST(api, test_sec_a_late_write_leaves_the_encrypted_slot)
+{
+	static const uint8_t root[16] = {
+		0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+		0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+	};
+	uint32_t n;
+	uint32_t slots = 0u;
+
+	sec_open((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
+	k_mutex_lock(&api_lock, K_FOREVER);
+	zassert_equal(RADIANT_SEC_OK, radiant_sec_set_key(SEC_CH, root, 128, SEC_DEVNUM));
+	zassert_equal(RADIANT_SEC_OK, radiant_sec_set_devnum(SEC_CH, SEC_DEVNUM));
+	zassert_equal(RADIANT_SEC_OK,
+		      radiant_sec_configure(SEC_CH, RADIANT_SEC_SW_CONF, 2u,
+					    RADIANT_SEC_PAGE_LO_DEFAULT,
+					    RADIANT_SEC_PAGE_HI_DEFAULT));
+	zassert_equal(RADIANT_SEC_OK, radiant_sec_set_epoch(SEC_CH, 1u, 0u, 8182u));
+	k_mutex_unlock(&api_lock);
+
+	sec_write();
+	sec_run_slot();
+	sec_write();
+	for (uint32_t i = 0u; i < 6u; i++) {
+		const struct fake_radio_arm *tx = sec_last_tx();
+		const uint32_t               arms = fake_radio_arm_count();
+		uint8_t                      staged[SEC_BODY_LEN];
+		uint8_t                      buf[8];
+
+		zassert_not_null(tx);
+		zassert_false(tx->terminated, "setup: no slot is booked");
+		zassert_true(tx->t_sync_at > radiant_radio_now() + 50000u);
+		memcpy(staged, tx->body, sizeof(staged));
+		memcpy(buf, sec_payload, sizeof(buf));
+		buf[4] ^= (uint8_t)(i + 1u);
+		zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+			      radiant_ant_broadcast_message_tx(SEC_CH, 8u, buf));
+		zassert_equal(arms, fake_radio_arm_count(), "the booked slot was armed again");
+		sec_run_slot();
+		zassert_equal(RADIANT_RADIO_STATUS_OK, tx->terminal_status);
+		zassert_mem_equal(staged, tx->body, sizeof(staged));
+		api_housekeep_passes();
+	}
+
+	/* No instant, so no counter, was ever given two pages. */
+	n = fake_radio_arm_count();
+	for (uint32_t i = 0u; i < n; i++) {
+		const struct fake_radio_arm *a = fake_radio_arm(i);
+
+		if (a == NULL || a->kind != FAKE_RADIO_ARM_TX || a->rc != RADIANT_RADIO_OK_RC) {
+			continue;
+		}
+		slots++;
+		for (uint32_t k = i + 1u; k < n; k++) {
+			const struct fake_radio_arm *b = fake_radio_arm(k);
+
+			if (b != NULL && b->kind == FAKE_RADIO_ARM_TX &&
+			    b->rc == RADIANT_RADIO_OK_RC && b->t_sync_at == a->t_sync_at) {
+				zassert_mem_equal(a->body, b->body, SEC_BODY_LEN,
+						  "two pages under one counter");
+			}
+		}
+	}
+	zassert_true(slots >= 7u, "%u", slots);
+	sec_close();
+
+	api_assert_no_viol();
+}
+#endif
 #endif
 
 #if defined(CONFIG_RADIANT_SEC)

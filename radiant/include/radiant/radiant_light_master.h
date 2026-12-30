@@ -46,9 +46,10 @@
  *   number, so a repeat is told by what it asks for, not by its number.
  *   Page 1 then carries a number of the light's own (RADIANT_LIGHT_LOCAL_SEQ),
  *   which is how the Edge notices the press.
- * - Group sync across riders (cfg.group_sync): page 0xF9 in the 0x23
- *   rotation and the decisions of radiant_light_sync.h, which the app joins
- *   to this master (radiant_light_master_group_*()). A rider turns it off
+ * - Group sync across riders (cfg.group_sync): the decisions of
+ *   radiant_light_sync.h and the beacon channel (radiant_light_beacon.h),
+ *   which the app joins to this master
+ *   (radiant_light_master_group_*()). A rider turns it off
  *   with page 0xFA until the light is next switched on. Sync never makes the
  *   light darker for longer than its mode does: any move back is absorbed
  *   only by holding lit segments longer, at most 250 ms per flash.
@@ -105,6 +106,10 @@ extern "C" {
 /* A secondary that has heard no marker for this many messages (10 s) has a
  * foreign main: it takes part in group sync on its own. */
 #define RADIANT_LIGHT_FOREIGN_MSGS    80u
+/* And one whose RadiANT main has fallen silent this long (40 s): its main is
+ * gone. A shorter wait lets heavy loss part a network, and the main's next
+ * marker then cuts a flash. */
+#define RADIANT_LIGHT_SILENT_MSGS     320u
 /* Holds: at most this many counts (250 ms) per flash, given back once the
  * pattern has been dark and at least this many messages (~2 s) passed. */
 #define RADIANT_LIGHT_HOLD_BUDGET     8192u
@@ -211,7 +216,7 @@ struct radiant_light_master_cfg {
 	uint8_t  battery;           /* RADIANT_PROFILE_LIGHT_BATTERY_* */
 	uint8_t  initial_mode;      /* 0 = off */
 	bool     group_sync;        /* takes part in group sync across riders
-				     * (0xF9, 0xFA); a maker's build switch */
+				     * (0xFA, the beacon); a maker's build switch */
 	struct radiant_profile_common_id id; /* pages 80/81, 16/17 */
 	uint16_t device_number;     /* own 0x23 channel ID */
 	uint8_t  trans_type;
@@ -345,8 +350,8 @@ struct radiant_light_master {
 	int32_t  drift;           /* group drift, added at the tick */
 	/* Group sync. */
 	bool     rider_sync_off;  /* page 0xFA said off (until switched off) */
-	bool     group_due;       /* a 0xF9 is owed in the 0x23 rotation */
-	uint16_t group_domain;    /* what it carries; 0: none */
+	bool     left;            /* radiant_light_master_leave(): no group sync */
+	uint16_t group_domain;    /* what the beacon carries; 0: none */
 	uint8_t  group_age;       /* age byte, relay bit included */
 	/* Pending channel action. */
 	enum radiant_light_action action;
@@ -383,17 +388,13 @@ int radiant_light_master_set_local_mode(struct radiant_light_master *m, uint8_t 
 /* This light leaves its network by itself, as before it switches off: a main
  * light tells its secondaries first (RADIANT_LIGHT_DISCONNECT_REPEATS
  * messages of the shared channel, so that they need not search for it), a
- * secondary just goes. Done once RADIANT_LIGHT_ACT_CLOSE_SHARED was served;
- * nothing to do for a light on its own. */
+ * secondary just goes. Done once RADIANT_LIGHT_ACT_CLOSE_SHARED was served.
+ * Every light, one on its own too, leaves group sync at once and for good. */
 void radiant_light_master_leave(struct radiant_light_master *m);
 
 /* Next page for the 0x23 broadcast channel, broadcast layout. Call once
- * per message. radiant_light_master_next_at() also says when the frame goes
- * out, `tx_us` after the last tick, which a 0xF9 needs; plain
- * radiant_light_master_next() assumes a message after it. */
+ * per message. */
 void radiant_light_master_next(struct radiant_light_master *m, uint8_t *body);
-void radiant_light_master_next_at(struct radiant_light_master *m, uint8_t *body,
-				  uint32_t tx_us);
 
 /* A page a controller sent on the broadcast channel (acknowledged or not):
  * Connect, Light Settings, Disconnect, page 70 (and any other page, which
@@ -467,12 +468,16 @@ void radiant_light_master_set_battery(struct radiant_light_master *m, uint8_t le
  * A light on its own (unconnected, or a main with no secondaries) starts
  * its pattern at a mode change, unless it takes part in group sync; a light
  * in a network keeps the network's phase across mode changes. Holds move
- * the phase only at a tick, so the marker and 0xF9 carry what the light
+ * the phase only at a tick, so the marker and the beacon carry what the light
  * shows. radiant_light_master_level() gives the output level
  * (RADIANT_PROFILE_LIGHT_LEVEL_*) `us` after the last tick, and the segment
  * index through *segment when not NULL.
  */
 void radiant_light_master_tick(struct radiant_light_master *m);
+/* The pattern runs on by `us` that no message counts, and the next tick is
+ * measured from there: when the reference channel changes, its next message comes
+ * at any part of a period after the last tick. The output does not change. */
+void radiant_light_master_run_on(struct radiant_light_master *m, uint32_t us);
 uint8_t radiant_light_master_level(const struct radiant_light_master *m, uint32_t us,
 				   uint8_t *segment);
 
@@ -501,12 +506,12 @@ uint8_t radiant_light_master_overrides(const struct radiant_light_master *m);
  * cfg.group_sync, after a rider's 0xFA off, in mode 0, or as a secondary
  * whose RadiANT main says off, or in its first RADIANT_LIGHT_FOREIGN_MSGS
  * messages as a secondary with no marker yet; FOLLOW for a secondary that
- * heard its main's marker in the last RADIANT_LIGHT_FOREIGN_MSGS messages;
- * LEAD otherwise (a secondary that has heard none for that long has a
- * foreign main).
+ * heard its main's marker in the last RADIANT_LIGHT_SILENT_MSGS messages;
+ * LEAD otherwise (a secondary that has never heard one has a foreign main, one
+ * that no longer does has lost its main).
  */
 enum radiant_light_sync_role radiant_light_master_group_role(const struct radiant_light_master *m);
-/* What the 0xF9 carries (radiant_light_sync_advert()); domain 0: none. */
+/* What the beacon carries (radiant_light_sync_advert()); domain 0: none. */
 void radiant_light_master_group_set(struct radiant_light_master *m, uint16_t domain,
 				    uint8_t age_byte);
 /* Move the phase by `counts` (negative: back), from the next tick: a hold

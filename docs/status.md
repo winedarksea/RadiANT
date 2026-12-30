@@ -3,7 +3,7 @@
 Checked by: `scripts/check_links.py` for the links. Nothing checks the words
 against the bench records.
 
-This is the state of each part on 2026-12-29. A status is never higher than
+This is the state of each part on 2026-12-30. A status is never higher than
 the [bench records](evidence/README.md) show.
 
 | Word | Meaning |
@@ -21,9 +21,9 @@ No status here means that a product is certified, qualified or legal to sell.
 | Matter and MQTT bridge | **Preview** | No image published yet. [What was and was not tested](../apps/dongle_thread/README.md#which-build-do-you-want) |
 | Bike light on nRF52 and nRF54 ([`apps/bike_light`](../apps/bike_light/README.md)) | **Preview** | Runs light networks on boards. [Flashes timed](evidence/bench/2026-12-29-lights.md) on an nRF52 DK, against the two lights below on one desk; not on an nRF54. [Not proven](radiant-light-maker-guide.md): radio grant coverage, finished hardware, battery life |
 | Bike light on CH572 | **Preview** | [Networks, and a Garmin Edge](evidence/bench/2026-12-25-ch572.md), on USB power only. [Flashes timed](evidence/bench/2026-12-29-lights.md) on one desk. Range not measured |
-| Button and off mode on the CH572 light | **Not ready** | Not built |
-| Bike light on PB-03F | **Preview** | [Networks, and a Garmin Edge](../radiant/port/phy62xx/README.md#tested). Going off passed from the console, up to the chip's last step. [Flashes timed](evidence/bench/2026-12-29-lights.md) on one desk. The chip's off mode itself and a wired button are not tried. It receives less well than a Garmin stick |
-| Flash sync between riders, on the cheap chips (CH572, PB-03F) | **Not ready** | Not built. Lights in one network share a clock (page `0xF8`): in the runs that passed, one of each of the three lights on one desk [flashed within 4.3 ms](evidence/bench/2026-12-29-lights.md) of each other, outside the seconds after a mode change, a gap or a reset. The [nRF light](../apps/bike_light/README.md) has sync between riders, with no bench record |
+| Button and off mode on the CH572 light | **Preview** | [Off and wake worked](evidence/bench/2026-12-30-hands-on.md) on one board, with a wire as the button. A real button and the current in off mode are not tried |
+| Bike light on PB-03F | **Preview** | [Networks, and a Garmin Edge](../radiant/port/phy62xx/README.md#tested). Going off passed from the console, up to the chip's last step. [Flashes timed](evidence/bench/2026-12-29-lights.md) on one desk. [KEY2, off and wake worked](evidence/bench/2026-12-30-hands-on.md#h3-pb-03f-light) on one kit; the current in off mode is not measured. It receives less well than a Garmin stick |
+| Flash sync between riders (nRF52, CH572, PB-03F) | **Preview** | On by default wherever it fits. One of each of the three lights [flashed within 7.3 ms](evidence/bench/2026-12-29-rider-sync.md) of each other on one desk, 99 % of flashes within 3.2 ms. Not tested: range, more than three riders (only [in simulation](evidence/bench/2026-12-29-light-sync-simulation.md)), an Edge, and what it takes from a battery. Lights in one network share a clock (page `0xF8`): in the runs that passed, one of each of the three lights on one desk [flashed within 4.3 ms](evidence/bench/2026-12-29-lights.md) of each other, outside the seconds after a mode change, a gap or a reset. |
 | Trainer on CH572, ANT+ and Bluetooth at once | **Demo** | [Simulated brake and rider](../radiant/port/ch572/README.md#the-trainer). Not a qualified Bluetooth stack; anyone near can take control |
 | Trainer on PB-03F, ANT+ or Bluetooth, never both | **Not ready** | [Both images build](../radiant/port/phy62xx/README.md#the-trainers); neither has run. Simulated brake and rider. The Bluetooth one has no pairing, and its answer time is not measured |
 | Sensor, trainer and treadmill examples in [`apps/`](../apps/) | **Demo** | Readings are simulated. A product adds its own sensor |

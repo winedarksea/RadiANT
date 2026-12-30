@@ -7,6 +7,11 @@
  *
  * The question is the light's own 0x23 slot. While it sends there and listens
  * for a reply, it does not hear a main whose 0x24 slot is at the same time.
+ * The light has group sync, as the ports' default: a beacon and a scan too.
+ * bike_light.join.no_sync builds it without.
+ *
+ * And the light as the main: the count in its clock message (0xF8) is that of
+ * the slot it goes out in, also when the main loop is late or a slot is skipped.
  *
  * Provenance: original work.
  */
@@ -73,6 +78,48 @@ static void main_queue(void)
 	}
 }
 
+/* The light as the main: its 0x24 frames on the air, and the count in each
+ * marker less the number of the slot it went out in (the first marker is 0). */
+static struct {
+	bool on;
+	radiant_time_t t0; /* the first marker */
+	uint16_t count0;
+	unsigned int frames, markers, wrong;
+	int16_t last_wrong;
+	uint32_t stall_us;     /* the loop stands still this long after */
+	unsigned int stall_nth; /* every n-th frame */
+	bool stall;
+} air24;
+
+/* A broadcast that went out, from the radio's callback as the frame ends. */
+void radiant_ant_on_broadcast_sent(uint8_t channel, const uint8_t *payload)
+{
+	radiant_time_t now = radiant_radio_now();
+	uint16_t count;
+	int16_t late;
+
+	if (!air24.on || channel != SHARED_CH) {
+		return;
+	}
+	air24.frames++;
+	air24.stall = air24.stall_us != 0u && air24.frames % air24.stall_nth == 0u;
+	if (payload[1] != RADIANT_LIGHT_PAGE_PHASE) {
+		return;
+	}
+	count = (uint16_t)(payload[5] | ((uint16_t)payload[6] << 8));
+	if (air24.markers++ == 0u) {
+		air24.t0 = now;
+		air24.count0 = count;
+	}
+	late = (int16_t)(uint16_t)(count - air24.count0 -
+				   (uint16_t)((now - air24.t0 + LIGHT_CLOCK_PERIOD_US / 2u) /
+					      LIGHT_CLOCK_PERIOD_US));
+	if (late != 0) {
+		air24.wrong++;
+		air24.last_wrong = late;
+	}
+}
+
 /* Each time round the light's loop. */
 void lb_drain(void)
 {
@@ -81,6 +128,10 @@ void lb_drain(void)
 	main_queue();
 	k_sched_lock();
 	fake_radio_advance_to(MAX(MIN(fake_radio_next_due(), now + 500u), now + 1u));
+	if (air24.stall) {
+		air24.stall = false;
+		fake_radio_advance_to(radiant_radio_now() + air24.stall_us);
+	}
 	k_sched_unlock();
 	if (radiant_radio_now() >= run_until) {
 		k_sem_give(&sem_done);
@@ -257,6 +308,190 @@ ZTEST(join, test_a_main_that_starts_on_the_new_slot)
 	zassert_true(us < 8500000u, "%u ms", us / 1000u);
 	zassert_equal(rephases - m0, 2u);
 	part();
+}
+
+#if LIGHT_GROUP_SYNC
+/* A beacon booked before the 0x23 slot moves can be on the first frame at the new
+ * place: it was planned round the old one. The light's own frame goes first, and at
+ * most the beacon is lost. The light hears its main all the time. */
+ZTEST(join, test_a_beacon_on_the_new_slot)
+{
+	static const int32_t delta[] = {-3000, -1000, 0, 1000, 3000};
+	const uint32_t p = LIGHT_CLOCK_PERIOD_US;
+
+	for (uint8_t i = 0u; i < ARRAY_SIZE(delta); i++) {
+		unsigned int tx, rx, moves;
+		uint8_t page[8];
+		uint32_t at;
+
+		main_start(-28000, 3u);
+		run(400000u);
+		connect(3u);
+		/* Its main sends no markers: after 10 s it takes part by itself. */
+		run(12000000u);
+		zassert_equal(radiant_light_master_group_role(&lm), RADIANT_LIGHT_SYNC_LEAD);
+
+		at = (uint32_t)shared_rx_at + light_slot_place_us(3u);
+		while ((int32_t)(at - now_us() - LIGHT_BEACON_PERIOD_US - LIGHT_BEACON_LEAD_US) < 5000) {
+			at += p;
+		}
+		(void)radiant_ant_channel_close(BEACON_CH);
+		bcn.slot_us = at + (uint32_t)delta[i];
+		zassert_true(light_beacon_body(&bcn, &lm, &clk, now_us(), page));
+		zassert_true(light_beacon_send(BEACON_CH, bcn.slot_us, page));
+		bcn.open = true;
+
+		/* As phase_check() does it, in time for a first frame at `at`. */
+		run(at - now_us() - p - p * 7u / 10u);
+		moves = rephases;
+		zassert_ok(radiant_ant_channel_close(LIGHT_CH));
+		rephasing = true;
+		reopen_due = radiant_radio_now() + 2000000u;
+		run(at - now_us() - 5000u);
+		zassert_equal(rephases, moves + 1u);
+		zassert_within((int32_t)((uint32_t)radiant_channel_next_slot(LIGHT_CH) - at), 0, 500,
+			       "the first frame is not where the beacon is");
+		zassert_true(bcn.open, "%d: no beacon there", delta[i]);
+
+		tx = counts.light_tx;
+		rx = counts.shared_rx;
+		run(8u * p);
+		zassert_equal(counts.light_tx - tx, 8u, "%d: %u 0x23 frames of 8", delta[i],
+			      counts.light_tx - tx);
+		zassert_equal(counts.shared_rx - rx, 8u, "%d: heard %u of 8", delta[i],
+			      counts.shared_rx - rx);
+		zassert_equal(rephases, moves + 1u);
+		part();
+	}
+}
+#endif
+
+/* The light as the main of one secondary, which stays silent. */
+static void be_main(void)
+{
+	connect(1u);
+	run(2000000u);
+	zassert_equal(open_kind, SH_MASTER);
+	memset(&air24, 0, sizeof(air24));
+	air24.on = true;
+}
+
+/* The loop comes back after the next slot is booked, 2.4 ms after the frame: up
+ * to 5 ms is what a CH572 with group sync does (bench, 2026-12-30). Every third
+ * frame, so that both the event that asks for a marker and the one that says it
+ * has gone come late. */
+ZTEST(join, test_marker_count_when_the_loop_is_late)
+{
+	static const uint32_t stall[] = {0u, 1000u, 3000u, 6000u, 30000u};
+
+	for (uint8_t i = 0u; i < ARRAY_SIZE(stall); i++) {
+		be_main();
+		air24.stall_us = stall[i];
+		air24.stall_nth = 3u;
+		run(40000000u);
+		air24.on = false;
+		zassert_true(air24.markers >= 35u, "%u us: %u markers", stall[i], air24.markers);
+		zassert_equal(air24.wrong, 0u, "%u us: %u of %u markers wrong, the last by %d",
+			      stall[i], air24.wrong, air24.markers, air24.last_wrong);
+		part();
+	}
+}
+
+/* The slot of a marker does not run: the marker goes out a period later, with
+ * the count of the slot it then has. */
+ZTEST(join, test_marker_count_after_a_skipped_slot)
+{
+	unsigned int skipped = 0u;
+	bool again = false;
+
+	be_main();
+	lm.rider_sync_off = true; /* no scan: the next arm is known */
+	run(3000000u);
+	for (unsigned int i = 0u; i < 400u; i++) {
+		unsigned int n = counts.light_tx;
+
+		while (counts.light_tx == n) {
+			run(100u);
+		}
+		/* The 0x23 frame is out and its reply window armed: 0x24 is next. */
+		again = !again && shared_page[1] == RADIANT_LIGHT_PAGE_PHASE;
+		if (again) {
+			unsigned int f = air24.frames;
+
+			fake_radio_force_next_arm(RADIANT_RADIO_ETIME);
+			run(LIGHT_CLOCK_PERIOD_US * 3u / 4u);
+			zassert_equal(air24.frames, f, "the slot was not skipped");
+			skipped++;
+		}
+	}
+	air24.on = false;
+	lm.rider_sync_off = false;
+	zassert_true(skipped >= 20u, "%u", skipped);
+	zassert_true(air24.markers >= 20u, "%u", air24.markers);
+	zassert_equal(air24.wrong, 0u, "%u of %u markers wrong, the last by %d", air24.wrong,
+		      air24.markers, air24.last_wrong);
+	part();
+}
+
+/* Where the pattern is less where the radio's clock is, in 1/32768 s. */
+static uint16_t off_line(void)
+{
+	radiant_time_t now = radiant_radio_now();
+
+	return (uint16_t)(radiant_light_master_cycle_pos(&lm, light_clock_since(&clk, (uint32_t)now)) -
+			  (uint16_t)((now % 2000000u) * 512u / 15625u));
+}
+
+static void no_step(uint16_t before, const char *what)
+{
+	int32_t d = (int16_t)(uint16_t)(off_line() - before);
+
+	TC_PRINT("%s: %d us\n", what, d * 15625 / 512);
+	zassert_within(d, 0, 33, "%s: the pattern moved %d us", what, d * 15625 / 512);
+}
+
+/* The light leaves one message grid for another, as the main and as a secondary of a
+ * main that sends no markers: its pattern runs on, whether the loop is late or not. */
+ZTEST(join, test_the_pattern_runs_on)
+{
+	static const int32_t phase[] = {-50000, -21000, 25000, 60000};
+
+	for (uint8_t i = 0u; i < 2u * ARRAY_SIZE(phase); i++) {
+		uint16_t at;
+
+		memset(&air24, 0, sizeof(air24));
+		air24.on = true;
+		air24.stall_us = i % 2u != 0u ? 5000u : 0u;
+		air24.stall_nth = 3u;
+		run(3000000u);
+
+		at = off_line();
+		connect(1u);
+		run(3000000u);
+		zassert_equal(open_kind, SH_MASTER);
+		no_step(at, "0x23 to main");
+		at = off_line();
+		part();
+		run(2000000u);
+		no_step(at, "main to 0x23");
+
+		at = off_line();
+		main_start(phase[i / 2u], 2u);
+		connect(2u);
+		run(4000000u);
+		zassert_equal(open_kind, SH_SLAVE);
+		zassert_true(shared_rx_at != 0u);
+		no_step(at, "0x23 to secondary");
+		/* The main stops: the search ends 30 s on. */
+		at = off_line();
+		main_t0 = 0u;
+		fake_radio_air_clear();
+		run(35000000u);
+		zassert_equal(lm.role, RADIANT_LIGHT_UNCONNECTED);
+		no_step(at, "secondary to 0x23, main lost");
+		part();
+	}
+	air24.on = false;
 }
 
 ZTEST_SUITE(join, NULL, setup, NULL, NULL, NULL);

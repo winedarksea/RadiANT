@@ -9,7 +9,8 @@ cmake_minimum_required(VERSION 3.20.0)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(radiant_radio_simple_tests)
 
-target_sources(app PRIVATE src/main.c)
+# test_stack.c: the bare-metal ports' look at the end of their stack.
+target_sources(app PRIVATE src/main.c src/test_stack.c)
 # src holds the fake chip's radiant_radio_simple_chip.h.
 target_include_directories(app PRIVATE
 	src

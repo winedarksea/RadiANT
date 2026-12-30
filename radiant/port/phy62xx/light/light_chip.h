@@ -53,13 +53,18 @@ static inline void lb_power_off(void)
 }
 #endif
 
+static inline void lb_drain(void)
+{
+	phy62xx_stack_check();
+	phy62xx_uart_drain();
+}
+
 #define lb_wdt_feed     phy62xx_wdt_feed
 #define lb_reset        phy62xx_reset
 #define lb_start_cause  phy62xx_start_cause
 #define lb_stack_unused phy62xx_stack_unused
 #define lb_puts         phy62xx_uart_puts
 #define lb_printf       phy62xx_uart_printf
-#define lb_drain        phy62xx_uart_drain
 #define lb_flush        phy62xx_uart_flush
 #define lb_getc         phy62xx_uart_getc
 #define lb_store_begin  phy62xx_store_begin

@@ -117,7 +117,9 @@ extern "C" {
  * largest caps.max_filters any planned backend advertises), NOT the policy
  * number. Every decision reads caps.max_filters and clamps to this.
  */
+#ifndef RADIANT_SCHED_MAX_FILTERS /* a small image may name its backend's own */
 #define RADIANT_SCHED_MAX_FILTERS 8u
+#endif
 
 /* "No channel." Returned by queries and accepted nowhere. */
 #define RADIANT_SCHED_CH_NONE 0xFFu

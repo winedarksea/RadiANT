@@ -35,6 +35,7 @@
 #include <radiant/radiant_channel.h> /* RADIANT_CHANNEL_COUNT, for the depth rule */
 #include <radiant/radiant_count.h>
 #include <radiant/radiant_event.h>
+#include <radiant/radiant_own_frame.h>
 
 /* ---------------------------------------------------------------------------
  * Compile-time checks (_Static_assert, not Zephyr's BUILD_ASSERT, since this
@@ -54,8 +55,10 @@ _Static_assert(RADIANT_EVENT_QUEUE_DEPTH <= 4096u,
 
 /* Every channel the wire can name must fit in the burst header's low five
  * bits, which is the whole reason 32 is the target rather than 64. */
-_Static_assert(RADIANT_EVENT_CHANNEL_MAX >= 31u,
+_Static_assert(RADIANT_WIRE_BURST_HEADER_CHANNEL_MASK >= 31u,
 	       "32 channels are no longer expressible in a burst header");
+_Static_assert(RADIANT_EVENT_CHANNEL_MAX + 1u >= RADIANT_CHANNEL_COUNT,
+	       "RADIANT_EVENT_CHANNEL_MAX leaves a channel out");
 
 /* A message this module builds must fit the frame the bridge wraps it in. */
 _Static_assert(RADIANT_EVENT_MSG_MAX <= RADIANT_WIRE_MAX_SIZE_VALUE,
@@ -703,7 +706,7 @@ static bool event_filtered(const struct radiant_event_slot *s)
 }
 
 /* Returns false when the filter swallowed the message. */
-static bool deliver(const struct radiant_event_slot *s)
+static RADIANT_OWN_FRAME bool deliver(const struct radiant_event_slot *s)
 {
 	uint8_t         out[RADIANT_EVENT_MSG_MAX];
 	struct radiant_msg msg;
