@@ -930,7 +930,8 @@ jobs:
           fi
           echo "CH572_SDK_DIR=${sdk}/EVT" >> "${GITHUB_ENV}"
 
-      # The trainer with and without Bluetooth encryption, and with a pairing
+      # The light with group sync (the default, also in a product) and without it;
+      # the trainer with and without Bluetooth encryption, and with a pairing
       # button and its light, and `ble_smp_rx` or `ble_pair_button` read back from each: a misspelt CMake option changes nothing and says so
       # only in a warning.
       - name: Build the light, the heart-rate sensor and the trainer
@@ -945,11 +946,21 @@ jobs:
             test -s "${out}/ch572_${app}.elf"
             test -s "${out}/ch572_${app}.bin"
           }
+          has_sync() {  # group sync's state, in light_main.c
+            "${RISCV_GCC_PREFIX}nm" "${RUNNER_TEMP}/build/$1/ch572_light.elf" | grep ' gsync$'
+          }
           has_pairing() {
             "${RISCV_GCC_PREFIX}nm" "${RUNNER_TEMP}/build/$1/ch572_trainer.elf" | grep ' ble_smp_rx$'
           }
           build light light
-          build light_sync light -DLIGHT_DEFINES=LIGHT_GROUP_SYNC=1
+          build light_product light '-DLIGHT_DEFINES=LIGHT_CONSOLE=0;CH572_RESCUE_USB_MS=0'
+          build light_nosync light -DLIGHT_DEFINES=LIGHT_GROUP_SYNC=0
+          has_sync light
+          has_sync light_product
+          if has_sync light_nosync; then
+            echo "::error::LIGHT_GROUP_SYNC=0 left group sync in the image"
+            exit 1
+          fi
           build hr hr
           build trainer trainer -DBLE_SECURITY=ON
           build trainer_open trainer -DBLE_SECURITY=OFF
