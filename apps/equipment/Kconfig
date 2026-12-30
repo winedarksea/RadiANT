@@ -324,11 +324,12 @@ config RADIANT_BLE_CONN_MIN_INTERVAL_UNITS
 # changer, the aero element's speed sensor) opens and closes it there, which
 # runs a whole scheduler pass, and the store writes settings to flash. On the
 # bench a front derailleur stopped with "Stack overflow, current thread sysworkq"
-# (2026-12-22) on Zephyr's default of 1024. The linked images need up to 2272
+# (2026-12-22) on Zephyr's default of 1024. The linked images need up to 2536
 # bytes (scripts/check_workq_stack.py, which every build runs; an overflow halts
-# the board). A BLE-only component stays at Bluetooth's 2048 and needs up to
-# 1916. Placed before Kconfig.zephyr so that this default comes first.
+# the board). A BLE-only component needs up to 2512, more than Bluetooth's
+# default of 2048. Placed before Kconfig.zephyr so that these defaults come first.
 config SYSTEM_WORKQUEUE_STACK_SIZE
 	default 4096 if EQUIPMENT_ANT
+	default 3072 if EQUIPMENT_BLE
 
 source "Kconfig.zephyr"
