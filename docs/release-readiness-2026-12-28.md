@@ -2,6 +2,8 @@
 
 Checked by: `scripts/check_links.py` for the links. Nothing checks the words.
 
+Some wording was edited for publication. The findings are the same.
+
 ## Outcomes, 2026-12-29
 
 What was done about each finding, by 2026-12-29 (`4117e071`, before 1.4.0 was
@@ -14,7 +16,7 @@ result; the [status table](status.md) says what has been run.
 | Road use of flashing lights (1) | [Steady-only build option](device-profiles.md#321-bike-lights-device-types-0x23-and-0x24), `96a28b50`; maker guide and EU documents say when to use it, `6004c0d0` | Each target market's other lamp requirements |
 | Conformity file and CRA reporting (1) | SBOM starts with 1.4.0 and the public MCUboot key is warned about, `c1372e04` | Per product: assessments, tests, declaration. A reporting contact and a rehearsal |
 | Strap Private mode (1) | Listed as not ready in the [status table](status.md), `c1372e04` | Not built |
-| Vendor rights and fees (2) | None; [third-party.md](third-party.md) states each position | Phyplus and WCH terms, patent clearance, Bluetooth qualification, US host testing, Garmin USB IDs |
+| Vendor rights and fees (2) | None; [third-party.md](third-party.md) states each position | PB-03F and CH572 library licence terms, legal clearance, Bluetooth qualification, US host testing, Garmin USB IDs |
 | Module conditions on the ports (3) | `LIGHT_CERTIFIED_MODULE` and a CH572 modulation setting, `1eee80ef` | The grantee's written position; 6 dB bandwidth and restricted bands at a lab. The CH572 default modulation index is 0.3125, so a certified build sets 0.5 |
 | Flash timing across makers (4, one bike) | Bench tools, `d50e2800`; a lights sitting ran on 2026-12-29 | Its record is not merged yet. No other maker's product has been timed |
 | Sync across riders (4) | Built for all three light chips, tested in simulation | Not merged yet. No chip has run it on a cheap light, and there is no bench record |
@@ -78,9 +80,9 @@ button, network join and remote commands. Check the finished lamp's other local 
 
 Start with the Apache-2.0 RadiANT core, no `sdk-ant`, no Bluetooth service or branding.
 Keep compatibility claims separate from endorsement. The [dependency inventory](third-party.md#L33)
-ties the proprietary stack royalty to the optional backend. [NOTICE](../NOTICE#L76) leaves patent
-clearance open. For PB-03F obtain the vendor rights covering the compiled Phyplus driver. For CH572
-confirm WCH's terms for shipping the linked radio library. The [two SDK entries](third-party.md#L146)
+ties the proprietary stack royalty to the optional backend. [NOTICE](../NOTICE#L76) leaves legal
+clearance open. Obtain the PB-03F vendor's licence terms for its compiled driver, and WCH's terms
+for the linked CH572 radio library. The [two SDK entries](third-party.md#L146)
 explain why access to source or a build is insufficient to settle redistribution.
 
 For a Bluetooth product, budget separately for [Bluetooth SIG qualification](https://www.bluetooth.com/develop-with-bluetooth/qualify/).
