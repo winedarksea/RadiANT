@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include <radiant/radiant_port.h>
+#include <radiant/radiant_port_stack.h>
 #include <radiant/radiant_radio_hal.h>
 
 #include "phy62xx_board.h"
@@ -31,6 +32,7 @@
 #include "rf_phy_driver.h"
 
 extern uint32_t _sbss, _ebss, _stack_top;
+extern uint32_t _sbss_rom1, _ebss_rom1, _sbss_rom2, _ebss_rom2;
 extern uint32_t hclk_per_us, hclk_per_us_shift;
 int main(void);
 void phy62xx_start(void);
@@ -52,18 +54,70 @@ __attribute__((section(".vectors"), used)) const uint32_t phy62xx_vectors[2] = {
 
 #define STACK_PAINT 0x5354434bu /* "STCK" */
 
+static void fill(uint32_t *p, const uint32_t *end, uint32_t v)
+{
+	while (p < end) {
+		*p++ = v;
+	}
+}
+
+#if PHY62XX_ROM_RAM_CHECK
+/* The two parts of the ROM's data that phy62xx.ld can give an image, in blocks
+ * of 64 bytes: a sum of each as the ROM left it at the start. Nothing is
+ * written there, so the ROM's functions find the values they set. */
+#define ROM_RAM_BLOCK  16u /* words */
+#define ROM_RAM_BLOCKS 49u
+static const struct {
+	uint32_t at;
+	uint32_t words;
+} rom_ram[] = {{0x1fff0b88u, 0x474u / 4u}, {0x1fff1088u, 0x7b0u / 4u}};
+static uint32_t rom_ram_sum[ROM_RAM_BLOCKS];
+
+/* Notes the sums, or counts the blocks that differ from them. */
+static uint32_t rom_ram_scan(bool note, uint32_t *first)
+{
+	uint32_t n = 0u;
+	uint32_t b = 0u;
+
+	for (uint32_t i = 0u; i < 2u; i++) {
+		const volatile uint32_t *p = (const volatile uint32_t *)rom_ram[i].at;
+
+		for (uint32_t w = 0u; w < rom_ram[i].words; w += ROM_RAM_BLOCK, b++) {
+			uint32_t sum = 0u;
+
+			for (uint32_t k = w; k < w + ROM_RAM_BLOCK && k < rom_ram[i].words; k++) {
+				sum = ((sum << 5) | (sum >> 27)) + p[k];
+			}
+			if (note) {
+				rom_ram_sum[b] = sum;
+			} else if (sum != rom_ram_sum[b] && n++ == 0u) {
+				*first = rom_ram[i].at + 4u * w;
+			}
+		}
+	}
+	return n;
+}
+
+uint32_t phy62xx_rom_ram_touched(uint32_t *first)
+{
+	*first = 0u;
+	return rom_ram_scan(false, first);
+}
+#endif
+
 __attribute__((used)) static void c_start(void)
 {
 	uint32_t *sp;
 
-	for (uint32_t *p = &_sbss; p < &_ebss; p++) {
-		*p = 0u;
-	}
+	fill(&_sbss, &_ebss, 0u);
+	fill(&_sbss_rom1, &_ebss_rom1, 0u);
+	fill(&_sbss_rom2, &_ebss_rom2, 0u);
+#if PHY62XX_ROM_RAM_CHECK
+	(void)rom_ram_scan(true, NULL);
+#endif
 	/* Paint the stack below this frame, for phy62xx_stack_unused(). */
 	__asm volatile("mov %0, sp" : "=r"(sp));
-	for (uint32_t *p = &_ebss; p < sp - 16; p++) {
-		*p = STACK_PAINT;
-	}
+	fill(&_ebss, sp - 16, STACK_PAINT);
 	(void)main();
 	phy62xx_reset();
 }
@@ -78,14 +132,34 @@ __attribute__((naked, used)) void phy62xx_start(void)
 		       ".ltorg");
 }
 
+static __attribute__((noinline)) uint32_t stack_painted(uint32_t words)
+{
+	return radiant_port_stack_painted(&_ebss, words, STACK_PAINT);
+}
+
 uint32_t phy62xx_stack_unused(void)
 {
-	const uint32_t *p = &_ebss;
+	return 4u * stack_painted(((uintptr_t)&_stack_top - (uintptr_t)&_ebss) / 4u);
+}
 
-	while (p < &_stack_top && *p == STACK_PAINT) {
-		p++;
+/* SLEEP_R[2] keeps its value over a reset. Other firmware may use it (THB2 keeps
+ * the time of day there), so only this value counts: phy62xx_board_init() makes
+ * it PHY62XX_START_STACK, and anything else 0. */
+#define STACK_MAGIC 0x4B415453u
+/* An image that fails at every start must still answer ramload.py. In wraps of
+ * TIM3, 4.2 s each. Two: the first may come at once, because an image loaded
+ * into RAM finds the timer running. */
+#define STACK_GRACE 2u
+
+/* phy62xx.ld keeps the loader's window above these words: PHY62XX_STACK_MIN is
+ * more than the window's distance from the top. */
+void phy62xx_stack_check(void)
+{
+	if (radiant_port_stack_spent(stack_painted(RADIANT_PORT_STACK_GUARD),
+				     (uint32_t)(phy62xx_ticks() >> 24), STACK_GRACE)) {
+		AP_AON->SLEEP_R[2] = STACK_MAGIC;
+		phy62xx_reset();
 	}
-	return (uint32_t)((uintptr_t)p - (uintptr_t)&_ebss);
 }
 
 /* ── Watchdog and reset ─────────────────────────────────────────────────── */
@@ -504,7 +578,7 @@ void phy62xx_power_off(uint8_t wake_gpio, bool active_low)
 
 uint32_t phy62xx_start_cause(void)
 {
-	return AP_AON->SLEEP_R[0];
+	return AP_AON->SLEEP_R[0] | AP_AON->SLEEP_R[2];
 }
 
 /* ── Fault ──────────────────────────────────────────────────────────────── */
@@ -543,6 +617,8 @@ void phy62xx_board_init(void)
 	DCDC_CONFIG_SETTING(0x0a);
 	DCDC_REF_CLK_SETTING(1);
 	DIG_LDO_CURRENT_SETTING(1);
+
+	AP_AON->SLEEP_R[2] = (AP_AON->SLEEP_R[2] == STACK_MAGIC) ? PHY62XX_START_STACK : 0u;
 
 	radiant_phy62xx_timebase_start();
 	wdt_init();

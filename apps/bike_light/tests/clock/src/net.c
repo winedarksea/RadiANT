@@ -241,7 +241,7 @@ static void sample(uint64_t t)
 
 static void timer_fire(struct light *l, uint64_t t)
 {
-	if (light_clock_event(&l->clk, local_us(l, t), false)) {
+	if (light_clock_timer(&l->clk, local_us(l, t))) {
 		radiant_light_master_tick(&l->lm);
 	}
 	l->timer_ns += l->period_ns;
@@ -283,7 +283,7 @@ static void sec_rx(struct light *l, uint64_t t, const uint8_t *frame)
 	uint32_t now = local_us(l, t);
 	bool acked;
 
-	if (l->clk.have) {
+	if (l->clk.known != 0u) {
 		if ((uint32_t)(now - l->clk.last_us) < LIGHT_CLOCK_PERIOD_US / 2u) {
 			l->timer_first++;
 		} else {
@@ -577,7 +577,7 @@ ZTEST(light_net, test_garmin_main_timing_counts_each_message_once)
 		struct radiant_light_master_cfg c = maker(1);
 		struct light *l = &L[1];
 		uint64_t t = T0_NS;
-		uint32_t want = 1u;
+		uint32_t want;
 
 		order = ORDER_RANDOM;
 		rng = 0xC0FFEEu + p;
@@ -591,17 +591,23 @@ ZTEST(light_net, test_garmin_main_timing_counts_each_message_once)
 			      0);
 		(void)radiant_light_master_action(&l->lm, &a);
 		sec_rx(l, t + rx_lat_ns(), poll);
-		zassert_equal(l->lm.tick, 1u);
+		want = l->lm.tick;
 		for (size_t i = 0u; i < ARRAY_SIZE(garmin_gaps_us); i++) {
 			uint64_t rx;
 
 			t += (uint64_t)garmin_gaps_us[i] * 1000u;
+			if (i == LIGHT_CLOCK_SETTLE) {
+				/* While it finds the grid, a frame earlier than the
+				 * first ones runs the pattern on without a tick. */
+				zassert_within(l->lm.tick, want, LIGHT_CLOCK_SETTLE);
+				want = l->lm.tick;
+			}
 			want += (garmin_gaps_us[i] + LIGHT_CLOCK_PERIOD_US / 2u) /
 				LIGHT_CLOCK_PERIOD_US;
 			rx = t + rx_lat_ns();
 			advance(rx);
 			sec_rx(l, rx, poll);
-			zassert_equal(l->lm.tick, want, "%d ppm, frame %zu: %u ticks for %u messages",
+			zassert_true(i < LIGHT_CLOCK_SETTLE || l->lm.tick == want, "%d ppm, frame %zu: %u ticks for %u messages",
 				      (int)ppm[p], i + 1u, l->lm.tick, want);
 		}
 	}

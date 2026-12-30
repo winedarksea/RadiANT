@@ -51,8 +51,8 @@ The fixture's console prints it at start and in `light status`.
   that [the registry's rule](../../docs/profile-registry.md#device-numbers-the-provisioning-rule)
   asks for, but lights are its exception: a new owner cannot get another one.
 
-**RAM.** `CONFIG_RADIANT_MAX_CHANNELS` is 3 here: the light's own channel, the
-shared one and the group sync scan. The stack's default of 32 is for a dongle and
+**RAM.** `CONFIG_RADIANT_MAX_CHANNELS` is 4 here: the light's own channel, the
+shared one, the group sync beacon and its scan. The stack's default of 32 is for a dongle and
 takes about 16 KB more RAM (added up from the stack's object files, not measured on
 an image). At 16 channels or fewer the event queue also drops from 64 to 32 slots.
 
@@ -226,8 +226,8 @@ get in step (2026-12-29). A light that hears no shared frame for 1.5 s after joi
 therefore moves its slot as if the shared slot were on it. If it still hears nothing it
 moves again every 8 s: four moves at most before its 30 s search ends.
 A controller that follows the light's own channel has to find it again after each.
-`tests/join` runs the ports' whole light against a main at every phase, on a
-simulated radio. [On the bench](../../docs/evidence/bench/2026-12-29-lights.md#joining) (three lights), without the
+`tests/join` runs the ports' whole light, without and with group sync, against a main at every
+phase, on a simulated radio. [On the bench](../../docs/evidence/bench/2026-12-29-lights.md#joining) (three lights), without the
 fix 2 of 50 network starts formed no network in 90 s and 1 of 144 joins was 8 s or more late;
 with it, 0 of 180 joins in 60 starts. That is too few to show a difference: the evidence for the
 fix is the simulation.
@@ -241,12 +241,25 @@ to find one of them.
 from before the command gets it again, up to four times ([device-profiles.md](../../docs/device-profiles.md)
 section 3.21).
 
-**Group sync across riders** (`CONFIG_RADIANT_LIGHT_GROUP_SYNC=y` in
-`prj.conf`, `docs/device-profiles.md` §3.21). The light sends page `0xF9`
-every 8th message of its `0x23` rotation, its position stamped for the
-frame's transmission (`light_group_tx_us()`, 150 us after the event). A
-second channel, `SCAN_CH`, is a receive-only background scan for device
-type `0x23` with RX timestamps, opened for 1.1 s every 20 s (every 5 s in the
+**Group sync across riders** (`docs/device-profiles.md` §3.21) is on by default, on
+every board (`CONFIG_RADIANT_LIGHT_GROUP_SYNC=y` in `prj.conf`), and on the CH572 and
+PB-03F lights where it fits. On the bench three lights on one desk
+[flashed within 7.3 ms](../../docs/evidence/bench/2026-12-29-rider-sync.md) of each other; range and more than three
+riders are not tested. It costs two more radio channels, one for a beacon about every
+0.6 s and one for a receiver that is on 1.1 s in every 20 s; what that takes from a
+battery has not been measured. **To turn it off**, build with
+`-DCONFIG_RADIANT_LIGHT_GROUP_SYNC=n`: two channels, no beacon and no scan. A main
+light without it keeps its whole network out of step with other riders. So a
+steady-only light has it too, though nothing shows on it: as a main light it passes
+the group's timing on. For one that is always used alone, turn it off. Channel `BEACON_CH`
+sends the sync beacon on a channel ID that every light shares (device type
+`0x68`), 0.4-0.7 s after the last one and at a random place clear of the light's
+own slots. `src/light_beacon.h` decides when, and what the page says. The channel
+is opened for each beacon and closed after it: radiant books a master's first
+frame as the channel opens, with the page written last, so
+`src/light_beacon_radio.h` opens it once to write the page and once more to send
+it. Channel `SCAN_CH` is a receive-only background scan for the same ID with RX
+timestamps, opened for 1.1 s every 20 s (every 5 s in the
 first minute) at the lowest search priority. `light_group_step()` runs every
 100 ms: it opens and closes the scan, and passes the sync module's
 corrections to the light master, which applies them at the next tick. The

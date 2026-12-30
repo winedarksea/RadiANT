@@ -4731,48 +4731,43 @@ class TestLightMaster(unittest.TestCase):
             self.set_mode(m, 0, mode)
         return m
 
-    @staticmethod
-    def next_f9(m, limit):
-        """Messages until the next 0xF9 (or -1): (count, decoded, body)."""
-        for i in range(1, limit + 1):
-            m.tick()
-            b = m.next_at(1000)
-            if b[0] == ap.LGT_PAGE_GROUP:
-                g = ap.decode_lgt_group(b)
-                assert g is not None
-                return i, g, b
-        return -1, None, None
-
-    def test_group_page_in_the_rotation(self):
+    def test_group_not_in_the_rotation(self):
+        """The group's phase goes out on the beacon's own channel."""
         m = self.init_group(ap.LGT_MODE_BEACON)
-        self.assertEqual(self.next_f9(m, 40)[0], -1, "no domain yet")
-        m.group_set(4242, 3)
-        n, g, b = self.next_f9(m, 8)
-        self.assertGreater(n, 0)
-        self.assertEqual(b[5] | (b[6] << 8), 4242)
-        self.assertEqual(b[7], 3)
-        self.assertFalse(g["relay"])
-        self.assertEqual(g["pos"], m.cycle_pos(1000))
-        self.assertEqual(self.next_f9(m, 9)[0], ap.LGT_GROUP_EVERY)
-        # A page 1 event takes the slot: the 0xF9 is owed, not dropped.
-        for _ in range(7):
+        m.group_set(4242, 3 | ap.LGT_GROUP_RELAY)
+        self.assertEqual((m.group_domain, m.group_age), (4242, 3 | ap.LGT_GROUP_RELAY))
+        for _ in range(40):
             m.tick()
-            m.next_at(1000)
-        self.set_mode(m, 0, 6)
-        self.assertEqual(self.next_f9(m, 9)[0], 1 + ap.LGT_EVENT_REPEATS,
-                         "after the event repeats")
+            self.assertNotEqual(m.next()[0], 0xF9)
         # Mode 0. NOTE: the C case sends mode 0 with beam "keep", which
         # changes nothing (apply_settings sets a mode only when it is not
         # 0); beam off is what turns a light off.
         self.assertTrue(m.rx(self.settings(self.OFF_ALL, 0, beam=ap.LGT_BEAM_OFF, index=0)))
         self.assertEqual(m.mode, 0)
         self.assertEqual(m.group_role(), ap.LGT_SYNC_OFF)
-        self.assertEqual(self.next_f9(m, 40)[0], -1, "mode 0: nothing to sync")
         m = self.tail()                 # built without group sync
         self.set_mode(m, 0, ap.LGT_MODE_BEACON)
-        m.group_set(4242, 3)
         self.assertEqual(m.group_role(), ap.LGT_SYNC_OFF)
-        self.assertEqual(self.next_f9(m, 40)[0], -1)
+
+    def test_beacon_codec(self):
+        """radiant/tests/src/test_light_beacon.c's cases."""
+        b = ap.encode_lgt_beacon(0xBEEF, 23001, 0x1234, 5, True)
+        self.assertEqual(b, bytes([0x01, 0xEF, 0xBE, 0xD9, 0x59, 0x34, 0x12, 0x85]))
+        self.assertEqual(ap.decode(b, ap.LGT_BEACON_DEVICE_TYPE),
+                         {"page": 1, "pos": 0xBEEF, "domain": 23001, "sender": 0x1234,
+                          "age": 5, "relay": True})
+        for args in ((0, 0, 7, 0), (0, 1, 0, 0), (0, 1, 7, ap.LGT_SYNC_AGE_MAX + 1)):
+            self.assertRaises(ValueError, ap.encode_lgt_beacon, *args)
+        oldest = ap.decode_lgt_beacon(ap.encode_lgt_beacon(0, 1, 7, ap.LGT_SYNC_AGE_MAX, True))
+        self.assertEqual((oldest["age"], oldest["relay"]), (72, True))
+        good = ap.encode_lgt_beacon(0, 1, 7, 0)
+        for page in range(256):
+            self.assertEqual(ap.decode_lgt_beacon(bytes([page]) + good[1:]) is not None, page == 1)
+        for i, v in ((0, 2), (3, 0), (5, 0), (7, 0x80 | (ap.LGT_SYNC_AGE_MAX + 1))):
+            bad = bytearray(good)
+            bad[i] = v
+            self.assertIsNone(ap.decode_lgt_beacon(bytes(bad)), i)
+        self.assertIn("raw", ap.decode(bytes(8), ap.LGT_BEACON_DEVICE_TYPE))
 
     def test_mode_0_with_beam_keep_changes_nothing(self):
         """What the C group-rotation case sends for "mode 0"."""
@@ -4821,19 +4816,13 @@ class TestLightMaster(unittest.TestCase):
         self.assertEqual(m.group_role(), ap.LGT_SYNC_LEAD, "10 s without one: a foreign main")
         self.assertTrue(m.rx_shared(ap.encode_lgt_phase(ap.LGT_MODE_BEACON, 9)))
         self.assertEqual(m.group_role(), ap.LGT_SYNC_FOLLOW)
-        for _ in range(ap.LGT_FOREIGN_MSGS - 1):
+        for _ in range(ap.LGT_SILENT_MSGS - 1):
             m.tick()
         self.assertEqual(m.group_role(), ap.LGT_SYNC_FOLLOW)
         m.tick()
-        self.assertEqual(m.group_role(), ap.LGT_SYNC_LEAD, "10 s")
+        self.assertEqual(m.group_role(), ap.LGT_SYNC_LEAD, "40 s")
         self.assertTrue(m.rx_shared(ap.encode_lgt_phase(ap.LGT_MODE_BEACON, 9, True)))
         self.assertEqual(m.group_role(), ap.LGT_SYNC_OFF)
-        # A follower's 0xF9 is marked relay.
-        self.assertTrue(m.rx_shared(ap.encode_lgt_phase(ap.LGT_MODE_BEACON, 9)))
-        m.group_set(4242, 3 | ap.LGT_GROUP_RELAY)
-        n, g, _ = self.next_f9(m, 8)
-        self.assertGreater(n, 0)
-        self.assertTrue(g["relay"])
 
     def test_group_small_correction(self):
         """A small move back is held too (no dark segment grows) but is not
@@ -4844,7 +4833,7 @@ class TestLightMaster(unittest.TestCase):
         self.assertEqual(m.level(0)[0], ap.LGT_LEVEL_OFF)
         p0 = m.cycle_pos(0)
         m.group_correct(-600)
-        self.assertFalse(m.group_busy(), "small: the 0xF9 goes on")
+        self.assertFalse(m.group_busy(), "small: the beacon goes on")
         self.assertEqual(m.cycle_pos(0), p0, "dark: nothing moves yet")
         for _ in range(16):
             m.tick()
@@ -5014,18 +5003,13 @@ class TestLightMaster(unittest.TestCase):
                              (sub, (self.net_count(m) + 1 + carry) & 0xFFFF), cnt)
 
     def test_group_pages_decode_for_sniffers(self):
-        g = ap.encode_lgt_group(0xBEEF, 23001, 5, True)
-        d = ap.decode(g, ap.LGT_DEVICE_TYPE)
-        self.assertEqual((d["page"], d["pos"], d["domain"], d["age"], d["relay"]),
-                         (0xF9, 0xBEEF, 23001, 5, True))
-        self.assertEqual(ap.encode_lgt_page(d), g)
         c = ap.encode_lgt_group_cmd(3, 7, True)
         d = ap.decode(c, ap.LGT_DEVICE_TYPE)
         self.assertEqual((d["page"], d["index"], d["seq"], d["on"]), (0xFA, 3, 7, True))
         self.assertEqual(ap.encode_lgt_page(d), c)
         d = ap.decode(ap.lgt_to_shared(c), ap.LGT_SHARED_DEVICE_TYPE)
         self.assertEqual((d["page"], d["index"], d["shared"]), (0xFA, 3, True))
-        bad = g[:5] + b"\x00\x00" + g[7:]          # domain 0: opaque, still carried
+        bad = c[:5] + b"\x02" + c[6:]             # a reserved flag: opaque, still carried
         d = ap.decode(bad, ap.LGT_DEVICE_TYPE)
         self.assertTrue(d["manufacturer_specific"])
         self.assertEqual(ap.encode_lgt_page(d), bad)
@@ -5280,7 +5264,7 @@ class TestLightMaster(unittest.TestCase):
 
 
 class TestLightSync(unittest.TestCase):
-    """ap.LightSync and the 0xF9/0xFA codecs, the mirror of
+    """ap.LightSync and page 0xFA's codec, the mirror of
     radiant_light_sync.c: the same cases as radiant/tests/src/test_light_sync.c."""
 
     LEAD, FOLLOW, OFF = ap.LGT_SYNC_LEAD, ap.LGT_SYNC_FOLLOW, ap.LGT_SYNC_OFF
@@ -5310,27 +5294,6 @@ class TestLightSync(unittest.TestCase):
         return 0 if c is None else c
 
     # -- codecs --
-    def test_group_codec(self):
-        b = ap.encode_lgt_group(0xBEEF, 23001, 5, True)
-        self.assertEqual(b, bytes([0xF9, 0x52, 0x01, 0xEF, 0xBE, 0xD9, 0x59, 0x85]))
-        self.assertEqual(ap.decode_lgt_group(b), {"page": 0xF9, "pos": 0xBEEF,
-                                                  "domain": 23001, "age": 5, "relay": True})
-        with self.assertRaises(ValueError, msg="domain 0"):
-            ap.encode_lgt_group(0xBEEF, 0, 5)
-        with self.assertRaises(ValueError, msg="age"):
-            ap.encode_lgt_group(0xBEEF, 1, ap.LGT_SYNC_AGE_MAX + 1)
-        b = bytearray(ap.encode_lgt_group(0, 1, 0))
-        b[2] = 2
-        self.assertIsNone(ap.decode_lgt_group(b), "version")
-        b[2], b[1] = 1, 0x53
-        self.assertIsNone(ap.decode_lgt_group(b), "signature")
-        b[1], b[7] = 0x52, 0x80 | (ap.LGT_SYNC_AGE_MAX + 1)
-        self.assertIsNone(ap.decode_lgt_group(b), "age 73 with relay")
-        b[7] = 0x80 | ap.LGT_SYNC_AGE_MAX
-        g = ap.decode_lgt_group(b)
-        self.assertIsNotNone(g, "age 72 with relay")
-        self.assertTrue(g["relay"] and g["age"] == ap.LGT_SYNC_AGE_MAX)
-
     def test_cmd_codec(self):
         b = ap.encode_lgt_group_cmd(0, 7, False)
         self.assertEqual(b, bytes([0xFA, 0x00, 0x52, 0x01, 0x07, 0x00, 0xFF, 0xFF]))
@@ -5347,7 +5310,7 @@ class TestLightSync(unittest.TestCase):
     def test_decoders_fuzz(self):
         """Any 8 bytes decode to a value that encodes back to them, or are
         refused (the C case's generator and steering), and the sniffer path
-        re-encodes every 0xF9/0xFA frame byte for byte."""
+        re-encodes every 0xFA frame byte for byte."""
         x = 0x12345678
         ok_g = ok_c = 0
         for i in range(40000):
@@ -5356,25 +5319,25 @@ class TestLightSync(unittest.TestCase):
                 x = (x * 1664525 + 1013904223) & 0xFFFFFFFF
                 b[k] = x >> 24
             if i & 1:
-                b[0] = 0xF9 if i & 2 else 0xFA
-                b[1 if i & 2 else 2] = 0x52
-                b[2 if i & 2 else 3] = 0x01
+                b[0] = 0x01 if i & 2 else 0xFA
+                if not i & 2:
+                    b[2:4] = b"\x52\x01"
                 if not i & 2 and i & 4:
                     b[1] &= 0x3F
                     b[5] &= 0x01
-            g = ap.decode_lgt_group(b)
+            g = ap.decode_lgt_beacon(b)
             if g is not None:
                 ok_g += 1
                 self.assertTrue(g["domain"] != 0 and g["age"] <= ap.LGT_SYNC_AGE_MAX)
-                self.assertEqual(ap.encode_lgt_group(g["pos"], g["domain"], g["age"],
-                                                     g["relay"]), bytes(b))
+                self.assertEqual(ap.encode_lgt_beacon(g["pos"], g["domain"], g["sender"],
+                                                      g["age"], g["relay"]), bytes(b))
             c = ap.decode_lgt_group_cmd(b)
             if c is not None:
                 ok_c += 1
                 self.assertLessEqual(c["index"], 63)
                 self.assertEqual(ap.encode_lgt_group_cmd(c["index"], c["seq"], c["on"])[:6],
                                  bytes(b[:6]), "bytes 6-7 are reserved")
-            if b[0] == 0xF9 or (b[0] == 0xFA and c is None):
+            if b[0] == 0xFA and c is None:
                 d = ap.decode(bytes(b), ap.LGT_DEVICE_TYPE)
                 self.assertEqual(ap.encode_lgt_page(d), bytes(b))
         self.assertTrue(ok_g > 100 and ok_c > 100, "the fuzz reached the decoders")
@@ -5415,12 +5378,28 @@ class TestLightSync(unittest.TestCase):
         self.open_window()
         self.assertEqual(self.now - a, ap.LGT_SYNC_PERIOD_MS)
 
+    def test_schedule_second_look_comes_soon(self):
+        """3 s after a window that heard a domain to join, once."""
+        self.open_window()
+        self.close_window()
+        self.now += 100000
+        self.open_window()
+        gaps = []
+        for i in range(4):
+            a = self.now
+            self.hear(200, 200, 40, False, 1000 * i)
+            self.close_window()
+            self.open_window()
+            gaps.append(self.now - a)
+        self.assertEqual(gaps, [ap.LGT_SYNC_CONFIRM_PERIOD_MS] + [ap.LGT_SYNC_PERIOD_MS] * 3)
+        self.assertEqual(self.s.stats["switches"], 0)
+
     def test_off_role_scans_nothing_and_restarts_burst(self):
         self.now += 200000
         for _ in range(1000):
             self.assertFalse(self.s.step(self.now, self.OFF, 0, False))
             self.now += 100
-        self.assertIsNone(self.s.advert(), "no 0xF9 while off")
+        self.assertIsNone(self.s.advert(), "no beacon while off")
         self.assertTrue(self.s.step(self.now, self.LEAD, 0, False), "back on: scans at once")
         self.close_window()
         self.open_window()
@@ -5597,7 +5576,7 @@ class TestLightSync(unittest.TestCase):
         self.hear(200, 100, 0, False, 100)
         self.close_window(busy=True)
         self.assertEqual(self.take(), 0, "still absorbing the last one")
-        self.assertIsNone(self.s.advert(), "no 0xF9 mid-hold")
+        self.assertIsNone(self.s.advert(), "no beacon mid-hold")
         self.open_window()
         self.hear(300, 50, ap.LGT_SYNC_AGE_MAX, False, 1000)   # an older domain: not taken
         self.close_window(busy=True)
@@ -5897,7 +5876,7 @@ class TestLightSync(unittest.TestCase):
         self.close_window()
         self.assertEqual(self.take(), 0, "tripped: nothing")
         self.assertEqual(self.s.stats["trips"], 1)
-        self.assertIsNone(self.s.advert(), "no 0xF9 while tripped")
+        self.assertIsNone(self.s.advert(), "no beacon while tripped")
         for _ in range(0, ap.LGT_SYNC_TRIP_MS - 1000, 1000):
             self.assertFalse(self.s.step(self.now, self.LEAD, 0, False), "no scan")
             self.now += 1000

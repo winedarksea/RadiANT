@@ -36,6 +36,7 @@
 #include <radiant/radiant_diag.h>
 #include <radiant/radiant_frame.h>
 #include <radiant/radiant_noise.h>
+#include <radiant/radiant_own_frame.h>
 /* Only with the option: see power_note_end() for why. */
 #if defined(CONFIG_RADIANT_POWER_DIAG)
 #include <radiant/radiant_power_diag.h>
@@ -2437,7 +2438,7 @@ static enum step arm_rx_leader(uint8_t leader, radiant_time_t earliest,
 	return arm_rx_window(leader, RX_FLOOR(sl, earliest), limit);
 }
 
-static enum step arm_tx_op(uint8_t ch)
+static RADIANT_OWN_FRAME enum step arm_tx_op(uint8_t ch)
 {
 	struct sched_slot *sl = &s.ch[ch];
 	struct radiant_tx_req  req;

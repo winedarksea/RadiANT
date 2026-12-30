@@ -118,6 +118,7 @@ endif()
 # radiant/include/radiant/radiant_ant.h on top of radiant's modules. The generated backend
 # fragment above forces CONFIG_RADIANT_ANT_API=y unconditionally.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../common/sources.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/radiant_workq_stack.cmake")
 
 # ── radiant/src/profiles ────────────────────────────────────────────────────
 #

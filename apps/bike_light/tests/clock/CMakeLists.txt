@@ -4,7 +4,7 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(bike_light_clock)
 
 target_sources(app PRIVATE src/main.c src/glue.c src/net.c src/group.c src/duty.c src/slot.c
-  src/button.c src/devnum.c src/steady.c)
+  src/button.c src/devnum.c src/steady.c src/step.c)
 target_include_directories(app PRIVATE ../../src ../../../../radiant/include)
 # steady.c tests the default button lists of a steady-only light, button.c those
 # of any other: the ports' from their light_config.h (stub/ stands in for a
@@ -34,10 +34,15 @@ set_source_files_properties(src/button.c PROPERTIES
 set_source_files_properties(src/steady.c PROPERTIES
   COMPILE_DEFINITIONS "STEADY_KCONFIG_BUTTON_MODES=${steady_modes}"
   INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/stub;${CMAKE_CURRENT_SOURCE_DIR}/../../../../radiant/port/light")
+# -DLIGHT_SYNC_MANY=10: ten times the seeds of group.c's test_many_seeds.
+if(DEFINED LIGHT_SYNC_MANY)
+  target_compile_definitions(app PRIVATE MANY=${LIGHT_SYNC_MANY}u)
+endif()
 # light_glue.h runs radiant_light_master: the light and what it links against.
 target_sources(app PRIVATE
   ../../../../radiant/src/profiles/radiant_light_master.c
   ../../../../radiant/src/profiles/radiant_light_sync.c
+  ../../../../radiant/src/profiles/radiant_light_beacon.c
   ../../../../radiant/src/profiles/radiant_profile_light.c
   ../../../../radiant/src/profiles/radiant_profile_common.c
   ../../../../radiant/src/profiles/radiant_profile_bits.c

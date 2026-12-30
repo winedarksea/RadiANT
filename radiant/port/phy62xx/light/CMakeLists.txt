@@ -24,16 +24,24 @@ include(${RADIANT_ROOT}/port/phy62xx/phy62xx.cmake)
 add_executable(radiant_light
 	${RADIANT_ROOT}/port/light/light_main.c
 	light_chip.c
+	${RADIANT_ROOT}/port/phy62xx/phy62xx_mem.c
 	${RADIANT_ROOT}/port/phy62xx/phy62xx_store.c)
+# As in ../trainer/trainer_app.cmake: link-time optimisation would turn its loop
+# into a call of itself.
+set_source_files_properties(${RADIANT_ROOT}/port/phy62xx/phy62xx_mem.c PROPERTIES
+	COMPILE_OPTIONS "-fno-lto;-fno-builtin;-fno-tree-loop-distribute-patterns")
 target_include_directories(radiant_light PRIVATE
 	${CMAKE_CURRENT_LIST_DIR}
 	${RADIANT_ROOT}/port/light
 	# apps/bike_light's pattern clock, dimming, button and tick order, shared.
 	${RADIANT_ROOT}/../apps/bike_light/src)
 target_compile_definitions(radiant_light PRIVATE ${LIGHT_DEFINES})
-# -fno-tree-forwprop: 600 B smaller with GCC 14.3, and the console build does
-# not fit without it.
-target_compile_options(radiant_light PRIVATE -Wall -fno-tree-forwprop)
+# Smaller with GCC 14.3: 600 B without forwprop, 200 B without the next two, and
+# 150 to 280 B without the last three (without them the lights with group sync
+# leave less than 2 KB of stack, and do not link).
+target_compile_options(radiant_light PRIVATE -Wall -fno-tree-forwprop -fno-tree-loop-im
+	-fno-tree-switch-conversion -fno-move-loop-invariants -fno-jump-tables
+	-fno-tree-tail-merge)
 radiant_baremetal_add(radiant_light NO_NOISE_LOG PROFILES light
 	CONFIG_HEADER ${CMAKE_CURRENT_LIST_DIR}/radiant_config.h)
 phy62xx_image(radiant_light)

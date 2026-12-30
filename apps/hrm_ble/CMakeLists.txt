@@ -149,6 +149,7 @@ endif()
 # with apps/dongle verbatim anyway, so nothing here fails silently if that
 # ever changes.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../common/sources.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/radiant_workq_stack.cmake")
 
 # ── radiant/src/profiles ───────────────────────────────────────────────
 #

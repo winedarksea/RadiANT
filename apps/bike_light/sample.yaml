@@ -59,6 +59,15 @@ tests:
       - RADIANT_BACKEND=nrf
       - "bike_light_EXTRA_CONF_FILE=light.conf;module.conf"
 
+  # The same without group sync across riders: no beacon, no scan, two channels.
+  bike_light.light_no_sync:
+    platform_allow:
+      - nrf52dk/nrf52832
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - "bike_light_EXTRA_CONF_FILE=light.conf;module.conf"
+      - CONFIG_RADIANT_LIGHT_GROUP_SYNC=n
+
   # BENCH ONLY: the same with the console and `light crash`.
   bike_light.light_bench:
     platform_allow:

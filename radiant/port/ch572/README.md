@@ -9,10 +9,12 @@ only connection to the PC is its USB-C socket.
 **State, 2026-12-25: RadiANT runs on it.** A heart-rate sensor and a bike light
 work with a Garmin Edge 1040 and with a RadiANT dongle on an nRF5340. The light
 runs a light network or joins one, also with the Zephyr light
-([bench record](../../../docs/evidence/bench/2026-12-25-ch572.md)). Not yet
-tried: a Garmin stick or watch, range, the trainer's pairing button, a wired
-button on the light, the light's off mode and its wake (built 2026-12-29, not
-run on a board), and running from anything but USB power. A smart trainer runs over ANT+ and Bluetooth
+([bench record](../../../docs/evidence/bench/2026-12-25-ch572.md)). On
+2026-12-30 the light's off mode and wake and the trainer's pairing button worked
+on one board, with a wire to ground as the button
+([record](../../../docs/evidence/bench/2026-12-30-hands-on.md)). Not yet
+tried: a Garmin stick or watch, range, a real push button, the current in off
+mode, and running from anything but USB power. A smart trainer runs over ANT+ and Bluetooth
 at once, on the [same radio](#bluetooth-beside-radiant).
 
 | File | What it is |
@@ -114,6 +116,13 @@ The loader runs first after every reset. It starts the app, or stays when:
 With an app to go to and no command for 30 s it starts the app again, except
 after reason 3 while a PC is connected. The watchdog (0.33 s) is running before
 the app's first instruction, so an app that hangs at once comes back too.
+
+**A stack used to its end is a fault too.** Every pass through `ch572_board_poll()`
+looks at the lowest 64 B of the stack, which the start code painted. If anything was
+written there, variables may be overwritten, and the chip resets as after a fault:
+`last fault: cause 0x100`. If it happens in the first 5 s of every start, the third such
+start in a row ends in the loader, reason 3. A light comes back in its stored mode. It can miss a function that leaves 64 B or more of its
+frame unwritten just there. This check has not run on a board yet.
 
 Reason 2 is for the bench. A product, which runs without USB, sets
 `CH572_RESCUE_USB_MS` to 0.
@@ -236,7 +245,8 @@ The times, their order and the light are those of
 - The console prints `pairing open`, `pairing closed` and `every pairing erased`. In this build `K 0` does
   what the 15 s do.
 - It costs 2.1 KB of flash and no more static SRAM than the build without. The logic is tested on the PC.
-  **No button and no light have been tried on a board.**
+  Tried on one board (2026-12-30): a wire to ground for the button, an LED on PA4, a Windows PC
+  as the app ([record](../../../docs/evidence/bench/2026-12-30-hands-on.md#h4-the-trainers-pairing-button)). No real button has been tried.
 
 What sharing the radio takes:
 
@@ -248,7 +258,10 @@ What sharing the radio takes:
   due 150 us after a packet.
 - Watch the stack: it is what SRAM is left, 1.6 KB. The deepest case is a radio
   interrupt while the main loop plans a message. With both radios commanded at
-  once 444 to 492 bytes were never used. `C` on the console prints the figure.
+  once 444 to 492 bytes were never used
+  ([measured](../../../docs/ch572-ble-encryption.md#what-it-costs)), so the
+  [check](#no-button) of the lowest 64 would have had 380 to spare. `C` on the console
+  prints the figure.
 - Stop the radio at the end of an event, and accept a packet only near its
   planned time. Noise can arrive as a packet, and the schedule would follow it.
 
@@ -273,6 +286,27 @@ It is `port/light/`, as on the PB-03F, with these differences:
   comes back inside those 4 ms stays there.
 - **A bench image runs only while a PC is connected.** [A product](#a-product)
   turns that off.
+- **Group sync across riders is on by default**: the light flashes in step with
+  other riders' RadiANT lights
+  ([device-profiles.md 3.21](../../../docs/device-profiles.md)). It costs two more
+  radio channels, one for a beacon about every 0.6 s and one for a receiver that is
+  on 1.1 s in every 20 s (in every 5 s for the first minute), 6.2 KB of flash, and
+  592 B of SRAM: 2,176 B are left for the stack, 2,768 B without it (GCC 12.2,
+  2026-12-29). What it takes from a battery has not been measured. **To turn it
+  off:** `-DLIGHT_DEFINES=LIGHT_GROUP_SYNC=0`. A main light without it keeps its whole
+  network out of step with other riders. So a steady-only light has it too, though
+  nothing shows on it; for one that is always used alone, turn it off. On the
+  bench one CH572, a PB-03F and an nRF52 DK flashed [within 7.3 ms](../../../docs/evidence/bench/2026-12-29-rider-sync.md)
+  of each other. Known limit: with sync the timer interrupt is late more often, and a frame that would go out late is not
+  sent: 25 of about 64,300 (0.04 %) there. The lights stayed in step.
+- **The stack with group sync:** 1,572 B of the 2,176 B were used on the bench, 604 B never. The compiler's figures come to
+  2,912 B, and they leave out the vendor's radio library. But
+  that is a sum of the deepest call and the deepest interrupts, which rarely or never happen
+  together, and it may join calls that never follow each other. The same sum was 2,848 B for a light without group
+  sync that used about 1.4 KB on the bench. If the stack is ever used up, the
+  [check](#no-button) resets the light, and it comes back in its stored mode. If that
+  happened soon after every start, you would see three short runs, then a dark light: the chip waits in
+  its loader. Without USB it starts the light again after 30 s.
 - The last mode is kept in flash. The CPU stops while the flash is written, so
   that waits for a gap between two radio slots.
 - The battery level is reported as unknown: there is no sense circuit
@@ -288,15 +322,25 @@ It is `port/light/`, as on the PB-03F, with these differences:
 
 ### Off and wake
 
-**Built, not yet run on a board.** Off is the chip's Shutdown mode, entered by
+**Worked on one board** (2026-12-30, a wire from PA5 to ground as the button:
+[record](../../../docs/evidence/bench/2026-12-30-hands-on.md)). Off is the chip's Shutdown mode, entered by
 WCH's `LowPower_Shutdown()`, and the button wakes it through the GPIO wake of
 the datasheet ("Low-power modes": about 0.3 uA for the chip, not measured here).
 Hold the button 2 s, or send `O 1` on the console; the next press of the button
 starts the light again.
 
-- **Which wake setting works is not settled.** The datasheet offers any edge,
-  rising edge or level, and gives no polarity for level. `O <n>` picks one for
-  that run; a held button and a build without a console use 1.
+- **The code for it comes late.** With group sync there is no SRAM to keep the code
+  that puts the chip to sleep, because it has to run from SRAM. The light copies it
+  there just before it sleeps, with interrupts off and the radio and USB stopped, over
+  variables that are no longer used. After the copy it only sets up the wake and calls
+  `LowPower_Shutdown()`. So nothing returns from there: if the chip
+  does not sleep, it resets. With `LIGHT_GROUP_SYNC=0` that code is in SRAM from the
+  start. Try off and wake on a board with the image you ship.
+- **Wake setting 1, the default, worked**, six times of six with the console
+  image and once on a charger with the product build. Settings 2 and 3 have not
+  been tried. The datasheet offers any edge, rising edge or level, and gives no
+  polarity for level. `O <n>` picks one for that run; a held button and a build
+  without a console use 1.
 
   | `O <n>` | Wake on | Why it is there |
   |---|---|---|
@@ -333,12 +377,15 @@ that timer.
 **Warning: the timer is then no longer a way back from an image that keeps running
 but whose USB never comes up.** `flash.py` cannot reach such an image. A light
 with a button has one more way: hold the button while plugging in the power, and
-the resident loader stays for 30 s (run `flash.py` then). It was not tried on a
-board, and it needs the image to get as far as setting up the button. Without
+the resident loader stays (run `flash.py` then). It starts the app again after
+30 s with no input; a program that keeps sending lines to the port holds it there.
+The loader was reached this way once, on one board
+([record](../../../docs/evidence/bench/2026-12-30-hands-on.md#h2-ch572-light-the-product-build-on-a-usb-charger)). It needs
+the image to get as far as setting up the button. Without
 that, only DOWNLOAD and `wchisp` are left, so turn the timer off only in an image
 that was tried. With `LIGHT_CONSOLE=0` as well, add `--no-console` to
-`flash.py`. Wake from off by a
-button has to work on the board before this is shipped.
+`flash.py`. Wake from off by your
+button has to work on your board before this is shipped.
 
 ## What we learned about the chip
 
