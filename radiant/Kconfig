@@ -1574,22 +1574,21 @@ config ISR_STACK_SIZE
 # alone does not fix it and the fault dump looks identical, which is what makes
 # this worth writing down - the two stacks fail the same way and only the
 # thread name in the dump tells them apart.
+#
+# AN APPLICATION WITH BLUETOOTH OR OPENTHREAD MUST STATE ITS OWN SIZE, in its
+# Kconfig before `source "Kconfig.zephyr"` or in a .conf. Nordic's Kconfig sets
+# this symbol too (2048 with its Bluetooth controller, 1120 with OpenThread) and
+# Kconfig takes the first default it reads. Which file that is depends on how
+# the build finds this module: as a west project it comes before nrf, through
+# ZEPHYR_EXTRA_MODULES after it. tools/test_stack_defaults.py holds this
+# repository's own applications to that.
+#
+# MPSL_WORK_STACK_SIZE, the stack of MPSL's low-priority thread, has no default
+# here for the same reason: the one that stood here gave 2048 in one layout and
+# Nordic's 1024 in the other. 1024 is what every benched Bluetooth and RadiANT
+# image ran with; the gate's handlers hand their work on from that thread.
 config SYSTEM_WORKQUEUE_STACK_SIZE
 	default 4096 if RADIANT_BACKEND_NRF_GATE_MPSL
-
-# MPSL's own low-priority thread, which is where BLOCKED, CANCELLED and
-# SESSION_IDLE are delivered from. Nothing of ours runs deep there - the
-# handlers hand their work on rather than doing it - but the default is 1024
-# and the margin over "hand it on" is not worth being tight about on a path
-# that only runs when something has already gone wrong.
-#
-# THE TYPE IS REQUIRED. This symbol is declared by the Nordic Connect SDK and
-# nowhere else, so on stock Zephyr this block is its only definition, and a
-# typeless definition is a Kconfig warning that Zephyr turns into a hard error
-# for every build in the workspace, CONFIG_RADIANT=n included.
-config MPSL_WORK_STACK_SIZE
-	int
-	default 2048 if RADIANT_BACKEND_NRF_GATE_MPSL
 
 # ==== W4: the gate's own work queue ==========================================
 #

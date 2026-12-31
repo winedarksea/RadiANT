@@ -126,4 +126,11 @@ config MPSL_TIMESLOT_SESSION_COUNT
 	default 2 if CSC_SENSOR_DUAL && RADIANT_GATE_MPSL_D2
 	default 1 if CSC_SENSOR_DUAL
 
+# radiant/Kconfig and Nordic's Bluetooth controller both have a default for
+# this, 4096 and 2048, and which one wins depends on where the build finds
+# RadiANT. 2048 is what the bench ran (2026-12-12); the work items need up to
+# 1344 by scripts/check_workq_stack.py (NCS v3.4.3).
+config SYSTEM_WORKQUEUE_STACK_SIZE
+	default 2048 if CSC_SENSOR_DUAL
+
 source "Kconfig.zephyr"

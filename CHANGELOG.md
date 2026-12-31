@@ -68,6 +68,12 @@ each part is: [status table](docs/status.md).
   each call into it. OpenThread's own queue is not judged. Of the apps new in this
   release, the Bluetooth lever and the Bluetooth-only component also have 3 KB,
   and the nRF bike light 2 KB (40 B of 1 KB were left on an nRF52 DK).
+- **MPSL's work queue stack is Nordic's 1 KB** in every Bluetooth and RadiANT
+  image that states no other size. With RadiANT as a west project it was 2 KB,
+  which the images on our bench never had. The system work queue's default still
+  depends on that, so an app with Bluetooth or OpenThread should state
+  `CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE`. `radiant/samples/dual_receiver` now does
+  (3 KB): it had 2 KB in a plain NCS tree and needs up to 2.5 KB.
 - Built from `master` since 1.3.0, not from a release? Update all your bike
   lights together. Older ones flash at half the rate in mode 6, do not sync with
   other riders' new lights, and have network faults that are fixed here: a main
