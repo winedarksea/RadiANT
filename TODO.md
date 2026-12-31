@@ -234,11 +234,11 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
   (`eq_fwd_primary`); and with Bluetooth on 3.5 ms of every 23, about 70 % of the rear's own front
   presses had not reached the front after 1 s, with the old code as with the new. First measure on
   boards how much time a real phone or lever takes.
-- [ ] **Bluetooth lever: the first press after its link has ended is sometimes lost** (bench, 2026-12-27).
-  Of 12 presses, 9 shifted after 0.51 to 0.65 s, one after 1.00 s, and 2 not at all. An input older than 1 s is
-  dropped, and for one of the two the lever counted that. Likely cause, from the timing: the gear changer's scan
-  window could pass between two advertisements of the lever. Changed (2026-12-29: 20 ms and 31.25 ms), not yet
-  tried on a board: [runbook](docs/evidence/bench/2026-12-29-first-press-runbook.md).
+- [ ] **Bluetooth lever: what its first-press run did not cover** (bench, 2026-12-30;
+  [record](docs/evidence/bench/2026-12-30-first-press.md#6-not-tested)). None of 200 first presses after the link had
+  ended was lost. Left: a second lever while one is linked, whose link events may cut into the 7.5 ms scan window; a phone
+  connected at the same time; the first press after a lever's restart (1 of 6 lost, not counted); the current, on a
+  meter; and with `CONFIG_BT_PRIVACY` on, why the gear changer did not find the lever after pairing until it was restarted.
 - [ ] **Small gaps around the fallback and Maintain** (by reading, 2026-12-27).
   1. *At fallback* stays reported under a critical battery when a passive post is stopped part way, when a maker's
      *keep* stop policy stops the move, and when an aero lock takes the element elsewhere.

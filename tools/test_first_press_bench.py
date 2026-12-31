@@ -34,7 +34,53 @@ class Dry(unittest.TestCase):
     def test_good_boards(self):
         rig, got = sit()
         self.assertEqual({v for v, _ in got.values()}, {"PASS", "-"})
-        self.assertEqual([sum("steps" in r for r in rig.of(s)) for s in F.STEPS], [80, 200, 3])
+        self.assertEqual([sum("steps" in r for r in rig.of(s)) for s in F.STEPS], [80, 200, 3, 200])
+
+    def test_the_code_after_a_fail(self):
+        """A few lost ones are allowed there, and one that ran twice is not."""
+        limit = "fix: at most 2 lost or not known, none twice, none late"
+        rows = F.settled(sit(steps=("fix",))[0].rows)
+        mine = [r for r in rows if "steps" in r]
+        ran = [r["steps"] for r in mine]
+        for r in mine[:2]:
+            r["steps"] = [0, 0]
+        self.assertEqual(self.verdicts(rows)[limit], "PASS")
+        mine[2]["steps"] = [0, 0]
+        self.assertEqual(self.verdicts(rows)[limit], "FAIL")
+        mine[2]["steps"] = None             # not known: it can be a lost one
+        self.assertEqual(self.verdicts(rows)[limit], "FAIL")
+        for r in mine[:2]:
+            r["steps"] = ran[r["nth"]]
+        mine[2]["steps"] = [1, 1]
+        self.assertEqual(self.verdicts(rows)[limit], "FAIL")
+
+    def test_a_press_waits_for_the_end_of_the_link(self):
+        """The lever says idle, and its link is still up."""
+        rig = F.FakeRig()
+        said = iter(["up", "up", "down"])
+        rig.look = lambda *_: ("", "idle")
+        rig.ask = lambda *_: f"link {next(said)}, the last one ended at 1, reason 0x22"
+        F.First(rig, "new").rest(60)
+        self.assertIsNone(next(said, None))
+        times = "first 1 at 5:" + "".join(f" {s} -" for s in F.STAGES) + "; links 0 expired 0 now 9 ms"
+        rig.ask = lambda *_: times                      # an image that does not say it
+        F.First(rig, "new").rest(60)
+        fix = F.First(rig, "new")
+        fix.ends = True
+        with self.assertRaisesRegex(F.Stop, "not an image"):
+            fix.rest(60)
+        said = iter(["", times + "\r\nlink down, the last one ended at 1, reason 0x22"])
+        rig.ask = lambda *_: next(said)                 # one answer lost
+        fix.rest(60)
+
+    def test_the_step_after_a_fail_refuses_an_older_image(self):
+        class Older(F.FakeRig):
+            def answer(self, board, line):
+                return super().answer(board, line).split("\r\nlink ")[0]
+
+        rig = Older()
+        self.assertEqual(F.code_of(F.run(rig, ("fix",))), 2)
+        self.assertFalse(any("steps" in r for r in rig.rows))
 
     def test_a_long_wait_follows_a_link(self):
         rig, _ = sit(steps=("long",))
@@ -142,6 +188,17 @@ class Dry(unittest.TestCase):
         for r in mine[:30]:
             r["link"] = None
         self.assertEqual(self.verdicts(rows)["new: links are made in a scan window"], "NOT MEASURED")
+
+    def test_links_of_windows_that_drift(self):
+        name = "fix: links are made in a scan window"
+        rows, mine = self.judged("fix")
+        for i, r in enumerate(mine):            # 40 ms in the run, and a jump
+            r["link"] = r["scan"] + i // 5 + i % 7 + (60 if i < 90 else 0)
+        self.assertEqual(self.verdicts(rows)[name], "PASS")
+        rng = random.Random(1)
+        for r in mine:                          # at any time
+            r["link"] = r["scan"] + rng.randrange(500)
+        self.assertEqual(self.verdicts(rows)[name], "FAIL")
 
     def test_lost_answers_are_no_lost_presses(self):
         for seed in range(4):
@@ -401,6 +458,17 @@ class Said(unittest.TestCase):
         r["link"] = None
         self.assertIsNone(F.missed(r))
 
+    def test_the_first_window_begins_late(self):
+        """60 ms after the scan call. Presses 20 and 100 ms after it, and links in every window."""
+        rows = [{"at": {"advertised": 0, "connected": 60 + 15 + 500 * k - press}, "scan": 0,
+                 "link": 60 + 15 + 500 * k, "links": 1, "k": k - (press > 60), "step": "fix"}
+                for press in (20, 100) for k in (1, 2)]
+        rows += [{"at": {"advertised": 0, "connected": None}, "scan": 0, "link": 75, "links": 1}]
+        begin = F.window_begin(rows, 12)
+        self.assertEqual(begin, 75)     # of the links seen: no window begins later
+        for r in rows[:4]:
+            self.assertEqual(F.missed(r, begin), r["k"])
+
 
 class Model(unittest.TestCase):
     def test_what_the_runbook_says(self):
@@ -412,15 +480,17 @@ class Model(unittest.TestCase):
         self.assertLess(F.predict(20, 31.25, loss=0.01)[1], 0.01)
 
     def test_lever_and_gear_changer_fit(self):
-        """The interval in main_ble.c against the window in eq_ble_remote.c."""
+        """The advertising in main_ble.c against the window in eq_ble_scan.h."""
         app = Path(__file__).resolve().parent.parent / "apps"
         lever = (app / "remote/src/main_ble.c").read_text(encoding="utf-8")
         rear = (app / "equipment/src/eq_ble_scan.h").read_text(encoding="utf-8")
-        interval = int(re.search(r"#define RM_ADV_INTERVAL\s+(0x\w+)u", lever)[1], 16) * 0.625
+        self.assertIn("BT_LE_ADV_CONN_DIR(&peer)", lever)       # high duty, not _LOW_DUTY
         window = int(re.search(r"#define SCAN_WINDOW\s+(\d+)u", rear)[1]) * 0.625
         every = int(re.search(r"#define SCAN_INTERVAL\s+(\d+)u", rear)[1]) * 0.625
-        self.assertEqual((interval, window, every), (20, F.WINDOW_MS, F.SCAN_MS))
-        self.assertEqual(F.predict(interval, window)[0], 0)
+        self.assertEqual((window, every), (F.WINDOW_MS["fix"], F.SCAN_MS))
+        self.assertEqual(F.predict(F.DIRECTED_MS, window, more=0)[0], 0)
+        # a lever of before, which only advertises undirected: most windows go by
+        self.assertGreater(F.predict(20, window)[0], 0.6)
 
     def test_the_steps_have_their_images(self):
         self.assertEqual(B.NEEDS["old"], ["rear_old", "lever_old"])

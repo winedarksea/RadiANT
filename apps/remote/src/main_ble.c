@@ -71,13 +71,12 @@ LOG_MODULE_REGISTER(remote, CONFIG_REMOTE_LOG_LEVEL);
 #endif
 #define RM_TIMEOUT   400u    /* 4 s */
 
-/* A press with no link: 20 ms, the shortest there is for undirected advertising. The link
- * layer adds 0 to 10 ms each time, so 30 ms at most lie between two, and one falls into
- * each of the component's scan windows (31.25 ms in every 500, eq_ble_remote.c). One window
- * missed is 500 ms, and an input lives 1 s. The same value twice, or the controller picks
- * one between them. Not only for the first second: a change means stopping, which can break
- * a link being made. Estimated, not measured: 1 to 2.5 mC more for a press that nobody
- * answers (400 advertisements in place of about 150 to 290). */
+/* A press with no link: directed advertising at high duty, to the component joined alone. An
+ * advertisement at least every 3.75 ms, so that one, mostly two, fall into each of the
+ * component's scan windows (7.5 ms in every 500, eq_ble_scan.h). The controller ends it after 1.28 s, and an
+ * input lives 1 s. Then undirected advertising for the rest of the 10 s, on which a
+ * component that takes no directed one connects, too: every 20 ms, the shortest there is.
+ * The same value twice, or the controller picks one between them. */
 #define RM_ADV_INTERVAL 0x0020u
 
 static const struct rm_control controls[] = {
@@ -173,6 +172,8 @@ static struct {
 	atomic_t pressed;       /* uptime, ms */
 	atomic_t at[ST_N];      /* uptime, ms; 0: not yet */
 	atomic_t links;
+	atomic_t ended;         /* the newest link's end: uptime, ms, and why */
+	atomic_t reason;
 } times;
 
 static struct k_spinlock times_lock;
@@ -219,6 +220,12 @@ static void step_link(void)
 	k_spin_unlock(&times_lock, key);
 }
 
+static void step_ended(uint8_t reason)
+{
+	atomic_set(&times.ended, (atomic_val_t)k_uptime_get_32());
+	atomic_set(&times.reason, reason);
+}
+
 /* The rm thread, before the press goes to rm_ble. A link can come meanwhile (the host's
  * thread sets `conn`, then calls step_link()): `conn` is looked at again under the lock,
  * so that a link's stamps are never cleared. Such a press is not a first one. */
@@ -254,6 +261,11 @@ static inline void step_link(void)
 {
 }
 
+static inline void step_ended(uint8_t reason)
+{
+	ARG_UNUSED(reason);
+}
+
 static inline void step_press(int64_t now)
 {
 	ARG_UNUSED(now);
@@ -274,6 +286,24 @@ static bool status_asked;               /* on this link; the rm thread's */
 static atomic_t status_waits;           /* its answers are still to come */
 static uint8_t wbuf[RM_BLE_BODY];
 static atomic_t write_pending;
+
+/* The component's handles, so that a press with no link does not wait some 300 ms for them.
+ * They count only for the component that said them and while its table of attributes is the
+ * same: its Database Hash is read first on every link, and any other answer means looking
+ * for them again. In RAM: after a restart the first link looks for them. The host's thread
+ * writes it, and the rm thread asks only whether it is there (`known_have`). */
+static struct {
+	bt_addr_le_t peer;
+	uint8_t hash[16];
+	uint16_t cp;
+	uint16_t ccc;
+} known;
+static atomic_t known_have;
+static bool by_known;                   /* this link uses them: the host's thread's */
+static bool hash_asked;                 /* to keep, on this link; the rm thread's */
+static struct bt_gatt_read_params hash_read;
+static atomic_t directed_over;          /* the controller ended the directed advertising */
+static bool fell_back;                  /* undirected since then; the rm thread's */
 static atomic_t pairing_open;           /* pairing_accept takes a bond only now */
 static atomic_t paired_now;             /* this connection began a pairing */
 static atomic_t call_bonded;            /* call_bond is the bond made in this call */
@@ -295,39 +325,47 @@ static uint8_t on_indicate(struct bt_conn *c, struct bt_gatt_subscribe_params *p
 	return BT_GATT_ITER_CONTINUE;
 }
 
+static void discover(struct bt_conn *c);
+
+/* The handles kept did not serve: look for them. They are forgotten, but not when the link
+ * broke before its answer (BT_ATT_ERR_UNLIKELY, as in on_written()): that says nothing about
+ * them, and the next link asks for the hash again anyway. */
+static void discover_again(struct bt_conn *c, uint8_t err)
+{
+	by_known = false;
+	cp_handle = 0u;
+	if (err != BT_ATT_ERR_UNLIKELY) {
+		atomic_set(&known_have, 0);
+	}
+	discover(c);
+}
+
 static void on_subscribed(struct bt_conn *c, uint8_t err, struct bt_gatt_subscribe_params *p)
 {
 	ARG_UNUSED(p);
 	if (err != 0u) {
 		LOG_WRN("BLE: subscribe %u", err);
+		if (by_known && c == conn) {
+			discover_again(c, err);
+		}
 		return;
 	}
 	step_done(c, ST_FOUND);
 	post_type(EV_READY, (uint8_t)atomic_get(&paired_now));
 }
 
-static uint8_t on_discover(struct bt_conn *c, const struct bt_gatt_attr *attr,
-			   struct bt_gatt_discover_params *params)
+/* `ccc` 0: found by the host. */
+static void subscribe_cp(struct bt_conn *c, uint16_t cp, uint16_t ccc)
 {
-	const struct bt_gatt_chrc *chrc;
 	int rc;
 
-	ARG_UNUSED(params);
-	if (attr == NULL) {
-		if (cp_handle == 0u) {
-			LOG_WRN("BLE: no Control Point");
-			(void)bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
-		}
-		return BT_GATT_ITER_STOP;
-	}
-	chrc = attr->user_data;
-	cp_handle = chrc->value_handle;
+	cp_handle = cp;
 	memset(&sub, 0, sizeof(sub));
 	sub.notify = on_indicate;
 	sub.subscribe = on_subscribed;
 	sub.value = BT_GATT_CCC_INDICATE;
-	sub.value_handle = chrc->value_handle;
-	sub.ccc_handle = 0u; /* found by the host */
+	sub.value_handle = cp;
+	sub.ccc_handle = ccc;
 	sub.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE;
 	sub.disc_params = &ccc_disc;
 	/* it ends with the link: the host would else keep it for a bonded
@@ -339,6 +377,23 @@ static uint8_t on_discover(struct bt_conn *c, const struct bt_gatt_attr *attr,
 	} else if (rc == -EALREADY) {
 		post_type(EV_READY, (uint8_t)atomic_get(&paired_now));
 	}
+}
+
+static uint8_t on_discover(struct bt_conn *c, const struct bt_gatt_attr *attr,
+			   struct bt_gatt_discover_params *params)
+{
+	const struct bt_gatt_chrc *chrc;
+
+	ARG_UNUSED(params);
+	if (attr == NULL) {
+		if (cp_handle == 0u) {
+			LOG_WRN("BLE: no Control Point");
+			(void)bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+		}
+		return BT_GATT_ITER_STOP;
+	}
+	chrc = attr->user_data;
+	subscribe_cp(c, chrc->value_handle, 0u);
 	return BT_GATT_ITER_STOP;
 }
 
@@ -353,6 +408,65 @@ static void discover(struct bt_conn *c)
 	if (bt_gatt_discover(c, &disc) != 0) {
 		(void)bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 	}
+}
+
+static int hash_get(struct bt_conn *c, bt_gatt_read_func_t func)
+{
+	memset(&hash_read, 0, sizeof(hash_read));
+	hash_read.func = func;
+	hash_read.handle_count = 0u; /* by its UUID */
+	hash_read.by_uuid.start_handle = BT_ATT_FIRST_ATTRIBUTE_HANDLE;
+	hash_read.by_uuid.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE;
+	hash_read.by_uuid.uuid = BT_UUID_GATT_DB_HASH;
+	return bt_gatt_read(c, &hash_read);
+}
+
+/* The hash of a component whose handles are kept. */
+static uint8_t on_hash(struct bt_conn *c, uint8_t err, struct bt_gatt_read_params *p,
+		       const void *data, uint16_t len)
+{
+	ARG_UNUSED(p);
+	if (c != conn) {
+		return BT_GATT_ITER_STOP;
+	}
+	if (err == 0u && data != NULL && len == sizeof(known.hash) &&
+	    memcmp(data, known.hash, sizeof(known.hash)) == 0) {
+		subscribe_cp(c, known.cp, known.ccc);
+	} else {
+		discover_again(c, err);
+	}
+	return BT_GATT_ITER_STOP;
+}
+
+/* Encrypted: the Control Point, by the shorter way if there is one. */
+static void find(struct bt_conn *c)
+{
+	if (!bt_addr_le_eq(&known.peer, bt_conn_get_dst(c))) {
+		atomic_set(&known_have, 0); /* another component: status_discover() keeps its own */
+	}
+	by_known = atomic_get(&known_have) != 0;
+	if (!by_known || hash_get(c, on_hash) != 0) {
+		by_known = false;
+		discover(c);
+	}
+}
+
+/* The hash that belongs to the handles found on this link. A component without one is
+ * searched on every link, as before. */
+static uint8_t on_hash_keep(struct bt_conn *c, uint8_t err, struct bt_gatt_read_params *p,
+			    const void *data, uint16_t len)
+{
+	ARG_UNUSED(p);
+	if (c == conn && err == 0u && data != NULL && len == sizeof(known.hash) &&
+	    cp_handle != 0u && sub.ccc_handle != 0u) {
+		bt_addr_le_copy(&known.peer, bt_conn_get_dst(c));
+		memcpy(known.hash, data, sizeof(known.hash));
+		known.cp = cp_handle;
+		known.ccc = sub.ccc_handle;
+		atomic_set(&known_have, 1);
+	}
+	atomic_set(&status_waits, 0);
+	return BT_GATT_ITER_STOP;
 }
 
 /* Why an input was refused (actuator 15.3). Of the records, only those of a refused
@@ -419,13 +533,28 @@ static uint8_t on_status_found(struct bt_conn *c, const struct bt_gatt_attr *att
 
 /* Once a link, when it is joined and no input waits: the first press after a
  * reconnection does not wait for it. The lever listens until it is done, or a press
- * made meanwhile waits for it. The rm thread, before the tick. */
+ * made meanwhile waits for it. Then the hash, when no handles are kept. The rm thread,
+ * before the tick. */
 static void status_discover(int64_t now)
 {
 	if (atomic_get(&status_waits) == 0) {
 		ble.listen_until = 0;
 	}
-	if (status_asked || conn == NULL || ble.state != RM_BLE_READY || ble.q_n != 0u) {
+	if (conn == NULL || ble.state != RM_BLE_READY || ble.q_n != 0u) {
+		return;
+	}
+	if (status_asked) {
+		if (!hash_asked && atomic_get(&status_waits) == 0) {
+			hash_asked = true;
+			if (atomic_get(&known_have) == 0) {
+				atomic_set(&status_waits, 1);
+				if (hash_get(conn, on_hash_keep) != 0) {
+					atomic_set(&status_waits, 0);
+				} else {
+					ble.listen_until = now + RM_BLE_SECURE_MS;
+				}
+			}
+		}
 		return;
 	}
 	status_asked = true;
@@ -501,6 +630,10 @@ static void listen_apply(int64_t now)
 
 static void on_connected(struct bt_conn *c, uint8_t err)
 {
+	if (err == BT_HCI_ERR_ADV_TIMEOUT) {
+		atomic_set(&directed_over, 1);
+		rm_wake();
+	}
 	if (err != 0u) {
 		return;
 	}
@@ -518,8 +651,8 @@ static void on_connected(struct bt_conn *c, uint8_t err)
 
 static void on_disconnected(struct bt_conn *c, uint8_t reason)
 {
-	ARG_UNUSED(reason);
 	if (conn == c) {
+		step_ended(reason);
 		cp_handle = 0u;
 		post_type(EV_DISCONNECTED, 0u);
 	}
@@ -549,7 +682,7 @@ static void on_security(struct bt_conn *c, bt_security_t level, enum bt_security
 	step_done(c, ST_SECURED);
 	/* encrypted: the remote may now sleep through events */
 	(void)bt_conn_le_param_update(c, BT_LE_CONN_PARAM(6, 12, RM_LATENCY, RM_TIMEOUT));
-	discover(c);
+	find(c);
 }
 
 BT_CONN_CB_DEFINE(rm_conn_cb) = {
@@ -632,18 +765,24 @@ static void bonds_tidy(void)
 	}
 }
 
-/* Only the component joined may connect, outside the call. False: open to all, when the
- * record names no component, or one without a bond, and its rider would be locked out.
- * The address is the bond's (the controller resolves a private one). Advertising is
- * stopped: the list may not change under it. */
+/* The component joined, by its bond's address. False when the record names none, or one
+ * without a bond. */
+static bool component(bt_addr_le_t *peer)
+{
+	peer->type = ble.r.peer[0];
+	memcpy(peer->a.val, &ble.r.peer[1], sizeof(peer->a.val));
+	return IS_ENABLED(CONFIG_BT_CTLR_PRIVACY) && ble.r.have_peer != 0u &&
+	       bt_le_bond_exists(BT_ID_DEFAULT, peer);
+}
+
+/* Only the component joined may connect, outside the call. False: open to all, or its rider
+ * would be locked out. The controller resolves a private address. Advertising is stopped:
+ * the list may not change under it. */
 static bool only_component(void)
 {
-	bt_addr_le_t peer = { .type = ble.r.peer[0] };
+	bt_addr_le_t peer;
 
-	memcpy(peer.a.val, &ble.r.peer[1], sizeof(peer.a.val));
-	return IS_ENABLED(CONFIG_BT_CTLR_PRIVACY) && ble.r.have_peer != 0u &&
-	       bt_le_bond_exists(BT_ID_DEFAULT, &peer) &&
-	       bt_le_filter_accept_list_clear() == 0 &&
+	return component(&peer) && bt_le_filter_accept_list_clear() == 0 &&
 	       bt_le_filter_accept_list_add(&peer) == 0;
 }
 
@@ -662,7 +801,7 @@ static void on_written(struct bt_conn *c, uint8_t err, struct bt_gatt_write_para
 
 /* rm_ble's io: the rm thread, under rm_mutex. */
 
-static int io_advertise(void *user, bool pairing)
+static int advertise(bool pairing, bool directed)
 {
 	/* the call: service data under alias 0x0007, one byte, the role */
 	static uint8_t call[17] = { ECOMP_UUID(RM_BLE_CALL_ALIAS), RM_BLE_CALL_ROLE };
@@ -676,14 +815,25 @@ static int io_advertise(void *user, bool pairing)
 		BT_DATA(BT_DATA_FLAGS, &flags_bonded, 1),
 	};
 	uint32_t opt = BT_LE_ADV_OPT_CONN;
+	bt_addr_le_t peer;
 	int rc;
 
-	ARG_UNUSED(user);
 	if (conn != NULL) {
 		return -EBUSY; /* rm_ble asks again once the link is down */
 	}
 	atomic_set(&pairing_open, pairing ? 1 : 0);
 	(void)bt_le_adv_stop();
+	atomic_clear(&directed_over);
+	fell_back = false;
+	if (directed && !pairing && component(&peer)) {
+		/* It carries no data, and only the component it names may answer. */
+		rc = bt_le_adv_start(BT_LE_ADV_CONN_DIR(&peer), NULL, 0, NULL, 0);
+		if (rc == 0) {
+			step_first(ST_ADVERTISED);
+			return 0;
+		}
+		LOG_WRN("BLE: directed advertising %d", rc);
+	}
 	if (!pairing && only_component()) {
 		opt |= BT_LE_ADV_OPT_FILTER_CONN;
 	}
@@ -700,6 +850,32 @@ static int io_advertise(void *user, bool pairing)
 		step_first(ST_ADVERTISED);
 	}
 	return rc;
+}
+
+static int io_advertise(void *user, bool pairing)
+{
+	ARG_UNUSED(user);
+	return advertise(pairing, true);
+}
+
+/* After the directed advertising. An input that still waits is of a later press: it gets
+ * its own. And a press while the lever advertises undirected gets one again. The rm thread,
+ * after the event. */
+static void directed_again(bool pressed)
+{
+	bool over = atomic_clear(&directed_over) != 0;
+
+	if (conn != NULL || ble.state != RM_BLE_ADVERTISING || ble.pairing) {
+		return;
+	}
+	if (over) {
+		bool later = ble.q_n != 0u;
+
+		(void)advertise(false, later);
+		fell_back = !later;     /* advertise() cleared it */
+	} else if (pressed && fell_back) {
+		(void)advertise(false, true);
+	}
 }
 
 static void io_stop_advertising(void *user)
@@ -928,6 +1104,7 @@ static void rm_thread_fn(void *a, void *b, void *c)
 			break;
 		case EV_CONNECTED:
 			status_asked = false;
+			hash_asked = false;
 			rm_ble_connected(&ble, now);
 			break;
 		case EV_DISCONNECTED:
@@ -943,6 +1120,7 @@ static void rm_thread_fn(void *a, void *b, void *c)
 			}
 			if (ble.state == RM_BLE_IDLE || ble.state == RM_BLE_ADVERTISING) {
 				status_asked = false;
+				hash_asked = false;
 				rm_ble_connected(&ble, now); /* its event was lost */
 			}
 			peer_of(bt_conn_get_dst(conn), peer);
@@ -983,6 +1161,7 @@ static void rm_thread_fn(void *a, void *b, void *c)
 			}
 		}
 		run_buttons(now);
+		directed_again(e.type == EV_INPUT && e.b != 0u);
 		status_discover(now);
 		rm_ble_tick(&ble, now);
 		show_presses();
@@ -1100,6 +1279,10 @@ static int cmd_times(const struct shell *sh, size_t argc, char **argv)
 	}
 	shell_print(sh, "first %u at %u:%s; links %u expired %u now %u ms",
 		    n, t0, line, links, expired, k_uptime_get_32());
+	/* `rm status` says idle as soon as the lever wants the link to end */
+	shell_print(sh, "link %s, the last one ended at %u, reason 0x%02x",
+		    conn != NULL ? "up" : "down", (uint32_t)atomic_get(&times.ended),
+		    (uint32_t)atomic_get(&times.reason));
 	return 0;
 }
 

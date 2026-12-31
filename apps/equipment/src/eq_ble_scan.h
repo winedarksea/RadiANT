@@ -9,9 +9,10 @@
 #define EQ_BLE_SCAN_H_
 
 #define SCAN_INTERVAL  800u   /* 500 ms */
-/* 31.25 ms. The lever advertises every 20 ms, to which the link layer adds up to 10
- * (apps/remote main_ble.c, RM_ADV_INTERVAL), and a packet with its answer takes about
- * 0.65 ms: one fits in every window the scanner gets whole. About 0.6 ms to spare. */
-#define SCAN_WINDOW    50u
+/* 7.5 ms. The lever sends directed advertising at high duty for the first 1.28 s, at least
+ * every 3.75 ms (apps/remote main_ble.c, advertise()), and a packet with its answer takes
+ * about 0.65 ms: one, mostly two, in every window that the scanner gets whole. A lever that
+ * only advertises undirected (its firmware is older) is found after several windows. */
+#define SCAN_WINDOW    12u
 
 #endif /* EQ_BLE_SCAN_H_ */

@@ -91,7 +91,7 @@ struct bt_conn {
 };
 
 static struct bt_conn the_conn;
-static const bt_addr_le_t component = {
+static bt_addr_le_t component = {
 	.type = BT_ADDR_LE_RANDOM, .a = { .val = { 1, 2, 3, 4, 5, 0xC6 } },
 };
 static const struct bt_conn_auth_cb *auth;
@@ -102,6 +102,8 @@ static struct {
 	bool near;              /* the component connects to what it hears */
 	bool advertising;
 	bool call;
+	bool directed;
+	bool no_directed;       /* the component takes no directed advertisement */
 	int adv_starts;
 	bool up;
 	bool bonded;
@@ -110,13 +112,24 @@ static struct {
 	int pressed;            /* INPUT writes by action */
 	int held;
 	int released;
-} air;
+	int discovers;          /* for the Control Point */
+	uint16_t cp;            /* the component's table: its handles, */
+	uint8_t hash;           /* its Database Hash (each byte of it), */
+	bool no_hash;           /* or none */
+	bool ccc_fails;         /* the next CCC write by a handle given is refused */
+	bool hash_breaks;       /* the link breaks before the next hash is read, */
+	bool ccc_breaks;        /* or before the next CCC write by a handle given is answered */
+} air = { .cp = 0x20u, .hash = 0x11u };
 
 static void link_up_fn(struct k_work *w);
 static void secured_fn(struct k_work *w);
 static void link_down_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(link_up, link_up_fn);
 static K_WORK_DELAYABLE_DEFINE(secured, secured_fn);
+static void directed_over_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(directed_over, directed_over_fn);
+#define DIRECTED_MS 1280        /* the controller ends high duty by itself */
+#define DIRECTED_US 3750u       /* the longest between two of them */
 
 /* eq_ble_remote.c's scan, which this build does not have. A packet, the time between two
  * and the answer take 0.65 ms, and have to lie in the window. */
@@ -135,15 +148,15 @@ static uint32_t rnd(uint32_t below)
 }
 
 /* From the start of the advertising to the first packet in a window, with the windows
- * anywhere. The link layer adds 0 to 10 ms to each interval. No packet is ever lost here,
- * there are no channels, and every window is whole: not a radio. */
-static uint32_t heard_ms(uint32_t interval_us)
+ * anywhere. The link layer adds 0 to 10 ms to each interval of undirected advertising. No
+ * packet is ever lost here, there are no channels, and every window is whole: not a radio. */
+static uint32_t heard_ms(uint32_t interval_us, uint32_t more_us)
 {
 	uint32_t at = SCAN_US - rnd(SCAN_US);   /* now, in the scan interval before */
 	uint32_t t = 0u;
 
 	while (at + t < SCAN_US || (at + t) % SCAN_US > WINDOW_US) {
-		t += interval_us + rnd(10001u);
+		t += interval_us + rnd(more_us + 1u);
 	}
 	return t / 1000u;
 }
@@ -153,9 +166,14 @@ static K_WORK_DELAYABLE_DEFINE(link_down, link_down_fn);
 static void link_up_fn(struct k_work *w)
 {
 	(void)w;
-	if (!air.advertising || !air.near) {
+	if (!air.advertising) {
 		return;
 	}
+	if (!air.near) {
+		(void)k_work_schedule(&link_up, K_MSEC(CONNECT_MS));
+		return;
+	}
+	(void)k_work_cancel_delayable(&directed_over);
 	air.advertising = false;
 	air.up = true;
 	STRUCT_SECTION_FOREACH(bt_conn_cb, cb) {
@@ -179,6 +197,16 @@ static void secured_fn(struct k_work *w)
 	}
 	STRUCT_SECTION_FOREACH(bt_conn_cb, cb) {
 		cb->security_changed(&the_conn, BT_SECURITY_L2, BT_SECURITY_ERR_SUCCESS);
+	}
+}
+
+/* As the host tells of it: no link, but the callback of one, with this error. */
+static void directed_over_fn(struct k_work *w)
+{
+	(void)w;
+	air.advertising = false;
+	STRUCT_SECTION_FOREACH(bt_conn_cb, cb) {
+		cb->connected(&the_conn, BT_HCI_ERR_ADV_TIMEOUT);
 	}
 }
 
@@ -251,24 +279,35 @@ int bt_le_adv_start(const struct bt_le_adv_param *param, const struct bt_data *a
 	zassert_false(air.up);
 	air.advertising = true;
 	air.call = ad_len == 2u;
+	air.directed = param->peer != NULL;
 	air.adv_starts++;
+	if (air.directed) {
+		/* high duty, at the component alone; its longest interval, and an
+		 * advertisement, fit the gear changer's window, so none passes without one */
+		zassert_equal(param->options, BT_LE_ADV_OPT_CONN);
+		zassert_true(bt_addr_le_eq(param->peer, &component) && air.bonded);
+		zassert_equal(ad_len, 0u);
+		BUILD_ASSERT(DIRECTED_US <= WINDOW_US);
+		(void)k_work_reschedule(&directed_over, K_MSEC(DIRECTED_MS));
+		if (!air.no_directed) {
+			(void)k_work_reschedule(&link_up, K_MSEC(air.scans ? heard_ms(DIRECTED_US, 0u)
+									   : CONNECT_MS));
+		}
+		return 0;
+	}
 	/* outside the call only its component may connect */
 	zassert_equal((param->options & BT_LE_ADV_OPT_FILTER_CONN) != 0u, !air.call);
-	/* a press: the longest time between two advertisements, and one, fit the window
-	 * of the gear changer, so none passes without one */
-	if (!air.call) {
-		zassert_true(param->interval_max * 625u + 10000u <= WINDOW_US,
-			     "advertising every %u us: a scan window can pass",
-			     param->interval_max * 625u);
-	}
 	/* the longest it may take: which one of the range the controller takes is its own */
-	(void)k_work_reschedule(&link_up, K_MSEC(air.scans ? heard_ms(param->interval_max * 625u)
-							   : CONNECT_MS));
+	(void)k_work_reschedule(&link_up,
+				K_MSEC(air.scans ? heard_ms(param->interval_max * 625u, 10000u)
+						 : CONNECT_MS));
 	return 0;
 }
 
 int bt_le_adv_stop(void)
 {
+	(void)k_work_cancel_delayable(&link_up);
+	(void)k_work_cancel_delayable(&directed_over);
 	air.advertising = false;
 	return 0;
 }
@@ -308,18 +347,72 @@ int bt_unpair(uint8_t id, const bt_addr_le_t *addr)
 	return 0;
 }
 
+/* The link breaks: the host's thread ends what waits for an answer, then tells of it. */
+static void breaks(void)
+{
+	air.up = false;
+	(void)k_work_reschedule(&link_down, K_NO_WAIT);
+}
+
 int bt_gatt_discover(struct bt_conn *c, struct bt_gatt_discover_params *params)
 {
-	const struct bt_gatt_chrc chrc = { .uuid = params->uuid, .value_handle = 0x20u };
+	static const struct bt_uuid_128 cp = BT_UUID_INIT_128(BT_UUID_128_ENCODE(
+		0xCCA40003u, 0xD02Fu, 0x4955u, 0x9D18u, 0x249D5C55801Bull));
+	bool is_cp = params->uuid->type == BT_UUID_TYPE_128 &&
+		     memcmp(BT_UUID_128(params->uuid)->val, cp.val, sizeof(cp.val)) == 0;
+	const struct bt_gatt_chrc chrc = {
+		.uuid = params->uuid, .value_handle = is_cp ? air.cp : air.cp + 3u,
+	};
 	const struct bt_gatt_attr attr = { .user_data = (void *)&chrc };
 
+	if (!air.up) {
+		return -ENOTCONN;
+	}
+	air.discovers += is_cp;
 	(void)params->func(c, &attr, params);
+	return 0;
+}
+
+/* Only the Database Hash is read, by its UUID. */
+int bt_gatt_read(struct bt_conn *c, struct bt_gatt_read_params *params)
+{
+	uint8_t hash[16];
+
+	zassert_equal(params->handle_count, 0u);
+	zassert_equal(params->by_uuid.uuid->type, BT_UUID_TYPE_16);
+	zassert_equal(BT_UUID_16(params->by_uuid.uuid)->val, BT_UUID_GATT_DB_HASH_VAL);
+	memset(hash, air.hash, sizeof(hash));
+	if (air.hash_breaks) {
+		air.hash_breaks = false;
+		breaks();
+		(void)params->func(c, BT_ATT_ERR_UNLIKELY, params, NULL, 0u);
+		return 0;
+	}
+	if (air.no_hash) {
+		(void)params->func(c, BT_ATT_ERR_ATTRIBUTE_NOT_FOUND, params, NULL, 0u);
+	} else {
+		(void)params->func(c, 0u, params, hash, sizeof(hash));
+	}
 	return 0;
 }
 
 int bt_gatt_subscribe(struct bt_conn *c, struct bt_gatt_subscribe_params *params)
 {
 	if (params->value == BT_GATT_CCC_INDICATE) {
+		if (params->ccc_handle == 0u) {
+			params->ccc_handle = air.cp + 1u;       /* the host finds it */
+		} else if (air.ccc_fails) {
+			air.ccc_fails = false;
+			params->subscribe(c, BT_ATT_ERR_INVALID_HANDLE, params);
+			return 0;
+		} else if (air.ccc_breaks) {
+			air.ccc_breaks = false;
+			breaks();
+			params->subscribe(c, BT_ATT_ERR_UNLIKELY, params);
+			return 0;
+		}
+		zassert_equal(params->value_handle, air.cp, "handles of another table");
+		zassert_equal(params->ccc_handle, air.cp + 1u);
 		indicate = params->notify;
 		indicate_params = params;
 	}
@@ -333,6 +426,7 @@ int bt_gatt_write(struct bt_conn *c, struct bt_gatt_write_params *params)
 	const uint8_t yes[3] = { RADIANT_ACT_CP_RESPONSE, v[0], RADIANT_ACT_CP_SUCCESS };
 
 	zassert_true(air.up);
+	zassert_equal(params->handle, air.cp);
 	if (v[0] == RADIANT_ACT_OP_INPUT) {
 		air.pressed += v[4] == RADIANT_ACT_ACTION_PRESSED;
 		air.held += v[4] == RADIANT_ACT_ACTION_HELD;
@@ -380,7 +474,7 @@ static void tap_out_of_a_sleep(const char *when)
 	zassert_false(air.up || air.advertising, "%s", when);
 	rm_post_input(0u, true);
 	k_sleep(K_MSEC(1));
-	zassert_true(air.advertising && !air.call, "%s: a sleeping lever did not wake", when);
+	zassert_true(air.advertising && air.directed, "%s: a sleeping lever did not wake", when);
 	k_sleep(K_MSEC(79));
 	rm_post_input(0u, false);
 	k_sleep(K_MSEC(300));
@@ -435,6 +529,87 @@ ZTEST(rm_ble_thread, test_a_press_out_of_a_long_sleep)
 	a_minute("after the last one");
 }
 
+/* The handles found on one link serve the next, for as long as the component's table is the
+ * same one, and a component whose handles changed gets no write to an old one. */
+ZTEST(rm_ble_thread, test_the_handles_are_kept)
+{
+	int was;
+
+	tap_out_of_a_sleep("the first finds them, if no test did");
+	until_the_link_ends();
+	was = air.discovers;
+	tap_out_of_a_sleep("kept");
+	until_the_link_ends();
+	zassert_equal(air.discovers, was, "looked for again");
+
+	air.cp = 0x30u;                 /* new firmware */
+	air.hash = 0x22u;
+	tap_out_of_a_sleep("another table");
+	until_the_link_ends();
+	zassert_equal(air.discovers, was + 1);
+	tap_out_of_a_sleep("kept again");
+	until_the_link_ends();
+	zassert_equal(air.discovers, was + 1);
+
+	air.ccc_fails = true;
+	tap_out_of_a_sleep("the handles are refused");
+	until_the_link_ends();
+	zassert_equal(air.discovers, was + 2);
+
+	air.no_hash = true;
+	for (int i = 0; i < 2; i++) {   /* nothing can be kept */
+		tap_out_of_a_sleep("no hash");
+		until_the_link_ends();
+		zassert_equal(air.discovers, was + 3 + i);
+	}
+	air.no_hash = false;
+	tap_out_of_a_sleep("a hash again");
+	until_the_link_ends();
+}
+
+/* A link that breaks before its answer says nothing about the handles. */
+ZTEST(rm_ble_thread, test_a_broken_link_leaves_the_handles)
+{
+	bool *const breaks_at[] = { &air.hash_breaks, &air.ccc_breaks };
+
+	tap_out_of_a_sleep("the first finds them, if no test did");
+	until_the_link_ends();
+	for (size_t i = 0; i < ARRAY_SIZE(breaks_at); i++) {
+		int was = air.discovers;
+		int pressed = air.pressed;
+
+		*breaks_at[i] = true;
+		rm_post_input(0u, true);
+		k_sleep(K_MSEC(80));
+		rm_post_input(0u, false);
+		k_sleep(K_MSEC(500));
+		zassert_false(*breaks_at[i]);
+		zassert_equal(air.pressed, pressed + 1, "%u: over the next link", (unsigned int)i);
+		until_the_link_ends();
+		zassert_equal(air.discovers, was, "%u: looked for again", (unsigned int)i);
+	}
+}
+
+/* Paired with a second component: its handles are kept in place of the first one's. */
+ZTEST(rm_ble_thread, test_the_handles_of_another_component)
+{
+	int was;
+
+	tap_out_of_a_sleep("the first finds them, if no test did");
+	until_the_link_ends();
+	component.a.val[0] ^= 0xFFu;
+	air.bonded = false;
+	rm_button_do(RM_BTN_PAIR);
+	k_sleep(K_SECONDS(2));
+	zassert_true(air.up && air.bonded);
+	until_the_link_ends();
+	k_sleep(K_SECONDS(2));
+	was = air.discovers;
+	tap_out_of_a_sleep("the second component");
+	until_the_link_ends();
+	zassert_equal(air.discovers, was, "looked for again");
+}
+
 /* A press while the link of before is going down: it gets a new one. */
 ZTEST(rm_ble_thread, test_a_press_as_the_link_ends)
 {
@@ -474,6 +649,62 @@ ZTEST(rm_ble_thread, test_a_press_with_nobody_there)
 	until_the_link_ends();
 }
 
+/* The controller ends the directed advertising after 1.28 s. A component that takes none
+ * finds the lever after that, and the next press goes over the link. */
+ZTEST(rm_ble_thread, test_after_the_directed_advertising)
+{
+	int starts = air.adv_starts;
+	int pressed = air.pressed;
+
+	air.no_directed = true;
+	rm_post_input(0u, true);
+	k_sleep(K_MSEC(80));
+	rm_post_input(0u, false);
+	k_sleep(K_MSEC(DIRECTED_MS - 90));
+	zassert_true(air.advertising && air.directed);
+	k_sleep(K_MSEC(30));
+	zassert_true(air.advertising && !air.directed && !air.call);
+	zassert_equal(air.adv_starts, starts + 2);
+	k_sleep(K_MSEC(300));
+	zassert_true(air.up);
+	zassert_equal(air.pressed, pressed, "too old");
+	rm_post_input(0u, true);
+	k_sleep(K_MSEC(80));
+	rm_post_input(0u, false);
+	k_sleep(K_MSEC(100));
+	zassert_equal(air.pressed, pressed + 1);
+	air.no_directed = false;
+	until_the_link_ends();
+}
+
+/* Nobody answers the first press, and the rider presses again: that press is sent to the
+ * component as the first one was, whichever advertising runs. */
+ZTEST(rm_ble_thread, test_a_second_press_with_no_link)
+{
+	static const int after[] = { 1100, 3000 };
+
+	for (size_t i = 0; i < ARRAY_SIZE(after); i++) {
+		int pressed = air.pressed;
+
+		air.near = false;
+		rm_post_input(0u, true);
+		k_sleep(K_MSEC(80));
+		rm_post_input(0u, false);
+		k_sleep(K_MSEC(after[i] - 80));
+		zassert_equal(air.directed, after[i] < DIRECTED_MS);
+		rm_post_input(0u, true);
+		k_sleep(K_MSEC(80));
+		rm_post_input(0u, false);
+		k_sleep(K_MSEC(DIRECTED_MS + 20 - 1100 - 80));
+		zassert_true(air.advertising && air.directed, "%d ms after", after[i]);
+		air.near = true;
+		k_sleep(K_MSEC(300));
+		zassert_equal(air.pressed, pressed + 1, "%d ms after", after[i]);
+		until_the_link_ends();
+		k_sleep(K_SECONDS(1));
+	}
+}
+
 /* A button held down in a bag. */
 ZTEST(rm_ble_thread, test_a_button_held_in_a_bag)
 {
@@ -500,7 +731,7 @@ ZTEST(rm_ble_thread, test_a_button_held_in_a_bag)
  * every press arrives once, and its release after it, never one without the other.
  *
  * It is no evidence about lost presses on the air. heard_ms() loses no packet, so with
- * advertisements closer together than a window is long, every press arrives by
+ * directed advertisements closer together than a window is long, every press arrives by
  * construction. The bench has to tell (tools/first_press_bench.py). */
 ZTEST(rm_ble_thread, test_two_hundred_first_presses)
 {

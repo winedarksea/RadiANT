@@ -24,7 +24,7 @@
  *   - Otherwise: the bonded remotes (a BLE slot with the rider role and a
  *     bond) on the filter accept list, and an automatic connection to the
  *     first of them that advertises, while any is not connected. The scan
- *     runs every 500 ms for 31.25 ms (dual-radio 5.4: P95 0.5 s to a press).
+ *     runs every 500 ms for 7.5 ms (eq_ble_scan.h; dual-radio 5.4).
  *     Reconnecting is not pairing: only bonded remotes, no call needed.
  *
  * Connection parameters: 7.5 ms, latency 0, a 4 s supervision timeout; the
@@ -89,6 +89,8 @@ static struct {
 	atomic_t secured;        /* 0: not yet */
 	atomic_t links;
 	atomic_t not_made;       /* links that the remote never answered on */
+	atomic_t ended;          /* the newest end of a link, and why */
+	atomic_t reason;
 } times;
 
 static void stamp(atomic_t *t)
@@ -119,6 +121,8 @@ static void stamp_ended(uint8_t reason)
 	if (reason == BT_HCI_ERR_CONN_FAIL_TO_ESTAB) {
 		atomic_inc(&times.not_made);
 	}
+	stamp(&times.ended);
+	atomic_set(&times.reason, reason);
 }
 #else
 static inline void stamp_scan(void)
@@ -494,6 +498,8 @@ static int cmd_times(const struct shell *sh, size_t argc, char **argv)
 		    (uint32_t)atomic_get(&times.link), (uint32_t)atomic_get(&times.link_scan),
 		    (uint32_t)atomic_get(&times.secured), (uint32_t)atomic_get(&times.not_made),
 		    k_uptime_get_32());
+	shell_print(sh, "the last link ended at %u, reason 0x%02x",
+		    (uint32_t)atomic_get(&times.ended), (uint32_t)atomic_get(&times.reason));
 	return 0;
 }
 
