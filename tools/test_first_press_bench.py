@@ -450,7 +450,7 @@ class Said(unittest.TestCase):
                  "link": 60 + 15 + 500 * k, "links": 1, "k": k - (press > 60), "step": "fix"}
                 for press in (20, 100) for k in (1, 2)]
         rows += [{"at": {"advertised": 0, "connected": None}, "scan": 0, "link": 75, "links": 1}]
-        begin = F.window_begin(rows)
+        begin = F.window_begin(rows, 12)
         self.assertEqual(begin, 75)     # of the links seen: no window begins later
         for r in rows[:4]:
             self.assertEqual(F.missed(r, begin), r["k"])
@@ -466,15 +466,17 @@ class Model(unittest.TestCase):
         self.assertLess(F.predict(20, 31.25, loss=0.01)[1], 0.01)
 
     def test_lever_and_gear_changer_fit(self):
-        """The interval in main_ble.c against the window in eq_ble_remote.c."""
+        """The advertising in main_ble.c against the window in eq_ble_scan.h."""
         app = Path(__file__).resolve().parent.parent / "apps"
         lever = (app / "remote/src/main_ble.c").read_text(encoding="utf-8")
         rear = (app / "equipment/src/eq_ble_scan.h").read_text(encoding="utf-8")
-        interval = int(re.search(r"#define RM_ADV_INTERVAL\s+(0x\w+)u", lever)[1], 16) * 0.625
+        self.assertIn("BT_LE_ADV_CONN_DIR(&peer)", lever)       # high duty, not _LOW_DUTY
         window = int(re.search(r"#define SCAN_WINDOW\s+(\d+)u", rear)[1]) * 0.625
         every = int(re.search(r"#define SCAN_INTERVAL\s+(\d+)u", rear)[1]) * 0.625
-        self.assertEqual((interval, window, every), (20, F.WINDOW_MS, F.SCAN_MS))
-        self.assertEqual(F.predict(interval, window)[0], 0)
+        self.assertEqual((window, every), (F.WINDOW_MS["fix"], F.SCAN_MS))
+        self.assertEqual(F.predict(F.DIRECTED_MS, window, more=0)[0], 0)
+        # a lever of before, which only advertises undirected: most windows go by
+        self.assertGreater(F.predict(20, window)[0], 0.6)
 
     def test_the_steps_have_their_images(self):
         self.assertEqual(B.NEEDS["old"], ["rear_old", "lever_old"])

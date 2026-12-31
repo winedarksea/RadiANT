@@ -49,11 +49,13 @@ READ_S = 2.5                # from the press to the first look at the gear
 LATE_MS = 1300              # a shift later than this after its press is a stale one
 REPRODUCED = 3              # lost ones of the old code, at least
 WINDOW_SHARE = 0.8          # of them the link came only in a later window
-WINDOW_MS = 31.25           # the component's scan window (eq_ble_scan.h)
+# The component's scan window (eq_ble_scan.h), and how often a lever that sends directed
+# advertising at high duty does so, at least (the Core specification's 3.75 ms).
+WINDOW_MS, DIRECTED_MS = {"old": 31.25, "new": 31.25, "long": 31.25, "fix": 7.5}, 3.75
 # Links are stamped after their window: 95 % of them lie within WINDOW_MS + 4 ms of each
 # other (two clocks of whole ms, and the report), and that far no later than PHASE_MS after
 # the scan began (the start of the first window is not known, at most some ms).
-SPREAD_MS, PHASE_SHARE = 35, 0.95
+SPREAD_MS, PHASE_SHARE = {"old": 35, "new": 35, "long": 35, "fix": 12}, 0.95
 AGE_MS, SCAN_MS = 1000, 500
 # When the first window starts after the scan call depends on the build: 30 to 90 ms later on
 # 2026-12-30, so 45 was too early a guess. `fix` has only the first of the two limits.
@@ -78,10 +80,10 @@ DOWN = re.compile(r"link (up|down), the last one ended")
 
 # ── What the timing predicts ─────────────────────────────────────────────────
 
-def one_press(rng, interval, window, loss, rest):
+def one_press(rng, interval, window, loss, rest, more=10):
     """One press at any time of the scan interval: (windows missed, ms from the press to its
     write, how far into its window the link came). The lever sends on all three channels at once here, then again after `interval` and
-    0 to 10 ms more, as Bluetooth asks. The component listens on one channel for `window` ms in
+    0 to `more` ms, as Bluetooth asks (0 for directed advertising at high duty). The component listens on one channel for `window` ms in
     every 500. The packet and the answer to it take 0.65 ms, and have to lie inside. `loss`:
     a packet inside is not received. `rest`: from the link to the write."""
     first, t = rng.uniform(0, SCAN_MS), 0.0
@@ -89,23 +91,24 @@ def one_press(rng, interval, window, loss, rest):
         since = t - first
         if since >= 0 and since % SCAN_MS <= window - 0.65 and rng.random() >= loss:
             return int(since // SCAN_MS), t + rest, since % SCAN_MS
-        t += interval + rng.uniform(0, 10)
+        t += interval + rng.uniform(0, more)
 
 
-def predict(interval, window, loss=0.0, rest=300, n=40000, seed=1):
+def predict(interval, window, loss=0.0, rest=300, n=40000, seed=1, more=10):
     """(share that misses at least one window, share lost: the write is due after the age)."""
     rng = random.Random(seed)
-    got = [one_press(rng, interval, window, loss, rest) for _ in range(n)]
+    got = [one_press(rng, interval, window, loss, rest, more) for _ in range(n)]
     return sum(m > 0 for m, _, _ in got) / n, sum(t >= AGE_MS for _, t, _ in got) / n
 
 
 def model(say=print):
     say("interval window packet | a window   | lost, when the link takes this long to its first write")
     say("  ms       ms    loss  | is missed  |  150 ms    300 ms    400 ms")
-    for interval, window in ((30, 30), (60, 30), (20, 30), (20, 31.25), (20, 45)):
-        for loss in (0.0, 0.01, 0.03):
-            miss = predict(interval, window, loss)[0]
-            lost = [predict(interval, window, loss, rest)[1] for rest in (150, 300, 400)]
+    for interval, window, more in ((30, 30, 10), (60, 30, 10), (20, 30, 10), (20, 31.25, 10), (20, 45, 10),
+                                   (20, 7.5, 10), (DIRECTED_MS, 7.5, 0)):
+        for loss in (0.0, 0.01, 0.03, 0.16):
+            miss = predict(interval, window, loss, more=more)[0]
+            lost = [predict(interval, window, loss, rest, more=more)[1] for rest in (150, 300, 400)]
             say(f"  {interval:3}    {window:5}  {loss:4.0%}  |  {miss:6.1%}    | " +
                 "   ".join(f"{x:6.2%}" for x in lost))
 
@@ -151,13 +154,13 @@ def missed(r, begin=0):
     return max(0, r["at"]["connected"] - r["at"]["advertised"] - (into - begin) % SCAN_MS) // SCAN_MS
 
 
-def window_begin(rows):
+def window_begin(rows, spread):
     """How long after the scan call the first window began, ms: where the links of these rows
     lie closest together. For what is shown, no limit uses it. 0 with fewer than 5 links."""
     at = [p for p in map(phase, rows) if p is not None]
     if len(at) < 5:
         return 0
-    return max(sorted(at), key=lambda p: sum((q - p) % SCAN_MS <= SPREAD_MS for q in at))
+    return max(sorted(at), key=lambda p: sum((q - p) % SCAN_MS <= spread for q in at))
 
 
 def phase(r):
@@ -174,9 +177,9 @@ def spread(rows):
     return "P50/P95/max ms after the press: " + ", ".join(out)
 
 
-def close_together(at):
-    """The most of these phases that lie within SPREAD_MS of each other, on the circle."""
-    return max((sum((q - p) % SCAN_MS <= SPREAD_MS for q in at) for p in at), default=0)
+def close_together(at, spread):
+    """The most of these phases that lie within `spread` ms of each other, on the circle."""
+    return max((sum((q - p) % SCAN_MS <= spread for q in at) for p in at), default=0)
 
 
 def chain(r):
@@ -275,12 +278,12 @@ def judge_run(step, rows, bad):
                     "PASS" if whole else "NOT MEASURED", words))
     at = [p for p in map(phase, mine) if p is not None]
     if len(mine) >= 20:
-        near, inside = close_together(at), sum(p <= PHASE_MS[step] for p in at)
+        near, inside = close_together(at, SPREAD_MS[step]), sum(p <= PHASE_MS[step] for p in at)
         need = PHASE_SHARE * len(mine)
         out.append((f"{step}: links are made in a scan window",
                     "NOT MEASURED" if len(at) < need or not whole else
                     "PASS" if min(near, inside) >= need else "FAIL",
-                    f"of {len(mine)}: {len(at)} stamped, {near} within {SPREAD_MS} ms of each other, "
+                    f"of {len(mine)}: {len(at)} stamped, {near} within {SPREAD_MS[step]} ms of each other, "
                     f"{inside} within {PHASE_MS[step]} ms of a window's begin"))
     out.append((f"{step}: the images", "-", f"{rows[0].get('images')}, as in IMAGES"))
     out.append((f"{step}: the steps", "-", spread(mine)))
@@ -288,7 +291,7 @@ def judge_run(step, rows, bad):
     if ms:
         out.append((f"{step}: link to first write", "-",
                     f"P50/P95/max {round(percentile(ms, 50))}/{round(percentile(ms, 95))}/{ms[-1]} ms"))
-    begin = window_begin(mine)
+    begin = window_begin(mine, SPREAD_MS[step])
     out.append((f"{step}: windows missed", "-", ", ".join(
         f"{'no link' if k is None else k}: {c}" for k, c in sorted(
             collections.Counter(missed(r, begin) for r in mine).items(), key=lambda x: (x[0] is None, x[0] or 0))) +
@@ -525,7 +528,7 @@ def step(rig, name):
         row, before, after = lever.press_first(idle_s, rng.uniform(*GAP_S), begun, check)
         begun, last = begun + 1, after
         rig.put(row)
-        m, ms = missed({**row, "step": name}, window_begin([*mine, row])), chain(row)
+        m, ms = missed({**row, "step": name}, window_begin([*mine, row], SPREAD_MS[name])), chain(row)
         rig.say(f"   {begun}: {fate(row)}{', not counted by the lever' if row['silent'] else ''}; "
                 f"window {'?' if m is None else m + 1} ({'?' if phase(row) is None else phase(row)} ms in), "
                 f"link after {row['at']['connected']} ms, link to write {'?' if ms is None else ms} ms")
@@ -703,10 +706,11 @@ class FakeRig(Runs, B.Rig):
         return round(1000 * (t - self.up[board]))
 
     def _press(self, way):
-        old = (self.running()["l15"] or "").endswith("_old")
+        old, fix = (self.running()["l15"] or "").endswith("_old"), self.step == "fix"
         slow = old and "slow" in self.bad
         fast = not old and "loss" not in self.bad or slow
-        _, wait, into = one_press(self.rng, 20 if fast else 30, 31.25 if fast else 30, 0.0, 0)
+        _, wait, into = (one_press(self.rng, DIRECTED_MS, WINDOW_MS["fix"], 0.0, 0, 0) if fix and fast else
+                         one_press(self.rng, 20 if fast else 30, 31.25 if fast else 30, 0.0, 0))
         rest = 300 + (600 if slow and self.rng.random() < 0.3 else 0)
         written = wait + rest
         self.n, self.pressed, self.links = self.n + 1, self.t, self.links + 1
