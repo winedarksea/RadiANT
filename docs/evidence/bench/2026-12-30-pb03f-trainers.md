@@ -108,8 +108,8 @@ In the command step of 12:27, 240 of 240 were delivered and 477 of 480 messages 
 hour, 203 pages were lost to collisions between the stick's two channels; those are left out of "missed".
 
 **The stack figure is for this image only.** It left 9,980 B for the stack, and the least that was never used in any FE-C
-run was 8,500 B (12:08). After this branch was merged with `master` the image leaves 9,212 B. That one has not run, so how
-much of it stays unused is not measured.
+run was 8,500 B (12:08). After this branch was merged with `master` the image leaves 9,212 B, or 9,260 B with
+the bench's device number. That one ran later for 11 minutes: [below](#the-merged-images-a-short-confirmation).
 
 4. **A fault in our trainer: the power sum of page 25 did not fit the power shown** (178 of 215 steps wrong). The page
    showed a new power one step before it was added to the sum. The code is shared: the CH572's trainer had it all the
@@ -161,8 +161,8 @@ more.
   end. It says nothing about the trainer.
 - **The CH572's link**, the control, missed or broke 32 events, 0.04 % of those it listened to. It skipped another 2,092
   of 91,674 by itself, 2.3 %. The PB-03F skipped none.
-- **The stack figure** is for this image, which left 33,460 B. Merged with `master` it leaves 33,268 B, and that image has
-  not run.
+- **The stack figure** is for this image, which left 33,460 B. Merged with `master` it leaves 33,268 B, or 33,324 B
+  with the bench's device number. That one ran later for 11 minutes: [below](#the-merged-images-a-short-confirmation).
 
 The interrupt needed at most 23.5 µs to make an answer inside a connection; `ble_bench` was tested with 43.25.
 
@@ -194,6 +194,62 @@ The PB-03F's light from flash showed `start 1` before and after a restart with `
 - 150 ± 2 µs for the Bluetooth trainer image, or inside a connection (above).
 - An encrypted Control Point: the image has no pairing and no encryption.
 - Either image running from flash, or started by power-on: both ran from RAM.
-- The images as they are after the merge with `master`: they build, and have not run.
+- The images as they are after the merge with `master` for longer than about 11 minutes each ([below](#the-merged-images-a-short-confirmation)).
 - Range beyond this desk, and a link lost by distance.
 - Commands while two lights cross on the channel.
+
+## The merged images, a short confirmation
+
+2026-12-30, 23:26 to 23:50, by the runbook's [last section](2026-12-30-pb03f-trainers-runbook.md#confirmation-of-the-merged-images),
+committed before (`e08ccb5e`). Both images were built from `9e7f097b`; the hours above ran older ones. **Both passed, in one
+counted run each.** They ran from RAM; the flash was not written.
+
+| Image | RAM used | Left for the stack | SHA-256 of the `.elf` |
+|---|---|---|---|
+| FE-C | 50,076 B | 9,260 B | `36ed242c…ede02d` |
+| Bluetooth | 26,012 B | 33,324 B | `3d422ab7…21000a` |
+
+The runbook has the full sums, and the commits that are new in these images.
+
+**FE-C with the Garmin stick, 651 s:**
+
+| Figure | Result | Limit |
+|---|---|---|
+| Pages missed | 35 of 2609 (1.34 %) | 3 % |
+| Page 25, power sum | 0 of 382 steps wrong | 0, of at least 100 |
+| Page order | 0 out of place | 0 |
+| Message period | −33.4 ppm | ± 100 ppm |
+| Commands (pages 48 to 51) | 56 of 56 delivered, each answered rightly by page 71 | all, at least 54 |
+| Acknowledged at the first try | 113 of 113 messages | 80 % |
+| Brake: road, resistance and power modes, the rider stops | 13 of 13 steps | speed ± 1 mm/s, power ± 1 W; ± 3 W in power mode |
+| Radio fault counters, resets | 0 | 0 |
+| Stack never used | 7,852 B | 1024 B |
+
+**Bluetooth with this PC, 467 s of functions, then 20 connections in 3 min:**
+
+| Figure | Result | Limit |
+|---|---|---|
+| Values received | 467 in 467 s, longest gap 1.16 s | 99 %, 3 s |
+| Connection events missed | 4 of 15,910 (0.03 %) | 3 % |
+| Control Point answers | 25 of 25 right, slowest 122 ms | all, in 2 s |
+| Checks (service, answers, brake) | 41 of 41 | all |
+| Intervals of 15, 45, 135 and 15 ms | reached within 3.8 s, held 63 s or more | 10 s, 60 s |
+| 20 connections | first value within 0.93 s, advertising again within 0.2 s, 20 links ended | 10 s, 2 s, 20 |
+| `late`, `lost`, events skipped, timeouts, resets | 0 | 0 (skipped: 0.1 %) |
+| Stack never used | 32,684 B | 1024 B |
+
+- **Missed pages came in groups.** 24 of the 35 fell in the first 152 s, in five gaps of 4 or 5 messages, 30 to 37 s apart. The
+  trainer counted all its messages as sent. The cause is not known, and with no control light it cannot be told whether
+  the room did it.
+- **The stop rule was set aside in one point**, as the runbook says: the 150 µs of this Bluetooth image was not measured,
+  because the nRF52 DK was not there. `ble_radio.c` and `ble_radio.h` are those of the gate at 12:00.
+- **On the air and on the PC.** A Feather sent RadiANT and Bluetooth beacons. Heavy builds ran on the PC all the time: its load,
+  read every 10 s, was 61 % on average in the FE-C run and 57 % in the Bluetooth run, 99 % at most.
+- **Script faults, before the counted runs.** In a trial without hardware the new FE-C step left the stick unread for more
+  than 1 s, which made the judge count messages wrongly; it now reads in between. The Bluetooth step no longer stops taking
+  values while it reads the console. Both smoke runs, not counted, passed.
+- **Afterwards** the PB-03F runs its light #23199 from flash (`start 1`, mode 62, sending).
+- Raw files: `build/rr_t1c/` of the worktree `wt_rr_t1c`, not in git.
+
+**Not shown by this:** an hour with these images, the 150 µs, FE-C's refusals (pages 55 and 99), `ftms-conformance`, and
+everything in the list above.

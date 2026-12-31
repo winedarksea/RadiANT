@@ -49,8 +49,8 @@ Checks and decisions left over from work that has otherwise landed.
   Linux machine's border router). Must pass before v1.4.0 is tagged (owner
   ruling 99).
 - [ ] **PB-03F trainers** (ANT+ and Bluetooth), not tested
-  ([record](docs/evidence/bench/2026-12-30-pb03f-trainers.md)): the images as merged
-  (the bench ran older ones); an Edge, a phone and Zwift; each image from flash with a power-on; range; commands while two lights
+  ([record](docs/evidence/bench/2026-12-30-pb03f-trainers.md)): an hour with the images as
+  merged (they ran 11 minutes each); an Edge, a phone and Zwift; each image from flash with a power-on; range; commands while two lights
   send at the same moment (a Garmin stick then held one message and refused the
   rest, not explained); an exact reading of the Bluetooth answer time, which needs a
   radio tester.

@@ -154,8 +154,8 @@ each part is: [status table](docs/status.md).
   loaded into RAM: the ANT+ one with a Garmin stick, the Bluetooth one with a
   Windows PC. Not tried: an Edge, a phone, Zwift, or a start from flash. The
   Bluetooth trainer's own answer time was not shown to be within 2 µs of 150.
-  Those images were built before the last merge; the code in this release builds
-  for the chip but has not run on it.
+  Those images were built before the last merge. The merged ones ran for about 11
+  minutes each on the same bench, from RAM, and passed.
 - The CH572 apps, and the PB-03F's light and trainers, reset if their stack is used
   up, instead of running on with damaged data (tested on the PC; no board has
   needed it yet).
