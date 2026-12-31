@@ -573,6 +573,9 @@ over-air certificate and statement. Open:
   Connect no longer offer an ANT+ weight scale search). Retry with an older unit.
 - [ ] Bench at a second loss level (the runs needed 1-4 RESENDs and never ran
   past the 30 s wake hold).
+- [ ] Compare the profile with a real ANT+ scale. A Garmin Index S2 was not
+  heard on ANT (docs/evidence/index-s2-scale-20261230.md). Needs an older scale
+  that is sold as ANT+.
 
 # Backends: shared HAL contract layer
 
