@@ -223,8 +223,8 @@ At a true loss of 0.4 % a run holds this 95 times in 100, at 3 % 6 times. In `to
 The owner chose it on 2026-12-30.
 
 **The code.** A press with no link starts directed advertising at high duty: an advertisement that names the component,
-at least every 3.75 ms on each of the three channels. So two fall into a window of 7.5 ms, and the gear changer listens
-for 7.5 ms in every 500, in place of 31.25. The controller ends such advertising after 1.28 s; an input lives 1 s. Then the
+at least every 3.75 ms on each of the three channels. So one, mostly two, fall into a window of 7.5 ms, and the gear
+changer listens for 7.5 ms in every 500, in place of 31.25. The controller ends such advertising after 1.28 s; an input lives 1 s. Then the
 lever advertises undirected, as before, for the rest of the 10 s. A press made meanwhile gets directed advertising
 again. The pairing call is as it was. Only the component joined is ever named, so a second bond, which exists only
 during a call, does not matter.
@@ -256,6 +256,10 @@ each block, and the first press after a flash not counted. The control is sectio
 The one lost press had missed one window: its link came after 844 ms. The control lost more than the same code had
 earlier that day (6 of 64), so the room changes, and only runs side by side can be compared.
 
+**The first press after a flash, which the table leaves out, was lost in 1 of 6 blocks in each arm.** After a restart the
+lever looks for the component's handles once, which makes the way to the first write longer. So directed advertising
+does not show a gain there.
+
 | Other pairs | Lost | |
 |---|---|---|
 | This lever, the gear changer of before (undirected, 30 ms windows) | 0 of 25 | Links after 470 ms at most |
@@ -267,6 +271,11 @@ earlier that day (6 of 64), so the room changes, and only runs side by side can 
   privacy on has to solve first: the gear changer crashes until `CONFIG_BT_TX_PROCESSOR_STACK_SIZE` is raised (768 bytes
   are too few), and after the pairing it did not find the lever again until it was restarted, not even by its undirected
   advertising. Why is not known.
+- **Left out of the tables above** (lost, of the presses made): a short first try of the two arms, control 1 of 6 and
+  directed 0 of 6; a check at the end of the day, 0 of 3; and of the trial with private addresses the first tries, 8 of 8
+  lost, one that made no counted press at all, and at least 3 presses made to find the cause before the 40.
+- **Several levers are not covered.** While one lever is linked, its link events come every 7.5 ms and may cut into the
+  7.5 ms window in which the gear changer looks for a second one. This is suspected and was not tested.
 
 **Current, calculated and not measured.** The gear changer's receiver is on 1.5 % of the time while no lever is linked:
 about 90 µA in place of 375. The lever, at about 10 µC an advertisement (section 2): some 0.6 mC for a press that finds

@@ -72,8 +72,8 @@ LOG_MODULE_REGISTER(remote, CONFIG_REMOTE_LOG_LEVEL);
 #define RM_TIMEOUT   400u    /* 4 s */
 
 /* A press with no link: directed advertising at high duty, to the component joined alone. An
- * advertisement at least every 3.75 ms, so that two fall into each of the component's scan
- * windows (7.5 ms in every 500, eq_ble_scan.h). The controller ends it after 1.28 s, and an
+ * advertisement at least every 3.75 ms, so that one, mostly two, fall into each of the
+ * component's scan windows (7.5 ms in every 500, eq_ble_scan.h). The controller ends it after 1.28 s, and an
  * input lives 1 s. Then undirected advertising for the rest of the 10 s, on which a
  * component that takes no directed one connects, too: every 20 ms, the shortest there is.
  * The same value twice, or the controller picks one between them. */
