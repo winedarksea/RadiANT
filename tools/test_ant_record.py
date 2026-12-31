@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, __file__.rsplit("\\", 1)[0].rsplit("/", 1)[0])
 
@@ -81,6 +83,35 @@ class TestSendSpec(unittest.TestCase):
         self.assertEqual(ar.parse_chan("35:123:5:4084"), (35, 123, 5, 4084))
         with self.assertRaises(ValueError):
             ar.parse_chan("0x28:0")
+
+
+class TestNetworkKey(unittest.TestCase):
+    """--key picks the key sent on network 0; ANT+ unless asked."""
+
+    def key_sent(self, *extra):
+        sent = []
+
+        def command(_dev, _reader, msg_id, payload, _name, **_kw):
+            sent.append((msg_id, payload))
+            return msg_id != ar.MESG_NETWORK_KEY_ID     # stop right after it
+
+        probe = types.SimpleNamespace(
+            EP_OUT=1, FrameReader=mock.Mock(), close_device=mock.Mock(),
+            open_device=mock.Mock(), reset_stack=lambda *_: True)
+        with mock.patch.dict(sys.modules, {"ant_probe": probe}), \
+                mock.patch.object(ar, "command", command):
+            self.assertEqual(ar.main(["--scan", "-q", *extra]), 1)
+        return [p for m, p in sent if m == ar.MESG_NETWORK_KEY_ID]
+
+    def test_default_is_ant_plus(self):
+        self.assertEqual(self.key_sent(),
+                         [bytes.fromhex("00B9A521FBBD72C345")])
+
+    def test_antfs_and_public(self):
+        self.assertEqual(self.key_sent("--key", "antfs"),
+                         [bytes.fromhex("00A8A423B9F55E63C1")])
+        self.assertEqual(self.key_sent("--key", "public"),
+                         [bytes.fromhex("00E8E4213B557A67C1")])
 
 
 class TestTickClock(unittest.TestCase):

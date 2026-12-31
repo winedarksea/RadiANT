@@ -78,7 +78,13 @@ from ant_wire import (  # noqa: E402
     RSSI_MEASUREMENT_TYPE_DBM,
 )
 
-ANT_PLUS_KEY = bytes([0xB9, 0xA5, 0x21, 0xFB, 0xBD, 0x72, 0xC3, 0x45])
+# The keys Garmin publishes (developer.garmin.com, network keys page); their
+# on-air addresses are in docs/ant-radio-link.md.
+NETWORK_KEYS = {
+    "plus": bytes([0xB9, 0xA5, 0x21, 0xFB, 0xBD, 0x72, 0xC3, 0x45]),
+    "antfs": bytes([0xA8, 0xA4, 0x23, 0xB9, 0xF5, 0x5E, 0x63, 0xC1]),
+    "public": bytes([0xE8, 0xE4, 0x21, 0x3B, 0x55, 0x7A, 0x67, 0xC1]),
+}
 DATA_KINDS = {MESG_BROADCAST_DATA_ID: "B", MESG_ACKNOWLEDGED_DATA_ID: "A",
               MESG_BURST_DATA_ID: "S"}
 # Garmin's ANTUSB-m reports RSSI as measurement type 0x10 in FOUR bytes
@@ -374,7 +380,7 @@ def mark_reader(rec: Recorder, stop: threading.Event) -> None:
         rec.comment(f"MARK {rec.now():.6f} {text}")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -385,6 +391,8 @@ def main() -> int:
     parser.add_argument("--scan-id", metavar="DT:DN:TT", default="0:0:0",
                         help="channel ID filter for --scan (default wildcard)")
     parser.add_argument("--rf", type=int, default=57)
+    parser.add_argument("--key", choices=sorted(NETWORK_KEYS), default="plus",
+                        help="network key: ANT+ (default), ANT-FS or public")
     parser.add_argument("--send", action="append", default=[],
                         metavar="SPEC[@T][#CH]")
     parser.add_argument("--mark", action="store_true",
@@ -405,7 +413,7 @@ def main() -> int:
     parser.add_argument("--serial")
     parser.add_argument("--port")
     parser.add_argument("--baud", type=int, default=115200)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     sends = [parse_send(s) for s in args.send]
     if sends and args.scan:
@@ -429,7 +437,8 @@ def main() -> int:
     ok = command(dev, reader, MESG_ANTLIB_CONFIG_ID,
                  bytes([0, LIB_CONFIG_ALL_EXT_FIELDS]), "lib config 0xE0")
     ok = ok and command(dev, reader, MESG_NETWORK_KEY_ID,
-                        bytes([0]) + ANT_PLUS_KEY, "network key")
+                        bytes([0]) + NETWORK_KEYS[args.key],
+                        f"network key ({args.key})")
     if not ok:
         return 1
 
@@ -444,7 +453,8 @@ def main() -> int:
         for mid, pl, name in steps:
             if not command(dev, reader, mid, pl, name):
                 return 1
-        rec.comment(f"OPEN scan id {dt:#x}:{dn}:{tt:#x} rf {args.rf}")
+        rec.comment(f"OPEN scan id {dt:#x}:{dn}:{tt:#x} rf {args.rf} "
+                    f"key {args.key}")
     else:
         for ch, (dt, dn, tt, period) in enumerate(chans):
             period = period or default_period(dt)
@@ -463,7 +473,7 @@ def main() -> int:
                 if not command(dev, reader, mid, pl, f"ch{ch} {name}"):
                     return 1
             rec.comment(f"OPEN ch {ch} id {dt:#x}:{dn}:{tt:#x} period "
-                        f"{period} rf {args.rf}")
+                        f"{period} rf {args.rf} key {args.key}")
 
     rec.t0 = time.monotonic()
     stop = threading.Event()
