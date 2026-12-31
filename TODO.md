@@ -237,8 +237,9 @@ The EC plan's open items after Phase 6 (2026-12-19). The bench steps are in
 - [ ] **Bluetooth lever: the first press after its link has ended is sometimes lost** (bench, 2026-12-27).
   Of 12 presses, 9 shifted after 0.51 to 0.65 s, one after 1.00 s, and 2 not at all. An input older than 1 s is
   dropped, and for one of the two the lever counted that. Likely cause, from the timing: the gear changer's scan
-  window could pass between two advertisements of the lever. Changed (2026-12-29: 20 ms and 31.25 ms), not yet
-  tried on a board: [runbook](docs/evidence/bench/2026-12-29-first-press-runbook.md).
+  window could pass between two advertisements of the lever. That change (2026-12-29: 20 ms and 31.25 ms) failed its
+  run. Now the lever sends directed advertising, and the gear changer listens 7.5 ms in every 500. Its counted run is
+  still to come: [runbook, section 8](docs/evidence/bench/2026-12-29-first-press-runbook.md#8-directed-advertising).
 - [ ] **Small gaps around the fallback and Maintain** (by reading, 2026-12-27).
   1. *At fallback* stays reported under a critical battery when a passive post is stopped part way, when a maker's
      *keep* stop policy stops the move, and when an aero lock takes the element elsewhere.

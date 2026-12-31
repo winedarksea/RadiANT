@@ -24,7 +24,7 @@
  *   - Otherwise: the bonded remotes (a BLE slot with the rider role and a
  *     bond) on the filter accept list, and an automatic connection to the
  *     first of them that advertises, while any is not connected. The scan
- *     runs every 500 ms for 31.25 ms (dual-radio 5.4: P95 0.5 s to a press).
+ *     runs every 500 ms for 7.5 ms (eq_ble_scan.h; dual-radio 5.4).
  *     Reconnecting is not pairing: only bonded remotes, no call needed.
  *
  * Connection parameters: 7.5 ms, latency 0, a 4 s supervision timeout; the
