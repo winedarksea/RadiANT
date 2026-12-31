@@ -553,6 +553,29 @@ class Sitting(unittest.TestCase):
                                          "--lock", str(Path(d) / "bench.lock")]), 3)
             end.assert_called_once()
 
+    def bench(self, folder, answers):
+        """A rig whose children are 3401 and 5c02; only `answers` answer a ping."""
+        bench = b.Bench(copy.deepcopy(b.RIG_EXAMPLE), Path(folder), {}, say=lambda *_: None)
+        bench.console = FakeConsole()
+        bench.keep(image="new", sha256="x")
+        bench.remote = lambda what, timeout=60, **words: (0, {
+            "children": "3401: fd00::1\n3401: fd00::2\n5c02: fd00::3\n",
+            "ping": f"2 packets transmitted, {2 * (words.get('address') in answers)} received"}.get(what, ""))
+        return bench
+
+    def test_an_erased_child_is_passed_over(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.bench(d, ["fd00::3"]).address(), "fd00::3")
+            self.assertIsNone(self.bench(d, []).address())
+            with self.assertRaisesRegex(b.Stop, "2 children answer"):
+                self.bench(d, ["fd00::2", "fd00::3"]).address()
+
+    def test_an_outage_that_never_began_ends(self):
+        with tempfile.TemporaryDirectory() as d:
+            bench = self.bench(d, ["fd00::2", "fd00::3"])
+            with mock.patch.object(bench, "health", lambda: dict(HEALTH)):
+                self.assertEqual(bench.reattach(), 2)
+
     def test_no_commissioning_no_run(self):
         with self.assertRaisesRegex(b.Stop, "not commissioned"):
             self.go(remote={"commission": (1, "")})

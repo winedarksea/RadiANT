@@ -758,17 +758,23 @@ class Bench:
         return code, text
 
     def address(self):
-        """An address of the dongle that answers. It must be the network's only child, or the
-        rig file names it ("child": its rloc16)."""
+        """An address of the dongle that answers. A child that was erased stays on the border
+        router's list for four minutes and answers nothing: it is passed over. Of several that
+        answer the rig file names ours ("child": its rloc16)."""
         children = read_children(self.remote("children")[1])
         if want := self.rig.get("child"):
             children = {k: x for k, x in children.items() if k == want.lower()}
-        if len(children) > 1:
-            raise Stop(f"{len(children)} children on the network: name ours in the rig file (child)")
-        for a in next(iter(children.values()), []):
-            code, text = self.remote("ping", count=2, address=a)
-            if code == 0 and read_ping(text, 2)["got"]:
-                return a
+        found = []
+        for addresses in children.values():
+            for a in addresses:
+                code, text = self.remote("ping", count=2, address=a)
+                if code == 0 and read_ping(text, 2)["got"]:
+                    found.append(a)
+                    break
+        if len(found) > 1:
+            raise Stop(f"{len(found)} children answer on the network: name ours in the rig file (child)")
+        if found:
+            return found[0]
         return None
 
     # boards
@@ -981,6 +987,7 @@ class Bench:
         saw = {}
 
         def away():
+            saw["begun"] = True
             time.sleep(15)
             self.remote("thread_stop")
             time.sleep(OUTAGE_S)
@@ -989,8 +996,10 @@ class Bench:
 
         rec = self.link("outage", during=away)
         # Leaving the network is the point here, so it is no fault.
-        rec["console"]["detached"], rec["thread"]["after"] = 0, rec["thread"]["before"]
+        rec["console"]["detached"], rec["thread"]["after"] = 0, rec["thread"].get("before")
         worst = self.put(rec)
+        if "begun" not in saw:          # the part stopped before the border router was touched
+            return worst
         while "back" not in saw:
             time.sleep(1)
         if saw["code"]:
