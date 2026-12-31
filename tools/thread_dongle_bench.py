@@ -873,6 +873,7 @@ class Bench:
         return found[0], mark
 
     def commission(self):
+        self.watch()
         self.start_sim()
         mark = len(self.console.lines)
         t = time.perf_counter()

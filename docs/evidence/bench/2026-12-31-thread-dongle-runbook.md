@@ -90,7 +90,10 @@ and the extra profiles. A PASS here is a PASS of the shared code, not of that fi
 
 Four of the PC's USB ports are used. The PB-03F and the CH572 are not needed.
 
-- **The nRF5340 DK is never flashed or debugged.** The tool has one probe serial, the
+- **The nRF5340 DK is the border router's radio.** Before the run, on 2026-12-31, it held a bench
+  image, and the radio's images of 2026-11-30 were written to both its cores again, with
+  `nrfjprog` on the Linux machine, pages only, and verified. **This tool never flashes or
+  debugs it.** The tool has one probe serial, the
   nRF54L15's, and flashes only through `scripts/flash_sim_jlink.ps1`.
 - **The real trainer.** Every channel is opened with its full channel ID, never with a
   wildcard. The tool sends to device #41312, type `0x51`, only.
