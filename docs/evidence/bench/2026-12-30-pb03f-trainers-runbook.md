@@ -331,3 +331,58 @@ answer in 149 to 151 µs at best, where 148 to 152 was enough. For the stop it i
 **looser**: one answer between 152 and 153 µs (or 147 and 148) stopped C before,
 and now ends "not decided". The timer cannot tell on which side of the edge such
 an answer lies, so the old stop was no finding either. Nothing else was loosened.
+
+## Confirmation of the merged images
+
+Added on 2026-12-30, late in the evening, before any counted run of it. The images that ran in the hours above were built
+before the branch was merged with `master`. This is a short check that the merged ones run too. It does
+not repeat the hours.
+
+**Images.** Built from `9e7f097b` with `TRAINER_DEVICE_NUMBER=23199`, GCC 14.3, console and watchdog as
+before. Loaded into RAM only.
+
+| | FE-C (`trainer`) | Bluetooth (`trainer_ble`) |
+|---|---|---|
+| RAM used | 50,076 B | 26,012 B |
+| Left for the stack | 9,260 B | 33,324 B |
+| SHA-256 of the `.elf` | `36ed242c309b4604ace65ec0654a391f0baba303363e21618007cdc5c6ede02d` | `3d422ab72a6c5b5fdf2ff6041c1aa3656654fceb39b64fb0b9cc58fda721000a` |
+| Before: commit, SHA-256 | `9bc10102`, `2e3b6c4ca8ddfd27b35cc782a9750b3370cc32ed3b97d8c256508ac0d0a57f44` | `1191b639`, `0091f6bf8e4de2b3c66922477d59687a03d7b3f983d88ea464ec21a0cf80b51d` |
+
+New in both since then is the chip's own code: the check that resets the chip when its stack is used up (`a3d2f355`,
+`c48c1503`, `abb638a9`) and the start-up and link script with the ROM's RAM as an option, off here (`70709f5b`, `cdf46530`,
+`1d413e80`). The FE-C image also has the changes to RadiANT's search, scheduler and event queue (`5c51b1ca`,
+`10c7ea2d`, `0a1f47f5`). In the Bluetooth image `ble_radio.c` and `ble_radio.h` are the same as in the gate that passed at 12:00.
+
+**Bench.** PB-03F on COM17, Garmin stick 006, this PC's Bluetooth. There is no nRF52 DK and no CH572 this time. A Feather
+(COM14) sends RadiANT and Bluetooth beacons, and stays as it is. Heavy builds run on the PC, which may delay its
+Bluetooth; the PC's load is written down.
+
+| # | Command | Time | Counted |
+|---|---|---|---|
+| 1 | `fec.py smoke` | 2 min | no |
+| 2 | `fec.py confirm`: 3 min of pages, 40 commands (pages 48 to 51 in turn), the 13 steps of the brake | 11 min | **once** |
+| 3 | `ble.py smoke` | 1 min | no |
+| 4 | `ble.py func cycles`: the service, every Control Point command, the brake, four connection intervals; then 20 connections | 11 min | **once** |
+| 5 | The light in flash again, and its status read | 1 min | |
+
+A failed step is the result. It is not run again, and no limit changes after this commit. A fault of a script
+found in a smoke run may be fixed, and is written down.
+
+**Limits** are those of B and C above. These differ, all because of the missing boards or the shorter time:
+
+| Figure | Limit here | Why |
+|---|---|---|
+| FE-C pages missed | 3 % | was: the control light's loss + 3 points. There is no control light, so its loss is taken as 0. Stricter. A bad room is then a FAIL, not a "does not count" |
+| Page 25, power sum | 0 wrong, of at least 100 steps | was: of at least 10 |
+| Commands | at least 54, all four kinds, all delivered and answered by page 71; 80 % acknowledged at the first try | was: 240 |
+| Length of the FE-C run | at least 540 s | was: 3600 s |
+| Bluetooth events missed or broken | 3 % | was: 5 %, and the CH572's link + 3 points. Its loss is taken as 0 too |
+| Values received | 99 % of one a second, counted; longest gap 3 s, during `func` | was: seconds with a value. Counted, because values that wait while the script is busy are not lost |
+| Stack never used | at least 1024 B, by the console's `C` | as before |
+| Resets | none: uptime follows the PC's clock to 1 s | as before |
+
+**The stop rule is set aside in one point.** It asks for the 150 µs of the very image that is loaded, and without the
+nRF52 DK nobody can measure that. So `ble.py` here asks only for the gate of the same radio source. This run says
+**nothing** about the 150 µs of the merged image.
+
+Also left out: the refusals of FE-C (pages 55 and 99), `ftms-conformance`, the hours.
