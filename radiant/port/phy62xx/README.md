@@ -352,8 +352,9 @@ both:
 
 Sizes are from GCC 14.3, 2026-12-30. The images that ran on the bench were a little
 different: they left 9,980 B (FE-C) and 33,460 B (Bluetooth), and at least 8,500 B and
-32,812 B of that were never used. For the images as they are now that is not measured; the
-console's `C` shows it. Build them as the light, with the folder
+32,812 B of that were never used. The images as they are now ran for
+about 11 minutes each, with the bench's device number, which leaves 9,260 B and 33,324 B: at least 7,852 B and 32,684 B
+of that were never used. The console's `C` shows it. Build them as the light, with the folder
 `trainer` or `trainer_ble`, or with `scripts/build_all.ps1 -Only "pb03f_trainer*"`.
 Settings go in `-DTRAINER_DEFINES="TRAINER_DEVICE_NUMBER=1234"`
 ([`trainer_main.c`](../trainer/trainer_main.c) lists them). **Give each unit its

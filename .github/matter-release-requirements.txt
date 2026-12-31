@@ -16,9 +16,10 @@
 # (cryptography, and spake2p.py imports ecdsa for the verifier); its
 # partition step imports cbor2. ota_image_tool.py and
 # dfu_multi_image_tool.py use only the standard library and CHIP's own tree.
-# cffi and pycparser are cryptography's; six is ecdsa's. qrcode is optional
-# in the factory data script (it only prints the onboarding QR) and is left
-# out.
+# cffi and pycparser are cryptography's; six is ecdsa's. The script's
+# --generate_onboarding (a QR image and a text file, not shipped) needs qrcode
+# and more; apps/dongle_thread/matter_release.conf turns it off, and
+# tools/test_ci_actions.py checks that the two agree.
 #
 # Versions deliberately LEAD the NCS v3.4.3 toolchain bundle 5f5ef0cea0 rather
 # than matching it: cryptography 46.0.7 (the bundle's) has four OSV

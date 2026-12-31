@@ -1125,6 +1125,24 @@ class TheWorkflowsThemselvesAreWellFormed(unittest.TestCase):
             self.assertRegex(pin, r"^[A-Za-z0-9_.-]+==\S+\s+"
                                   r"(--hash=sha256:[0-9a-f]{64}\s*)+$", pin)
 
+    def test_xiao_matter_lock_covers_what_the_image_asks_for(self):
+        """CHIP's factory data script runs --generate_onboarding unless the
+        image turns it off (Kconfig default y), and then imports qrcode and
+        more. The build stopped on that (2026-12-31): the lock had none of it."""
+        image = ship_manifest.load()["ship-xiao-matter"]
+        symbol = "CONFIG_CHIP_FACTORY_DATA_GENERATE_ONBOARDING_CODES"
+        onboarding = True
+        for conf in image["conf"].split(";"):
+            text = (REPO / image["app"] / conf).read_text(encoding="utf-8")
+            for value in re.findall(rf"(?m)^{symbol}=([yn])", text):
+                onboarding = value == "y"
+        if not onboarding:
+            self.assertIn(f"# {symbol} is not set", image["assert_config"])
+            return
+        lock = (REPO / ".github" / "matter-release-requirements.txt").read_text(encoding="utf-8")
+        for package in ("qrcode", "pypng", "bitarray", "construct", "python-stdnum"):
+            self.assertRegex(lock, rf"(?mi)^{package}==")
+
     def test_xiao_matter_downloads_match_build_cores_pins(self):
         """The SDK and toolchain are build-core's, byte for byte; every other
         download is a *_URL with a *_SHA256 checked under set -e."""

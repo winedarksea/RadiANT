@@ -1095,13 +1095,15 @@ wedged board. Read back from the nRF52840 Matter arm's generated `.config`
 | `ISR_STACK_SIZE` | 4096 | 4096 | `radiant/Kconfig`'s default |
 | `SYSTEM_WORKQUEUE_STACK_SIZE` | 4096 | 4096 | an assignment in `thread.conf` |
 | `RADIANT_GATE_WQ_STACK_SIZE` | 4096 | 4096 | the gate's own work queue |
-| `MPSL_WORK_STACK_SIZE` | 2048 | **1024** | an earlier default wins |
+| `MPSL_WORK_STACK_SIZE` | nothing | 1024 | Nordic's default |
 
 A Kconfig default loses to any definition parsed earlier whose condition holds.
 `SYSTEM_WORKQUEUE_STACK_SIZE` loses to OpenThread's `default 1120`, which is
 why `thread.conf` assigns 4096 (an assignment does not lose that race) and why
 the gate runs its scheduler work on its own queue, whose stack nothing else
-can override. `MPSL_WORK_STACK_SIZE` loses to CHIP's own definition:
+can override. `radiant/Kconfig` has no default for `MPSL_WORK_STACK_SIZE`: one
+stood there until v1.4.0, and whether it won depended on the order in which the
+build read the modules. CHIP has one:
 
 ```
 modules/lib/matter/config/nrfconnect/chip-module/Kconfig.defaults:81-82
@@ -1110,10 +1112,12 @@ modules/lib/matter/config/nrfconnect/chip-module/Kconfig.defaults:81-82
 ```
 
 So the nRF54L15 gets 2048 by coincidence, CHIP asking for it for an unrelated
-reason, and **the nRF52840 gets 1024**, which `radiant/Kconfig` says is not
-enough. MPSL's low-priority thread delivers only BLOCKED, CANCELLED and
-SESSION_IDLE, and the gate's handlers hand their work on, so this is margin
-rather than a measured overflow. Raising it is 1 024 B of RAM, an assignment in
+reason, and **the nRF52840 gets 1024**, as every Bluetooth and RadiANT image on
+the bench does. The gate gets only BLOCKED, CANCELLED and SESSION_IDLE on MPSL's
+low-priority thread, and its handlers hand their work on. In a gear changer with
+RadiANT and Bluetooth (nRF52840, 200 connections) it had used at most 504 bytes
+([readout](../archive/benchmarks/2026-12-30-first-press/stacks_after_200.txt)); a
+Matter image was not measured. Raising it is 1 024 B of RAM, an assignment in
 `matter.conf` or `thread.conf`. It is open (§9).
 
 ### 8.3 nRF5340: the gate cannot configure for cpuapp at all
@@ -1195,8 +1199,8 @@ they are command-line flags: `-DSB_CONFIG_NETCORE_IPC_RADIO=y`,
 6. **Trap 13 has no automated check.** Nothing in this repository would notice a
    hand-edit of `zap-generated/`; NCS ships a `check_zap.py` that could be wired
    into CI.
-7. **`MPSL_WORK_STACK_SIZE` is 1024 on the nRF52840** where `radiant/Kconfig`
-   asks for 2048 (§8.2).
+7. **`MPSL_WORK_STACK_SIZE` is 1024 on the nRF52840** and its use in a
+   Matter image was not measured (§8.2).
 
 ---
 

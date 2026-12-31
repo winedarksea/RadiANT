@@ -47,6 +47,10 @@ One link of the 200 took more than 500 ms (press 62). The gear changer had begun
 press shifted after 945 ms, close to the 1 s after which an input is dropped. Four links in all were begun and not made.
 Afterwards the lever had made 201 links and ended 201, lost none, and neither board had restarted.
 
+The three `long` presses were at 22:19, 22:39 and 22:59. From 22:24 to 22:57 another bench session listened to a
+[scale](../index-s2-scale-20261230.md) in the same room, with somebody at the scale. It received only, after a short check of
+its receivers with a test master, whose time is not recorded. So the second press, and part of the waits, ran beside it. The 200 presses were over before.
+
 ## 3. What was explored and not counted
 
 The runbook has the tables ([section 7](2026-12-29-first-press-runbook.md#7-after-the-fail-of-2026-12-30),

@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 tests:
   bike_light.clock:
+    # Minutes of simulated time; the default of 60 s is too short.
+    timeout: 300
     platform_allow:
       - native_sim
     integration_platforms:

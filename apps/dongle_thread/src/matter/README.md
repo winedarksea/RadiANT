@@ -145,7 +145,7 @@ clears `br/`.
 CHIP handles its own Matter state and Thread credentials. Recommission the
 bridge and let sensor traffic repopulate its endpoints. This clear keeps the
 ANT+ pairings (`radiant/bind/*`).
-Holding `sw0` for 30 s is the full one: `factory_reset_matter.cpp` runs
+Holding `sw0` for 20 s is the full one: `factory_reset_matter.cpp` runs
 `src/factory_reset.h`'s wipe on the CHIP thread with the Thread stack locked,
 as CHIP's `DoFactoryReset()` does, and it erases the whole settings
 partition. `br/` goes with everything else, so it plays no part there.
