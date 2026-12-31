@@ -7,6 +7,7 @@
     new       this checkout: the Matter bridge for the nRF54L15 DK
     old       the same bridge from the commit before ADR 0021 decision 14
     burst     this checkout: the MQTT bridge that controls components (ecomp.conf)
+    oldburst  that bridge from the commit before decision 14: the control for bursts
     listener  this checkout: the plain USB dongle for the Feather nRF52840
     lead_a, lead_b   not for a board: a Thread image from before and from after
               ADR 0021 decision 15. If they differ only in the build time, the decision
@@ -25,7 +26,7 @@
     .\scripts\build_thread_bench.ps1 -Only burst -Network C:\private\network.conf
 #>
 param(
-    [string[]]$Only = @('new', 'old', 'burst', 'listener', 'lead_a', 'lead_b'),
+    [string[]]$Only = @('new', 'old', 'burst', 'oldburst', 'listener', 'lead_a', 'lead_b'),
     [string]$Out,
     [string]$Network,
     [string]$NcsVersion = 'v3.4.3',
@@ -52,12 +53,14 @@ $matter = @{ app = 'dongle_thread'; board = $l15; sysbuild = $true; conf = 'thre
     want = $gate + $noLead + @('CONFIG_CHIP=y', 'CONFIG_OPENTHREAD_MTD=y', '# CONFIG_ANT_DONGLE_PROFILES_EXTRA is not set') }
 $burstNet = if ($Network) { (Resolve-Path -LiteralPath $Network).Path -replace '\\', '/' } else { 'bench_thread.conf' }
 $thread = @{ app = 'dongle_thread'; board = $l15; sysbuild = $false; conf = 'thread.conf'; lines = @(); want = @($noLead) }
+$bridge = @{ app = 'dongle_thread'; board = $l15; sysbuild = $false
+    conf = "thread.conf;bridge.conf;$burstNet;ecomp.conf;health.conf"; lines = @('CONFIG_RADIANT_LOG_LEVEL_INF=y')
+    want = $gate + $noLead + @('CONFIG_RADIANT_GATE_MPSL_EXTEND=y') }
 $rows = @(
     $matter + @{ n = 'new'; from = $head }
     $matter + @{ n = 'old'; from = '02123d1a' }     # the parent of 3c7bdf3f, decision 14
-    @{ n = 'burst'; from = $head; app = 'dongle_thread'; board = $l15; sysbuild = $false
-        conf = "thread.conf;bridge.conf;$burstNet;ecomp.conf;health.conf"; lines = @('CONFIG_RADIANT_LOG_LEVEL_INF=y')
-        want = $gate + $noLead + @('CONFIG_RADIANT_GATE_MPSL_EXTEND=y') }
+    $bridge + @{ n = 'burst'; from = $head }
+    $bridge + @{ n = 'oldburst'; from = '02123d1a' }
     @{ n = 'listener'; from = $head; app = 'dongle'; board = 'adafruit_feather_nrf52840/nrf52840/uf2'; sysbuild = $false
         conf = ''; lines = @(); want = @('CONFIG_RADIANT_BACKEND_NRF=y') }
     $thread + @{ n = 'lead_a'; from = 'cebdacdd' }  # the parent of bdb16f1b, decision 15
