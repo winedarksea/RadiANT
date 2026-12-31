@@ -1114,8 +1114,10 @@ modules/lib/matter/config/nrfconnect/chip-module/Kconfig.defaults:81-82
 So the nRF54L15 gets 2048 by coincidence, CHIP asking for it for an unrelated
 reason, and **the nRF52840 gets 1024**, as every Bluetooth and RadiANT image on
 the bench does. The gate gets only BLOCKED, CANCELLED and SESSION_IDLE on MPSL's
-low-priority thread, and its handlers hand their work on. How much of that stack
-is used was not measured. Raising it is 1 024 B of RAM, an assignment in
+low-priority thread, and its handlers hand their work on. In a gear changer with
+RadiANT and Bluetooth (nRF52840, 200 connections) it had used at most 504 bytes
+([readout](../archive/benchmarks/2026-12-30-first-press/stacks_after_200.txt)); a
+Matter image was not measured. Raising it is 1 024 B of RAM, an assignment in
 `matter.conf` or `thread.conf`. It is open (§9).
 
 ### 8.3 nRF5340: the gate cannot configure for cpuapp at all
@@ -1197,8 +1199,8 @@ they are command-line flags: `-DSB_CONFIG_NETCORE_IPC_RADIO=y`,
 6. **Trap 13 has no automated check.** Nothing in this repository would notice a
    hand-edit of `zap-generated/`; NCS ships a `check_zap.py` that could be wired
    into CI.
-7. **`MPSL_WORK_STACK_SIZE` is 1024 on the nRF52840** and its use was not
-   measured (§8.2).
+7. **`MPSL_WORK_STACK_SIZE` is 1024 on the nRF52840** and its use in a
+   Matter image was not measured (§8.2).
 
 ---
 

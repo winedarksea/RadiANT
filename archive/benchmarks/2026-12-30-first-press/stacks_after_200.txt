@@ -1,0 +1,53 @@
+
+rear_new.af8e4db5:~$ kernel thread stacks
+0x2000c5a8 radiant_event                    (real size 2304):	unused 1680	usage  624 / 2304 (27 %)
+0x20010b08 radiant_gate                     (real size 4096):	unused 3288	usage  808 / 4096 (19 %)
+0x20008938 BT RX WQ                         (real size 2240):	unused  720	usage 1520 / 2240 (67 %)
+0x200024d8 eq_thread                        (real size 4096):	unused 3140	usage  956 / 4096 (23 %)
+0x20008860 bt_tx_processor                  (real size 1024):	unused  344	usage  680 / 1024 (66 %)
+0x200086d0 usbd                             (real size 1024):	unused  568	usage  456 / 1024 (44 %)
+0x20008358 shell_uart                       (real size 3072):	unused 1768	usage 1304 / 3072 (42 %)
+0x20008788 BT LW WQ                         (real size 1856):	unused  680	usage 1176 / 1856 (63 %)
+0x20009258 udc_nrfx                         (real size  512):	unused  192	usage  320 /  512 (62 %)
+0x20010e98 sysworkq                         (real size 4096):	unused 3004	usage 1092 / 4096 (26 %)
+0x2000a430 MPSL Work                        (real size 1024):	unused  520	usage  504 / 1024 (49 %)
+0x20007260 logging                          (real size  768):	unused  472	usage  296 /  768 (38 %)
+0x20010d28 idle                             (real size  320):	unused  256	usage   64 /  320 (20 %)
+0x20019a00 IRQ 00                           (real size 4096):	unused 3084	usage 1012 / 4096 (24 %)
+
+rear_new.af8e4db5:~$ eq status
+restarts since power-up: 0 crashes, 0 hangs
+reset cause 0x2 software
+kind gear changer (7) device type 0x67 #14206
+radios: RadiANT on, BLE on, advertising; period 273 (standby grid), every 1
+session 95ac160e (resumed), mode 0, unlocked, slots 1/8, faults 0
+window closed
+core: slots 183007 messages 183007 tagged 0 resent 0 left out 0; rx bursts 0 frames 0 broken 0 ran 0; dropped pages 0
+radio: slot events 183009 loaded 183010 refused 0 queue full 0 every set 0; store failures 0
+rear_new.af8e4db5:~$ 
+eq times
+remote link 200 at 1770349 of the scan at 1766768, secured 1770437; not made 4 now 1807642 ms
+the last link ended at 1776287, reason 0x13
+rear_new.af8e4db5:~$ 
+rm status
+restarts since power-up: 0 crashes, 0 hangs
+reset cause 0x2 software
+state idle; joined 1, described rev 1, next seq 146, idle end 6 s
+presses 201 writes 607 resends 0 results 607 refused 0 (last 0x01) expired 0 dropped 0; missed 0 unknown 0; connects 201 idle ends 201 lost 0 resets 0 drained 0; queue full 0
+lever_new.af8e4db5:~$ 
+rm times
+first 200 at 1763209: advertised 0 connected 188 secured 355 found 444 joined 461 written 461 answered 475; links 1 expired 0 now 1800844 ms
+link down, the last one ended at 1769413, reason 0x16
+lever_new.af8e4db5:~$ 
+kernel thread stacks
+0x20003320 BT RX WQ                         (real size 2200):	unused  952	usage 1248 / 2200 (56 %)
+0x20001768 rm_thread                        (real size 4096):	unused 3148	usage  948 / 4096 (23 %)
+0x20003248 bt_tx_processor                  (real size  904):	unused  452	usage  452 /  904 (50 %)
+0x20002df8 shell_uart                       (real size 3072):	unused 1704	usage 1368 / 3072 (44 %)
+0x20003170 BT LW WQ                         (real size 2104):	unused 1108	usage  996 / 2104 (47 %)
+0x20004150 sysworkq                         (real size 3072):	unused 2768	usage  304 / 3072 ( 9 %)
+0x20003f08 MPSL Work                        (real size 1024):	unused  352	usage  672 / 1024 (65 %)
+0x20001d00 logging                          (real size  768):	unused  528	usage  240 /  768 (31 %)
+0x20003fe0 idle                             (real size  320):	unused  256	usage   64 /  320 (20 %)
+0x20008f98 IRQ 00                           (real size 2048):	unused 1508	usage  540 / 2048 (26 %)
+lever_new.af8e4db5:~$ 

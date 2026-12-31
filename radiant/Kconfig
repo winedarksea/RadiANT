@@ -1586,7 +1586,8 @@ config ISR_STACK_SIZE
 # MPSL_WORK_STACK_SIZE, the stack of MPSL's low-priority thread, has no default
 # here for the same reason: the one that stood here gave 2048 in one layout and
 # Nordic's 1024 in the other. 1024 is what every benched Bluetooth and RadiANT
-# image ran with; the gate's handlers hand their work on from that thread.
+# image ran with; the gate's handlers hand their work on from that thread. Used at
+# most: 504 bytes (gear changer, nRF52840, 2026-12-30).
 config SYSTEM_WORKQUEUE_STACK_SIZE
 	default 4096 if RADIANT_BACKEND_NRF_GATE_MPSL
 

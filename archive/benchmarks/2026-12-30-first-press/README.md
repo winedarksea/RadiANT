@@ -8,6 +8,7 @@ Raw data of [the result](../../../docs/evidence/bench/2026-12-30-first-press.md)
 - `explore_*.jsonl`: the runs that were explored and not counted. In `explore_directed*.jsonl` the arm `old` is the
   code before directed advertising. In `explore_mixed_pairs.jsonl` an arm is the gear changer, then the lever. In the private
   ones both boards used private addresses.
+- `stacks_after_200.txt`: the consoles of both boards after the 200 presses, with the stack use of each thread.
 - `IMAGES.txt`: the SHA-256 of each image. Some of the trial builds are of commits on no branch.
 
 SHA-256 as recorded:
