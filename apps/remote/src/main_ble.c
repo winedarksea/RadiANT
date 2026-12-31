@@ -326,12 +326,16 @@ static uint8_t on_indicate(struct bt_conn *c, struct bt_gatt_subscribe_params *p
 
 static void discover(struct bt_conn *c);
 
-/* The handles kept are no good: look for them. */
-static void discover_again(struct bt_conn *c)
+/* The handles kept did not serve: look for them. They are forgotten, but not when the link
+ * broke before its answer (BT_ATT_ERR_UNLIKELY, as in on_written()): that says nothing about
+ * them, and the next link asks for the hash again anyway. */
+static void discover_again(struct bt_conn *c, uint8_t err)
 {
 	by_known = false;
 	cp_handle = 0u;
-	atomic_set(&known_have, 0);
+	if (err != BT_ATT_ERR_UNLIKELY) {
+		atomic_set(&known_have, 0);
+	}
 	discover(c);
 }
 
@@ -341,7 +345,7 @@ static void on_subscribed(struct bt_conn *c, uint8_t err, struct bt_gatt_subscri
 	if (err != 0u) {
 		LOG_WRN("BLE: subscribe %u", err);
 		if (by_known && c == conn) {
-			discover_again(c);
+			discover_again(c, err);
 		}
 		return;
 	}
@@ -428,7 +432,7 @@ static uint8_t on_hash(struct bt_conn *c, uint8_t err, struct bt_gatt_read_param
 	    memcmp(data, known.hash, sizeof(known.hash)) == 0) {
 		subscribe_cp(c, known.cp, known.ccc);
 	} else {
-		discover_again(c);
+		discover_again(c, err);
 	}
 	return BT_GATT_ITER_STOP;
 }
@@ -436,7 +440,10 @@ static uint8_t on_hash(struct bt_conn *c, uint8_t err, struct bt_gatt_read_param
 /* Encrypted: the Control Point, by the shorter way if there is one. */
 static void find(struct bt_conn *c)
 {
-	by_known = atomic_get(&known_have) != 0 && bt_addr_le_eq(&known.peer, bt_conn_get_dst(c));
+	if (!bt_addr_le_eq(&known.peer, bt_conn_get_dst(c))) {
+		atomic_set(&known_have, 0); /* another component: status_discover() keeps its own */
+	}
+	by_known = atomic_get(&known_have) != 0;
 	if (!by_known || hash_get(c, on_hash) != 0) {
 		by_known = false;
 		discover(c);

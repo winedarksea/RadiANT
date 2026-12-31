@@ -137,17 +137,27 @@ def over_new_link(r):
             and a["connected"] <= a["written"] and r["scan"] <= r["link"] and a["connected"] <= r["ms"])
 
 
-def missed(r):
+def missed(r, begin=0):
     """How many whole windows went by before the link, or None when that is not known: no
     link, no stamp of it, a stamp outside any window, or a link that was made twice. The link
     comes in a window (phase() says where in it), and the ones before it were 500 ms apart:
-    no need to compare two clocks."""
+    no need to compare two clocks. `begin`: how long after the scan call the first window
+    began (window_begin()). With 0, a press that came between the call and that is one short."""
     into = phase(r)
     if r["at"]["connected"] is None or r["at"]["advertised"] is None or into is None:
         return None
     if into > PHASE_MS[r.get("step", "new")] or r["links"] > 1:
         return None
-    return max(0, r["at"]["connected"] - r["at"]["advertised"] - into) // SCAN_MS
+    return max(0, r["at"]["connected"] - r["at"]["advertised"] - (into - begin) % SCAN_MS) // SCAN_MS
+
+
+def window_begin(rows):
+    """How long after the scan call the first window began, ms: where the links of these rows
+    lie closest together. For what is shown, no limit uses it. 0 with fewer than 5 links."""
+    at = [p for p in map(phase, rows) if p is not None]
+    if len(at) < 5:
+        return 0
+    return max(sorted(at), key=lambda p: sum((q - p) % SCAN_MS <= SPREAD_MS for q in at))
 
 
 def phase(r):
@@ -258,8 +268,10 @@ def judge_run(step, rows, bad):
                         f"{late} of {len(lost)} not, {first} heard, {len(lost) - late - first} not known"))
     else:
         most = LOST_MOST[step]
-        out.append((f"{step}: {f'at most {most}' if most else 'none'} lost, none twice, none late",
-                    "FAIL" if n["lost"] > most or n["twice"] or n["late"] else
+        # Where some may be lost, one not known counts as lost: it can be one.
+        lost = n["lost"] + (unknown if most else 0)
+        out.append((f"{step}: {f'at most {most} lost or not known' if most else 'none lost'}, none twice, none late",
+                    "FAIL" if lost > most or n["twice"] or n["late"] else
                     "PASS" if whole else "NOT MEASURED", words))
     at = [p for p in map(phase, mine) if p is not None]
     if len(mine) >= 20:
@@ -276,9 +288,10 @@ def judge_run(step, rows, bad):
     if ms:
         out.append((f"{step}: link to first write", "-",
                     f"P50/P95/max {round(percentile(ms, 50))}/{round(percentile(ms, 95))}/{ms[-1]} ms"))
+    begin = window_begin(mine)
     out.append((f"{step}: windows missed", "-", ", ".join(
         f"{'no link' if k is None else k}: {c}" for k, c in sorted(
-            collections.Counter(map(missed, mine)).items(), key=lambda x: (x[0] is None, x[0] or 0))) +
+            collections.Counter(missed(r, begin) for r in mine).items(), key=lambda x: (x[0] is None, x[0] or 0))) +
         f"; links broken and made again: {sum(r['links'] > 1 for r in mine)}"))
     return out
 
@@ -382,6 +395,7 @@ class First(B.Lever):
     def __init__(self, rig, code):
         super().__init__(rig, ble=True)
         self.rear, self.first = f"rear_{code}", f"lever_{code}"
+        self.ends = False           # the lever has to say when its link is really down
 
     def ready(self, idle_s):
         rig = self.rig
@@ -411,11 +425,15 @@ class First(B.Lever):
             m = self.rig.look("l15", "rm status", B.STATE)
             # The lever says idle as soon as it wants the link to end. When the answer to
             # that is lost, its side of the link lives on for 4 s, and a press then has
-            # no link and cannot call for one. An older image does not say it.
+            # no link and cannot call for one. An older image does not say it: good enough
+            # for `old` and `new`, but not an image of `fix`.
             if m and m[1] == "idle":
-                down = DOWN.search(self.rig.ask("l15", "rm times", DOWN))
-                if not down or down[1] == "down":
+                said = self.rig.ask("l15", "rm times", DOWN)
+                down = DOWN.search(said)
+                if down and down[1] == "down" or not down and not self.ends:
                     return
+                if not down and TIMES.search(said):
+                    raise Stop("`rm times` does not say whether the link is down: not an image of the code after the FAIL")
             self.rig.sleep(0.5)
         raise Stop(f"the lever's link does not end within {limit} s")
 
@@ -463,6 +481,7 @@ class First(B.Lever):
 
 def step(rig, name):
     lever, idle_s = First(rig, CODE[name]), IDLE_S[name]
+    lever.ends = name == "fix"
     rig.held()
     rig.changed = frozenset()
     lever.ready(idle_s)
@@ -506,7 +525,7 @@ def step(rig, name):
         row, before, after = lever.press_first(idle_s, rng.uniform(*GAP_S), begun, check)
         begun, last = begun + 1, after
         rig.put(row)
-        m, ms = missed({**row, "step": name}), chain(row)
+        m, ms = missed({**row, "step": name}, window_begin([*mine, row])), chain(row)
         rig.say(f"   {begun}: {fate(row)}{', not counted by the lever' if row['silent'] else ''}; "
                 f"window {'?' if m is None else m + 1} ({'?' if phase(row) is None else phase(row)} ms in), "
                 f"link after {row['at']['connected']} ms, link to write {'?' if ms is None else ms} ms")

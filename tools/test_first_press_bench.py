@@ -38,13 +38,15 @@ class Dry(unittest.TestCase):
 
     def test_the_code_after_a_fail(self):
         """A few lost ones are allowed there, and one that ran twice is not."""
-        limit = "fix: at most 24 lost, none twice, none late"
+        limit = "fix: at most 24 lost or not known, none twice, none late"
         rows = F.settled(sit(steps=("fix",))[0].rows)
         mine = [r for r in rows if "steps" in r]
         for r in mine[:24]:
             r["steps"] = [0, 0]
         self.assertEqual(self.verdicts(rows)[limit], "PASS")
         mine[24]["steps"] = [0, 0]
+        self.assertEqual(self.verdicts(rows)[limit], "FAIL")
+        mine[24]["steps"] = None            # not known: it can be a lost one
         self.assertEqual(self.verdicts(rows)[limit], "FAIL")
         mine[24]["steps"] = [1, 1]
         self.assertEqual(self.verdicts(rows)[limit], "FAIL")
@@ -57,8 +59,25 @@ class Dry(unittest.TestCase):
         rig.ask = lambda *_: f"link {next(said)}, the last one ended at 1, reason 0x22"
         F.First(rig, "new").rest(60)
         self.assertIsNone(next(said, None))
-        rig.ask = lambda *_: "first 1 at 5"             # an image that does not say it
+        times = "first 1 at 5:" + "".join(f" {s} -" for s in F.STAGES) + "; links 0 expired 0 now 9 ms"
+        rig.ask = lambda *_: times                      # an image that does not say it
         F.First(rig, "new").rest(60)
+        fix = F.First(rig, "new")
+        fix.ends = True
+        with self.assertRaisesRegex(F.Stop, "not an image"):
+            fix.rest(60)
+        said = iter(["", times + "\r\nlink down, the last one ended at 1, reason 0x22"])
+        rig.ask = lambda *_: next(said)                 # one answer lost
+        fix.rest(60)
+
+    def test_the_step_after_a_fail_refuses_an_older_image(self):
+        class Older(F.FakeRig):
+            def answer(self, board, line):
+                return super().answer(board, line).split("\r\nlink ")[0]
+
+        rig = Older()
+        self.assertEqual(F.code_of(F.run(rig, ("fix",))), 2)
+        self.assertFalse(any("steps" in r for r in rig.rows))
 
     def test_a_long_wait_follows_a_link(self):
         rig, _ = sit(steps=("long",))
@@ -424,6 +443,17 @@ class Said(unittest.TestCase):
         self.assertEqual(F.missed(r), 1)
         r["link"] = None
         self.assertIsNone(F.missed(r))
+
+    def test_the_first_window_begins_late(self):
+        """60 ms after the scan call. Presses 20 and 100 ms after it, and links in every window."""
+        rows = [{"at": {"advertised": 0, "connected": 60 + 15 + 500 * k - press}, "scan": 0,
+                 "link": 60 + 15 + 500 * k, "links": 1, "k": k - (press > 60), "step": "fix"}
+                for press in (20, 100) for k in (1, 2)]
+        rows += [{"at": {"advertised": 0, "connected": None}, "scan": 0, "link": 75, "links": 1}]
+        begin = F.window_begin(rows)
+        self.assertEqual(begin, 75)     # of the links seen: no window begins later
+        for r in rows[:4]:
+            self.assertEqual(F.missed(r, begin), r["k"])
 
 
 class Model(unittest.TestCase):

@@ -91,7 +91,7 @@ struct bt_conn {
 };
 
 static struct bt_conn the_conn;
-static const bt_addr_le_t component = {
+static bt_addr_le_t component = {
 	.type = BT_ADDR_LE_RANDOM, .a = { .val = { 1, 2, 3, 4, 5, 0xC6 } },
 };
 static const struct bt_conn_auth_cb *auth;
@@ -115,6 +115,8 @@ static struct {
 	uint8_t hash;           /* its Database Hash (each byte of it), */
 	bool no_hash;           /* or none */
 	bool ccc_fails;         /* the next CCC write by a handle given is refused */
+	bool hash_breaks;       /* the link breaks before the next hash is read, */
+	bool ccc_breaks;        /* or before the next CCC write by a handle given is answered */
 } air = { .cp = 0x20u, .hash = 0x11u };
 
 static void link_up_fn(struct k_work *w);
@@ -313,6 +315,13 @@ int bt_unpair(uint8_t id, const bt_addr_le_t *addr)
 	return 0;
 }
 
+/* The link breaks: the host's thread ends what waits for an answer, then tells of it. */
+static void breaks(void)
+{
+	air.up = false;
+	(void)k_work_reschedule(&link_down, K_NO_WAIT);
+}
+
 int bt_gatt_discover(struct bt_conn *c, struct bt_gatt_discover_params *params)
 {
 	static const struct bt_uuid_128 cp = BT_UUID_INIT_128(BT_UUID_128_ENCODE(
@@ -324,6 +333,9 @@ int bt_gatt_discover(struct bt_conn *c, struct bt_gatt_discover_params *params)
 	};
 	const struct bt_gatt_attr attr = { .user_data = (void *)&chrc };
 
+	if (!air.up) {
+		return -ENOTCONN;
+	}
 	air.discovers += is_cp;
 	(void)params->func(c, &attr, params);
 	return 0;
@@ -338,6 +350,12 @@ int bt_gatt_read(struct bt_conn *c, struct bt_gatt_read_params *params)
 	zassert_equal(params->by_uuid.uuid->type, BT_UUID_TYPE_16);
 	zassert_equal(BT_UUID_16(params->by_uuid.uuid)->val, BT_UUID_GATT_DB_HASH_VAL);
 	memset(hash, air.hash, sizeof(hash));
+	if (air.hash_breaks) {
+		air.hash_breaks = false;
+		breaks();
+		(void)params->func(c, BT_ATT_ERR_UNLIKELY, params, NULL, 0u);
+		return 0;
+	}
 	if (air.no_hash) {
 		(void)params->func(c, BT_ATT_ERR_ATTRIBUTE_NOT_FOUND, params, NULL, 0u);
 	} else {
@@ -354,6 +372,11 @@ int bt_gatt_subscribe(struct bt_conn *c, struct bt_gatt_subscribe_params *params
 		} else if (air.ccc_fails) {
 			air.ccc_fails = false;
 			params->subscribe(c, BT_ATT_ERR_INVALID_HANDLE, params);
+			return 0;
+		} else if (air.ccc_breaks) {
+			air.ccc_breaks = false;
+			breaks();
+			params->subscribe(c, BT_ATT_ERR_UNLIKELY, params);
 			return 0;
 		}
 		zassert_equal(params->value_handle, air.cp, "handles of another table");
@@ -510,6 +533,49 @@ ZTEST(rm_ble_thread, test_the_handles_are_kept)
 	air.no_hash = false;
 	tap_out_of_a_sleep("a hash again");
 	until_the_link_ends();
+}
+
+/* A link that breaks before its answer says nothing about the handles. */
+ZTEST(rm_ble_thread, test_a_broken_link_leaves_the_handles)
+{
+	bool *const breaks_at[] = { &air.hash_breaks, &air.ccc_breaks };
+
+	tap_out_of_a_sleep("the first finds them, if no test did");
+	until_the_link_ends();
+	for (size_t i = 0; i < ARRAY_SIZE(breaks_at); i++) {
+		int was = air.discovers;
+		int pressed = air.pressed;
+
+		*breaks_at[i] = true;
+		rm_post_input(0u, true);
+		k_sleep(K_MSEC(80));
+		rm_post_input(0u, false);
+		k_sleep(K_MSEC(500));
+		zassert_false(*breaks_at[i]);
+		zassert_equal(air.pressed, pressed + 1, "%u: over the next link", (unsigned int)i);
+		until_the_link_ends();
+		zassert_equal(air.discovers, was, "%u: looked for again", (unsigned int)i);
+	}
+}
+
+/* Paired with a second component: its handles are kept in place of the first one's. */
+ZTEST(rm_ble_thread, test_the_handles_of_another_component)
+{
+	int was;
+
+	tap_out_of_a_sleep("the first finds them, if no test did");
+	until_the_link_ends();
+	component.a.val[0] ^= 0xFFu;
+	air.bonded = false;
+	rm_button_do(RM_BTN_PAIR);
+	k_sleep(K_SECONDS(2));
+	zassert_true(air.up && air.bonded);
+	until_the_link_ends();
+	k_sleep(K_SECONDS(2));
+	was = air.discovers;
+	tap_out_of_a_sleep("the second component");
+	until_the_link_ends();
+	zassert_equal(air.discovers, was, "looked for again");
 }
 
 /* A press while the link of before is going down: it gets a new one. */

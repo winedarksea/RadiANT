@@ -183,9 +183,11 @@ section 2 is right, but it was not the main cause.
 Database Hash. On the next link it reads the hash, and uses the handles if it is the same. If not, or if the
 component has none, or refuses the handles, it looks for them as before. The first link after a restart always looks.
 
-**What it can do.** A link has to come within about 730 ms, not 570. One missed window costs 500 ms, so about half of
-the presses with one missed window are still lost: **some 6 to 9 % in this room (10 of 128, below), not 0.** Only more
-chances to be heard within that time can bring it near 0. That is the owner's decision (section 6).
+**What it can do.** A link has to come within about 700 ms, not 570: the way to the first write takes 302 ms (P50), and
+presses linked after 715 and 727 ms were lost. One missed window costs 500 ms, so more than half of the presses with one
+missed window are still lost. This code lost **6 of 64 (9 %; 95 % sure: 3.5 to 19 %)** in the exploratory run below, not 0.
+(4 of 64 in the other run were with a further change that was taken out again.) Only more chances to be heard within
+that time can bring it near 0. That is the owner's decision (section 6).
 
 Exploratory runs with it, never counted as evidence for a limit:
 
@@ -204,9 +206,10 @@ Images of `build_first_press.ps1 -Arm new` from the commit under test, a new `--
 
 | Limit | Why this one |
 |---|---|
-| At most 24 of 200 lost (12 %) | The two exploratory runs with this scan lost 10 of 128 (8 %). At a true loss of 8 % a run holds this 98 times in 100, at 10 % 86 times, at the old 20 % less than once. It shows that the change helps. **It does not show that the fault is gone** |
+| At most 24 of 200 lost or not known (12 %) | The exploratory run of this code lost 6 of 64 (9 %). At a true loss of 9 % a run holds this 94 times in 100, at 10 % 86 times, at the 20 % of `old` less than once. That 20 % (16 of 80) is of an earlier run: no old code runs in the same session, and the room changes, so a pass is no proof that the change made the difference. **Nor does it show that the fault is gone** |
 | None twice, none the wrong way, none more than 1.3 s after its press | As in section 5 |
-| At most 4 presses with an unknown end, replaced by others | As `old` |
+| At most 4 presses with an unknown end, replaced by others | As `old`. Each also counts as a lost one in the first limit: it can be one |
+| The lever says whether its link is up or down | An image without the change does not say it. The step stops there |
 | At least 95 % of the links within 35 ms of each other in the scan interval | As section 5, without its second figure: the first window began 30 to 90 ms after the scan call, by build, and 45 was a guess |
 
 If the owner chooses a way to more chances, that code gets its own run and a limit of its own: **at most 2 of 200 lost**.
