@@ -1,0 +1,6 @@
+{"pressing": 0, "arm": "new+new", "block": 0}
+{"nth": 0, "press": 1, "silent": false, "way": 0, "gap": 1.034, "steps": [1, 0], "ms": 609, "at": {"advertised": 1, "connected": 361, "secured": 482, "found": 602, "joined": 618, "written": 618, "answered": 633}, "seen": {"gear": 6, "count": 12, "requested": 255, "moving": false, "shifts": 2}, "links": 1, "expired": 0, "link": 35909, "scan": 33849, "not_made": 1, "arm": "new+new", "block": 0}
+{"pressing": 1, "arm": "new+new", "block": 0}
+{"nth": 1, "press": 2, "silent": false, "way": 1, "gap": 3.14, "steps": [0, 1], "ms": 365, "at": {"advertised": 0, "connected": 112, "secured": 241, "found": 324, "joined": 365, "written": 365, "answered": 392}, "seen": {"gear": 5, "count": 12, "requested": 255, "moving": false, "shifts": 3}, "links": 1, "expired": 0, "link": 45956, "scan": 41894, "not_made": 1, "arm": "new+new", "block": 0}
+{"pressing": 2, "arm": "new+new", "block": 0}
+{"nth": 2, "press": 3, "silent": false, "way": 0, "gap": 3.255, "steps": [1, 0], "ms": 540, "at": {"advertised": 1, "connected": 271, "secured": 400, "found": 505, "joined": 528, "written": 528, "answered": 565}, "seen": {"gear": 6, "count": 12, "requested": 255, "moving": false, "shifts": 4}, "links": 1, "expired": 0, "link": 56003, "scan": 51940, "not_made": 1, "arm": "new+new", "block": 0}

@@ -1,8 +1,8 @@
 # Runbook: the Bluetooth lever's first press after its link has ended
 
-Written 2026-12-29, before any run. The result goes into a record of its own beside this page.
+Written 2026-12-29, before any run.
 **The run of 2026-12-30 failed. Section 7 has the cause; section 8 has the code that came of it, and the limits for
-its counted run. Sections 1 to 6 are as they were before the FAIL.**
+its counted run. Sections 1 to 6 are as they were before the FAIL.** That run passed: [result](2026-12-30-first-press.md).
 
 The lever ends its Bluetooth link after 20 minutes without a press. The next press advertises, the gear changer
 connects, and the shift goes over the new link. On 2026-12-27 2 of 12 such presses did nothing
