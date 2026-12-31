@@ -2250,6 +2250,9 @@ pairs with the simulated radar and shows approaching vehicles.
 bidirectional master on RF 57 with period 8192 (4 Hz). The transmission type
 has low nibble 5. The page number occupies all of byte 0.
 
+It has not been compared with a real scale: a Garmin Index S2
+[was not heard on ANT](evidence/index-s2-scale-20261230.md).
+
 | Page | Contents and behavior |
 |---|---|
 | `0x01` | Body weight. Bytes 1–2 are the user profile ID, byte 3 is the capability field, bytes 4–5 are `FF FF`, and bytes 6–7 are the weight in centi-kg. Multibyte values are little-endian. `FFFE` means computing, `FFFF` means measurement failed. |

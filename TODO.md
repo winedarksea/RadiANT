@@ -806,6 +806,9 @@ Garmin USB-m relay; strict freshness, held reading after step-off, a
   more (the profile is deprecated); the only stock evidence is the Garmin
   USB-m stack hearing the broadcasts and acknowledging page 58. Retry if an
   older scale-capable head unit turns up.
+- [ ] Compare the profile with a real ANT+ scale. A Garmin Index S2 was not
+  heard on ANT (docs/evidence/index-s2-scale-20261230.md). Needs an older scale
+  that is sold as ANT+.
 - [ ] Bench at a second loss level: the four runs here needed 1 to 4
   RESENDs and never ran past the 30 s wake hold.
 
