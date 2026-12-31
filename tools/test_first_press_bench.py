@@ -38,17 +38,20 @@ class Dry(unittest.TestCase):
 
     def test_the_code_after_a_fail(self):
         """A few lost ones are allowed there, and one that ran twice is not."""
-        limit = "fix: at most 24 lost or not known, none twice, none late"
+        limit = "fix: at most 2 lost or not known, none twice, none late"
         rows = F.settled(sit(steps=("fix",))[0].rows)
         mine = [r for r in rows if "steps" in r]
-        for r in mine[:24]:
+        ran = [r["steps"] for r in mine]
+        for r in mine[:2]:
             r["steps"] = [0, 0]
         self.assertEqual(self.verdicts(rows)[limit], "PASS")
-        mine[24]["steps"] = [0, 0]
+        mine[2]["steps"] = [0, 0]
         self.assertEqual(self.verdicts(rows)[limit], "FAIL")
-        mine[24]["steps"] = None            # not known: it can be a lost one
+        mine[2]["steps"] = None             # not known: it can be a lost one
         self.assertEqual(self.verdicts(rows)[limit], "FAIL")
-        mine[24]["steps"] = [1, 1]
+        for r in mine[:2]:
+            r["steps"] = ran[r["nth"]]
+        mine[2]["steps"] = [1, 1]
         self.assertEqual(self.verdicts(rows)[limit], "FAIL")
 
     def test_a_press_waits_for_the_end_of_the_link(self):
@@ -185,6 +188,17 @@ class Dry(unittest.TestCase):
         for r in mine[:30]:
             r["link"] = None
         self.assertEqual(self.verdicts(rows)["new: links are made in a scan window"], "NOT MEASURED")
+
+    def test_links_of_windows_that_drift(self):
+        name = "fix: links are made in a scan window"
+        rows, mine = self.judged("fix")
+        for i, r in enumerate(mine):            # 40 ms in the run, and a jump
+            r["link"] = r["scan"] + i // 5 + i % 7 + (60 if i < 90 else 0)
+        self.assertEqual(self.verdicts(rows)[name], "PASS")
+        rng = random.Random(1)
+        for r in mine:                          # at any time
+            r["link"] = r["scan"] + rng.randrange(500)
+        self.assertEqual(self.verdicts(rows)[name], "FAIL")
 
     def test_lost_answers_are_no_lost_presses(self):
         for seed in range(4):

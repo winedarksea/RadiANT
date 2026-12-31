@@ -8,7 +8,7 @@ lost, whether one ever shifts twice or late, and at which step the time goes.
     first_press_bench.py run @a old     # the old code: is the loss there, and where?
     first_press_bench.py run @a new     # 200 first presses, none lost
     first_press_bench.py run @a long    # 3 presses, each after the real 20 minutes
-    first_press_bench.py run @a fix     # 200 with the code after `new` had failed (runbook, section 7)
+    first_press_bench.py run @a fix     # 200 with the code after `new` had failed (runbook, section 8)
     first_press_bench.py judge DIR2/rows.jsonl
 
 with @a: --images DIR --out DIR2 --lock FILE --holder TEXT, as tools/side_bench.py, whose
@@ -60,8 +60,8 @@ AGE_MS, SCAN_MS = 1000, 500
 # When the first window starts after the scan call depends on the build: 30 to 90 ms later on
 # 2026-12-30, so 45 was too early a guess. `fix` has only the first of the two limits.
 PHASE_MS = {"old": 45, "new": 45, "long": 45, "fix": SCAN_MS}
-UNKNOWN_MOST = {"old": 4, "new": 0, "long": 0, "fix": 4}     # presses with no known end, replaced by others
-LOST_MOST = {"new": 0, "long": 0, "fix": 24}
+UNKNOWN_MOST = {"old": 4, "new": 0, "long": 0, "fix": 2}     # presses with no known end, replaced by others
+LOST_MOST = {"new": 0, "long": 0, "fix": 2}      # `fix`: those not known are counted in
 RUNS_MOST = 3               # of a step
 LOCK_S = 60                 # during a long wait the lock is looked at this often
 
@@ -182,6 +182,16 @@ def close_together(at, spread):
     return max((sum((q - p) % SCAN_MS <= spread for q in at) for p in at), default=0)
 
 
+def near_a_neighbour(at, spread):
+    """How many of these phases, in the order of the presses, lie within `spread` ms of the
+    one before or after. The windows' place in the scan interval drifts by some ms in an hour's
+    presses and can jump (2026-12-30), so not all of a run lie together. A link made at any
+    time would be near a neighbour 1 time in 10, with 12 ms."""
+    def near(p, q):
+        return min((p - q) % SCAN_MS, (q - p) % SCAN_MS) <= spread
+    return sum(i > 0 and near(p, at[i - 1]) or i + 1 < len(at) and near(p, at[i + 1]) for i, p in enumerate(at))
+
+
 def chain(r):
     """From the link to the first write, ms, or None."""
     a = r["at"]
@@ -278,12 +288,14 @@ def judge_run(step, rows, bad):
                     "PASS" if whole else "NOT MEASURED", words))
     at = [p for p in map(phase, mine) if p is not None]
     if len(mine) >= 20:
-        near, inside = close_together(at, SPREAD_MS[step]), sum(p <= PHASE_MS[step] for p in at)
+        near = (near_a_neighbour if step == "fix" else close_together)(at, SPREAD_MS[step])
+        inside = sum(p <= PHASE_MS[step] for p in at)
         need = PHASE_SHARE * len(mine)
         out.append((f"{step}: links are made in a scan window",
                     "NOT MEASURED" if len(at) < need or not whole else
                     "PASS" if min(near, inside) >= need else "FAIL",
-                    f"of {len(mine)}: {len(at)} stamped, {near} within {SPREAD_MS[step]} ms of each other, "
+                    f"of {len(mine)}: {len(at)} stamped, {near} within {SPREAD_MS[step]} ms of "
+                    f"{'the one before or after' if step == 'fix' else 'each other'}, "
                     f"{inside} within {PHASE_MS[step]} ms of a window's begin"))
     out.append((f"{step}: the images", "-", f"{rows[0].get('images')}, as in IMAGES"))
     out.append((f"{step}: the steps", "-", spread(mine)))
@@ -506,9 +518,10 @@ def step(rig, name):
 
     check(lever.gear() if last != "?" else None)
     last = "?"
-    if idle_s > 60:
+    if idle_s > 60 or name == "fix":
         # Not counted: it makes the link that has to end before the first one that is. The
-        # lever has just been flashed or told its time, and a press now would follow that.
+        # lever has just been flashed or told its time, and a press now would follow that. And
+        # after a restart the lever looks for the component's handles, once.
         lever.press_ble()
     was = lever.told("l15", "rm times", TIMES)
     if was is None:

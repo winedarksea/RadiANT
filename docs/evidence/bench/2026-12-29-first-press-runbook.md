@@ -1,8 +1,8 @@
 # Runbook: the Bluetooth lever's first press after its link has ended
 
 Written 2026-12-29, before any run. The result goes into a record of its own beside this page.
-**The run of 2026-12-30 failed. Section 7 has the cause, and the limits for the next counted run; sections 1 to 6
-are as they were before it.**
+**The run of 2026-12-30 failed. Section 7 has the cause; section 8 has the code that came of it, and the limits for
+its counted run. Sections 1 to 6 are as they were before the FAIL.**
 
 The lever ends its Bluetooth link after 20 minutes without a press. The next press advertises, the gear changer
 connects, and the shift goes over the new link. On 2026-12-27 2 of 12 such presses did nothing
@@ -198,7 +198,9 @@ Exploratory runs with it, never counted as evidence for a limit:
 | 31.25 ms in every 220 (not in this code) | 0 of 64 | 136 / 271 / 433 | 276 / 318 / 355 |
 | 31.25 ms in every 500, no RadiANT radio | 2 of 40 | 278 / 555 / 972 | 235 / 273 / 287 |
 
-### The next counted run
+### The counted run that was planned for it
+
+**It was not made: section 8 took its place, with other limits.**
 
 Images of `build_first_press.ps1 -Arm new` from the commit under test, a new `--out`, and
 `first_press_bench.py run @a fix`: 200 presses, about 35 min. The step waits until the lever's link is really down, then
@@ -215,3 +217,75 @@ Images of `build_first_press.ps1 -Arm new` from the commit under test, a new `--
 If the owner chooses a way to more chances, that code gets its own run and a limit of its own: **at most 2 of 200 lost**.
 At a true loss of 0.4 % a run holds this 95 times in 100, at 3 % 6 times. In `tools/first_press_bench.py` that is
 `LOST_MOST["fix"] = 2`, to be set and committed before the run.
+
+## 8. Directed advertising
+
+The owner chose it on 2026-12-30.
+
+**The code.** A press with no link starts directed advertising at high duty: an advertisement that names the component,
+at least every 3.75 ms on each of the three channels. So two fall into a window of 7.5 ms, and the gear changer listens
+for 7.5 ms in every 500, in place of 31.25. The controller ends such advertising after 1.28 s; an input lives 1 s. Then the
+lever advertises undirected, as before, for the rest of the 10 s. A press made meanwhile gets directed advertising
+again. The pairing call is as it was. Only the component joined is ever named, so a second bond, which exists only
+during a call, does not matter.
+
+**Addresses and lists**, from the open sources of the Zephyr host and controller in NCS v3.4.3 (the text of the Core
+specification could not be read for this):
+
+| Question | Answer |
+|---|---|
+| The lever's accept list | Not used by directed advertising (`lll_adv.c`: "filter policy shall be ignored"). Only the device that it names may answer, which is as strict |
+| The gear changer's accept list | Used as before: the advertiser has to be on it, and the advertisement has to name this gear changer |
+| Private (resolvable) addresses | Neither product image uses them: `CONFIG_BT_PRIVACY` is off, so both sides show their fixed identity address. That is as it was before this change |
+| A component that did use one | The lever would name its identity address, which such a component may not take. It then finds the lever after 1.28 s, and that press is lost. To name a private address the lever needs `BT_LE_ADV_OPT_DIR_ADDR_RPA`, and has to read the component's Central Address Resolution characteristic first |
+
+### Exploratory runs, 2026-12-30
+
+nRF54L15 DK and Feather, one room, not counted. Blocks of 30 presses, the two arms in turn, both boards flashed for
+each block, and the first press after a flash not counted. The control is section 7's code with its review fixes.
+
+| | Control: 31.25 ms, undirected | 7.5 ms, directed |
+|---|---|---|
+| Lost | 32 of 180 (18 %) | **1 of 180 (0.6 %; 95 % sure: under 3.1 %)** |
+| Lost in each block | 3, 4, 7, 5, 8, 5 | 0, 0, 0, 0, 0, 1 |
+| Twice, the wrong way, late, not known | 0 | 0 |
+| Advertising to link, P50 / P95 / max ms | 350 / 1019 / 1915 | 208 / 467 / 844 |
+| Links after more than 500 ms | 50 | 1 |
+| Link to first write, P50 / P95 / max ms | 333 / 384 / 400 | 331 / 378 / 700 |
+
+The one lost press had missed one window: its link came after 844 ms. The control lost more than the same code had
+earlier that day (6 of 64), so the room changes, and only runs side by side can be compared.
+
+| Other pairs | Lost | |
+|---|---|---|
+| This lever, the gear changer of before (undirected, 30 ms windows) | 0 of 25 | Links after 470 ms at most |
+| The lever of before (undirected at 30 to 60 ms), this gear changer | 21 of 25, 1 not known | It linked 22 times for its 27 calls and presses, the pairing included. So a pair still links, mostly after the press has expired, and the next press then goes over the link. At least 5 found no link in their 10 s |
+| Trial build: private addresses on both sides, and the option above | 1 of 40, linked after 453 ms and then held up | Links after 697 ms at most, so all by directed advertising: it works with private addresses and the gear changer's accept list. Not run side by side with another arm |
+
+- **A lever of before needs its update together with the gear changer.** No release has this lever yet (v1.3.0 has none).
+- The trial build found two things that have nothing to do with directed advertising, and that a product which turns
+  privacy on has to solve first: the gear changer crashes until `CONFIG_BT_TX_PROCESSOR_STACK_SIZE` is raised (768 bytes
+  are too few), and after the pairing it did not find the lever again until it was restarted, not even by its undirected
+  advertising. Why is not known.
+
+**Current, calculated and not measured.** The gear changer's receiver is on 1.5 % of the time while no lever is linked:
+about 90 µA in place of 375. The lever, at about 10 µC an advertisement (section 2): some 0.6 mC for a press that finds
+its gear changer in 208 ms, in place of 0.1, and about 7 mC for one that nobody answers, in place of 4. A CR2032 has some
+800,000 mC.
+
+### The counted run
+
+Images of `build_first_press.ps1 -Arm new` from the commit under test, a new `--out`, and
+`first_press_bench.py run @a fix`: 200 presses, about 35 min. One press before them, not counted, makes the first link:
+after a restart the lever looks for the component's handles once. These limits were set after the exploratory runs and
+before the counted one:
+
+| Limit | Why this one |
+|---|---|
+| **At most 2 of 200 lost or not known** | Set in section 7, before this code was written. At a true loss of 0.4 % a run holds it 95 times in 100, at 1 % 68 times, at 3 % 6 times |
+| None twice, none the wrong way, none more than 1.3 s after its press | As in section 5 |
+| 200 presses with a known end; at most 2 not known are replaced by others | Each counts as a lost one in the first limit |
+| The lever says whether its link is up or down | An image without section 7's change does not say it. The step stops there |
+| At least 95 % of the links within 12 ms of the one before or after, in the scan interval | The window is 7.5 ms, and 4 ms are for the clocks. The windows drift by some ms in 30 presses and jumped once, by 65 ms, so not all links of a run lie together. 180 of 180 held this in the exploratory runs; links at any time would do so 1 time in 10 |
+
+A FAIL stands, as in section 5. The step `long` (the real 20 minutes, 3 presses) follows it.
