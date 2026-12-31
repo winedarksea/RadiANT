@@ -47,7 +47,7 @@ Checks and decisions left over from work that has otherwise landed.
 
 - [ ] **Thread dongle bench test with ADR 0021 decisions 14 and 15** (needs the
   Linux machine's border router). Must pass before v1.4.0 is tagged (owner
-  ruling 99).
+  ruling 99). Ready to run: [runbook](docs/evidence/bench/2026-12-31-thread-dongle-runbook.md).
 - [ ] **PB-03F trainers** (ANT+ and Bluetooth), not tested
   ([record](docs/evidence/bench/2026-12-30-pb03f-trainers.md)): an hour with the images as
   merged (they ran 11 minutes each); an Edge, a phone and Zwift; each image from flash with a power-on; range; commands while two lights

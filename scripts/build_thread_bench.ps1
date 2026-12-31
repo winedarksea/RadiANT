@@ -9,7 +9,8 @@
     burst     this checkout: the MQTT bridge that controls components (ecomp.conf)
     listener  this checkout: the plain USB dongle for the Feather nRF52840
     lead_a, lead_b   not for a board: a Thread image from before and from after
-              ADR 0021 decision 15. Equal files show that the decision is not in it.
+              ADR 0021 decision 15. If they differ only in the build time, the decision
+              is not in it.
     Each bridge says its name and commit in its boot line. Every image is written to -Out
     with its checksum in IMAGES. The checkout must be clean. Older commits are exported
     into build\, so no other worktree is touched.
