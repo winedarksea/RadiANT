@@ -54,9 +54,6 @@ Checks and decisions left over from work that has otherwise landed.
   send at the same moment (a Garmin stick then held one message and refused the
   rest, not explained); an exact reading of the Bluetooth answer time, which needs a
   radio tester.
-- [ ] **Lever's first press after its link ended:** run the
-  [bench](docs/evidence/bench/2026-12-29-first-press-runbook.md) (details under
-  Equipment Component Service).
 
 ## Bike lights and the small chips, after v1.4.0
 
@@ -221,10 +218,13 @@ Bench steps: [the runbook](docs/evidence/bench/2026-12-19-ecomp-runbook.md).
   with Bluetooth on 3.5 ms of every 23, about 70 % of the rear's own front
   presses had not reached the front after 1 s (old code too). First measure on
   boards how much time a real phone or lever takes.
-- [ ] **Bluetooth lever: the first press after its link ended** was lost in 2 of
-  12 presses (one of them the age limit, one not asked after). Changed to
-  20 ms advertising and 31.25 ms windows, not tried on a board:
-  [runbook](docs/evidence/bench/2026-12-29-first-press-runbook.md).
+- [ ] **Bluetooth lever: what its first-press run did not cover**
+  ([record](docs/evidence/bench/2026-12-30-first-press.md#6-not-tested)). None of
+  200 first presses was lost. Left: a second lever while one is linked, whose link
+  events may cut into the 7.5 ms scan window; a phone connected at the same time;
+  the first press after a lever's restart (1 of 6 lost, not counted); the current,
+  on a meter; and with `CONFIG_BT_PRIVACY` on, why the gear changer did not find
+  the lever after pairing until it was restarted.
 - [ ] **Small gaps around the fallback and Maintain** (by reading).
   1. *At fallback* stays reported under a critical battery when a passive post
      is stopped part way, when a maker's *keep* stop policy stops the move, and

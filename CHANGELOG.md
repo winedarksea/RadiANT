@@ -259,9 +259,10 @@ each part is: [status table](docs/status.md).
 
 - What is untested: [status table](docs/status.md) and [TODO](TODO.md).
 - MPSL builds run no multi-packet bursts unless built as above.
-- Bluetooth lever: the first press after its link ended could be lost (2 of 12
-  on the bench). It now advertises every 20 ms and the gear changer listens
-  31.25 ms in every 500; not yet tried on a board.
+- Bluetooth lever: a pause of 20 minutes ends its link. None of 200 first presses
+  after that was lost on the bench (16 of 80 before the change). Not tested with a
+  second lever or a phone connected. Update the lever and the gear changer together:
+  an older lever loses most first presses with a new gear changer.
 - With rider sync on, the CH572 light sometimes handles a radio slot late and does
   not send that frame: 25 of about 64,300 (0.04 %) on the bench. The PB-03F skipped
   2 to 4 slots in a run as the main light. The lights stayed in step.

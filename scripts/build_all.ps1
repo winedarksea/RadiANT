@@ -864,6 +864,8 @@ function New-EcEquipmentRow([hashtable]$d, [string]$radio, [string]$dir, [string
             # the short receive lead is a gear changer's only (owner ruling 101)
             $rxLead = 'CONFIG_RADIANT_GATE_MPSL_ADAPTIVE_LEAD_RX=y'
             if ($d.k -eq 'SHIFTING') { $asserts += $rxLead } else { $refuse += $rxLead }
+            # Nordic's 768 bytes overflowed in a trial (apps/equipment/Kconfig)
+            if ($d.k -eq 'SHIFTING') { $asserts += 'CONFIG_BT_TX_PROCESSOR_STACK_SIZE=1024' }
             # 16 refused slots before the short lead goes: front and rear only (owner ruling 113)
             $run = 'CONFIG_RADIANT_GATE_MPSL_SHORT_LEAD_RUN='
             if ($d.dev -in 'shifting_rear', 'shifting_front') { $asserts += "${run}16" }

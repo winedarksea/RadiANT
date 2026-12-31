@@ -404,9 +404,12 @@ What the bench adds for such a link:
   P95 was 0.5 s with a scan every 0.5 s, and 2 s with one every 2 s, which costs
   about as much as a 4 Hz RadiANT beacon.
 - **The scan window is longer than the longest time between two of the remote's
-  advertisements.** Else a window can pass between them, and the press waits for the next
-  one. Bluetooth adds up to 10 ms to each interval. This project's lever advertises every
-  20 ms, and its gear changer listens for 31.25 ms in every 500.
+  advertisements, and better than twice as long.** Else a window can pass between them, or with
+  one lost packet, and the press waits for the next one. This project's lever sends directed
+  advertising at high duty, one at least every 3.75 ms, and its gear changer listens for
+  7.5 ms in every 500. The controller ends such advertising after 1.28 s, longer than an input
+  lives. Then the lever advertises undirected every 20 ms, which a component finds later:
+  most of its 7.5 ms windows pass between two.
 - **Scan sparsely beside a fast RadiANT beacon.** A scan takes slots from the
   component's own RadiANT channel. How often it scans in a pairing window is in
   section 5.5.

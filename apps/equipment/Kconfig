@@ -63,7 +63,7 @@ config EQUIPMENT_BLE_REMOTE
 	  and connects when exactly one remote called; the service's pairing
 	  hooks take the bond into a rider slot. Otherwise it connects to its
 	  bonded rider remotes from the filter accept list (scan every 500
-	  ms for 31.25 ms) while any is not connected. ble_remote.conf.
+	  ms for 7.5 ms) while any is not connected. ble_remote.conf.
 
 config EQUIPMENT_BLE_REMOTE_TIMES
 	bool "FOR THE BENCH: when a remote's link was made (`eq times`)"
@@ -331,5 +331,12 @@ config RADIANT_BLE_CONN_MIN_INTERVAL_UNITS
 config SYSTEM_WORKQUEUE_STACK_SIZE
 	default 4096 if EQUIPMENT_ANT
 	default 3072 if EQUIPMENT_BLE
+
+# The Bluetooth host's transmit thread in a gear changer, or in any component that
+# is the central of levers. Nordic's defaults are 768 bytes on the nRF52840 and 900 on
+# the nRF54L15. In a bench trial with CONFIG_BT_PRIVACY on (2026-12-30; no product image
+# has it) 768 overflowed on the nRF52840. 1024 is Zephyr's own default.
+config BT_TX_PROCESSOR_STACK_SIZE
+	default 1024 if EQUIPMENT_BLE && (EQUIPMENT_KIND_SHIFTING || EQUIPMENT_BLE_REMOTE)
 
 source "Kconfig.zephyr"
