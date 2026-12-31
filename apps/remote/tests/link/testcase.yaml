@@ -3,6 +3,8 @@
 # apps/remote's kernel-free half against apps/equipment's. Reached by the
 # ztest job's `-T app/apps/remote/tests`.
 common:
+  # 40 s on an idle server; the default of 60 s is too short on a busy host.
+  timeout: 300
   platform_allow:
     - native_sim
   integration_platforms:
