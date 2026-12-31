@@ -6,8 +6,8 @@ Some wording was edited for publication. The findings are the same.
 
 ## Outcomes, 2026-12-30
 
-What was done about each finding, by 2026-12-30 (`366e563b`, before 1.4.0 was
-tagged). The review below is unchanged: its line links into `TODO.md` and the
+What was done about each finding by the end of 2026-12-30, before 1.4.0 was
+tagged. The review's findings below are unchanged, some wording was edited; its line links into `TODO.md` and the
 source point at `40bc0587`, which it reviewed. A merged change is not a bench
 result; the [status table](status.md) says what has been run.
 
@@ -23,7 +23,7 @@ result; the [status table](status.md) says what has been run.
 | Sync across riders (4) | On by default where it fits, `d3827bf0`; [bench](evidence/bench/2026-12-29-rider-sync.md): two faults found and fixed (`1404daea`, `11944d86`), then in step within 7.3 ms, with some limits missed | Range, two nRF lights, a head unit, battery cost; more than three riders only in simulation |
 | Cheap battery products (4) | CH572 button and off mode, battery hook, product build settings, `f8090fad`. [Button, off and wake worked](evidence/bench/2026-12-30-hands-on.md) on one board of each chip, and the CH572 product build ran on a charger | Several of those checks were shorter than planned. Current, a real battery, a real CH572 button, two units of one batch. Each PB-03F unit needs its own device number |
 | Trainer control without pairing (4) | Stays, by the owner's decision; the [source says so](../radiant/port/ble/ble_ftms.h), `942261c7`. The CH572's pairing button [worked](evidence/bench/2026-12-30-hands-on.md#h4-the-trainers-pairing-button) on one board | Anyone near can take control. Bluetooth qualification; takeover, stop and safe limits on a real machine |
-| No PB-03F trainer (4) | ANT+ and Bluetooth trainer images, one radio each, `20f71f6c`, `7d34eaaf`. [Each ran for an hour](evidence/bench/2026-12-30-pb03f-trainers.md) on one bench, from RAM; two faults found there are fixed, `9bc10102`, `1191b639`. Both radios at once is not planned | Edge, phone, Zwift, a start from flash, range. The Bluetooth image's own answer time is not shown to be within 2 µs of 150 |
+| No PB-03F trainer (4) | ANT+ and Bluetooth trainer images, one radio each, `20f71f6c`, `7d34eaaf`. [Each ran for an hour](evidence/bench/2026-12-30-pb03f-trainers.md) on one bench, from RAM; two faults found there are fixed, `9bc10102`, `1191b639`. Both radios at once is not planned | The images as merged since then have not run. Edge, phone, Zwift, a start from flash, range. The Bluetooth image's own answer time is not shown to be within 2 µs of 150 |
 | Lever's first press after its link ended (5) | 20 ms advertising, `94553a7c`, still lost 5 of 27. Directed advertising, `b79ea334`: [0 of 200 lost, and 0 of 3 after the real 20 minutes](evidence/bench/2026-12-30-first-press.md) | Several levers, or a phone at the same time. The 200-press standby and forwarding checks ([TODO](../TODO.md#equipment-component-service)) |
 | Near-simultaneous presses and timing offset (5) | The owner accepted the offset's delay on 2026-12-27, `87e339bf`; it is on by default | Two presses within 10 ms can lose one; documented as a limit |
 | Gear changer beside heavy Bluetooth (5) | None | Simulation only, kept apart from the board results in [TODO](../TODO.md#equipment-component-service) |

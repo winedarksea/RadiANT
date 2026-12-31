@@ -91,8 +91,8 @@ each part is: [status table](docs/status.md).
   one 1 time in 138, not 1 in 341 as documented). A repaired frame must now
   agree with the sensor's clean frames; new sensors, rare pages and encrypted
   payloads mostly get no repair. Refusals: `0xF7` page 13.
-- The CH572 trainer's Bluetooth accepts control from unpaired devices, so
-  anyone near can take control.
+- The CH572 and PB-03F trainers accept Bluetooth control from unpaired devices, so
+  anyone near can take control. The PB-03F one has no pairing at all.
 
 ### Added
 
@@ -154,6 +154,8 @@ each part is: [status table](docs/status.md).
   loaded into RAM: the ANT+ one with a Garmin stick, the Bluetooth one with a
   Windows PC. Not tried: an Edge, a phone, Zwift, or a start from flash. The
   Bluetooth trainer's own answer time was not shown to be within 2 µs of 150.
+  Those images were built before the last merge; the code in this release builds
+  for the chip but has not run on it.
 - The CH572 apps, and the PB-03F's light and trainers, reset if their stack is used
   up, instead of running on with damaged data (tested on the PC; no board has
   needed it yet).
@@ -248,21 +250,24 @@ each part is: [status table](docs/status.md).
 - MQTT: the pairing window reaches the whole profile table, and `bridge.conf`
   enables `CONFIG_OPENTHREAD_SLAAC`, so a broker off the Thread mesh is reached.
 
-- Smart trainer, FE-C page 25: the accumulated power now grows by the power shown
-  in the same page. The CH572 and PB-03F trainers always had this fault, the
-  Zephyr one for a moment after a command.
-- PB-03F Bluetooth answers start about 150 µs after a packet, as the standard
-  asks; they came at 156 µs.
+- Smart trainer, FE-C page 25: for a moment after a command the power shown was not
+  yet in the accumulated power. Both now agree.
+- A search that times out during a transfer now reports `EVENT_TRANSFER_TX_FAILED`
+  before the channel closes; the dongle could lose a burst buffer.
 - `apps/coex154` links again with `rx_ant.conf`.
 
 ### Known issues
 
 - What is untested: [status table](docs/status.md) and [TODO](TODO.md).
 - MPSL builds run no multi-packet bursts unless built as above.
-- Bluetooth lever: a pause of 20 minutes ends its link. None of 200 first presses
-  after that was lost on the bench (16 of 80 before the change). Not tested with a
-  second lever or a phone connected. Update the lever and the gear changer together:
-  an older lever loses most first presses with a new gear changer.
+- As in 1.3.0: a channel that finds its sensor while another searches can lose the
+  next frame (about 2 % of the time); an MPSL scan beside several tracked channels
+  can be slow; no dongle image has a watchdog.
+- Bluetooth lever: a pause of 20 minutes ends its link. On the bench, with the link
+  ended after 6 s to save time, none of 200 first presses was lost (16 of 80 before
+  the change); after the real 20 minutes, none of 3. Not tested with a second lever
+  or a phone connected. Update the lever and the gear changer together: an older
+  lever lost most first presses with a new gear changer in an uncounted trial.
 - With rider sync on, the CH572 light sometimes handles a radio slot late and does
   not send that frame: 25 of about 64,300 (0.04 %) on the bench. The PB-03F skipped
   2 to 4 slots in a run as the main light. The lights stayed in step.
