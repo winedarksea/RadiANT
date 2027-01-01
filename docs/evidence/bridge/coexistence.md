@@ -311,7 +311,8 @@ other too closely for the stale compare to survive (stale-compare counter:
 0 in control, 963 of 965 grants in a contended arm), fixed with a single
 `nrf_timer_event_clear()` in the same three-step ordering `gate_release()`
 already used elsewhere. Full per-bug detail is in git history and the
-archived consoles under `archive/captures/coex/`.
+consoles listed in [`archive/captures/coex/`](../../../archive/captures/coex/README.md)
+(moved to a release asset that is not uploaded yet).
 
 **Still open, and neither costs tracked packets:**
 

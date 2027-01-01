@@ -48,3 +48,12 @@ text files are of 2026-12-27, from `7e08741d`, and repeat the numbers of the eve
 direct radio and `m` beside Bluetooth.
 
 Checked by: nothing reads these files.
+
+## Moved out on 2026-12-31
+
+To keep `archive/` under its budget, `run1_not_measured.jsonl`, `run2.jsonl`, `start_times_1.jsonl`, `start_times_2.jsonl` (728382 B) left git for the release asset
+`radiant-archive-raw-2026-12-31.zip`. **The asset is not uploaded yet**; until it is, the packed copy is only
+on the bench PC. Each file's size and SHA-256 are in
+[`MOVED-2026-12-31.sha256`](../../MOVED-2026-12-31.sha256), the asset's own in
+[`docs/preservation.md`](../../../docs/preservation.md). To run a script that reads them,
+unpack the zip at the top of the repository.

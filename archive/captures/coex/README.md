@@ -31,7 +31,7 @@ is about 0.1 % here — against a +0.5 pp bar. **§7.3's two-box fallback is
 therefore not needed**, which is the decision these three files support.
 
 Each arm has three files: `-console.log` is the DUT's VCOM (COM7, DTR asserted)
-for the whole run, `-verify.txt` is the instrument's report, and `-sim.txt` is
+for the whole run (moved out, see the end of this file), `-verify.txt` is the instrument's report, and `-sim.txt` is
 the driven master's side.
 
 ## Provenance
@@ -85,3 +85,12 @@ fb021ec621f9086cef9a7066878650cdeea286226f2397d78f7727dbe9ef2145  2026-08-13-p4s
 0b5db3030215b008de36d0f448907bbbbf9df8449ea88fe795456e2faa596b87  2026-08-13-p4sed-thread-sed-sim.txt
 b8a13f4fd40f1f2cf47a06336aee4b1c789662a22c32f9f38314e49dbd277391  2026-08-13-p4sed-thread-sed-verify.txt
 ```
+
+## Moved out on 2026-12-31
+
+To keep `archive/` under its budget, `2026-08-13-p4ctrl-control-console.log`, `2026-08-13-p4med-thread-med-console.log`, `2026-08-13-p4sed-thread-sed-console.log` (1033596 B) left git for the release asset
+`radiant-archive-raw-2026-12-31.zip`. **The asset is not uploaded yet**; until it is, the packed copy is only
+on the bench PC. Each file's size and SHA-256 are in
+[`MOVED-2026-12-31.sha256`](../../MOVED-2026-12-31.sha256), the asset's own in
+[`docs/preservation.md`](../../../docs/preservation.md). To run a script that reads them,
+unpack the zip at the top of the repository.

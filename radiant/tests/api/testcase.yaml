@@ -6,6 +6,10 @@
 # CI already runs `twister -T app/radiant/tests`, which walks
 # subdirectories, so this file is picked up with no workflow edit.
 
+common:
+  # 30 s on a quiet server; the default of 60 s is too short on a busy host.
+  timeout: 300
+
 tests:
   radiant.api:
     tags:

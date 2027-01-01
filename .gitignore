@@ -108,6 +108,17 @@ archive/benchmarks/2026-11-19-power-g4/runs/
 archive/benchmarks/2026-11-24-opener-gate/raw/
 archive/captures/radio/2026-11-25-varia-*.antcap
 
+# 2026-12-31 budget cleanup (archive/ had reached 17.2 MB): raw files moved to a
+# release asset, listed in archive/MOVED-2026-12-31.sha256.
+archive/benchmarks/20??-??-??-*/**/*.jsonl
+archive/benchmarks/2026-12-25-spectrum/*/*.png
+!archive/benchmarks/2026-12-25-spectrum/feather_0dBm/psd.png
+archive/captures/coex/*-console.log
+archive/benchmarks/2026-12-17-phy62xx-light/net_cross2_4083.csv
+archive/benchmarks/2026-12-17-phy62xx-light/net_cross3_4084.csv
+archive/benchmarks/2026-12-18-mixed-light/a3_frames.csv
+archive/benchmarks/2026-12-18-mixed-light/a3c_frames.csv
+
 # Local-only bench output (owner, 2026-12-01): kept on disk, never committed.
 # The 2026-12-01 results docs and TODO.md cite some of these as "(local)".
 captures/*-bench-*/

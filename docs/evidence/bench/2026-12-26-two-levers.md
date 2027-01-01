@@ -61,4 +61,5 @@ Left out because the gear could not be read: 13 rows of run 1 and 4 of run 2.
 - Run 2 was first started at 00:03 and stopped before any press was recorded, because the gear
   changer missed one console question. It was then started again from the beginning.
 
-Raw data and checksums: [`archive/benchmarks/2026-12-26-two-levers/`](../../../archive/benchmarks/2026-12-26-two-levers/).
+Raw data and checksums: [`archive/benchmarks/2026-12-26-two-levers/`](../../../archive/benchmarks/2026-12-26-two-levers/)
+(the `.jsonl` files moved to a release asset on 2026-12-31, not uploaded yet).
