@@ -6,7 +6,8 @@ After the real 20 minutes 3 of 3 shifted.
 One lever (nRF54L15 DK) and one gear changer (Feather nRF52840, RadiANT and Bluetooth), one room, one day. In the runs of
 200 and 80 the link ended after 6 s without a press, not 20 minutes.
 
-Raw data and the SHA-256 of the images: `archive/benchmarks/2026-12-30-first-press/`.
+Raw data and the SHA-256 of the images: `archive/benchmarks/2026-12-30-first-press/`
+(the `.jsonl` files moved to a release asset on 2026-12-31, not uploaded yet).
 
 ## 1. The counted runs, in order
 

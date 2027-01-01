@@ -1,0 +1,62 @@
+# Raw files moved out of archive/ on 2026-12-31, for a GitHub release asset.
+# The asset has NOT been uploaded yet (the owner has to do it).
+# Asset: radiant-archive-raw-2026-12-31.zip, 3584801 B, SHA-256 dda49b80c44b8486f3024d71f21cbb0670ac7e9ddaafeefd92962b83a874445e
+# 57 files, 8341636 B. Each line: SHA-256, size in bytes, path in the repository and in the zip.
+# Hashes are of the committed blobs (git cat-file blob), not of a checkout.
+ef1f88b090ca8b647a5454f3e52cd639b17e096e5ddae4fd394c5ac2c988ecd5    375116  archive/benchmarks/2026-12-16-two-pairs/segments.jsonl
+1fff4108c643bff3132ee3fba187ec7944bc134ea3b6ff2cb08b8ca890070083    187425  archive/benchmarks/2026-12-17-phy62xx-light/net_cross2_4083.csv
+4351be4ff951f95bbc90dd1197896ad622194e72971bd0d59ed1a8b59726c77a    166658  archive/benchmarks/2026-12-17-phy62xx-light/net_cross3_4084.csv
+5a732eb82ca52aeac844341c6345f30fbafa054bf825a2013a8a580cfe4de573    107022  archive/benchmarks/2026-12-18-fast-offset/mpsl/segments.jsonl
+bb241caf9eed3fbbc7f5b0892d810c1a1326c1f2edd21c3924a1b93393c6514a    302889  archive/benchmarks/2026-12-18-fast-offset/segments.jsonl
+6edd7a70a6835397133b20d470522b83104ac6850f914e89f283f6e65b4a5a17    426177  archive/benchmarks/2026-12-18-mixed-light/a3_frames.csv
+591174b569040c5a6d76ed64ab351420331da912c7aea49fd464421edf123f0a    146763  archive/benchmarks/2026-12-18-mixed-light/a3c_frames.csv
+3865004f8a2880396a2b4aee7caec462ebae5b0ea80ece69d3e223e5dde9b005    130374  archive/benchmarks/2026-12-25-spectrum/feather_0dBm/bw_rf2.png
+0a73c69a71a7cc7b57bf60b12e24d6d0cc577aa19e77d52a45c42e81cbf4899b    181255  archive/benchmarks/2026-12-25-spectrum/feather_0dBm/bw_rf57.png
+06fdd9761c196b24d0c49e480b25508622aa642688179b80ca3727496ca72558    137629  archive/benchmarks/2026-12-25-spectrum/feather_0dBm/bw_rf80.png
+a49567f6f671f2096a23d61718aa777956b6a0f8689025f8c71984bddf07f0ec    140647  archive/benchmarks/2026-12-25-spectrum/feather_0dBm/edge_rf2.png
+aef43bfedc4301a4cbaf4f2e138262bcf6967c27d04a2898f6bd8afd9ed20c3c    191557  archive/benchmarks/2026-12-25-spectrum/feather_0dBm/edge_rf80.png
+1c3f6503a53f260197dfffe5b1a649b3017988ae7a031b11d3095d525ec5d8ea    198707  archive/benchmarks/2026-12-25-spectrum/feather_0dBm/harm.png
+808f6f9ae8fdeebf04fd9c941ff9dc922d1d06ad0f953b0fc5e9bdaf3624e72e    138335  archive/benchmarks/2026-12-25-spectrum/feather_4dBm/edge_rf2.png
+5974103c8ba002940b15c766952b552954543c9495b307bce03f8ddbecde5ed3    153131  archive/benchmarks/2026-12-25-spectrum/feather_4dBm/edge_rf80.png
+a66f46df4489071186c5592b922c0906b478b3ebe9b9c00ddcc8951aed96b9f0    194494  archive/benchmarks/2026-12-25-spectrum/feather_4dBm/harm.png
+20ab31fbd201b80e1c21df76eb4c135717ecc1911486a8f460e28d6aeabcd0ec    151413  archive/benchmarks/2026-12-25-spectrum/feather_4dBm/psd.png
+d0c0b34149b61aa43412c995886b3428dc520909f74f2f3dad6b7e27b6551426    103643  archive/benchmarks/2026-12-25-spectrum/pb03f_0dBm/edge_rf2.png
+f5e5dd44d8d33fffb5cdf0525640c373ecb465bf6be5ab444aa252b2cd488fc5    173990  archive/benchmarks/2026-12-25-spectrum/pb03f_0dBm/edge_rf80.png
+dbb6f8c0ff50db98c645504e504c898155b4379af79103617c3082cbbe9bba45    207988  archive/benchmarks/2026-12-25-spectrum/pb03f_0dBm/harm.png
+f3f17fb261be13a5e5b9dbea11e51980377ce787b96ab3e230466a2feab81e91    152694  archive/benchmarks/2026-12-25-spectrum/pb03f_0dBm/psd.png
+999deeef38acc0c57f7af98ede62fc745c7ef4e8ddd4e6c262e5277c05600662    113869  archive/benchmarks/2026-12-25-spectrum/pb03f_5dBm/edge_rf2.png
+fffd259c2c69275b0ca92dda773437c8213246dfd65e5787d13a34d275582971    157257  archive/benchmarks/2026-12-25-spectrum/pb03f_5dBm/edge_rf80.png
+b8c9da3c10404fe1390ede98ae6138364275250e9f9b32832e6915aa6befebf6    204349  archive/benchmarks/2026-12-25-spectrum/pb03f_5dBm/harm.png
+b1fc02de2e6bcf8d449e2410cab45eeea2b260714467e130fbb99fc75db92196    149357  archive/benchmarks/2026-12-25-spectrum/pb03f_5dBm/psd.png
+84578c93b23fe0f1891ebc3e2242b8efff46c84a78e761957d0bcc0b8960be1f    455168  archive/benchmarks/2026-12-26-offset-bench-trials/stamps.jsonl
+82a83b4781299d4ae074b0d4e37962f4b5d0c2b7dada8fd2979f18dda3ee17f5       942  archive/benchmarks/2026-12-26-offset-bench-trials/trial1_20261226.jsonl
+eac412a25bce2a899815bc4425d5688ed7b004135b224afcf70552b33b36a4a3       147  archive/benchmarks/2026-12-26-offset-bench-trials/trial2_20261226.jsonl
+20013e72d5e0dc1ce244e3c2dc82f7e9f8d2115ac6931827da56bd126d4a4eb4     14765  archive/benchmarks/2026-12-26-offset-bench-trials/trial3_20261226.jsonl
+8feb97eb2debdc8845b567aed8a6c31560bc499c7543ca3930ca516e0964df20     37827  archive/benchmarks/2026-12-26-offset-bench-trials/trial4_20261226.jsonl
+75ad9a892abf592c2483e28cd5dd1e894d8b2bb5c49d96fe22b034eb3efec6bd     57926  archive/benchmarks/2026-12-26-offset-bench-trials/trial5_20261226.jsonl
+4afe3a6842ba670423030fadbb0b071b88e501cae20f7efc5cfbe163c5f3001a     19553  archive/benchmarks/2026-12-26-offset-bench-trials/trial6_20261226.jsonl
+f4b569c4453abc6d016058ba1a220bcce55b33cdb10ab20005ed848859e2a1b6    313032  archive/benchmarks/2026-12-26-offset-bench/run1_not_measured.jsonl
+aac8ad22c08c84c678a3f60bbd62a463612687d17d5beefe360a3093dcfe95c9    297176  archive/benchmarks/2026-12-26-offset-bench/run2.jsonl
+b32669090b2afe1c21070467bda521aefdb07317de7df4e96bb0ada552aeeedf     59007  archive/benchmarks/2026-12-26-offset-bench/start_times_1.jsonl
+28e2e43a3624727ecf47f198e39c6e023f9c742af3fc48637e34de0612229b2b     59167  archive/benchmarks/2026-12-26-offset-bench/start_times_2.jsonl
+866ea06e7e31a2a90c263f7f12cad854f99d2860bcecfa963427a50c1ffd3633     97663  archive/benchmarks/2026-12-26-offset-stamps/stamps.jsonl
+713a4009f57de59826b6c37f662d6c9b7a9caef102a1c783f661010dfbf098b7    307345  archive/benchmarks/2026-12-26-two-levers/run1_new.jsonl
+bb9ceb286a6c2bab727ce8f461c062635ecd31637a9709aa75e28cef1937f14f    309685  archive/benchmarks/2026-12-26-two-levers/run2_quiet.jsonl
+8cd7b6443b42c683269f19cd19027bb094546c36e6a06da4fe3bc7cde51fb0f7     44674  archive/benchmarks/2026-12-27-side-work/all.jsonl
+4fa8711a3f5a63bb08bf22071e2aec3be75f5725f231c993f385166de74cd893      2498  archive/benchmarks/2026-12-27-side-work/masters8.jsonl
+51ea713a18cb1207ab0d8514a3eb2f2480efa2fe6bd313884bbcf48ec7b8d451      5545  archive/benchmarks/2026-12-30-first-press/away.jsonl
+6b581c43aebdc973a9399122a313262cda2279786782f5ea6a632301e1a372a3    139256  archive/benchmarks/2026-12-30-first-press/directed.jsonl
+05d71d9316aad17a19aac3cb469354992e44d56a5d42e868b6ff59966f54a2d2     43757  archive/benchmarks/2026-12-30-first-press/explore_220ms.jsonl
+9447f7b95d90dded37380148e0809060b07a07e3a7c88547c65059bbb438e0b7    206100  archive/benchmarks/2026-12-30-first-press/explore_directed.jsonl
+03cb79f394771d22e56c118a463c49c7c1c98719156b23dc5718339848915061      6811  archive/benchmarks/2026-12-30-first-press/explore_directed_first_try.jsonl
+23daefbb5784a6fb7eb56b03b669365a99cb4cbe8f20bdf8c2b449ead3b2b313      1331  archive/benchmarks/2026-12-30-first-press/explore_end_of_day.jsonl
+0792ef6218e35350546b61e913778bab3070e2af30e166a65f8d0e01c279e354     43796  archive/benchmarks/2026-12-30-first-press/explore_handles.jsonl
+9779af2d900d2c18f24b883f4b14271fd33bbe7e6cd688d215c8f1e1faec7d34     43794  archive/benchmarks/2026-12-30-first-press/explore_handles_faster_scan.jsonl
+4dc6d3060540516208e01e25307e7e77f4594cbf1cdbd84d7f53a5f527903db7     22499  archive/benchmarks/2026-12-30-first-press/explore_mixed_pairs.jsonl
+10f806daafc1a47e074811fa7ef79099c1b95c31f9d37d6b2747b89e1eb03af1     27447  archive/benchmarks/2026-12-30-first-press/explore_no_radiant.jsonl
+8274602ea69add614dc9ee7694f57e96b60f57679d04d38662017e20c3fe7000     17941  archive/benchmarks/2026-12-30-first-press/explore_private.jsonl
+4f00ede316ebda5103d8565b4c33a2acf6038acdf14893412b6016bbe32678c0      3614  archive/benchmarks/2026-12-30-first-press/explore_private_first_try.jsonl
+a084bc2e6e10e4bbbbb8b4087d1028047917615de24745c19de8ebbd028218a0     76835  archive/benchmarks/2026-12-30-first-press/first_change.jsonl
+d5bf98bb26c0c0b67e750fa8ac88417e62694cf4d6bd8c31f15d95e97cd85112    285052  archive/captures/coex/2026-08-13-p4ctrl-control-console.log
+540983f395d7decf735209b5e8eab1eae8ad7e083f61f4382064e9f17c094c62    373130  archive/captures/coex/2026-08-13-p4med-thread-med-console.log
+fb021ec621f9086cef9a7066878650cdeea286226f2397d78f7727dbe9ef2145    375414  archive/captures/coex/2026-08-13-p4sed-thread-sed-console.log

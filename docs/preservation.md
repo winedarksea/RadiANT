@@ -66,21 +66,22 @@ Current usage:
 
 | Directory | Contents | Size |
 |---|---|---|
-| `archive/firmware/` | `.uf2` flash readbacks, 3 files | ~1.96 MB |
+| `archive/firmware/` | a `.uf2` flash readback and its README | ~51 KB |
 | `archive/drivers/` | our INF, install notes, provenance | ~26 KB |
 | `archive/specs/` | pointers, hashes, snapshot URLs | ~12 KB |
 | `archive/host-api/` | `ANT_DLL` export list, Zwift subset, JSON | ~84 KB |
-| `archive/captures/` | `.antcap` radio captures, `.antser` serial traces, coex logs, 52 files | ~2.33 MB |
-| `archive/benchmarks/` (top level) | A/B baselines, schema, conformance JSON, 5 files | ~200 KB |
-| `archive/benchmarks/YYYY-MM-DD-*/` | dated session folders: READMEs, scripts, rigs, summaries, 566 files | ~3.30 MB |
-| `archive/spikes/` | research spike applications and host scripts, moved out of the source tree in v1.3 (41 files) | ~0.40 MB (403,145 B) |
-| `archive/review-2026-10-31-timing/` | one review note | ~25 KB |
+| `archive/captures/` | `.antcap` radio captures, `.antser` serial traces, radio and coex records, 49 files | ~1.30 MB |
+| `archive/benchmarks/` (top level) | A/B baselines, schema, conformance JSON, 14 files | ~339 KB |
+| `archive/benchmarks/YYYY-MM-DD-*/` | dated session folders: READMEs, scripts, rigs, summaries, small results, 1028 files | ~6.43 MB |
+| `archive/spikes/` | research spike applications and host scripts | ~0.57 MB |
+| `archive/review-2026-10-31-timing/`, `archive/upstream/` | a review note, an upstream note | ~27 KB |
+| `archive/` top level | README and the list of moved files | ~10 KB |
 
-`archive/` totals 8,496,468 B (8.5 MB, 8.1 MiB) on 2026-12-06 against the
-10 MB cap (10,485,760 B). The figure is the sum of committed blob sizes from
-`git ls-tree -r -l HEAD -- archive`, the same number CI measures. CI measures the same thing: the sum of tracked blob sizes from
-`git ls-tree -l`, not `du`, so raw files kept on a local disk do not count. See
-*What is here* at the end for what each directory holds.
+`archive/` totals 8,838,605 B (8.8 MB) on 2026-12-31 against the 10 MB cap
+(10,485,760 B). The figure is the sum of committed blob sizes from
+`git ls-tree -r -l HEAD -- archive`, the same number CI measures: not `du`, so
+raw files kept on a local disk do not count. See *What is here* at the end for
+what each directory holds.
 
 **Dated benchmark folders commit the written evidence only**: the README, the
 runner and analysis scripts, the rig file, and the summaries. Raw per-leg logs
@@ -94,6 +95,25 @@ recordings' `.txt` summaries stay committed, and their distinct frames are in
 `tools/vectors/`. Untracking does not shrink clones
 that already exist, since the blobs remain in history. A history rewrite was
 not done: master is pushed and the working tree is shared.
+
+### Moved to a release asset on 2026-12-31 (not uploaded yet)
+
+`archive/` had reached 17,164,454 B. 57 raw files, 8,341,636 B, were taken out
+of git: the `.jsonl` row files of eight dated folders, 18 spectrum plots, the
+three coex console logs and four per-frame `.csv` files. The READMEs,
+summaries, judgements and small results stay.
+
+| Asset | Size | SHA-256 |
+|---|---|---|
+| `radiant-archive-raw-2026-12-31.zip` | 3,584,801 B | `dda49b80c44b8486f3024d71f21cbb0670ac7e9ddaafeefd92962b83a874445e` |
+
+**The asset has not been uploaded.** The owner still has to attach it to a
+GitHub release. Until then the packed copy is only on the bench PC, in
+`build\archive_out_2026-12-31\` (ignored by git), and the blobs are also in
+this repository's history. Every file, with its size and SHA-256, is listed in
+[`archive/MOVED-2026-12-31.sha256`](../archive/MOVED-2026-12-31.sha256). The
+paths in the zip are the paths in the repository, so unpacking it at the top of
+a checkout puts each file back, and `.gitignore` keeps it out of git.
 
 ---
 

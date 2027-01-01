@@ -34,3 +34,12 @@ stage-2 loader `stage2.c`, built by `build.sh` against an SDK copy
 (`PHY62XX_SDK_DIR`). The stage-2 loader is started by the `L`/`J` commands of
 the bench's earlier test firmware, which is not in this repository; an image
 written to flash with `rdwr_phy62x2.py` needs none of this.
+
+## Moved out on 2026-12-31
+
+To keep `archive/` under its budget, `net_cross2_4083.csv`, `net_cross3_4084.csv` (354083 B) left git for the release asset
+`radiant-archive-raw-2026-12-31.zip`. **The asset is not uploaded yet**; until it is, the packed copy is only
+on the bench PC. Each file's size and SHA-256 are in
+[`MOVED-2026-12-31.sha256`](../../MOVED-2026-12-31.sha256), the asset's own in
+[`docs/preservation.md`](../../../docs/preservation.md). To run a script that reads them,
+unpack the zip at the top of the repository.

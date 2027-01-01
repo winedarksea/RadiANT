@@ -547,7 +547,8 @@ lever has before its press counts as lost stays about the same (1.2 s, before 1.
 | The old image back | Read back again, equal in every byte; it answers as an ANT stick on COM5 and followed the bike light |
 
 **Later that day,** the same image, for the design of section 2 (receive times:
-[`stamps.jsonl`](../../../archive/benchmarks/2026-12-26-offset-stamps/stamps.jsonl), in ticks of 1/32768 s):
+`stamps.jsonl` of
+[`2026-12-26-offset-stamps`](../../../archive/benchmarks/2026-12-26-offset-stamps/README.md) (moved to a release asset on 2026-12-31, not uploaded yet), in ticks of 1/32768 s):
 
 | What | Result |
 |---|---|
@@ -579,7 +580,8 @@ last two trials, `22e51d60`:
 | Trial 6, the old code beside Bluetooth | Proof passed, *D* -120. The 4 presses that met the neighbour: 1156 ms, lost, lost, lost |
 | What the front hears of the rear without a neighbour | 95 to 96 % direct. Beside Bluetooth 76 % with the old code and 72 % with the new, one block each. The run asks for 70 % with the old code |
 
-The stamps are in `archive/benchmarks/2026-12-26-offset-bench-trials/`, with the files of the trials.
+The stamps are in `archive/benchmarks/2026-12-26-offset-bench-trials/`, with the files of the trials
+(moved to a release asset on 2026-12-31, not uploaded yet).
 
 **Not tried on hardware:** a connected phone. (The counted run followed: section 9.)
 
@@ -589,7 +591,8 @@ Run 2, all 16 blocks, images of `22e51d60`, script of version 3. **RESULT: FAIL.
 it was written: beside Bluetooth the new code's P95 was 8.8 ms worse, over both radios 7.5, and 3 is allowed.
 Direct it was 7.4 worse and passed, but only because chance could still explain it: 1 ms more would have failed.
 Every other limit passed. Files and the judgement word for word:
-[`archive/benchmarks/2026-12-26-offset-bench/`](../../../archive/benchmarks/2026-12-26-offset-bench/README.md).
+[`archive/benchmarks/2026-12-26-offset-bench/`](../../../archive/benchmarks/2026-12-26-offset-bench/README.md)
+(the `.jsonl` files moved to a release asset on 2026-12-31, not uploaded yet).
 
 | Both radios together | Old code | New code |
 |---|---|---|

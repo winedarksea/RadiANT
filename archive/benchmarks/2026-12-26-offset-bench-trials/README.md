@@ -11,3 +11,12 @@ No counted run: `tools/offset_bench.py run --trial`, and what was measured to re
 | `stamps.jsonl` | Receive times of the Garmin stick, one scan a line: `what`, and for `rear` (#14206), `front` (#14351) and `near` (#30003) the first time and then the steps from beacon to beacon, in 1/32768 s |
 
 Checked by: nothing reads these files.
+
+## Moved out on 2026-12-31
+
+To keep `archive/` under its budget, `stamps.jsonl`, `trial1_20261226.jsonl`, `trial2_20261226.jsonl`, `trial3_20261226.jsonl`, `trial4_20261226.jsonl`, `trial5_20261226.jsonl`, `trial6_20261226.jsonl` (586328 B) left git for the release asset
+`radiant-archive-raw-2026-12-31.zip`. **The asset is not uploaded yet**; until it is, the packed copy is only
+on the bench PC. Each file's size and SHA-256 are in
+[`MOVED-2026-12-31.sha256`](../../MOVED-2026-12-31.sha256), the asset's own in
+[`docs/preservation.md`](../../../docs/preservation.md). To run a script that reads them,
+unpack the zip at the top of the repository.
