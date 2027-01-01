@@ -320,6 +320,16 @@ Bench steps: [the runbook](docs/evidence/bench/2026-12-19-ecomp-runbook.md).
   inbound burst arm in a quieter room (the direct control scored 74-96). Without
   the options, bursts and retries fail with NO_ACK: the follow-on falls outside
   the fixed grant (`archive/benchmarks/2026-11-13-inbound-burst-gaps/`).
+- [ ] **Bursts to an MPSL dongle fail while it tracks a sensor.** Found 2026-12-31 on the
+  nRF54L15 DK, Thread image with `CONFIG_RADIANT_GATE_MPSL_EXTEND` (`ecomp.conf`), a
+  Garmin stick at 4 Hz as the master: with one pinned heart-rate strap (period 8070)
+  beside the link 2 of 61 two-packet bursts got through, without it 43 of 45 and 50 of
+  51. The first packet is heard, and the log counts the transfer under `radio`. At every
+  phase, so it is not the two slots meeting. Before decision 14 (`02123d1a`) the same: 1 of
+  66 against 52 of 61. Single messages get through. The dongle's own bursts are refused
+  meanwhile. No released image has the option. Start at the grant extension refused or
+  cut short by the other channel's booking. Runbook:
+  [Thread dongle](docs/evidence/bench/2026-12-31-thread-dongle-runbook.md).
 - [ ] **Scan airtime under tracking, and the MPSL Dongle's FE-C collapse** (one
   sitting; ADR 0022 follow-up). With 3 pinned channels the gate's scan heard 3
   frames in 3.66 s (`zwift-20261115-214722`), likely the arm lead. On that ride

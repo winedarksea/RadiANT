@@ -29,6 +29,7 @@ this program ever sends to is its own (LINK_DEVICE).
 from __future__ import annotations
 
 import argparse
+import bisect
 import hashlib
 import json
 import random
@@ -66,13 +67,16 @@ LIMITS = {
     "opener_done": 0.90,        # openers answered while the dongle's own message waits
     "opener_worse": 0.05,       # ... and at most this much worse than with none waiting
     "sent_done": 0.90,          # the dongle's own messages acknowledged
+    "arrived": 0.98,            # of those, received by the master's stick
     "both_lost": 0.10,          # openers lost together with the dongle's message
     "terminal_slots": 17,       # slots until the host is told, plus one second
     "loss_track": 0.02,         # slots lost, more than the listener loses
     "loss_mixed": 0.03,
     "ping_lost": 0.02,
     "burst_worse": 0.15,        # the master's bursts: waiting against not waiting
-    "old_opener": 0.30,         # the old image must do no better than this
+    "old_opener": 0.30,         # the old burst image must do no better than this
+    "refused": 0.05,            # its messages the stack did not take, of all tried
+    "refused_burst": 0.35,      # bursts: it takes none while it receives one
     "attach_s": 60.0,
     "commission_s": 60.0,
     "back_s": 300.0,
@@ -81,6 +85,7 @@ LIMITS = {
 NEEDS = {"openers": 100, "sent": 120, "sent_every": 8, "slots": 1000, "sent_master": 90,
          "opened_master": 90, "sent_burst": 90, "bursts": 25, "pings": 500, "ping_share": 0.9}
 ROOM = 0.05                     # the listener itself loses more: the part does not count
+AFTER_RESET_S = 5.0             # a strap reported stale this soon after a host reset is counted apart
 SECONDS = {"track": 300, "mixed": 300, "every": 60, "master": 60, "burst": 240, "outage": 120}
 OUTAGE_S = 20
 
@@ -92,6 +97,7 @@ BOOT = re.compile(r"\*\*\* .*(tb-(\w+)\.(\w+)).*\*\*\*|\*\*\* Booting ")
 ROLE = re.compile(r"Device Role: (\w+)")
 BOUND = re.compile(rf"bound device {STRAP}\b|re-pinning device {STRAP}\b|pinned to device {STRAP}\b")
 STALE = re.compile(r"went STALE", re.I)
+RESET = re.compile(r"re-established after host reset")
 
 
 class Stop(Exception):
@@ -114,6 +120,11 @@ def count_link(rec):
     slots      [seq, kind, outcome, t]: the master's; outcome done/failed for an exchange
     heard      {"dut": [[seq, t]..], "listener": [...]}: by the receivers
     transfers  [t_written, t_ended, outcome]: the slave's own; outcome done/failed/none
+    frames     when the listener heard any frame of the master's
+
+    A dongle that is the master books the slot after an exchange before its host can write,
+    and sends the last payload again (Rev 5.1 p. 109). That slot's number is never on the air,
+    so in `master` the listener's losses are slots without any frame.
     """
     p = rec["period_s"]
     at = {}
@@ -125,6 +136,10 @@ def count_link(rec):
     out["slots"] = len(rec["slots"])
     for who, seqs in heard.items():
         out[f"lost_{who}"] = sum(s[0] not in seqs for s in rec["slots"])
+    if rec["part"] == "master":
+        times = sorted(rec["frames"])
+        near = [bisect.bisect_left(times, s[3] - p / 2) for s in rec["slots"]]
+        out["lost_listener"] = sum(i == len(times) or times[i] > s[3] + p / 2 for i, s in zip(near, rec["slots"]))
     waited = []
     for seq, kind, outcome, ended in rec["slots"]:
         if kind == BROADCAST:
@@ -147,6 +162,12 @@ def count_link(rec):
     for a, b, result in rec["transfers"]:
         out["sent"] += 1
         out[f"sent_{result}"] += 1
+        # A single message waits for three of the master's slots, a burst for 16. When the
+        # master opened an exchange in each, it could not go, and that is the design. One that
+        # failed sooner went out into the exchange, which is the fault.
+        full = 15 if rec["part"] == "burst" else 2.9
+        out["sent_no_chance"] += result == "failed" and b - a >= full * p and not any(
+            s[1] == BROADCAST and a + p / 6 <= at.get(s[0], s[3]) <= b + p / 20 for s in rec["slots"])
         if b is not None:
             waited.append((b - a) / p)
     out["longest_wait_slots"] = round(max(waited), 1) if waited else None
@@ -177,7 +198,10 @@ def judge_health(rec, v, name):
     a, b = rec.get("health_before"), rec.get("health_after")
     if not a or not b:
         return v.add(f"{name}: queues", NOT_MEASURED, "no health counters")
-    grew = {k: b[k] - a[k] for k in ("event_overflows", "tx_drops", "burst_stalls") if b[k] != a[k]}
+    # A burst's third packet waits 1 s for a buffer and is then refused to the host. In
+    # `burst` that is counted with the other refusals.
+    keys = ("event_overflows", "tx_drops") + (("burst_stalls",) if rec["part"] != "burst" else ())
+    grew = {k: b[k] - a[k] for k in keys if b[k] != a[k]}
     v.add(f"{name}: queues", FAIL if grew else PASS,
           f"grew: {grew or 'none'}; slots the arbiter denied: {b['sched_denied'] - a['sched_denied']}")
 
@@ -199,15 +223,17 @@ def judge_part(rec):
     if rec.get("stopped"):
         con = rec.get("console") or {}
         # A crash can be what stopped it, and is then a FAIL and not a missing figure.
-        crash = image != "old" and (con.get("boots") or con.get("fatal"))
+        crash = not image.startswith("old") and (con.get("boots") or con.get("fatal"))
         v.add(name, FAIL if crash else NOT_MEASURED,
               f"stopped: {rec['stopped']}" + (f"; {con['boots']} restarts, {con['fatal']} fault lines" if crash else ""))
         return v
     n = Counter() if part in ("commission", "attach", "back") else count_link(rec)
     if part == "commission":
-        s = rec["seconds"]
+        s, con = rec["seconds"], rec["console"]
+        v.add("commission: no crash", FAIL if con["boots"] or con["fatal"] else PASS,
+              f"{con['boots']} restarts, {con['fatal']} fault lines")
         v.add("commissioned", PASS if rec["ok"] and s <= LIMITS["commission_s"] else FAIL,
-              f"{'done' if rec['ok'] else 'refused'} in {s:.0f} s; limit {LIMITS['commission_s']:.0f} s")
+              f"{'done' if rec['ok'] else 'refused'} in {s:.0f} s at attempt {rec['attempts']}; limit {LIMITS['commission_s']:.0f} s")
         v.add("the switch reaches the dongle", PASS if rec["window"] else FAIL,
               "Discovery on, sent over Thread, opened the pairing window"
               if rec["window"] else "no pairing window in the log")
@@ -232,11 +258,12 @@ def judge_part(rec):
     room = room_lost is not None and room_lost <= ROOM
     more = room_lost is not None and (n["lost_dut"] - n["lost_listener"]) / max(n["slots"], 1)
     at_ends = {k: (rec.get("thread") or {}).get(k) or "not attached" for k in ("before", "after")}
+    dbm = {who: sorted(x for _, x in rows)[len(rows) // 2] for who, rows in rec.get("rssi", {}).items() if rows}
     v.add(f"{name}: the room", PASS if room else NOT_MEASURED,
-          f"the listener lost {pct(n['lost_listener'], n['slots'])}"
+          f"the listener lost {pct(n['lost_listener'], n['slots'])}; median dBm: {dbm or 'not recorded'}"
           + ("" if image == "new" else f"; Thread before and after: {at_ends['before']}, {at_ends['after']}"))
 
-    if image == "old":
+    if image.startswith("old"):
         # Only one question: does this test show the fault that decision 14 repairs?
         got = share(n["opener_waiting_done"], n["opener_waiting"])
         text = f"openers answered while a message waits: {pct(n['opener_waiting_done'], n['opener_waiting'])}"
@@ -247,16 +274,20 @@ def judge_part(rec):
         return v
 
     judge_health(rec, v, name)
-    if image == "new":
+    if image == "new" and part != "outage":
         judge_thread(rec, v, name)
     if part == "track":
         v.limit(f"{name}: slots lost", more, LIMITS["loss_track"],
                 f"dongle {pct(n['lost_dut'], n['slots'])}, {100 * more:+.2f} points on the listener",
                 room=room, enough=n["slots"] >= NEEDS["slots"])
-        v.add(f"{name}: the strap stays heard", FAIL if rec["console"]["stale"] else PASS,
-              f"{rec['console']['stale']} times stale")
+        after = rec["console"]["stale_after_reset"]
+        v.add(f"{name}: the strap stays heard", FAIL if rec["console"]["stale"] > after else PASS,
+              f"{rec['console']['stale'] - after} times stale, and {after} within {AFTER_RESET_S:.0f} s "
+              "of this tool's reset")
+        v.add(f"{name}: the strap is tracked", PASS if rec["console"]["pinned"] else FAIL,
+              f"pinned {rec['console']['pinned']} times after this part's reset")
         sub = rec.get("subscription") or {}
-        v.add(f"{name}: subscription", PASS if sub.get("ok") else FAIL if sub else NOT_MEASURED,
+        v.add(f"{name}: subscription", PASS if sub.get("ok") and sub.get("reports") else FAIL if sub else NOT_MEASURED,
               f"ended well: {sub.get('ok')}, {sub.get('reports')} reports")
         return v
     if part == "master":
@@ -289,9 +320,18 @@ def judge_part(rec):
             LIMITS["opener_worse"], f"without: {pct(n['opener_free_done'], free)}", room=room, enough=enough)
     v.limit(f"{name}: both lost in one slot", share(n["opener_both_lost"], waiting), LIMITS["both_lost"],
             pct(n["opener_both_lost"], waiting), room=room, enough=enough)
+    if part == "mixed":             # its "acknowledged" against what the master's stick received
+        v.limit(f"{name}: received by the master", share(rec["from_slave"], n["sent_done"]), LIMITS["arrived"],
+                f"{rec['from_slave']} received, {n['sent_done']} acknowledged", least=True)
     need = NEEDS["sent_burst" if part == "burst" else "sent"]
-    v.limit(f"{name}: its own {'bursts' if part == 'burst' else 'messages'}", share(n["sent_done"], n["sent"]),
-            LIMITS["sent_done"], pct(n["sent_done"], n["sent"]), least=True, room=room, enough=n["sent"] >= need)
+    refused = rec["refused"]["slave"]
+    v.limit(f"{name}: taken by the stack", share(refused, refused + n["sent"]),
+            LIMITS["refused_burst" if part == "burst" else "refused"],
+            f"refused {pct(refused, refused + n['sent'])}")
+    could = n["sent"] - n["sent_no_chance"]
+    v.limit(f"{name}: its own {'bursts' if part == 'burst' else 'messages'}", share(n["sent_done"], could),
+            LIMITS["sent_done"], f"{pct(n['sent_done'], could)}; {n['sent_no_chance']} more met only slots "
+            "in which the master opened", least=True, room=room, enough=could >= need)
     if part == "burst":
         a, b = share(n["burst_waiting_done"], n["burst_waiting"]), share(n["burst_free_done"], n["burst_free"])
         v.limit(f"{name}: the master's bursts, waiting against not", None if a is None or b is None else b - a,
@@ -306,9 +346,9 @@ def judge_part(rec):
 
 
 # What a whole run holds. "optional" does not decide the release.
-WANTED = [("commission", "new", 1), ("track", "new", 1), ("mixed", "new", 2), ("every", "new", 1),
-          ("master", "new", 1), ("mixed", "old", 1), ("attach", "new", 1), ("outage", "new", 1),
-          ("back", "new", 1), ("burst", "burst", 1)]
+WANTED = [("commission", "new", 1), ("track", "new", 1), ("mixed", "new", 1), ("every", "new", 1),
+          ("master", "new", 1), ("outage", "new", 1), ("back", "new", 1), ("burst", "burst", 2),
+          ("burst", "oldburst", 1), ("attach", "new", 1)]
 
 
 def judge(records):
@@ -391,10 +431,12 @@ class Stick:
         self.command(w.MESG_CHANNEL_RADIO_FREQ_ID, bytes([0, 57]))
         self.command(w.MESG_CHANNEL_MESG_PERIOD_ID, bytes([0, period & 255, period >> 8]))
         self.command(w.MESG_CHANNEL_SEARCH_TIMEOUT_ID, bytes([0, 255]))
+        if kind & 0x10 == 0 and self.name != "garmin":      # each frame with its signal strength
+            self.command(w.MESG_ANTLIB_CONFIG_ID, bytes([0, w.LIB_CONFIG_MESG_OUT_INC_RSSI]))
         if power is not None:
             self.command(w.MESG_CHANNEL_RADIO_TX_POWER_ID, bytes([0, power]))
+        self.opened = True                  # also if the answer is lost
         self.command(w.MESG_OPEN_CHANNEL_ID, bytes([0]))
-        self.opened = True
 
     def quiet(self):
         """Off the air. A master whose program just ends goes on sending."""
@@ -409,6 +451,12 @@ def event(got):
 
 
 DATA = (w.MESG_BROADCAST_DATA_ID, w.MESG_ACKNOWLEDGED_DATA_ID, w.MESG_BURST_DATA_ID)
+
+
+def rssi_of(got):
+    """dBm behind a payload, or None. The Garmin stick has another format and is not asked."""
+    b = got[1]
+    return b[11] - 256 if len(b) >= 12 and b[9] & w.LIB_CONFIG_MESG_OUT_INC_RSSI and b[10] == 0x20 else None
 
 
 def slot_of(got):
@@ -488,7 +536,7 @@ class Master(Role):
 class Listener(Role):
     def __init__(self, stick, end, now):
         super().__init__(stick, end)
-        self.now, self.heard = now, []
+        self.now, self.heard, self.frames, self.rssi = now, [], [], []
 
     def work(self):
         while self.now() < self.end:
@@ -496,6 +544,10 @@ class Listener(Role):
 
     def note(self, got):
         seq = slot_of(got)
+        if seq is not None:
+            self.frames.append(self.now())
+            if (dbm := rssi_of(got)) is not None:
+                self.rssi.append([self.frames[-1], dbm])
         if seq is not None and (not self.heard or self.heard[-1][0] != seq):
             self.heard.append([seq, self.now()])
 
@@ -587,7 +639,7 @@ def run_link(sticks, part, seconds, rng, period=PERIOD_COUNTS, now=time.perf_cou
     first = max((h[0][1] for h in heard.values() if h), default=0)
     slots = [x for x in m.slots if x[3] > first + p]
     return {"part": part, "period_s": p, "seconds": seconds, "slots": slots, "heard": heard,
-            "transfers": s.transfers, "refused": {"master": m.refused, "slave": s.refused},
+            "rssi": {"listener": ear.rssi, "slave": s.rssi}, "frames": ear.frames, "transfers": s.transfers, "refused": {"master": m.refused, "slave": s.refused},
             "from_slave": m.from_slave,
             "startups": sticks["dut"].startups - started[sticks["dut"]]}
 
@@ -663,11 +715,15 @@ class Console(threading.Thread):
             time.sleep(0.1)
 
 
-def read_console(lines):
+def read_console(lines, earlier=()):
+    """Counts in a part's lines. `earlier`: those just before it, where its resets may be."""
     texts = [t for _, t in lines]
     roles = [m[1].upper() for t in texts if (m := ROLE.search(t))]
+    resets = [t for t, x in [*earlier, *lines] if RESET.search(x)]
     return {"boots": sum(bool(BOOT.search(t)) for t in texts), "fatal": sum(bool(FATAL.search(t)) for t in texts),
-            "stale": sum(bool(STALE.search(t)) for t in texts), "detached": roles.count("DETACHED"),
+            "stale": sum(bool(STALE.search(t)) for t in texts),
+            "stale_after_reset": sum(any(0 <= t - r <= AFTER_RESET_S for r in resets) for t, x in lines if STALE.search(x)),
+            "pinned": sum(bool(BOUND.search(t)) for t in texts), "detached": roles.count("DETACHED"),
             "lines": len(texts)}
 
 
@@ -694,6 +750,11 @@ def images_in(folder):
             raise Stop(f"{name} is not the file in IMAGES")
         out[Path(name).stem] = {"path": folder / name, "sha256": digest, "says": says}
     return out
+
+
+def open_stick(where):
+    """A USB stick by its serial number, or one on a serial port (COM..)."""
+    return open_device(False, port=where) if where.upper().startswith("COM") else open_device(False, serial=where)
 
 
 class Bench:
@@ -784,7 +845,7 @@ class Bench:
         try:
             out["dut"] = Stick(open_device(False, port=self.rig["dut_port"]), "dut")
             for name in ("garmin", "listener"):
-                out[name] = Stick(open_device(False, serial=self.rig[name]), name)
+                out[name] = Stick(open_stick(self.rig[name]), name)
         except (SystemExit, OSError) as exc:
             self.free(out)
             raise Stop(f"a stick is missing: {exc}") from None
@@ -837,8 +898,8 @@ class Bench:
         """Every board answers, the border router leads, nothing is changed."""
         for name in ("garmin", "sim", "listener"):
             try:
-                stick = Stick(open_device(False, serial=self.rig[name]), name)
-            except SystemExit as exc:
+                stick = Stick(open_stick(self.rig[name]), name)
+            except (SystemExit, OSError) as exc:
                 raise Stop(f"{name}: {exc}") from None
             ok = reset_stack(stick.dev, stick.reader)
             self.free({name: stick})
@@ -882,14 +943,14 @@ class Bench:
         self.watch()
         self.start_sim()
         mark = len(self.console.lines)
-        t = time.perf_counter()
+        attempts = 0
         for _ in range(3):              # the first connects of a Linux host often break off
+            attempts, t = attempts + 1, time.perf_counter()
             code, text = self.remote("commission", timeout=180)
             if code == 0:
                 break
-            t = time.perf_counter() if _ < 2 else t
         seconds = time.perf_counter() - t
-        rec = {"part": "commission", "ok": code == 0, "seconds": seconds, "window": False, "bound": False,
+        rec = {"part": "commission", "ok": code == 0, "attempts": attempts, "seconds": seconds, "window": False, "bound": False,
                "worn": False}
         if code == 0:
             self.remote("discovery_on", timeout=120)
@@ -897,6 +958,7 @@ class Bench:
             rec["bound"] = bool(self.console.wait(BOUND, mark, 75))
             time.sleep(15)
             rec["worn"] = bool(re.search(self.rig["worn"], self.remote("read", timeout=120)[1]))
+        rec["console"] = read_console(self.console.since(mark))
         return self.put(rec)
 
     def link(self, part, seconds=None, during=None, subscribe=False, name=None):
@@ -904,7 +966,7 @@ class Bench:
         seconds = seconds or SECONDS[part if part in SECONDS else "master"]
         self.watch()
         rec, jobs, thread, sticks = {}, {}, {}, {}
-        mark = len(self.console.lines)
+        mark = first = len(self.console.lines)
         try:
             before = self.health()
             address = self.address()
@@ -930,7 +992,7 @@ class Bench:
                 thread["ping"] = read_ping(text, count)
             else:
                 rec["subscription"] = {"ok": code == 0, "reports": len(re.findall(self.rig["report"], text))}
-        rec.update(part=name or part, console=read_console(self.console.since(mark)), thread=thread)
+        rec.update(part=name or part, console=read_console(self.console.since(mark), self.console.lines[first:mark]), thread=thread)
         if "stopped" not in rec:
             rec["health_before"], rec["health_after"] = before, self.health()
             if during is None and address:
@@ -963,9 +1025,10 @@ class Bench:
             x[0] += shift
         a["slots"] += b["slots"]
         a["transfers"] = b["transfers"]
+        a["frames"] += b["frames"]
         for who, rows in b["heard"].items():
             a["heard"].setdefault(who, []).extend([s + shift, t] for s, t in rows)
-        for key in ("boots", "fatal", "stale", "detached", "lines"):
+        for key in ("boots", "fatal", "stale", "stale_after_reset", "detached", "lines"):
             a["console"][key] += b["console"][key]
         a["startups"] += b["startups"]
         a["health_after"], a["thread"]["after"] = b["health_after"], b["thread"].get("after")
@@ -996,7 +1059,7 @@ class Bench:
 
         rec = self.link("outage", during=away)
         # Leaving the network is the point here, so it is no fault.
-        rec["console"]["detached"], rec["thread"]["after"] = 0, rec["thread"].get("before")
+        rec["console"]["detached"] = 0
         worst = self.put(rec)
         if "begun" not in saw:          # the part stopped before the border router was touched
             return worst
@@ -1023,21 +1086,23 @@ class Bench:
         for step in (self.track, self.mixed, self.every, self.master):
             step()
             self.crashed()
-        self.flash("old")
-        self.console.wait(ROLE, len(self.console.lines), 30)
-        self.mixed()
-        self.attached(self.flash("new"))
-        self.mixed()
         self.reattach()
         self.crashed()
-        self.flash("burst")
-        self.burst()
-        self.flash("new")
+        # With a tracked sensor beside the link nearly every burst to the dongle fails, before
+        # decision 14 as after it (runbook): that would hide what is measured here.
+        self.end_sim()
+        for image in ("burst", "oldburst", "burst"):
+            _, mark = self.flash(image)
+            self.console.wait(ROLE, mark, 30)
+            self.burst()
+            self.crashed()
+        self.attached(self.flash("new"))
 
     def crashed(self):
-        last = load(self.out)[-1]
-        con = last.get("console") or {}
-        if last["image"] == "new" and (con.get("boots") or con.get("fatal")):
+        for last in load(self.out)[-2:]:
+            con = last.get("console") or {}
+            if last["image"] in ("old", "oldburst") or not (con.get("boots") or con.get("fatal")):
+                continue
             raise Stop("the dongle crashed or restarted: keep the board as it is and read console.log")
 
 
@@ -1047,7 +1112,7 @@ STEPS = ("check", "commission", "track", "mixed", "every", "master", "reattach",
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("step", nargs="?", choices=(*STEPS, "flash", "judge"))
-    ap.add_argument("image", nargs="?", choices=("new", "old", "burst"), help="for flash")
+    ap.add_argument("image", nargs="?", choices=("new", "old", "burst", "oldburst"), help="for flash")
     ap.add_argument("--erase", action="store_true", help="flash: wipe the dongle's pairings and networks first")
     ap.add_argument("--rig", type=Path)
     ap.add_argument("--rig-example", action="store_true")

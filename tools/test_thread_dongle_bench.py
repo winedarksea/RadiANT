@@ -20,7 +20,8 @@ import thread_dongle_bench as b
 from ant_probe import usb
 
 HEALTH = {"event_overflows": 0, "tx_drops": 0, "burst_stalls": 0, "sched_denied": 3}
-QUIET = {"boots": 0, "fatal": 0, "stale": 0, "detached": 0, "lines": 9}
+QUIET = {"boots": 0, "fatal": 0, "stale": 0, "stale_after_reset": 0, "pinned": 1, "detached": 0,
+         "lines": 9}
 
 
 def made_up(part="mixed", image="new", decision_14=True, loss=0.01, room=0.01, seed=1, **over):
@@ -63,7 +64,8 @@ def made_up(part="mixed", image="new", decision_14=True, loss=0.01, room=0.01, s
     thread = {"before": "child", "after": "child",
               "ping": {"planned": seconds * 2, "sent": seconds * 2, "got": seconds * 2}}
     rec = {"part": part, "image": image, "period_s": p, "seconds": seconds, "slots": slots, "heard": heard,
-           "transfers": transfers, "startups": 0, "console": dict(QUIET), "thread": thread,
+           "frames": [t for _, t in heard["listener"]], "transfers": transfers, "startups": 0,
+           "refused": {"master": 0, "slave": 0}, "from_slave": sum(x[2] == "done" for x in transfers), "console": dict(QUIET), "thread": thread,
            "health_before": dict(HEALTH), "health_after": dict(HEALTH),
            "subscription": {"ok": True, "reports": 40}}
     rec.update(over)
@@ -79,6 +81,7 @@ def master_part(**over):
     a["transfers"] = [[s + 1000, e + 1000, o] for s, e, o in c["transfers"]]
     for who, rows in c["heard"].items():
         a["heard"].setdefault(who, []).extend([s + 0x10000, t + 1000] for s, t in rows)
+    a["frames"] += [t + 1000 for t in c["frames"]]
     a.update(over)
     return a
 
@@ -86,14 +89,14 @@ def master_part(**over):
 def whole(**swap):
     """The records of a good run. swap: name=record or None."""
     recs = {
-        "commission": {"part": "commission", "image": "new", "ok": True, "seconds": 13.0, "window": True,
+        "commission": {"part": "commission", "image": "new", "ok": True, "attempts": 1, "console": dict(QUIET), "seconds": 13.0, "window": True,
                        "bound": True, "worn": True},
         "track": made_up("track"), "mixed": made_up(), "every": made_up("every"), "master": master_part(),
-        "old": made_up(image="old", decision_14=False),
         "attach": {"part": "attach", "image": "new", "seconds": 1.2, "read": True},
-        "mixed2": made_up(seed=2), "outage": made_up("outage"),
+        "outage": made_up("outage"),
         "back": {"part": "back", "image": "new", "seconds": 40.0, "read": True},
-        "burst": made_up("burst", image="burst"),
+        "burst": made_up("burst", image="burst"), "burst2": made_up("burst", image="burst", seed=2),
+        "old": made_up("burst", image="oldburst", decision_14=False),
     }
     recs.update(swap)
     return [r for r in recs.values() if r]
@@ -110,7 +113,7 @@ def failed(verdicts):
 class Judge(unittest.TestCase):
     def test_a_good_run_passes(self):
         for seed in range(1, 21):
-            v = b.judge(whole(mixed=made_up(seed=seed), mixed2=made_up(seed=seed + 100),
+            v = b.judge(whole(mixed=made_up(seed=seed), burst2=made_up("burst", image="burst", seed=seed + 100),
                               burst=made_up("burst", image="burst", seed=seed)))
             self.assertEqual(b.code_of(v), 0, [x for x in v if x[1] != b.PASS])
 
@@ -127,11 +130,11 @@ class Judge(unittest.TestCase):
         self.assertIn("burst (burst): the master's bursts, waiting against not", failed(v))
 
     def test_an_old_image_without_the_fault_proves_nothing(self):
-        v = b.judge(whole(old=made_up(image="old")))
+        v = b.judge(whole(old=made_up("burst", image="oldburst")))
         self.assertEqual(b.code_of(v), 2)
 
     def test_a_part_left_out_is_not_a_pass(self):
-        for name in ("commission", "track", "mixed2", "every", "master", "old", "attach", "outage", "back", "burst"):
+        for name in ("commission", "track", "mixed", "every", "master", "old", "attach", "outage", "back", "burst"):
             self.assertEqual(b.code_of(b.judge(whole(**{name: None}))), 2, name)
         self.assertEqual(b.code_of(b.judge([])), 2)
 
@@ -196,7 +199,36 @@ class Judge(unittest.TestCase):
         rec = made_up("track")
         rec["console"]["stale"] = 1
         self.assertEqual(kinds(rec)["track (new): the strap stays heard"], b.FAIL)
+        rec["console"]["stale_after_reset"] = 1
+        self.assertEqual(kinds(rec)["track (new): the strap stays heard"], b.PASS)
         self.assertEqual(kinds(made_up("track", subscription=None))["track (new): subscription"], b.NOT_MEASURED)
+
+    def test_refused_messages_count(self):
+        for part, image, few, many in (("mixed", "new", 1, 60), ("burst", "burst", 20, 200)):
+            for slave, want in ((few, b.PASS), (many, b.FAIL)):
+                rec = made_up(part, image=image, refused={"master": 0, "slave": slave})
+                self.assertEqual(kinds(rec)[f"{part} ({image}): taken by the stack"], want)
+
+    def test_acknowledged_but_never_received(self):
+        self.assertEqual(kinds(made_up(from_slave=10))["mixed (new): received by the master"], b.FAIL)
+
+    def test_a_strap_that_is_never_tracked(self):
+        rec = made_up("track")
+        rec["console"]["pinned"] = 0
+        self.assertEqual(kinds(rec)["track (new): the strap is tracked"], b.FAIL)
+        self.assertEqual(kinds(made_up("track", subscription={"ok": True, "reports": 0}))["track (new): subscription"],
+                         b.FAIL)
+
+    def test_a_crash_while_commissioning(self):
+        rec = whole()[0]
+        rec["console"]["boots"] = 1
+        self.assertEqual(kinds(rec)["commission: no crash"], b.FAIL)
+
+    def test_a_stall_is_a_fault_except_in_burst(self):
+        for part, image, want in (("mixed", "new", b.FAIL), ("burst", "burst", b.PASS)):
+            rec = made_up(part, image=image)
+            rec["health_after"]["burst_stalls"] = 4
+            self.assertEqual(kinds(rec)[f"{part} ({image}): queues"], want)
 
     def test_pings(self):
         for got, sent, code in ((600, 600, 0), (560, 600, 1), (300, 300, 2)):
@@ -218,7 +250,7 @@ class Judge(unittest.TestCase):
 
 class Counting(unittest.TestCase):
     def rec(self, slots, transfers):
-        return {"period_s": 0.25, "slots": slots, "transfers": transfers,
+        return {"part": "mixed", "period_s": 0.25, "slots": slots, "transfers": transfers,
                 "heard": {"listener": [[s[0], s[3]] for s in slots], "dut": []}}
 
     def test_waiting_free_and_unclear(self):
@@ -227,6 +259,22 @@ class Counting(unittest.TestCase):
         self.assertEqual((n["opener_free_done"], n["opener_waiting"], n["opener_both_lost"]), (2, 1, 1))
         n = b.count_link(self.rec(slots, [[10.24, 10.5, "done"]]))
         self.assertEqual((n["opener_unclear"], n["opener_waiting"], n["opener_waiting_done"]), (1, 1, 1))
+
+    def test_a_message_that_met_only_openers_had_no_chance(self):
+        slots = [[i, b.OPENER, "done", 10 + i / 4] for i in range(1, 4)]
+        n = b.count_link(self.rec(slots, [[10.1, 10.85, "failed"]]))
+        self.assertEqual((n["sent_failed"], n["sent_no_chance"]), (1, 1))
+        self.assertEqual(b.count_link(self.rec(slots, [[10.1, 10.51, "failed"]]))["sent_no_chance"], 0)
+        slots[1][1] = b.BROADCAST
+        self.assertEqual(b.count_link(self.rec(slots, [[10.1, 10.85, "failed"]]))["sent_no_chance"], 0)
+
+    def test_a_repeated_payload_is_not_a_lost_slot(self):
+        rec = master_part()
+        gone = {s[0] for s in rec["slots"][::3]}
+        rec["heard"]["listener"] = [x for x in rec["heard"]["listener"] if x[0] not in gone]
+        self.assertEqual(kinds(rec)["master (new): the room"], b.PASS)
+        rec["frames"] = rec["frames"][::2]
+        self.assertEqual(kinds(rec)["master (new): the room"], b.NOT_MEASURED)
 
     def test_a_message_lost_two_slots_later_is_not_both_lost(self):
         slots = [[1, b.OPENER, "failed", 10.0], [2, b.BROADCAST, "sent", 10.25], [3, b.BROADCAST, "sent", 10.5]]
@@ -416,6 +464,12 @@ class Reading(unittest.TestCase):
                                                   "max_ms": 44.0})
         self.assertEqual(b.read_ping("connect: no route", 5)["sent"], 0)
 
+    def test_signal_strength(self):
+        body = bytes([0, b.BROADCAST, 1, 0, 0xA5, 1, 2, 3, 4])
+        self.assertEqual(b.rssi_of((w.MESG_BROADCAST_DATA_ID, body + bytes([0x40, 0x20, 0xC4, 0x80]))), -60)
+        self.assertEqual(b.slot_of((w.MESG_BROADCAST_DATA_ID, body + bytes([0x40, 0x20, 0xC4, 0x80]))), 1)
+        self.assertIsNone(b.rssi_of((w.MESG_BROADCAST_DATA_ID, body)))
+
     def test_children(self):
         text = "3401: fd00:db8:0:0:1:2:3:4\r\n3401: fd00:db8:1:0:1:2:3:4\r\n5c02: fd00:db8::9\r\nDone\r\n"
         got = b.read_children(text)
@@ -425,7 +479,13 @@ class Reading(unittest.TestCase):
         lines = [(0, x) for x in ("*** Booting tb-new.63e985f2 v1.4.0 ***", "*** Using Zephyr OS v4 ***",
                                   "I: Device Role: DETACHED", "I: Device Role: CHILD",
                                   "liveness: 3 field(s) went STALE", "app: restarted after a fault; x")]
-        self.assertEqual(b.read_console(lines), {"boots": 1, "fatal": 1, "stale": 1, "detached": 1, "lines": 6})
+        self.assertEqual(b.read_console(lines), {"boots": 1, "fatal": 1, "stale": 1, "stale_after_reset": 0, "pinned": 0, "detached": 1,
+                                                 "lines": 6})
+        lines += [(1, "self channel 6 re-established after host reset"), (3, "went STALE"), (9, "went STALE")]
+        got = b.read_console(lines)
+        self.assertEqual((got["stale"], got["stale_after_reset"]), (3, 1))
+        got = b.read_console([(4, "went STALE")], [(1, "self channel 6 re-established after host reset")])
+        self.assertEqual((got["stale"], got["stale_after_reset"]), (1, 1))
 
     def test_images_are_checked(self):
         with tempfile.TemporaryDirectory() as d:
@@ -458,7 +518,7 @@ class Sitting(unittest.TestCase):
 
     def go(self, crash_in=None, remote=None):
         out = Path(tempfile.mkdtemp())
-        images = {n: {"path": out / f"{n}.hex", "sha256": n, "says": f"{n}.1"} for n in ("new", "old", "burst")}
+        images = {n: {"path": out / f"{n}.hex", "sha256": n, "says": f"{n}.1"} for n in ("new", "burst", "oldburst")}
         rig = {**copy.deepcopy(b.RIG_EXAMPLE), "worn": "worn 1"}
         bench = b.Bench(rig, out / "run", images, say=lambda *_: None)
         bench.console = con = FakeConsole()
@@ -480,10 +540,11 @@ class Sitting(unittest.TestCase):
                 what, (0, "")))
 
         def link(sticks, part, seconds, rng, *_):
-            old = bench.state["image"] == "old"
+            old = bench.state["image"].startswith("old")
             rec = made_up(part, decision_14=not old, seed=len(order))
             for key in ("console", "thread", "image", "health_before", "health_after"):
                 del rec[key]
+            con.lines.append((5.0, f"self channel 6 pinned to device {b.STRAP} (type"))
             if crash_in == part:
                 con.lines.append((5.0, "ASSERTION FAIL"))
             order.append(("link", part, bench.state["image"]))
@@ -510,10 +571,10 @@ class Sitting(unittest.TestCase):
         v = self.go()
         self.assertEqual(b.code_of(v), 0, [x for x in v if x[1] != b.PASS])
         self.assertEqual([x[1:] for x in self.order if x[0] == "flash"],
-                         [("new", True), ("old", False), ("new", False), ("burst", False), ("new", False)])
+                         [("new", True), ("burst", False), ("oldburst", False), ("burst", False), ("new", False)])
         self.assertEqual([x[1:] for x in self.order if x[0] == "link"],
                          [("track", "new"), ("mixed", "new"), ("every", "new"), ("master", "new"),
-                          ("master_in", "new"), ("mixed", "old"), ("mixed", "new"), ("outage", "new"),
+                          ("master_in", "new"), ("outage", "new"), ("burst", "burst"), ("burst", "oldburst"),
                           ("burst", "burst")])
         self.assertIn(("remote", "thread_start"), self.order)
 
