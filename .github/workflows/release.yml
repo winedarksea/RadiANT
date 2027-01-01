@@ -1515,7 +1515,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up Zephyr workspace and toolchain
-        uses: zephyrproject-rtos/action-zephyr-setup@cc223fe61661d8573c1cd3f95f72f90cce729ae9 # v1.0.16
+        uses: zephyrproject-rtos/action-zephyr-setup@0730177bc65c3964b56af3574230381f6a783a40 # v1.0.17
         with:
           app-path: app
           toolchains: arm-zephyr-eabi
@@ -2123,7 +2123,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up Zephyr workspace and toolchain
-        uses: zephyrproject-rtos/action-zephyr-setup@cc223fe61661d8573c1cd3f95f72f90cce729ae9 # v1.0.16
+        uses: zephyrproject-rtos/action-zephyr-setup@0730177bc65c3964b56af3574230381f6a783a40 # v1.0.17
         with:
           app-path: app
           toolchains: arm-zephyr-eabi
@@ -2427,7 +2427,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up Zephyr workspace and toolchain
-        uses: zephyrproject-rtos/action-zephyr-setup@cc223fe61661d8573c1cd3f95f72f90cce729ae9 # v1.0.16
+        uses: zephyrproject-rtos/action-zephyr-setup@0730177bc65c3964b56af3574230381f6a783a40 # v1.0.17
         with:
           app-path: app
           toolchains: arm-zephyr-eabi
@@ -2669,7 +2669,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up Zephyr workspace and toolchain
-        uses: zephyrproject-rtos/action-zephyr-setup@cc223fe61661d8573c1cd3f95f72f90cce729ae9 # v1.0.16
+        uses: zephyrproject-rtos/action-zephyr-setup@0730177bc65c3964b56af3574230381f6a783a40 # v1.0.17
         with:
           app-path: app
           toolchains: arm-zephyr-eabi
@@ -2824,7 +2824,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up Zephyr workspace and toolchain
-        uses: zephyrproject-rtos/action-zephyr-setup@cc223fe61661d8573c1cd3f95f72f90cce729ae9 # v1.0.16
+        uses: zephyrproject-rtos/action-zephyr-setup@0730177bc65c3964b56af3574230381f6a783a40 # v1.0.17
         with:
           app-path: app
           toolchains: arm-zephyr-eabi
@@ -2938,7 +2938,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up Zephyr workspace and toolchain
-        uses: zephyrproject-rtos/action-zephyr-setup@cc223fe61661d8573c1cd3f95f72f90cce729ae9 # v1.0.16
+        uses: zephyrproject-rtos/action-zephyr-setup@0730177bc65c3964b56af3574230381f6a783a40 # v1.0.17
         with:
           app-path: app
           toolchains: arm-zephyr-eabi
@@ -3093,7 +3093,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up Zephyr workspace and toolchain
-        uses: zephyrproject-rtos/action-zephyr-setup@cc223fe61661d8573c1cd3f95f72f90cce729ae9 # v1.0.16
+        uses: zephyrproject-rtos/action-zephyr-setup@0730177bc65c3964b56af3574230381f6a783a40 # v1.0.17
         with:
           app-path: app
           toolchains: arm-zephyr-eabi
@@ -3298,7 +3298,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up Zephyr workspace and toolchain
-        uses: zephyrproject-rtos/action-zephyr-setup@cc223fe61661d8573c1cd3f95f72f90cce729ae9 # v1.0.16
+        uses: zephyrproject-rtos/action-zephyr-setup@0730177bc65c3964b56af3574230381f6a783a40 # v1.0.17
         with:
           app-path: app
           toolchains: arm-zephyr-eabi
@@ -4960,7 +4960,7 @@ jobs:
 
       # Exactly the list the check staged, not a glob over what was downloaded.
       - name: Attach to release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           fail_on_unmatched_files: true
           overwrite_files: false

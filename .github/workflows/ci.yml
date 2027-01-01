@@ -203,7 +203,7 @@ jobs:
       # current SDK still holds; this note is here so the next person reads the
       # trade rather than rediscovering it.
       - name: Set up Zephyr workspace and toolchain
-        uses: zephyrproject-rtos/action-zephyr-setup@cc223fe61661d8573c1cd3f95f72f90cce729ae9 # v1.0.16
+        uses: zephyrproject-rtos/action-zephyr-setup@0730177bc65c3964b56af3574230381f6a783a40 # v1.0.17
         with:
           app-path: app
           toolchains: arm-zephyr-eabi
@@ -512,7 +512,7 @@ jobs:
           sudo apt-get install -y gcc-multilib g++-multilib
 
       - name: Set up Zephyr workspace and toolchain
-        uses: zephyrproject-rtos/action-zephyr-setup@cc223fe61661d8573c1cd3f95f72f90cce729ae9 # v1.0.16
+        uses: zephyrproject-rtos/action-zephyr-setup@0730177bc65c3964b56af3574230381f6a783a40 # v1.0.17
         with:
           app-path: app
           toolchains: arm-zephyr-eabi
@@ -628,7 +628,7 @@ jobs:
           sudo apt-get install -y gcc-multilib g++-multilib
 
       - name: Set up stock Zephyr
-        uses: zephyrproject-rtos/action-zephyr-setup@cc223fe61661d8573c1cd3f95f72f90cce729ae9 # v1.0.16
+        uses: zephyrproject-rtos/action-zephyr-setup@0730177bc65c3964b56af3574230381f6a783a40 # v1.0.17
         with:
           app-path: app
           manifest-file-name: .github/zephyr-upstream.yml
@@ -707,7 +707,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up Zephyr workspace and toolchain
-        uses: zephyrproject-rtos/action-zephyr-setup@cc223fe61661d8573c1cd3f95f72f90cce729ae9 # v1.0.16
+        uses: zephyrproject-rtos/action-zephyr-setup@0730177bc65c3964b56af3574230381f6a783a40 # v1.0.17
         with:
           app-path: app
           toolchains: arm-zephyr-eabi
@@ -795,7 +795,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up Zephyr workspace and toolchain
-        uses: zephyrproject-rtos/action-zephyr-setup@cc223fe61661d8573c1cd3f95f72f90cce729ae9 # v1.0.16
+        uses: zephyrproject-rtos/action-zephyr-setup@0730177bc65c3964b56af3574230381f6a783a40 # v1.0.17
         with:
           app-path: app
           toolchains: arm-zephyr-eabi
