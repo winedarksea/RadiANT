@@ -53,6 +53,10 @@ goes out into the next slot, so an opener seldom meets one (15 in 4 minutes, aga
 on the new image). The limit (30 %) and the 50 openers stay. Only the control is
 repeated, by its name, with `--seconds 1200`; run 3's other parts stand as they are.
 
+**The same again, before a second repeat: 45 minutes.** The 20 minutes gave 0 of 40, still
+not 50; about 2 openers a minute meet a burst there, not the 4 counted on. Nothing else
+changes, and all three readings go in the record.
+
 Tool: `tools/thread_dongle_bench.py`. Images: `scripts/build_thread_bench.ps1`.
 The judge and the link's programs are tested without hardware in
 `tools/test_thread_dongle_bench.py`.
@@ -184,7 +188,7 @@ About 70 minutes: 20 to prepare, 50 for the run.
 | `master` | new | the dongle as the master: 60 s sending, 60 s receiving | 3 min |
 | `outage`, `back` | new | the border router's Thread stops for 20 s under the link, then the way back | 3 to 8 min |
 | `burst` | burst | the master opens with messages and bursts; the dongle sends bursts | 5 min |
-| `burst` | **oldburst** | the control (20 min, see above; `all` still gives it 4) | 5 min |
+| `burst` | **oldburst** | the control (45 min, see above; `all` still gives it 4) | 5 min |
 | `burst` | burst | the second run, after the control | 5 min |
 | `attach` | new | flashed again without an erase: attached, and the controller reads it; left on the board | 1 min |
 
