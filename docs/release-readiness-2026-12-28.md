@@ -38,7 +38,7 @@ Open before a tag, or found while the review was worked through:
 
 | Item | Done | Still open |
 |---|---|---|
-| Thread dongle bench test with ADR 0021 decisions 14 and 15, which the owner asked for before any release (2026-12-22) | None; no record of it was found | **Must pass before 1.4.0 is tagged** |
+| Thread dongle bench test with ADR 0021 decisions 14 and 15, which the owner asked for before any release (2026-12-22) | [PASS](evidence/bench/2026-12-31-thread-dongle.md) on 2026-12-31, in the third run | Bursts to it beside a tracked sensor fail in images with MPSL burst extension, which no released image has ([TODO](../TODO.md)) |
 | CH572 modulation index | A build setting, `1eee80ef` | [Not compared](evidence/bench/2026-12-29-lights.md#ch572-modulation-ab-not-done): the desk gave no link weak enough. The default stays 0.3125, so a certified build sets 0.5 |
 | CH572 light sends some slots late or not at all with rider sync | Accepted by the owner as a known limit, 2026-12-30 ([record](evidence/bench/2026-12-29-rider-sync.md)) | The cause is not confirmed |
 | Simulated trainer overshoots when it goes from resistance to target power | None; the change waits until after 1.4.0 | [TODO](../TODO.md#bike-lights-and-the-small-chips-after-v140) |
