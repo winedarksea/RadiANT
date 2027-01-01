@@ -421,8 +421,9 @@
  * up are refused except 0x80. One-shot: an acquisition clears it, a search
  * timeout keeps it. The Message Protocol defines two bytes; the optional
  * third is Nordic's custom threshold, used only when threshold is 0x80 (a
- * positive magnitude, 60 = -60 dBm, inferred) and ignored otherwise. [bridge,
- * rev5.1 sec 9.5.2.22 + sec 6.4]
+ * positive magnitude, 60 = -60 dBm, inferred) and ignored otherwise.
+ * Android's ANT service sends five bytes (observed, all zero after the
+ * channel); the last two are ignored. [bridge, rev5.1 sec 9.5.2.22 + sec 6.4]
  */
 #define RADIANT_WIRE_MESG_PROX_SEARCH_CONFIG_ID              0x71
 

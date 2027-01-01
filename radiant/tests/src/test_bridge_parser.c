@@ -248,8 +248,9 @@ ZTEST(bridge_parser, test_exact_length_messages_refuse_any_other_length)
 	zassert_true(body_len_ok(RADIANT_WIRE_MESG_CONFIG_ADV_BURST_ID, 12u));
 }
 
-/* 0x71 takes two bytes or three: the optional third is Nordic's custom
- * threshold, accepted since build 1 from hosts that model Nordic's API. */
+/* 0x71 takes two to five bytes: the optional third is Nordic's custom
+ * threshold, accepted since build 1 from hosts that model Nordic's API, and
+ * Android's ANT service sends five. */
 ZTEST(bridge_parser, test_prox_search_takes_an_optional_custom_byte)
 {
 	static const uint8_t two[] = { 3u, 0x80u };
@@ -261,7 +262,9 @@ ZTEST(bridge_parser, test_prox_search_takes_an_optional_custom_byte)
 	zassert_false(body_len_ok(RADIANT_WIRE_MESG_PROX_SEARCH_CONFIG_ID, 1u));
 	zassert_true(body_len_ok(RADIANT_WIRE_MESG_PROX_SEARCH_CONFIG_ID, 2u));
 	zassert_true(body_len_ok(RADIANT_WIRE_MESG_PROX_SEARCH_CONFIG_ID, 3u));
-	zassert_false(body_len_ok(RADIANT_WIRE_MESG_PROX_SEARCH_CONFIG_ID, 4u));
+	zassert_true(body_len_ok(RADIANT_WIRE_MESG_PROX_SEARCH_CONFIG_ID, 4u));
+	zassert_true(body_len_ok(RADIANT_WIRE_MESG_PROX_SEARCH_CONFIG_ID, 5u));
+	zassert_false(body_len_ok(RADIANT_WIRE_MESG_PROX_SEARCH_CONFIG_ID, 6u));
 
 	/* 0x80 + 60: the custom form reaches the API whole (and the API test
 	 * test_prox_search_is_advertised_and_a_bin_is_accepted answers it
@@ -288,6 +291,12 @@ ZTEST(bridge_parser, test_prox_search_dispatch_passes_all_three_bytes)
 	static const uint8_t custom3[] = { 5u, 0x80u, 60u };
 	static const uint8_t two[] = { 2u, 3u };
 	static const uint8_t one[] = { 2u };
+	/* What Android sends, archive/benchmarks/2026-11-11-android-host-trace.
+	 * Refused INVALID_MESSAGE from 2026-11-24 to 2026-12-31, and Zwift on
+	 * Android did not work with that. */
+	static const uint8_t android[] = { 0u, 0u, 0u, 0u, 0u };
+	/* Five bytes that all differ: bytes 3 and 4 must change nothing. */
+	static const uint8_t extra[] = { 4u, 0x80u, 60u, 0xAAu, 0xBBu };
 
 	memset(&prox_set, 0, sizeof(prox_set));
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
@@ -307,6 +316,22 @@ ZTEST(bridge_parser, test_prox_search_dispatch_passes_all_three_bytes)
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_INVALID_MESSAGE,
 		      prox_search_dispatch(one, sizeof(one)));
 	zassert_equal(2u, prox_set.calls, "a one-byte body reached the API");
+
+	zassert_true(body_len_ok(RADIANT_WIRE_MESG_PROX_SEARCH_CONFIG_ID,
+				 sizeof(android)));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      prox_search_dispatch(android, sizeof(android)));
+	zassert_equal(3u, prox_set.calls);
+	zassert_equal(0u, prox_set.channel);
+	zassert_equal(0u, prox_set.threshold, "Android's off is not off");
+	zassert_equal(0u, prox_set.custom);
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      prox_search_dispatch(extra, sizeof(extra)));
+	zassert_equal(4u, prox_set.calls);
+	zassert_equal(4u, prox_set.channel);
+	zassert_equal(0x80u, prox_set.threshold);
+	zassert_equal(60u, prox_set.custom, "custom is not body byte 2");
 }
 
 /* ── bridge_rx_boundary: stale partial frames expire after an idle gap ──────
