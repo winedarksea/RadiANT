@@ -35,6 +35,9 @@ Checks and decisions left over from work that has otherwise landed.
   Then run `gh attestation verify <image> -R winedarksea/RadiANT --signer-workflow winedarksea/RadiANT/.github/workflows/release.yml --source-ref refs/tags/<its tag>`
   on a published image: it must pass. The same with an older tag in
   `--source-ref` must reject it; if not, fix `SECURITY.md`'s documented check.
+- [ ] **Record the serial conformance transcripts again** (nRF and CC26xx,
+  `archive/captures/serial`). `71-prox-search-config/malformed-long` now sends
+  six bytes, not four, so `tools/ant_conformance.py --compare` differs there.
 - [ ] **Release notes.** `publish` takes the body from the version's section of
   `CHANGELOG.md` (`scripts/changelog_section.py`). Read the dispatch run's
   `release-notes` step summary, and date the heading in the tagging commit.
