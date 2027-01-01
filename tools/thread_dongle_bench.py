@@ -1114,6 +1114,7 @@ def main(argv=None):
     ap.add_argument("step", nargs="?", choices=(*STEPS, "flash", "judge"))
     ap.add_argument("image", nargs="?", choices=("new", "old", "burst", "oldburst"), help="for flash")
     ap.add_argument("--erase", action="store_true", help="flash: wipe the dongle's pairings and networks first")
+    ap.add_argument("--seconds", type=int, help="length of one link part, when it is repeated by its name")
     ap.add_argument("--rig", type=Path)
     ap.add_argument("--rig-example", action="store_true")
     ap.add_argument("--images", type=Path, default=ROOT / "build" / "tb")
@@ -1132,6 +1133,11 @@ def main(argv=None):
         return code_of(verdicts)
     if not (args.rig and args.lock):
         ap.error("--rig, --lock and --holder are needed to use the boards")
+    if args.seconds:
+        # Longer only: a shorter part could be picked until chance gives a good one.
+        if args.seconds < SECONDS.get(args.step, float("inf")):
+            ap.error(f"--seconds lengthens one of {', '.join(SECONDS)}")
+        SECONDS[args.step] = args.seconds
     if args.step == "flash" and not args.image:
         ap.error("flash which image?")
     import side_bench

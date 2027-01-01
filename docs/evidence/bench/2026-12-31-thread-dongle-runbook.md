@@ -45,6 +45,14 @@ one attempt, whose number is printed. In `burst` a stalled packet (1 s without a
 counts as refused and not as a full queue. A median signal strength is printed for the
 dongle and the listener.
 
+**Changed on 2026-12-31, after the control of run 3 and before its repeat: the control
+lasts 20 minutes, not 4.** In run 3 it answered 0 of 15 openers while a message waited.
+That is the fault, but fewer than the 50 openers asked for, so the part is "not
+measured". The cause is the fault itself: without decision 14 a burst does not wait, it
+goes out into the next slot, so an opener seldom meets one (15 in 4 minutes, against 99
+on the new image). The limit (30 %) and the 50 openers stay. Only the control is
+repeated, by its name, with `--seconds 1200`; run 3's other parts stand as they are.
+
 Tool: `tools/thread_dongle_bench.py`. Images: `scripts/build_thread_bench.ps1`.
 The judge and the link's programs are tested without hardware in
 `tools/test_thread_dongle_bench.py`.
@@ -176,7 +184,7 @@ About 70 minutes: 20 to prepare, 50 for the run.
 | `master` | new | the dongle as the master: 60 s sending, 60 s receiving | 3 min |
 | `outage`, `back` | new | the border router's Thread stops for 20 s under the link, then the way back | 3 to 8 min |
 | `burst` | burst | the master opens with messages and bursts; the dongle sends bursts | 5 min |
-| `burst` | **oldburst** | the control | 5 min |
+| `burst` | **oldburst** | the control (20 min, see above; `all` still gives it 4) | 5 min |
 | `burst` | burst | the second run, after the control | 5 min |
 | `attach` | new | flashed again without an erase: attached, and the controller reads it; left on the board | 1 min |
 
