@@ -223,6 +223,8 @@ each part is: [status table](docs/status.md).
 
 ### Fixed
 
+- Dongle: Zwift on Android works again. Android's ANT service sends proximity search
+  (`0x71`) with a five-byte body while it sets up a search, and 1.3.0 refused that.
 - **MPSL builds (Bluetooth, Thread or Matter beside ANT) of 1.3.0 could lose one
   of their two radio timeslot sessions until reset**, so searches for new or
   lost sensors were refused.
